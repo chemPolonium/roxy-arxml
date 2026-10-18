@@ -1,0 +1,418 @@
+//! Roxy ARXML — browse a communication matrix, generate the software interface
+//! model, validate it, and export ARXML for System Composer.
+//!
+//! Phase 0 is the UI prototype: the workbench is real, the communication model
+//! is the labelled sample in `mock`, and ARXML reading/writing is reported as
+//! not implemented rather than faked.
+
+mod app;
+mod arxml;
+mod export;
+#[cfg(test)]
+mod export_tests;
+mod grid;
+mod history;
+#[cfg(test)]
+mod import_tests;
+mod matrix;
+mod mock;
+mod model;
+mod panels;
+mod project;
+mod style;
+
+use std::io::Write as _;
+
+fn main() {
+    // Windows has no SIGPIPE; a closed pipe must not print a backtrace.
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(text) = info.payload().downcast_ref::<String>()
+            && text.contains("failed printing to stdout")
+        {
+            return;
+        }
+        default(info);
+    }));
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--selfcheck") {
+        std::process::exit(selfcheck());
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--import") {
+        let files: Vec<String> = args[index + 1..].to_vec();
+        if files.is_empty() {
+            eprintln!("--import needs ARXML files, or - to read one from stdin");
+            std::process::exit(2);
+        }
+        std::process::exit(import_check(&files));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--export-arxml") {
+        let Some(out) = args.get(index + 1) else {
+            eprintln!("--export-arxml needs <out.arxml>, then the matrix files");
+            std::process::exit(2);
+        };
+        let files: Vec<String> = args[index + 2..].to_vec();
+        if files.is_empty() {
+            eprintln!("--export-arxml needs at least one matrix file");
+            std::process::exit(2);
+        }
+        std::process::exit(export_check(std::path::Path::new(out), &files));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--export-sample") {
+        let Some(out) = args.get(index + 1) else {
+            eprintln!("--export-sample needs <out.arxml>");
+            std::process::exit(2);
+        };
+        std::process::exit(sample_export(std::path::Path::new(out)));
+    }
+    app::run();
+}
+
+/// Read the given files into (name, text) pairs; `-` reads stdin.
+fn read_entries(files: &[String]) -> Result<Vec<(String, String)>, String> {
+    let mut entries = Vec::with_capacity(files.len());
+    for file in files {
+        if file == "-" {
+            use std::io::Read as _;
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .map_err(|error| format!("Could not read stdin: {error}"))?;
+            entries.push(("stdin.arxml".to_string(), text));
+            continue;
+        }
+        let path = std::path::Path::new(file);
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| file.clone());
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("Could not read {name}: {error}"))?;
+        entries.push((name, text));
+    }
+    Ok(entries)
+}
+
+/// Headless export: read a matrix, generate, plan every ECU, write the ARXML and
+/// check that every reference inside the written file resolves.
+fn export_check(out_path: &std::path::Path, files: &[String]) -> i32 {
+    let out = std::io::stdout();
+    let mut out = out.lock();
+    let entries = match read_entries(files) {
+        Ok(entries) => entries,
+        Err(error) => {
+            let _ = writeln!(out, "IMPORT FAILED: {error}");
+            return 1;
+        }
+    };
+    let import = match arxml::parse_all(&entries) {
+        Ok(import) => import,
+        Err(error) => {
+            let _ = writeln!(out, "IMPORT FAILED: {error}");
+            return 1;
+        }
+    };
+    let mut project = model::Project::default();
+    project.name = import
+        .files
+        .first()
+        .map(|file| file.trim_end_matches(".arxml").to_string())
+        .unwrap_or_else(|| "export".into());
+    project.source_file = Some(import.files.join(" + "));
+    project.source_paths = files.iter().map(std::path::PathBuf::from).collect();
+    project.source_stamps = import.stamps.clone();
+    project.provenance = import.provenance;
+    project.mock = false;
+    project.comm = import.comm;
+    project.diagnostics = import.diagnostics;
+    write_export(&mut project, out_path)
+}
+
+/// Generate the tool's own sample and write its export, so a file can be checked
+/// against a real importer without opening the window.
+fn sample_export(out_path: &std::path::Path) -> i32 {
+    let mut project = mock::sample(Some("VehiclePlatform_Comm.arxml".into()));
+    write_export(&mut project, out_path)
+}
+
+/// Generate, export and write one project, printing what each step reported.
+/// Exit 1 while an unresolved reference or a refused write stands.
+fn write_export(project: &mut model::Project, out_path: &std::path::Path) -> i32 {
+    let report = model::apply_generation(project);
+    println!("{}", report.headline());
+    let plan = model::plan_export(project);
+    let (text, report) = export::arxml(project, &plan);
+    println!("{}", report.headline());
+    for line in report
+        .lines
+        .iter()
+        .filter(|line| line.kind != model::ReportKind::Created)
+    {
+        println!(
+            "  {} {}: {} — {}",
+            line.kind.label(),
+            line.code,
+            line.subject,
+            line.reason
+        );
+    }
+    if text.is_empty() {
+        println!("NOT WRITTEN");
+        return 1;
+    }
+    if let Err(error) = std::fs::write(out_path, &text) {
+        println!("Could not write {}: {error}", out_path.display());
+        return 1;
+    }
+    let problems = export::check_references(&text);
+    println!(
+        "wrote {} bytes to {}; unresolved references: {}",
+        text.len(),
+        out_path.display(),
+        problems.len()
+    );
+    for problem in &problems {
+        println!("  {problem}");
+    }
+    if problems.is_empty() { 0 } else { 1 }
+}
+
+/// Headless read of a real communication matrix: what was understood, and every
+/// reference or missing attribute that stopped it. Exit 1 while an error stands.
+fn import_check(files: &[String]) -> i32 {
+    let out = std::io::stdout();
+    let mut out = out.lock();
+    let entries = match read_entries(files) {
+        Ok(entries) => entries,
+        Err(error) => {
+            let _ = writeln!(out, "IMPORT FAILED: {error}");
+            return 1;
+        }
+    };
+    let import = match arxml::parse_all(&entries) {
+        Ok(import) => import,
+        Err(error) => {
+            let _ = writeln!(out, "IMPORT FAILED: {error}");
+            return 1;
+        }
+    };
+    let counts = import.comm.counts();
+    let errors = import
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == model::Severity::Error)
+        .count();
+    let warnings = import
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == model::Severity::Warning)
+        .count();
+    let _ = writeln!(
+        out,
+        "signals {} · pdus {} · frames {} · ecus {} · networks {} · objects {} · packages {}",
+        counts.signals,
+        counts.pdus,
+        counts.frames,
+        counts.ecus,
+        counts.networks,
+        import.objects,
+        import.packages
+    );
+    let _ = writeln!(out, "schema: {}", import.schema);
+    let _ = writeln!(out, "diagnostics: {errors} errors / {warnings} warnings");
+    for diagnostic in &import.diagnostics {
+        let _ = writeln!(
+            out,
+            "  {:?} {}: {}{}",
+            diagnostic.severity,
+            diagnostic.code,
+            diagnostic.message,
+            diagnostic
+                .arxml_path
+                .as_deref()
+                .map(|path| format!("  [{path}]"))
+                .unwrap_or_default()
+        );
+    }
+    let _ = writeln!(
+        out,
+        "senderless pdus {} · pdus without a frame {}",
+        import
+            .comm
+            .pdus
+            .iter()
+            .filter(|pdu| pdu.sender == u32::MAX)
+            .count(),
+        import
+            .comm
+            .pdus
+            .iter()
+            .filter(|pdu| pdu.frame.is_none())
+            .count()
+    );
+    if std::env::args().any(|arg| arg == "--generate") {
+        let mut project = model::Project::default();
+        project.name = "import".into();
+        project.source_file = Some(import.files.join(" + "));
+        project.provenance = import.provenance.clone();
+        project.mock = false;
+        project.comm = import.comm;
+        let report = model::apply_generation(&mut project);
+        let _ = writeln!(out, "{}", report.headline());
+        for kind in [
+            model::ReportKind::Created,
+            model::ReportKind::Kept,
+            model::ReportKind::Skipped,
+            model::ReportKind::Conflict,
+            model::ReportKind::NeedsReview,
+            model::ReportKind::Note,
+            model::ReportKind::Removed,
+            model::ReportKind::Blocked,
+        ] {
+            let _ = writeln!(out, "  {:<12} {}", kind.label(), report.count(kind));
+        }
+        for line in report
+            .lines
+            .iter()
+            .filter(|line| line.severity() != model::Severity::Info)
+            .take(12)
+        {
+            let _ = writeln!(
+                out,
+                "  {} {}: {} — {}",
+                line.kind.label(),
+                line.code,
+                line.subject,
+                line.reason
+            );
+        }
+        model::validate(&mut project);
+        let (errors, warnings) = project.problem_counts();
+        let _ = writeln!(out, "validation: {errors} error(s) / {warnings} warning(s)");
+    }
+    if errors > 0 {
+        return 1;
+    }
+    0
+}
+
+/// Headless smoke path: builds the sample model, generates, validates and plans
+/// an export, then prints what happened. Used by tests and CI.
+fn selfcheck() -> i32 {
+    let mut project = mock::sample(Some("VehiclePlatform_Comm.arxml".into()));
+    let report = model::apply_generation(&mut project);
+    model::validate(&mut project);
+    let plan = model::plan_export(&project);
+    let counts = project.counts();
+    let (errors, warnings) = project.problem_counts();
+
+    let out = std::io::stdout();
+    let mut out = out.lock();
+    let _ = writeln!(
+        out,
+        "signals {} · pdus {} · frames {} · ecus {} · networks {} · groups {}",
+        counts.signals, counts.pdus, counts.frames, counts.ecus, counts.networks, counts.groups
+    );
+    let _ = writeln!(
+        out,
+        "interfaces {} · data elements {} · data types {}",
+        counts.interfaces, counts.elements, counts.types
+    );
+    let outcomes = |kind: model::ReportKind| report.count(kind);
+    let _ = writeln!(
+        out,
+        "report: {} | created {} changed {} kept {} skipped {} needs review {} conflicts {} removed {}",
+        report.headline(),
+        outcomes(model::ReportKind::Created),
+        outcomes(model::ReportKind::Changed),
+        outcomes(model::ReportKind::Kept),
+        outcomes(model::ReportKind::Skipped),
+        outcomes(model::ReportKind::NeedsReview),
+        outcomes(model::ReportKind::Conflict),
+        outcomes(model::ReportKind::Removed),
+    );
+    let level = |severity: model::Severity| {
+        report
+            .lines
+            .iter()
+            .filter(|line| line.severity() == severity)
+            .count()
+    };
+    let _ = writeln!(
+        out,
+        "levels: {} error / {} warning / {} info of {} rows",
+        level(model::Severity::Error),
+        level(model::Severity::Warning),
+        level(model::Severity::Info),
+        report.lines.len(),
+    );
+    let _ = writeln!(
+        out,
+        "export: {} objects, {} excluded, {} blocking, diagnostics: {errors} errors / {warnings} warnings",
+        plan.total(),
+        plan.excluded.len(),
+        plan.blockers
+            .iter()
+            .filter(|d| d.severity == model::Severity::Error)
+            .count()
+    );
+    for diagnostic in &project.diagnostics {
+        let _ = writeln!(
+            out,
+            "  {:?} {}: {}",
+            diagnostic.severity, diagnostic.code, diagnostic.message
+        );
+    }
+
+    let expected = model::Counts {
+        ecus: 4,
+        networks: 2,
+        frames: 8,
+        pdus: 8,
+        signals: 27,
+        groups: 2,
+        interfaces: 7,
+        elements: 26,
+        types: 10,
+    };
+    if counts != expected {
+        let _ = writeln!(out, "MISMATCH: expected {expected:?}");
+        return 1;
+    }
+    // Under the default grouping the sample carries no collision at all: its two
+    // same-named door signals ride in two frames, so each frame gets its own
+    // element. What is left to answer is the skipped duplicate and the ten types the
+    // matrix left to the tool; everything else is a fact the report just states.
+    let levels = (
+        level(model::Severity::Error),
+        level(model::Severity::Warning),
+        level(model::Severity::Info),
+    );
+    if levels != (0, 11, 24) || report.lines.len() != 35 {
+        let _ = writeln!(
+            out,
+            "MISMATCH: levels {levels:?} of {} rows, expected (0, 11, 24) of 35",
+            report.lines.len()
+        );
+        return 1;
+    }
+    if level(model::Severity::Error)
+        + level(model::Severity::Warning)
+        + level(model::Severity::Info)
+        != report.lines.len()
+    {
+        let _ = writeln!(
+            out,
+            "MISMATCH: the levels do not split the {} report rows",
+            report.lines.len()
+        );
+        return 1;
+    }
+    0
+}
+
+/// Timestamp used in the log panes.
+pub fn stamp() -> String {
+    chrono::Local::now().format("%H:%M:%S").to_string()
+}
