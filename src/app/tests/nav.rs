@@ -228,10 +228,10 @@ fn the_data_types_page_shows_the_scaling_that_will_be_exported(cx: &mut TestAppC
     }
 }
 
-/// The Data Types page says which elements use a type, and it says so by name:
-/// a bare count cannot tell the engineer which rows will change.
+/// The Data Types page keeps the table narrow: `Used by` is the count on a
+/// button. The names behind it are in the inspector, where there is room.
 #[gpui_kit::test]
-fn the_data_types_page_lists_the_elements_using_a_type(cx: &mut TestAppContext) {
+fn the_data_types_page_shows_the_used_by_count(cx: &mut TestAppContext) {
     let (handle, view) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         view.update(cx, |this, cx| {
@@ -255,25 +255,21 @@ fn the_data_types_page_lists_the_elements_using_a_type(cx: &mut TestAppContext) 
             .iter()
             .enumerate()
             .find_map(|(index, key)| {
-                let names: Vec<&str> = view
+                let count = view
                     .project
                     .model
                     .elements
                     .iter()
                     .filter(|element| element.data_type == Some(key.id))
-                    .map(|element| element.name.as_str())
-                    .collect();
-                (names.len() > 1).then(|| (names.join(", "), grid.cells[index][used_column].text()))
+                    .count();
+                (count > 1).then(|| (count, grid.cells[index][used_column].text()))
             })
             .expect("a type shared by more than one element");
         row
     });
     assert_eq!(
-        painted, expected,
-        "the Used by cell must list the element names, not count them"
-    );
-    assert!(
-        !expected.chars().all(|ch| ch.is_ascii_digit()),
-        "the cell must not be a bare count"
+        painted,
+        expected.to_string(),
+        "the table's Used by cell must show the count, not the names"
     );
 }

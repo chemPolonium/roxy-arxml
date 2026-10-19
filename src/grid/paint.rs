@@ -1,6 +1,7 @@
 //! Cell rendering and the model grid's table delegate.
 
 use super::*;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 
 // ---------------------------------------------------------------------------
 // Cell rendering, shared by both delegates
@@ -91,6 +92,28 @@ impl Painter {
                     },
                 ))
                 .into_any_element(),
+            Cell::UsedBy { count, key } => {
+                let noun = if count == 1 {
+                    "data element uses"
+                } else {
+                    "data elements use"
+                };
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .child(
+                        Button::new(format!("{}-used-{row_ix}-{col_ix}", self.tag))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::FileCode)
+                            .label(count.to_string())
+                            .tooltip(format!("{count} {noun} this type; select it to list their names"))
+                            .on_click(move |_event, window, cx| {
+                                window.dispatch_action(Box::new(OpenObject { key }), cx);
+                            }),
+                    )
+                    .into_any_element()
+            }
         }
     }
 }

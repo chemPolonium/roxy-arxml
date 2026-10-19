@@ -66,6 +66,9 @@ pub enum Cell {
     Pill(String, Tone),
     Ref(String, Key),
     Severity(String, Tone),
+    /// A count with the object it belongs to; the table shows the count as a
+    /// button and the inspector shows the names behind it.
+    UsedBy { count: usize, key: Key },
     /// The button on a report row whose fix the tool can carry out itself.
     Apply(model::Fix),
     Empty,
@@ -81,6 +84,7 @@ impl Cell {
             | Self::Pill(text, _)
             | Self::Ref(text, _)
             | Self::Severity(text, _) => text.clone(),
+            Self::UsedBy { count, .. } => count.to_string(),
             Self::Apply(fix) => fix.label().into(),
             Self::Bool(value) => value.to_string(),
             Self::Empty => String::new(),
