@@ -860,7 +860,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       ))}
                     </select>
                   </label>
-                  <div className="field span-2">
+                  <div className="field span-2 sender-relations">
                     <span>Sender / Receiver Relations</span>
                     <div className="relation-grid">
                       <div className="relation-list">
