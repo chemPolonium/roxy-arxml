@@ -380,4 +380,3 @@ button.danger:hover { background: #fff5f5; border-color: #cf8585; }
   .overview-row { grid-template-columns: 1fr; }
   .actions button { padding: 4px 7px; }
 }
-
