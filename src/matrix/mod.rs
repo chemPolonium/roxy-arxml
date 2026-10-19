@@ -393,6 +393,7 @@ pub fn add_frame(project: &mut Project, name: &str, network: u32) -> Option<u32>
         pdu: u32::MAX,
         length: 8,
         cycle_ms: None,
+        extended: false,
         ethernet: None,
     });
     project.matrix_edited = true;

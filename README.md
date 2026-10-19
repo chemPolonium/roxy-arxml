@@ -92,6 +92,11 @@ Signal 的 `Enumeration / value table` 可以增删值表行：值是原始整�
 标签不能为空。值表属于信号（矩阵），Data Types 页展示生成结果的 `Values` 行，确认后
 重新生成即可。
 
+Frame 编辑器包含名称、网络、CAN ID、Addressing mode（Standard/Extended）、长度、周期、
+PDU 映射和 Sender / Receiver 双侧列表；CAN FD 是网络介质属性，编辑器只显示该网络是否支持。
+Signal 的物理编码放在 `Computation Method` 的 Linear / Text Table / Units 标签页中，
+Scale-Linear 使用同一组 Factor/Offset。PDU 与 Frame 在本模型中是一对一映射。
+
 所有改变工程的操作都进入撤销历史，工具栏的 `Undo` / `Redo` 或 `Ctrl+Z` /
 `Ctrl+Shift+Z`（`Ctrl+Y`）可以前后移动；在输入框里时保留浏览器原生的文本撤销。
 

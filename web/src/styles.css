@@ -359,7 +359,21 @@ button.danger:hover { background: #fff5f5; border-color: #cf8585; }
 .modal .check { margin: 2px 0; font-size: 12px; }
 .modal .value-rows { gap: 3px; margin-top: 3px; }
 .modal .value-row { grid-template-columns: 96px minmax(0, 1fr) 28px; gap: 5px; }
-.modal .value-actions { margin-top: 4px; }
+.modal .computation { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px 8px; background: #fbfcfe; }
+.computation-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.computation-name { font-size: 11.5px; color: #334155; }
+.encoding-tabs { display: flex; gap: 0; margin: 5px 0 4px; border-bottom: 1px solid var(--line); }
+.encoding-tabs .tab { padding: 4px 8px; font-size: 11px; border-bottom-width: 2px; }
+.encoding-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; }
+.encoding-grid .field { margin: 0; }
+.relation-grid { display: grid; grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr); gap: 6px; align-items: center; }
+.relation-list { display: grid; gap: 3px; min-width: 0; }
+.relation-list select { width: 100%; height: 74px; padding: 3px; border: 1px solid var(--line); border-radius: 4px; background: #ffffff; }
+.relation-label { color: var(--muted); font-size: 10.5px; }
+.relation-arrows { display: flex; flex-direction: column; gap: 4px; }
+.mapping-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; padding: 5px 7px; background: #f8fafc; border: 1px solid var(--line); border-radius: 4px; font-size: 11.5px; }
+.mapping-summary span { color: var(--muted); }
+.value-actions { margin-top: 4px; }
 .modal .inline-note { line-height: 1.3; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; }
 .checks.scroll { max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
@@ -368,6 +382,20 @@ button.danger:hover { background: #fff5f5; border-color: #cf8585; }
 .value-row input { min-width: 0; }
 .row-button { padding: 3px 0; line-height: 1; border-color: #e0a3a3; color: #a11a1a; }
 .row-button:hover { background: #fff5f5; border-color: #cf8585; }
+.computation { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px 8px; background: #fbfcfe; }
+.computation-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.computation-name { font-size: 11.5px; color: #334155; }
+.encoding-tabs { display: flex; gap: 0; margin: 5px 0 4px; border-bottom: 1px solid var(--line); }
+.encoding-tabs .tab { padding: 4px 8px; font-size: 11px; border-bottom-width: 2px; }
+.encoding-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; }
+.encoding-grid .field { margin: 0; }
+.relation-grid { display: grid; grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr); gap: 6px; align-items: center; }
+.relation-list { display: grid; gap: 3px; min-width: 0; }
+.relation-list select { width: 100%; height: 74px; padding: 3px; border: 1px solid var(--line); border-radius: 4px; background: #ffffff; }
+.relation-label { color: var(--muted); font-size: 10.5px; }
+.relation-arrows { display: flex; flex-direction: column; gap: 4px; }
+.mapping-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; padding: 5px 7px; background: #f8fafc; border: 1px solid var(--line); border-radius: 4px; font-size: 11.5px; }
+.mapping-summary span { color: var(--muted); }
 .value-actions { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .form-error { margin-top: 10px; padding: 7px 9px; border-radius: 4px; background: #fff1f1; color: #a11a1a; border: 1px solid #efc4c4; }
 .preview-line { margin-top: 4px; padding: 6px 8px; background: #f8fafc; border: 1px dashed #c7d5e5; border-radius: 4px; color: #334155; }

@@ -129,6 +129,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             pdu: pdu_id,
             length,
             cycle_ms: cycle,
+            extended: matches!(message.id, MessageId::Extended(_)),
             ethernet: None,
         });
         comm.pdus.push(Pdu {

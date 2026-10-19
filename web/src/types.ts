@@ -48,6 +48,7 @@ export interface Frame {
   pdu: number;
   length: number;
   cycle_ms: number | null;
+  extended: boolean;
   ethernet: EthernetFrame | null;
 }
 
@@ -168,6 +169,8 @@ export interface MatrixEdit {
   signals?: number[];
   network?: number;
   can_id?: number;
+  extended?: boolean;
+  frame_pdu?: number | null;
   cycle_ms?: number | null;
   cluster?: string;
   medium?: string;

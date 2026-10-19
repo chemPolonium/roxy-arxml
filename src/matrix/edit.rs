@@ -31,6 +31,10 @@ pub struct MatrixEdit {
     pub signals: Option<Vec<u32>>,
     pub network: Option<u32>,
     pub can_id: Option<u32>,
+    pub extended: Option<bool>,
+    /// `Some(None)` detaches the frame from its PDU; `None` leaves it alone.
+    #[serde(default, deserialize_with = "double_option")]
+    pub frame_pdu: Option<Option<u32>>,
     /// `Some(None)` clears the cycle time.
     #[serde(default, deserialize_with = "double_option")]
     pub cycle_ms: Option<Option<u32>>,
@@ -328,9 +332,14 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         return Err("A CAN frame is 1 to 64 bytes long.".into());
     }
     let can_id = edit.can_id.unwrap_or(frame.can_id);
+    let extended = edit.extended.unwrap_or(frame.extended);
     if !ethernet {
-        if can_id > 0x1FFF_FFFF {
-            return Err("A CAN identifier is at most 0x1FFFFFFF.".into());
+        if extended {
+            if can_id > 0x1FFF_FFFF {
+                return Err("An extended CAN identifier is at most 0x1FFFFFFF.".into());
+            }
+        } else if can_id > 0x7FF {
+            return Err("A standard CAN identifier is at most 0x7FF.".into());
         }
         if let Some(twin) = project.comm.frames.iter().find(|other| {
             other.id != key.id && other.network == network && other.can_id == can_id && can_id != 0
@@ -343,6 +352,49 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     }
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
+    }
+    let target_pdu = match edit.frame_pdu {
+        Some(pdu) => pdu,
+        None => (frame.pdu != u32::MAX).then_some(frame.pdu),
+    };
+    if let Some(pdu) = target_pdu
+        && project.comm.pdu(pdu).is_none()
+    {
+        return Err("That PDU is not in the matrix.".into());
+    }
+    let current_pdu = (frame.pdu != u32::MAX).then_some(frame.pdu);
+    if target_pdu != current_pdu {
+        if let Some(old) = current_pdu {
+            link_pdu_frame(project, old, None);
+            if let Some(item) = project.comm.frame_mut(key.id) {
+                item.pdu = u32::MAX;
+            }
+        }
+        if let Some(pdu) = target_pdu {
+            link_pdu_frame(project, pdu, Some(key.id));
+        }
+    }
+    if edit.sender.is_some() || edit.receivers.is_some() {
+        let Some(pdu_id) = target_pdu else {
+            return Err("Attach a PDU to the frame before editing its sender/receivers.".into());
+        };
+        let Some(pdu) = project.comm.pdu(pdu_id).cloned() else {
+            return Err("That PDU is not in the matrix.".into());
+        };
+        let sender = edit.sender.unwrap_or(pdu.sender);
+        if sender != u32::MAX && project.comm.ecu(sender).is_none() {
+            return Err("That ECU is not in the matrix.".into());
+        }
+        let mut receivers = edit.receivers.clone().unwrap_or_else(|| pdu.receivers.clone());
+        if receivers.iter().any(|id| project.comm.ecu(*id).is_none()) {
+            return Err("A receiving ECU is not in the matrix.".into());
+        }
+        receivers.sort();
+        receivers.dedup();
+        if sender != u32::MAX && receivers.contains(&sender) {
+            return Err("The sending ECU cannot also receive this PDU.".into());
+        }
+        set_pdu_ecus(project, pdu_id, sender, &receivers);
     }
     let cycle = match edit.cycle_ms {
         Some(cycle) => cycle.filter(|ms| *ms > 0),
@@ -359,6 +411,7 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     };
     if let Some(item) = project.comm.frame_mut(key.id) {
         item.can_id = if ethernet { 0 } else { can_id };
+        item.extended = if ethernet { false } else { extended };
         item.length = length;
         item.network = network;
         item.cycle_ms = cycle;

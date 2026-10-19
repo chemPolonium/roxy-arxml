@@ -348,6 +348,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         pdu: 0,
         length: 64,
         cycle_ms: Some(10),
+        extended: false,
         ethernet: Some(EthernetFrame {
             frame_type: "IEEE802.3".into(),
         }),

@@ -62,6 +62,7 @@ impl<'a> Reader<'a> {
                 pdu: u32::MAX,
                 length: number(*node, "FRAME-LENGTH").unwrap_or_default() as u32,
                 cycle_ms: None,
+                extended: false,
                 ethernet: is_ethernet.then(|| Self::read_ethernet_frame(*node)),
             });
         }
@@ -181,6 +182,9 @@ impl<'a> Reader<'a> {
             let frame = &mut comm.frames[frame_id as usize];
             if !is_ethernet {
                 frame.can_id = number(node, "IDENTIFIER").unwrap_or_default() as u32;
+                frame.extended = child_text(node, "CAN-ADDRESSING-MODE")
+                    .is_some_and(|mode| mode.eq_ignore_ascii_case("EXTENDED"))
+                    || frame.can_id > 0x7FF;
             }
             // A top-level triggering names its cluster in its path; a nested one
             // sits inside the CAN/ETHERNET-CLUSTER that owns it.

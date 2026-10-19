@@ -417,7 +417,7 @@ impl<'a> MatrixWriter<'a> {
             let _ = write!(
                 xml,
                 "  <FRAME-REF DEST=\"CAN-FRAME\">{frame_path}</FRAME-REF>\n  <CAN-ADDRESSING-MODE>{}</CAN-ADDRESSING-MODE>\n  <IDENTIFIER>{}</IDENTIFIER>\n</CAN-FRAME-TRIGGERING>",
-                if frame.can_id > 0x7FF {
+                if frame.extended || frame.can_id > 0x7FF {
                     "EXTENDED"
                 } else {
                     "STANDARD"

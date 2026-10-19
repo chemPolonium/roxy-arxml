@@ -188,6 +188,9 @@ pub struct Frame {
     pub pdu: u32,
     pub length: u32,
     pub cycle_ms: Option<u32>,
+    /// True for a 29-bit extended CAN identifier.
+    #[serde(default)]
+    pub extended: bool,
     /// Present when the frame belongs to an Ethernet network. CAN frames keep
     /// `None`; `can_id` is ignored for Ethernet frames.
     #[serde(default)]

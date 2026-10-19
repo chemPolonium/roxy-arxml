@@ -189,7 +189,7 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
               {
                 text: ethernet
                   ? `${frame.ethernet?.frame_type || "IEEE802.3"} · Ethernet`
-                  : `0x${frame.can_id.toString(16).toUpperCase()}`,
+                  : `0x${frame.can_id.toString(16).toUpperCase()}${frame.extended ? " ext" : ""}`,
                 mono: true,
                 tone: ethernet ? "accent" : undefined,
               },

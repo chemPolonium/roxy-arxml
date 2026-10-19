@@ -129,6 +129,52 @@ async fn undo_and_redo_move_the_whole_project_snapshot() {
 }
 
 #[tokio::test]
+async fn a_frame_can_be_remapped_and_its_sender_receivers_edited() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let frame = &sample["comm"]["frames"][0];
+    let pdu = sample["comm"]["pdus"][0]["id"].clone();
+    let sender = sample["comm"]["ecus"][0]["id"].clone();
+    let receiver = sample["comm"]["ecus"][1]["id"].clone();
+    let (status, updated) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({
+            "kind": "Frame",
+            "id": frame["id"],
+            "edit": {
+                "can_id": 0x123456,
+                "extended": true,
+                "frame_pdu": pdu,
+                "sender": sender,
+                "receivers": [receiver]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let updated_frame = &updated["comm"]["frames"][0];
+    assert_eq!(updated_frame["can_id"], 0x123456);
+    assert_eq!(updated_frame["extended"], true);
+    assert_eq!(updated_frame["pdu"], pdu);
+    let updated_pdu = &updated["comm"]["pdus"][0];
+    assert_eq!(updated_pdu["sender"], sender);
+    assert_eq!(updated_pdu["receivers"], json!([receiver]));
+
+    let (status, unmapped) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Frame", "id": frame["id"], "edit": {"frame_pdu": null, "extended": false, "can_id": 0x100}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unmapped["comm"]["frames"][0]["pdu"], u32::MAX);
+    assert_eq!(unmapped["comm"]["pdus"][0]["frame"], Value::Null);
+}
+
+#[tokio::test]
 async fn an_enum_value_table_becomes_a_generated_texttable_type() {
     let app = app();
     let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;

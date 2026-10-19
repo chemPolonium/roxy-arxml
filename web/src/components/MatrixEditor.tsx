@@ -54,6 +54,11 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     kind === "Frame"
       ? snapshot.comm.frames.find((item) => item.id === editKey?.id)
       : undefined;
+  const linkedPdu =
+    kind === "Frame" && frame?.pdu != null
+      ? snapshot.comm.pdus.find((item) => item.id === frame.pdu)
+      : undefined;
+  const relationPdu = pdu ?? linkedPdu;
   const network =
     kind === "Network"
       ? snapshot.comm.networks.find((item) => item.id === editKey?.id)
@@ -96,6 +101,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       label,
     })) ?? [],
   );
+  const [encodingTab, setEncodingTab] = useState<"linear" | "table" | "scale" | "units">(
+    signal?.values.length ? "table" : "linear",
+  );
   const [networkId, setNetworkId] = useState(
     frame?.network != null
       ? String(frame.network)
@@ -103,6 +111,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   );
   const [canId, setCanId] = useState(
     frame ? `0x${frame.can_id.toString(16).toUpperCase()}` : "0x100",
+  );
+  const [extended, setExtended] = useState(frame?.extended ? "EXTENDED" : "STANDARD");
+  const [framePduId, setFramePduId] = useState(
+    frame?.pdu != null && frame.pdu !== NO_ECU ? String(frame.pdu) : "",
   );
   const [cycle, setCycle] = useState(frame?.cycle_ms?.toString() ?? "");
   const initialCluster = parseCluster(
@@ -114,9 +126,11 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [rawCluster, setRawCluster] = useState(initialCluster.raw);
   const [medium, setMedium] = useState(network?.medium ?? "CAN");
   const [sender, setSender] = useState(
-    pdu && pdu.sender !== NO_ECU ? String(pdu.sender) : "",
+    relationPdu && relationPdu.sender !== NO_ECU ? String(relationPdu.sender) : "",
   );
-  const [receivers, setReceivers] = useState<number[]>(pdu?.receivers ?? []);
+  const [receivers, setReceivers] = useState<number[]>(relationPdu?.receivers ?? []);
+  const [leftPick, setLeftPick] = useState("");
+  const [rightPick, setRightPick] = useState("");
   const [frameId, setFrameId] = useState(pdu?.frame != null ? String(pdu.frame) : "");
   const [members, setMembers] = useState<number[]>(group?.signals ?? []);
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +141,11 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     (item) => item.id === Number(networkId),
   );
   const ethernetNetwork = selectedNetwork?.medium.toLowerCase() === "ethernet";
+  const selectedPdu = snapshot.comm.pdus.find((item) => item.id === Number(framePduId));
+  const receiverSet = new Set(receivers);
+  const availableEcus = snapshot.comm.ecus.filter(
+    (item) => String(item.id) !== sender && !receiverSet.has(item.id),
+  );
   const ethernetMedium = medium.trim().toLowerCase() === "ethernet";
   const rates = ethernetMedium ? ETHERNET_RATES : CAN_RATES;
   const clusterPrefix = ethernetMedium ? "Ethernet" : "CAN";
@@ -225,6 +244,12 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         edit.can_id = parsed;
         edit.length = num(length, "Length");
         edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "Cycle time");
+        edit.extended = extended === "EXTENDED";
+      }
+      edit.frame_pdu = framePduId === "" ? null : Number(framePduId);
+      if (framePduId !== "") {
+        edit.sender = sender === "" ? NO_ECU : Number(sender);
+        edit.receivers = receivers;
       }
     } else if (kind === "Network") {
       if (clusterMode === "baud") {
@@ -357,125 +382,174 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 />
                 Signed
               </label>
-              <label className="field">
-                <span>Factor</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={factor}
-                  onInput={(event) =>
-                    setFactor((event.currentTarget as HTMLInputElement).value)
-                  }
-                />
-              </label>
-              <label className="field">
-                <span>Offset</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={offset}
-                  onInput={(event) =>
-                    setOffset((event.currentTarget as HTMLInputElement).value)
-                  }
-                />
-              </label>
-              <label className="field">
-                <span>Minimum</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={min}
-                  onInput={(event) =>
-                    setMin((event.currentTarget as HTMLInputElement).value)
-                  }
-                />
-              </label>
-              <label className="field">
-                <span>Maximum</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={max}
-                  onInput={(event) =>
-                    setMax((event.currentTarget as HTMLInputElement).value)
-                  }
-                />
-              </label>
-              <label className="field span-2">
-                <span>Unit</span>
-                <input
-                  value={unit}
-                  placeholder="(none)"
-                  onInput={(event) =>
-                    setUnit((event.currentTarget as HTMLInputElement).value)
-                  }
-                />
-              </label>
-              <div className="field span-2">
-                <span>Enumeration / value table</span>
-                <div className="value-rows">
-                  {valueRows.map((row, index) => (
-                    <div className="value-row" key={index}>
-                      <input
-                        className="value-code"
-                        type="number"
-                        step="1"
-                        placeholder="0"
-                        value={row.value}
-                        onInput={(event) => {
-                          const value = (event.currentTarget as HTMLInputElement).value;
-                          setValueRows((rows) =>
-                            rows.map((item, at) =>
-                              at === index ? { ...item, value } : item,
-                            ),
-                          );
-                        }}
-                      />
-                      <input
-                        className="value-label"
-                        placeholder="Park, Drive, Fault…"
-                        value={row.label}
-                        onInput={(event) => {
-                          const label = (event.currentTarget as HTMLInputElement).value;
-                          setValueRows((rows) =>
-                            rows.map((item, at) =>
-                              at === index ? { ...item, label } : item,
-                            ),
-                          );
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="row-button"
-                        title="Remove this value"
-                        onClick={() =>
-                          setValueRows((rows) => rows.filter((_, at) => at !== index))
-                        }
-                      >
-                        ×
-                      </button>
+              <div className="field span-2 computation">
+                <div className="computation-head">
+                  <div>
+                    <span className="relation-label">Computation Method</span>
+                    <div className="computation-name mono">
+                      {(name || "NewSignal").replace(/\s+/g, "")}_Encoding
                     </div>
-                  ))}
+                  </div>
+                  <span className="inline-note">Category: &lt;None&gt;</span>
                 </div>
-                <div className="value-actions">
-                  <button type="button" onClick={addValue}>
-                    Add value
-                  </button>
-                  {valueRows.length > 0 && (
+                <div className="encoding-tabs">
+                  {(
+                    [
+                      ["linear", "Linear"],
+                      ["table", "Text Table"],
+                      ["scale", "Scale-Linear"],
+                      ["units", "Units"],
+                    ] as const
+                  ).map(([id, title]) => (
                     <button
                       type="button"
-                      className="link"
-                      onClick={() => setValueRows([])}
+                      key={id}
+                      className={encodingTab === id ? "tab active" : "tab"}
+                      onClick={() => setEncodingTab(id)}
                     >
-                      Clear table
+                      {title}
                     </button>
-                  )}
+                  ))}
                 </div>
-                <span className="inline-note">
-                  A non-empty table makes this signal a TEXTTABLE enumeration. Values are
-                  raw integers; labels are the enumeration names. A TEXTTABLE cannot carry
-                  factor/offset, so the export reports RXA-3209 if they are not 1/0.
-                </span>
+                {encodingTab === "linear" && (
+                  <div className="encoding-grid">
+                    <label className="field">
+                      <span>Minimum [raw]</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={min}
+                        onInput={(event) =>
+                          setMin((event.currentTarget as HTMLInputElement).value)
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Maximum [raw]</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={max}
+                        onInput={(event) =>
+                          setMax((event.currentTarget as HTMLInputElement).value)
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Factor</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={factor}
+                        onInput={(event) =>
+                          setFactor((event.currentTarget as HTMLInputElement).value)
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Offset</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={offset}
+                        onInput={(event) =>
+                          setOffset((event.currentTarget as HTMLInputElement).value)
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Denominator</span>
+                      <input value="1" disabled />
+                    </label>
+                  </div>
+                )}
+                {encodingTab === "table" && (
+                  <div>
+                    <div className="value-rows">
+                      {valueRows.map((row, index) => (
+                        <div className="value-row" key={index}>
+                          <input
+                            className="value-code"
+                            type="number"
+                            step="1"
+                            placeholder="0"
+                            value={row.value}
+                            onInput={(event) => {
+                              const value = (event.currentTarget as HTMLInputElement).value;
+                              setValueRows((rows) =>
+                                rows.map((item, at) =>
+                                  at === index ? { ...item, value } : item,
+                                ),
+                              );
+                            }}
+                          />
+                          <input
+                            className="value-label"
+                            placeholder="Park, Drive, Fault…"
+                            value={row.label}
+                            onInput={(event) => {
+                              const label = (event.currentTarget as HTMLInputElement).value;
+                              setValueRows((rows) =>
+                                rows.map((item, at) =>
+                                  at === index ? { ...item, label } : item,
+                                ),
+                              );
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="row-button"
+                            title="Remove this value"
+                            onClick={() =>
+                              setValueRows((rows) => rows.filter((_, at) => at !== index))
+                            }
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="value-actions">
+                      <button type="button" onClick={addValue}>
+                        Add value
+                      </button>
+                      {valueRows.length > 0 && (
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={() => setValueRows([])}
+                        >
+                          Clear table
+                        </button>
+                      )}
+                    </div>
+                    <span className="inline-note">
+                      A non-empty table makes this signal a TEXTTABLE enumeration. Values
+                      are raw integers; labels are the enumeration names. A TEXTTABLE
+                      cannot carry factor/offset, so the export reports RXA-3209 if they
+                      are not 1/0.
+                    </span>
+                  </div>
+                )}
+                {encodingTab === "scale" && (
+                  <span className="inline-note">
+                    Scale-linear is represented by the same Factor and Offset fields as
+                    Linear; Roxy stores one physical mapping per signal. Edit those values
+                    in the Linear tab.
+                  </span>
+                )}
+                {encodingTab === "units" && (
+                  <label className="field">
+                    <span>Unit</span>
+                    <input
+                      value={unit}
+                      placeholder="(none)"
+                      onInput={(event) =>
+                        setUnit((event.currentTarget as HTMLInputElement).value)
+                      }
+                    />
+                  </label>
+                )}
               </div>
             </>
           )}
@@ -580,6 +654,20 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   />
                 </label>
               )}
+              {!ethernetNetwork && (
+                <label className="field">
+                  <span>Addressing mode</span>
+                  <select
+                    value={extended}
+                    onChange={(event) =>
+                      setExtended((event.currentTarget as HTMLSelectElement).value)
+                    }
+                  >
+                    <option value="STANDARD">Standard (11-bit)</option>
+                    <option value="EXTENDED">Extended (29-bit)</option>
+                  </select>
+                </label>
+              )}
               <label className="field">
                 <span>Length (byte)</span>
                 <input
@@ -604,6 +692,16 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }
                 />
               </label>
+              {!ethernetNetwork && (
+                <label className="check span-2">
+                  <input
+                    type="checkbox"
+                    checked={selectedNetwork?.medium === "CAN FD"}
+                    disabled
+                  />
+                  CAN FD supported by the network medium
+                </label>
+              )}
               {ethernetNetwork && (
                 <div className="field span-2">
                   <span className="inline-note">
@@ -612,6 +710,151 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     the physical channel configuration, not the frame.
                   </span>
                 </div>
+              )}
+              <div className="field span-2">
+                <span>PDU / Frame Mapping</span>
+                <select
+                  value={framePduId}
+                  onChange={(event) => {
+                    const value = (event.currentTarget as HTMLSelectElement).value;
+                    setFramePduId(value);
+                    const next = snapshot.comm.pdus.find(
+                      (item) => item.id === Number(value),
+                    );
+                    setSender(
+                      next && next.sender !== NO_ECU ? String(next.sender) : "",
+                    );
+                    setReceivers(next?.receivers ?? []);
+                    setLeftPick("");
+                    setRightPick("");
+                  }}
+                >
+                  <option value="">(no PDU)</option>
+                  {snapshot.comm.pdus.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+                {selectedPdu ? (
+                  <div className="mapping-summary">
+                    <strong>{selectedPdu.name}</strong>
+                    <span>{selectedPdu.length} bytes</span>
+                    <span>
+                      {selectedPdu.sender === NO_ECU
+                        ? "no sender"
+                        : snapshot.comm.ecus.find((ecu) => ecu.id === selectedPdu.sender)
+                            ?.name ?? "sender missing"}
+                    </span>
+                    <span>{selectedPdu.signals.length} signals</span>
+                  </div>
+                ) : (
+                  <span className="inline-note">
+                    Frames carry at most one I-SIGNAL-I-PDU in this model.
+                  </span>
+                )}
+              </div>
+              {framePduId !== "" && (
+                <>
+                  <label className="field">
+                    <span>Sender</span>
+                    <select
+                      value={sender}
+                      onChange={(event) => {
+                        const value = (event.currentTarget as HTMLSelectElement).value;
+                        setSender(value);
+                        if (value !== "") {
+                          setReceivers((current) =>
+                            current.filter((id) => id !== Number(value)),
+                          );
+                        }
+                      }}
+                    >
+                      <option value="">(none)</option>
+                      {snapshot.comm.ecus.map((item) => (
+                        <option value={item.id} key={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="field span-2">
+                    <span>Sender / Receiver Relations</span>
+                    <div className="relation-grid">
+                      <div className="relation-list">
+                        <span className="relation-label">ECUs</span>
+                        <select
+                          multiple
+                          size={4}
+                          value={leftPick}
+                          onChange={(event) =>
+                            setLeftPick(
+                              (event.currentTarget as HTMLSelectElement).value,
+                            )
+                          }
+                        >
+                          {availableEcus.map((item) => (
+                            <option value={item.id} key={item.id}>
+                              {item.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="relation-arrows">
+                        <button
+                          type="button"
+                          disabled={leftPick === ""}
+                          title="Add receiver"
+                          onClick={() => {
+                            if (leftPick === "") return;
+                            const id = Number(leftPick);
+                            setReceivers((current) =>
+                              current.includes(id) ? current : [...current, id],
+                            );
+                            setLeftPick("");
+                          }}
+                        >
+                          →
+                        </button>
+                        <button
+                          type="button"
+                          disabled={rightPick === ""}
+                          title="Remove receiver"
+                          onClick={() => {
+                            if (rightPick === "") return;
+                            const id = Number(rightPick);
+                            setReceivers((current) =>
+                              current.filter((value) => value !== id),
+                            );
+                            setRightPick("");
+                          }}
+                        >
+                          ←
+                        </button>
+                      </div>
+                      <div className="relation-list">
+                        <span className="relation-label">Receiver(s)</span>
+                        <select
+                          multiple
+                          size={4}
+                          value={rightPick}
+                          onChange={(event) =>
+                            setRightPick(
+                              (event.currentTarget as HTMLSelectElement).value,
+                            )
+                          }
+                        >
+                          {receivers.map((id) => (
+                            <option value={id} key={id}>
+                              {snapshot.comm.ecus.find((ecu) => ecu.id === id)?.name ??
+                                `ECU ${id}`}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </>
               )}
             </>
           )}

@@ -356,6 +356,29 @@ fn frame_properties(project: &Project, id: u32) -> Vec<Group> {
             "CAN-ID",
             Value::Text(format!("0x{:X}", frame.can_id)),
         ));
+        general.push(Row::new(
+            "Addressing mode",
+            Value::Text(if frame.extended {
+                "Extended (29-bit)".into()
+            } else {
+                "Standard (11-bit)".into()
+            }),
+        ));
+        general.push(Row::new(
+            "CAN FD",
+            Value::Text(
+                if project
+                    .comm
+                    .network(frame.network)
+                    .is_some_and(|network| network.medium.eq_ignore_ascii_case("CAN FD"))
+                {
+                    "yes (network medium)"
+                } else {
+                    "no"
+                }
+                .into(),
+            ),
+        ));
     }
     general.extend([
         Row::new("Length", Value::Text(format!("{} bytes", frame.length))),
