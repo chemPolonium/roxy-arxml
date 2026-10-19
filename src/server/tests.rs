@@ -129,6 +129,66 @@ async fn undo_and_redo_move_the_whole_project_snapshot() {
 }
 
 #[tokio::test]
+async fn units_and_compu_methods_are_first_class_catalog_entries() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert!(
+        !sample["comm"]["units"].as_array().expect("units").is_empty(),
+        "the sample's signal encodings must be catalogued"
+    );
+    assert!(
+        !sample["comm"]["compu_methods"]
+            .as_array()
+            .expect("methods")
+            .is_empty(),
+        "the sample must expose computation methods"
+    );
+
+    let (status, saved) = call(
+        &app,
+        Method::POST,
+        "/api/units",
+        json!({
+            "short_name": "RpmUnit",
+            "long_name": "Revolutions per minute",
+            "display_name": "rpm2",
+            "factor_si_to_unit": 60,
+            "offset_si_to_unit": 0
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let unit = saved["comm"]["units"]
+        .as_array()
+        .expect("units")
+        .iter()
+        .find(|unit| unit["short_name"] == "RpmUnit")
+        .expect("the new unit");
+    let unit_id = unit["id"].as_u64().expect("unit id");
+
+    let (status, saved) = call(
+        &app,
+        Method::POST,
+        "/api/compu-methods",
+        json!({
+            "name": "RpmTimesTwo",
+            "category": "Linear",
+            "unit": unit_id,
+            "factor": 2,
+            "offset": 1,
+            "values": []
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(saved["comm"]["compu_methods"]
+        .as_array()
+        .expect("methods")
+        .iter()
+        .any(|method| method["name"] == "RpmTimesTwo" && method["unit"] == unit_id));
+}
+
+#[tokio::test]
 async fn a_frame_can_be_remapped_and_its_sender_receivers_edited() {
     let app = app();
     let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;

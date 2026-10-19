@@ -8,6 +8,8 @@ export type Kind =
   | "Interface"
   | "DataElement"
   | "DataType"
+  | "Unit"
+  | "CompuMethod"
   | "Rule";
 
 export type Severity = "Error" | "Warning" | "Info";
@@ -76,6 +78,7 @@ export interface Signal {
   max: number;
   unit: string | null;
   values: [number, string][];
+  compu_method: number | null;
   base_type: string | null;
   comment: string | null;
   duplicate_of: number | null;
@@ -94,6 +97,8 @@ export interface Comm {
   pdus: Pdu[];
   signals: Signal[];
   groups: SignalGroup[];
+  units: Unit[];
+  compu_methods: CompuMethod[];
 }
 
 export interface DataType {
@@ -104,6 +109,7 @@ export interface DataType {
   size_bits: number;
   unit: string | null;
   values: [number, string][];
+  compu_method?: number | null;
   factor: number | null;
   offset: number | null;
   needs_review: boolean;
@@ -132,6 +138,27 @@ export interface IfModel {
   interfaces: Interface[];
   elements: DataElement[];
   types: DataType[];
+}
+
+export interface Unit {
+  id: number;
+  short_name: string;
+  long_name: string;
+  display_name: string;
+  factor_si_to_unit: number;
+  offset_si_to_unit: number;
+}
+
+export type CompuMethodCategory = "Linear" | "TextTable";
+
+export interface CompuMethod {
+  id: number;
+  name: string;
+  category: CompuMethodCategory;
+  unit: number | null;
+  factor: number;
+  offset: number;
+  values: [number, string][];
 }
 
 export type Grouping = "PerFrame" | "PerSendingEcu" | "PerNetwork" | "PerSignalGroup" | "SingleInterface";
@@ -163,6 +190,7 @@ export interface MatrixEdit {
   max?: number;
   values?: [number, string][];
   unit?: string | null;
+  compu_method?: number | null;
   frame?: number | null;
   sender?: number;
   receivers?: number[];

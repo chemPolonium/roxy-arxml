@@ -19,6 +19,8 @@ export type PageId =
   | "interfaces"
   | "elements"
   | "types"
+  | "units"
+  | "compumethods"
   | "export"
   | "rules"
   | "help";
@@ -34,6 +36,8 @@ export const PAGES: { id: PageId; label: string; kind?: Kind }[] = [
   { id: "interfaces", label: "Interfaces", kind: "Interface" },
   { id: "elements", label: "Data Elements", kind: "DataElement" },
   { id: "types", label: "Data Types", kind: "DataType" },
+  { id: "units", label: "Units", kind: "Unit" },
+  { id: "compumethods", label: "Compu Methods", kind: "CompuMethod" },
   { id: "export", label: "Export Preview" },
   { id: "rules", label: "Mapping Rules" },
   { id: "help", label: "Help" },
@@ -52,12 +56,20 @@ export function isMatrixKind(kind: Kind): boolean {
   return MATRIX_KINDS.includes(kind);
 }
 
+export function isCatalogKind(kind: Kind): boolean {
+  return kind === "Unit" || kind === "CompuMethod";
+}
+
 export function kindLabel(kind: Kind): string {
   switch (kind) {
     case "Ecu":
       return "ECU";
     case "Pdu":
       return "PDU";
+    case "Unit":
+      return "Unit";
+    case "CompuMethod":
+      return "Compu Method";
     case "SignalGroup":
       return "Signal Group";
     default:
@@ -108,6 +120,10 @@ export function countFor(snapshot: Snapshot, page: PageId): number {
       return counts.elements;
     case "types":
       return counts.types;
+    case "units":
+      return snapshot.comm.units.length;
+    case "compumethods":
+      return snapshot.comm.compu_methods.length;
     case "overview":
       return counts.signals + counts.pdus + counts.frames + counts.ecus;
     default:
@@ -372,6 +388,70 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
           };
         }),
       };
+    case "units":
+      return {
+        columns: [
+          { label: "Short Name" },
+          { label: "Display Name" },
+          { label: "Long Name" },
+          { label: "Factor SI" },
+          { label: "Offset SI" },
+          { label: "Used by" },
+        ],
+        rows: comm.units.map((unit) => {
+          const used = comm.compu_methods.filter((method) => method.unit === unit.id).length;
+          return {
+            key: { kind: "Unit", id: unit.id },
+            cells: [
+              { text: unit.short_name, mono: true },
+              { text: unit.display_name },
+              { text: unit.long_name, tone: "muted" },
+              { text: fmt(unit.factor_si_to_unit), right: true, mono: true },
+              { text: fmt(unit.offset_si_to_unit), right: true, mono: true },
+              { text: `${used}`, right: true },
+            ],
+          };
+        }),
+      };
+    case "compumethods":
+      return {
+        columns: [
+          { label: "Name" },
+          { label: "Category" },
+          { label: "Unit" },
+          { label: "Factor" },
+          { label: "Offset" },
+          { label: "Values" },
+          { label: "Used by" },
+        ],
+        rows: comm.compu_methods.map((method) => {
+          const unit = comm.units.find((item) => item.id === method.unit);
+          const used = comm.signals.filter((signal) => signal.compu_method === method.id).length;
+          return {
+            key: { kind: "CompuMethod", id: method.id },
+            cells: [
+              { text: method.name, mono: true },
+              { text: method.category === "TextTable" ? "Text Table" : method.category },
+              unit
+                ? {
+                    text: unit.display_name,
+                    ref: { kind: "Unit", id: unit.id },
+                  }
+                : { text: "—", tone: "muted" },
+              { text: fmt(method.factor), right: true, mono: true },
+              { text: fmt(method.offset), right: true, mono: true },
+              {
+                text:
+                  method.values.length > 0
+                    ? `text table, ${method.values.length} values`
+                    : "no table",
+                tone: "muted",
+              },
+              { text: `${used}`, right: true },
+            ],
+          };
+        }),
+      };
     default:
       return { columns: [], rows: [] };
   }
@@ -447,6 +527,12 @@ export function nameOf(snapshot: Snapshot, key: Key): string {
   }
   if (key.kind === "DataType") {
     return snapshot.model.types.find((item) => item.id === key.id)?.name ?? "";
+  }
+  if (key.kind === "Unit") {
+    return snapshot.comm.units.find((item) => item.id === key.id)?.display_name ?? "";
+  }
+  if (key.kind === "CompuMethod") {
+    return snapshot.comm.compu_methods.find((item) => item.id === key.id)?.name ?? "";
   }
   return "";
 }

@@ -109,6 +109,13 @@ pub fn router(state: AppState) -> Router {
         .route("/matrix/delete", post(handlers::delete_object))
         .route("/matrix/create", post(handlers::create_object))
         .route("/matrix/update", post(handlers::update_object))
+        .route("/units", post(handlers::save_unit))
+        .route("/units/delete", post(handlers::delete_unit))
+        .route("/compu-methods", post(handlers::save_compu_method))
+        .route(
+            "/compu-methods/delete",
+            post(handlers::delete_compu_method),
+        )
         .fallback(handlers::api_not_found)
         .with_state(state);
 

@@ -375,6 +375,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         min: 0.0,
         max: 255.0,
         unit: Some("fps".into()),
+        compu_method: None,
         values: vec![],
         base_type: Some("uint8".into()),
         comment: None,
@@ -504,5 +505,3 @@ fn names_that_differ_only_by_case_get_unique_short_names() {
         );
     }
 }
-
-

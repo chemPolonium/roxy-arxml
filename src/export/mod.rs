@@ -188,7 +188,20 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
             stated_units.push(unit);
         }
     }
-    let units = unit_names(stated_units.iter().copied());
+    let units = {
+        let mut units = unit_names(stated_units.iter().copied());
+        for (short, display) in &mut units {
+            if let Some(unit) = project
+                .comm
+                .units
+                .iter()
+                .find(|unit| unit.display_name == *display)
+            {
+                *short = unit.short_name.clone();
+            }
+        }
+        units
+    };
     let unit_short = |unit: &str| {
         units
             .iter()
@@ -438,11 +451,18 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
     }
     let mut unit_body = String::new();
     for (short, display) in &units {
+        let catalog = project
+            .comm
+            .units
+            .iter()
+            .find(|unit| unit.display_name == *display);
         let _ = write!(
             unit_body,
-            "      <UNIT>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <DISPLAY-NAME>{}</DISPLAY-NAME>\n        <FACTOR-SI-TO-UNIT>1</FACTOR-SI-TO-UNIT>\n        <OFFSET-SI-TO-UNIT>0</OFFSET-SI-TO-UNIT>\n      </UNIT>",
+            "      <UNIT>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <DISPLAY-NAME>{}</DISPLAY-NAME>\n        <FACTOR-SI-TO-UNIT>{}</FACTOR-SI-TO-UNIT>\n        <OFFSET-SI-TO-UNIT>{}</OFFSET-SI-TO-UNIT>\n      </UNIT>",
             escape(short),
-            escape(display)
+            escape(display),
+            number(catalog.map(|unit| unit.factor_si_to_unit).unwrap_or(1.0)),
+            number(catalog.map(|unit| unit.offset_si_to_unit).unwrap_or(0.0))
         );
     }
     if !unit_body.is_empty() {

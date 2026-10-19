@@ -252,6 +252,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                 min: numeric_to_f64(&signal.min),
                 max: numeric_to_f64(&signal.max),
                 unit: (!unit.is_empty()).then(|| unit.to_string()),
+                compu_method: None,
                 values,
                 base_type,
                 comment: dbc

@@ -1,5 +1,5 @@
 import type { InspectResponse, Key, Row, Value } from "../types";
-import { isMatrixKind } from "../pages";
+import { isCatalogKind, isMatrixKind } from "../pages";
 
 interface Props {
   inspect: InspectResponse | null;
@@ -38,16 +38,18 @@ export function Inspector({
   }
 
   const matrixKind = isMatrixKind(selected.kind);
+  const catalogKind = isCatalogKind(selected.kind);
+  const editable = matrixKind || catalogKind;
 
   return (
     <aside className="inspector">
       <h2>PROPERTIES</h2>
       <div className="inspector-path">
         <span>{inspect.description || selected.kind}</span>
-        {matrixKind && (
+        {editable && (
           <span className="inspector-actions">
             <button onClick={() => onEdit(selected)}>Edit</button>
-            <button onClick={() => onRename(selected)}>Rename</button>
+            {matrixKind && <button onClick={() => onRename(selected)}>Rename</button>}
             <button className="danger" onClick={() => onDelete(selected)}>
               Delete
             </button>

@@ -446,6 +446,7 @@ pub fn add_signal(
         min: 0.0,
         max: 0.0,
         unit: None,
+        compu_method: None,
         values: vec![],
         base_type: None,
         comment: None,

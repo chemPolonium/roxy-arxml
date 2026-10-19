@@ -28,6 +28,32 @@ pub struct UpdateRequest {
     pub edit: crate::matrix::MatrixEdit,
 }
 
+#[derive(Deserialize)]
+pub struct UnitEdit {
+    pub id: Option<u32>,
+    pub short_name: String,
+    pub long_name: String,
+    pub display_name: String,
+    pub factor_si_to_unit: f64,
+    pub offset_si_to_unit: f64,
+}
+
+#[derive(Deserialize)]
+pub struct CompuMethodEdit {
+    pub id: Option<u32>,
+    pub name: String,
+    pub category: crate::model::CompuMethodCategory,
+    pub unit: Option<u32>,
+    pub factor: f64,
+    pub offset: f64,
+    pub values: Vec<(i64, String)>,
+}
+
+#[derive(Deserialize)]
+pub struct CatalogId {
+    pub id: u32,
+}
+
 /// Everything the workbench needs to paint one revision of the project.
 #[derive(Serialize)]
 pub struct Snapshot {

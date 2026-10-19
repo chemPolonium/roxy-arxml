@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { Key, Kind, MatrixEdit, PlanResponse, RuleOptionsResponse, Rules, Snapshot } from "./types";
+import type { CompuMethod, Key, Kind, MatrixEdit, PlanResponse, RuleOptionsResponse, Rules, Snapshot, Unit } from "./types";
 import { api, download, readBase64 } from "./api";
 import { DataTable } from "./components/Table";
 import { Inspector } from "./components/Inspector";
@@ -7,8 +7,9 @@ import { RulesPage } from "./components/RulesPage";
 import { HelpPage } from "./components/HelpPage";
 import { ExportPreview } from "./components/ExportPreview";
 import { MatrixEditor } from "./components/MatrixEditor";
+import { CatalogEditor } from "./components/CatalogEditor";
 import { Reports, reportHeadline, type BottomTab } from "./components/Reports";
-import { PAGES, countFor, isMatrixKind, kindLabel, nameOf, tableFor, type PageId } from "./pages";
+import { PAGES, countFor, isCatalogKind, isMatrixKind, kindLabel, nameOf, tableFor, type PageId } from "./pages";
 
 const STAGE_LABEL: Record<Snapshot["stage"], string> = {
   Empty: "Nothing imported",
@@ -343,7 +344,12 @@ export function App() {
       return;
     }
     void run(
-      () => api.deleteObject(key.kind, key.id),
+      () =>
+        key.kind === "Unit"
+          ? api.deleteUnit(key.id)
+          : key.kind === "CompuMethod"
+            ? api.deleteCompuMethod(key.id)
+            : api.deleteObject(key.kind, key.id),
       () => {
         setSelected(null);
         setInspect(null);
@@ -370,6 +376,36 @@ export function App() {
     }
   };
 
+  const saveCatalog = async (
+    payload:
+      | (Omit<Unit, "id"> & { id?: number })
+      | (Omit<CompuMethod, "id"> & { id?: number }),
+  ): Promise<string | null> => {
+    if (!editor) return "The catalog form is not open.";
+    try {
+      const next =
+        editor.kind === "Unit"
+          ? await api.saveUnit(payload as Omit<Unit, "id"> & { id?: number })
+          : await api.saveCompuMethod(
+              payload as Omit<CompuMethod, "id"> & { id?: number },
+            );
+      setSnapshot(next);
+      if (editor.editKey) setSelected(editor.editKey);
+      else if (editor.kind === "Unit") {
+        const display = (payload as Omit<Unit, "id">).display_name;
+        const unit = next.comm.units.find((item) => item.display_name === display);
+        if (unit) setSelected({ kind: "Unit", id: unit.id });
+      } else {
+        const name = (payload as Omit<CompuMethod, "id">).name;
+        const method = next.comm.compu_methods.find((item) => item.name === name);
+        if (method) setSelected({ kind: "CompuMethod", id: method.id });
+      }
+      return null;
+    } catch (reason) {
+      return reason instanceof Error ? reason.message : String(reason);
+    }
+  };
+
   if (!snapshot) {
     return <div className="boot">Connecting to the Roxy backend…</div>;
   }
@@ -384,6 +420,8 @@ export function App() {
   };
   const matrixKind =
     pageInfo?.kind != null && isMatrixKind(pageInfo.kind) ? pageInfo.kind : null;
+  const catalogKind =
+    page === "units" ? "Unit" : page === "compumethods" ? "CompuMethod" : null;
   const reviewCount = snapshot.model.types.filter((type) => type.needs_review).length;
 
   return (
@@ -524,6 +562,15 @@ export function App() {
                 New {kindLabel(matrixKind)}
               </button>
             )}
+            {catalogKind && (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => setEditor({ kind: catalogKind, editKey: null })}
+              >
+                New {kindLabel(catalogKind)}
+              </button>
+            )}
           </div>
 
           <div className={tablePage ? "main-body table-page" : "main-body"}>
@@ -591,14 +638,25 @@ export function App() {
         onSelect={focusObject}
       />
       {editor && (
-        <MatrixEditor
-          key={`${editor.kind}-${editor.editKey?.id ?? "new"}`}
-          kind={editor.kind}
-          editKey={editor.editKey}
-          snapshot={snapshot}
-          onClose={() => setEditor(null)}
-          onSave={saveMatrixEdit}
-        />
+        isCatalogKind(editor.kind) ? (
+          <CatalogEditor
+            key={`${editor.kind}-${editor.editKey?.id ?? "new"}`}
+            kind={editor.kind === "Unit" ? "Unit" : "CompuMethod"}
+            editKey={editor.editKey}
+            snapshot={snapshot}
+            onClose={() => setEditor(null)}
+            onSave={saveCatalog}
+          />
+        ) : (
+          <MatrixEditor
+            key={`${editor.kind}-${editor.editKey?.id ?? "new"}`}
+            kind={editor.kind}
+            editKey={editor.editKey}
+            snapshot={snapshot}
+            onClose={() => setEditor(null)}
+            onSave={saveMatrixEdit}
+          />
+        )
       )}
       {busy && <div className="busy">Working…</div>}
     </div>

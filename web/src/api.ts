@@ -1,4 +1,5 @@
 import type {
+  CompuMethod,
   CreateResponse,
   FileResponse,
   ExportReport,
@@ -10,6 +11,7 @@ import type {
   RuleOptionsResponse,
   Rules,
   Snapshot,
+  Unit,
 } from "./types";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -57,6 +59,13 @@ export const api = {
     post<Snapshot>("/api/matrix/update", { kind, id, edit }),
   deleteObject: (kind: Kind, id: number) =>
     post<Snapshot>("/api/matrix/delete", { kind, id }),
+  saveUnit: (unit: Omit<Unit, "id"> & { id?: number }) =>
+    post<Snapshot>("/api/units", unit),
+  deleteUnit: (id: number) => post<Snapshot>("/api/units/delete", { id }),
+  saveCompuMethod: (method: Omit<CompuMethod, "id"> & { id?: number }) =>
+    post<Snapshot>("/api/compu-methods", method),
+  deleteCompuMethod: (id: number) =>
+    post<Snapshot>("/api/compu-methods/delete", { id }),
 };
 
 export async function readBase64(file: File): Promise<string> {

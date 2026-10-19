@@ -1,0 +1,143 @@
+//! The reusable Unit and CompuMethod catalogs.
+//!
+//! AUTOSAR treats `UNIT` and `COMPU-METHOD` as packageable objects. Roxy keeps
+//! the matrix's Signal fields as a denormalised cache, but this module gives each
+//! encoding a stable catalog entry so the UI can edit and reuse it like the
+//! generated ARXML does.
+
+use super::*;
+use crate::export::identifier;
+
+pub fn sync(project: &mut Project) {
+    let signals = project.comm.signals.clone();
+    for signal in &signals {
+        let unit = signal
+            .unit
+            .as_deref()
+            .filter(|unit| !unit.trim().is_empty())
+            .map(|unit| ensure_unit(&mut project.comm, unit));
+        let id = ensure_method(
+            &mut project.comm,
+            &signal.name,
+            unit,
+            signal.factor,
+            signal.offset,
+            &signal.values,
+        );
+        let unit_display = unit.and_then(|unit| {
+            project
+                .comm
+                .units
+                .iter()
+                .find(|item| item.id == unit)
+                .map(|item| item.display_name.clone())
+        });
+        if let Some(item) = project.comm.signal_mut(signal.id) {
+            item.compu_method = Some(id);
+            item.unit = unit_display;
+        }
+    }
+    let types = project.model.types.clone();
+    for data_type in &types {
+        let unit = data_type
+            .unit
+            .as_deref()
+            .filter(|unit| !unit.trim().is_empty())
+            .map(|unit| ensure_unit(&mut project.comm, unit));
+        let id = ensure_method(
+            &mut project.comm,
+            &data_type.name,
+            unit,
+            data_type.factor.unwrap_or(1.0),
+            data_type.offset.unwrap_or(0.0),
+            &data_type.values,
+        );
+        if let Some(item) = project.model.types.iter_mut().find(|item| item.id == data_type.id) {
+            item.compu_method = Some(id);
+        }
+    }
+}
+
+fn ensure_unit(comm: &mut Comm, display: &str) -> u32 {
+    let display = display.trim();
+    if let Some(unit) = comm
+        .units
+        .iter()
+        .find(|unit| unit.display_name == display)
+    {
+        return unit.id;
+    }
+    let id = comm.units.iter().map(|unit| unit.id).max().unwrap_or(0) + 1;
+    let mut short = identifier(display);
+    if short.is_empty() {
+        short = format!("Unit{id}");
+    }
+    if comm
+        .units
+        .iter()
+        .any(|unit| unit.short_name.eq_ignore_ascii_case(&short))
+    {
+        short = format!("{short}{id}");
+    }
+    comm.units.push(Unit {
+        id,
+        short_name: short,
+        long_name: display.to_string(),
+        display_name: display.to_string(),
+        factor_si_to_unit: 1.0,
+        offset_si_to_unit: 0.0,
+    });
+    id
+}
+
+fn ensure_method(
+    comm: &mut Comm,
+    hint: &str,
+    unit: Option<u32>,
+    factor: f64,
+    offset: f64,
+    values: &[(i64, String)],
+) -> u32 {
+    let category = if values.is_empty() {
+        CompuMethodCategory::Linear
+    } else {
+        CompuMethodCategory::TextTable
+    };
+    if let Some(method) = comm.compu_methods.iter().find(|method| {
+        method.category == category
+            && method.unit == unit
+            && method.factor == factor
+            && method.offset == offset
+            && method.values == values
+    }) {
+        return method.id;
+    }
+    let id = comm
+        .compu_methods
+        .iter()
+        .map(|method| method.id)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let mut name = identifier(&format!("{hint}Encoding"));
+    if name.is_empty() {
+        name = format!("Encoding{id}");
+    }
+    if comm
+        .compu_methods
+        .iter()
+        .any(|method| method.name.eq_ignore_ascii_case(&name))
+    {
+        name = format!("{name}{id}");
+    }
+    comm.compu_methods.push(CompuMethod {
+        id,
+        name,
+        category,
+        unit,
+        factor,
+        offset,
+        values: values.to_vec(),
+    });
+    id
+}

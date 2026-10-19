@@ -97,6 +97,13 @@ PDU 映射和 Sender / Receiver 双侧列表；CAN FD 是网络介质属性，�
 Signal 的物理编码放在 `Computation Method` 的 Linear / Text Table / Units 标签页中，
 Scale-Linear 使用同一组 Factor/Offset。PDU 与 Frame 在本模型中是一对一映射。
 
+Units 和 Compu Methods 是与 Signal 同级的独立目录页：
+
+- `Units` 编辑 Short Name、Long Name、Display Name、Factor SI → Unit、Offset SI → Unit；
+- `Compu Methods` 编辑名称、Category、Unit 引用、Factor/Offset 和文本表；
+- Signal 的 Computation Method 下拉框从目录中选择已有编码，Unit 页从 Unit 目录中选择；
+- Signal / Data Type 只保存对 Compu Method 的引用，Unit 又被 Compu Method 引用，避免同一编码和单位被重复定义。
+
 所有改变工程的操作都进入撤销历史，工具栏的 `Undo` / `Redo` 或 `Ctrl+Z` /
 `Ctrl+Shift+Z`（`Ctrl+Y`）可以前后移动；在输入框里时保留浏览器原生的文本撤销。
 

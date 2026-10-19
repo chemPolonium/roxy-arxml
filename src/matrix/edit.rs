@@ -18,6 +18,9 @@ pub struct MatrixEdit {
     pub max: Option<f64>,
     /// The full enum table; `None` leaves it alone, `Some(vec![])` clears it.
     pub values: Option<Vec<(i64, String)>>,
+    /// The catalog entry this signal should use. The fields above remain the
+    /// editable cache; the server links the entry after applying them.
+    pub compu_method: Option<u32>,
     /// `Some(None)` clears the unit; `None` leaves it alone.
     #[serde(default, deserialize_with = "double_option")]
     pub unit: Option<Option<String>>,
@@ -213,6 +216,15 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
         Some(values) => normalize_values(values)?,
         None => signal.values.clone(),
     };
+    if let Some(id) = edit.compu_method
+        && project
+            .comm
+            .compu_methods
+            .iter()
+            .all(|method| method.id != id)
+    {
+        return Err("That computation method is not in the catalog.".into());
+    }
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
     }
@@ -235,6 +247,9 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
         item.min = min;
         item.max = max;
         item.values = values;
+        if let Some(method) = edit.compu_method {
+            item.compu_method = Some(method);
+        }
         if let Some(unit) = &edit.unit {
             item.unit = unit
                 .clone()

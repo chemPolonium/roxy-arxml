@@ -182,6 +182,7 @@ impl<'a> Reader<'a> {
                 min: scaling.3,
                 max: scaling.4,
                 unit: scaling.2,
+                compu_method: None,
                 values,
                 base_type: declared,
                 comment: comment(node),
@@ -533,5 +534,3 @@ impl<'a> Reader<'a> {
         }
     }
 }
-
-

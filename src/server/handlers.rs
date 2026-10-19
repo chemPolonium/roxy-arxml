@@ -9,12 +9,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use super::{
-    AppState, CreateRequest, CreateResponse, ExportEcusRequest, FileResponse, ImportRequest,
-    InspectRequest, InspectResponse, ObjectRequest, PlanResponse, RenameRequest,
-    RuleOptionsResponse, RuleSection, RulesRequest, Snapshot, TypeIdsRequest, TypeNameRequest,
-    UpdateRequest,
+    AppState, CatalogId, CompuMethodEdit, CreateRequest, CreateResponse, ExportEcusRequest,
+    FileResponse, ImportRequest, InspectRequest, InspectResponse, ObjectRequest, PlanResponse,
+    RenameRequest, RuleOptionsResponse, RuleSection, RulesRequest, Snapshot, TypeIdsRequest,
+    TypeNameRequest, UnitEdit, UpdateRequest,
 };
-use crate::model::{Diagnostic, Phase, Project, Severity, Stage};
+use crate::model::{CompuMethod, Diagnostic, Phase, Project, Severity, Stage, Unit};
 use crate::{export, import, matrix, matrix_write, mock, model};
 
 /// A user-facing failure. The message is shown directly by the frontend.
@@ -78,6 +78,7 @@ pub async fn sample(State(state): State<AppState>) -> Json<Snapshot> {
     let before = project.clone();
     *project = mock::sample(None);
     project.stage = Stage::Imported;
+    model::sync_encoding_catalog(&mut project);
     state.remember(before).await;
     Json(state.snapshot(&project).await)
 }
@@ -143,6 +144,7 @@ pub async fn import_matrix(
         ),
     );
     *project = next;
+    model::sync_encoding_catalog(&mut project);
     state.remember(before).await;
     Ok(Json(state.snapshot(&project).await))
 }
@@ -151,6 +153,7 @@ pub async fn generate(State(state): State<AppState>) -> Json<Snapshot> {
     let mut project = state.project.write().await;
     let before = project.clone();
     model::apply_generation(&mut project);
+    model::sync_encoding_catalog(&mut project);
     state.remember(before).await;
     Json(state.snapshot(&project).await)
 }
@@ -178,6 +181,7 @@ pub async fn confirm_types(
             format!("Confirmed data types: {}", names.join(", ")),
         );
         model::apply_generation(&mut project);
+        model::sync_encoding_catalog(&mut project);
         state.remember(before).await;
     }
     Json(state.snapshot(&project).await)
@@ -195,6 +199,7 @@ pub async fn clear_type(
             format!("{} is flagged for review again.", request.name),
         );
         model::apply_generation(&mut project);
+        model::sync_encoding_catalog(&mut project);
         state.remember(before).await;
     }
     Json(state.snapshot(&project).await)
@@ -332,6 +337,7 @@ pub async fn rename_object(
             "That name is empty or already used by another object of the same kind.",
         ));
     }
+    model::sync_encoding_catalog(&mut project);
     state.remember(before).await;
     Ok(Json(state.snapshot(&project).await))
 }
@@ -343,6 +349,7 @@ pub async fn create_object(
     let mut project = state.project.write().await;
     let before = project.clone();
     let id = matrix::create(&mut project, request.kind, &request.edit).map_err(ApiError::bad)?;
+    model::sync_encoding_catalog(&mut project);
     state.remember(before).await;
     Ok(Json(CreateResponse {
         project: state.snapshot(&project).await,
@@ -358,6 +365,200 @@ pub async fn update_object(
     let before = project.clone();
     let key = model::Key::new(request.kind, request.id);
     matrix::apply_edit(&mut project, key, &request.edit).map_err(ApiError::bad)?;
+    model::sync_encoding_catalog(&mut project);
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn save_unit(
+    State(state): State<AppState>,
+    Json(request): Json<UnitEdit>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    let short = request.short_name.trim().to_string();
+    let display = request.display_name.trim().to_string();
+    if short.is_empty() || display.is_empty() {
+        return Err(ApiError::bad("A unit needs a short name and a display name."));
+    }
+    if !crate::export::identifier_ok(&short) {
+        return Err(ApiError::bad(
+            "A unit short name must start with a letter and use only letters and digits.",
+        ));
+    }
+    if project.comm.units.iter().any(|unit| {
+        Some(unit.id) != request.id && unit.short_name.eq_ignore_ascii_case(&short)
+    }) {
+        return Err(ApiError::bad(format!(
+            "Unit short name {short} is already used."
+        )));
+    }
+    let id = request.id.unwrap_or_else(|| {
+        project.comm.units.iter().map(|unit| unit.id).max().unwrap_or(0) + 1
+    });
+    let unit = Unit {
+        id,
+        short_name: short,
+        long_name: request.long_name.trim().to_string(),
+        display_name: display.clone(),
+        factor_si_to_unit: request.factor_si_to_unit,
+        offset_si_to_unit: request.offset_si_to_unit,
+    };
+    match project.comm.units.iter_mut().find(|item| item.id == id) {
+        Some(item) => *item = unit,
+        None => project.comm.units.push(unit),
+    }
+    let methods: Vec<u32> = project
+        .comm
+        .compu_methods
+        .iter()
+        .filter(|method| method.unit == Some(id))
+        .map(|method| method.id)
+        .collect();
+    for signal in &mut project.comm.signals {
+        if signal.compu_method.is_some_and(|method| methods.contains(&method)) {
+            signal.unit = Some(display.clone());
+        }
+    }
+    for data_type in &mut project.model.types {
+        if data_type
+            .compu_method
+            .is_some_and(|method| methods.contains(&method))
+        {
+            data_type.unit = Some(display.clone());
+        }
+    }
+    model::sync_encoding_catalog(&mut project);
+    if !project.model.elements.is_empty() {
+        model::apply_generation(&mut project);
+        model::sync_encoding_catalog(&mut project);
+    }
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn save_compu_method(
+    State(state): State<AppState>,
+    Json(request): Json<CompuMethodEdit>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    let name = request.name.trim().to_string();
+    if name.is_empty() {
+        return Err(ApiError::bad("A computation method needs a name."));
+    }
+    if !crate::export::identifier_ok(&name) {
+        return Err(ApiError::bad(
+            "A computation method name must start with a letter and use only letters and digits.",
+        ));
+    }
+    if project.comm.compu_methods.iter().any(|method| {
+        Some(method.id) != request.id && method.name.eq_ignore_ascii_case(&name)
+    }) {
+        return Err(ApiError::bad(format!(
+            "Computation method {name} is already used."
+        )));
+    }
+    if let Some(unit) = request.unit
+        && project.comm.units.iter().all(|item| item.id != unit)
+    {
+        return Err(ApiError::bad("That unit is not in the catalog."));
+    }
+    let id = request.id.unwrap_or_else(|| {
+        project
+            .comm
+            .compu_methods
+            .iter()
+            .map(|method| method.id)
+            .max()
+            .unwrap_or(0)
+            + 1
+    });
+    let method = CompuMethod {
+        id,
+        name,
+        category: request.category,
+        unit: request.unit,
+        factor: request.factor,
+        offset: request.offset,
+        values: request.values.clone(),
+    };
+    match project.comm.compu_methods.iter_mut().find(|item| item.id == id) {
+        Some(item) => *item = method,
+        None => project.comm.compu_methods.push(method),
+    }
+    let unit = request
+        .unit
+        .and_then(|unit| project.comm.units.iter().find(|item| item.id == unit))
+        .map(|unit| unit.display_name.clone());
+    for signal in &mut project.comm.signals {
+        if signal.compu_method == Some(id) {
+            signal.factor = request.factor;
+            signal.offset = request.offset;
+            signal.values = request.values.clone();
+            signal.unit = unit.clone();
+        }
+    }
+    for data_type in &mut project.model.types {
+        if data_type.compu_method == Some(id) {
+            data_type.factor = (request.factor != 1.0).then_some(request.factor);
+            data_type.offset = (request.offset != 0.0).then_some(request.offset);
+            data_type.values = request.values.clone();
+            data_type.unit = unit.clone();
+        }
+    }
+    model::apply_generation(&mut project);
+    model::sync_encoding_catalog(&mut project);
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn delete_unit(
+    State(state): State<AppState>,
+    Json(request): Json<CatalogId>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut project = state.project.write().await;
+    if project
+        .comm
+        .compu_methods
+        .iter()
+        .any(|method| method.unit == Some(request.id))
+    {
+        return Err(ApiError::bad(
+            "That unit is used by a computation method; detach it first.",
+        ));
+    }
+    let before = project.clone();
+    project.comm.units.retain(|unit| unit.id != request.id);
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn delete_compu_method(
+    State(state): State<AppState>,
+    Json(request): Json<CatalogId>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut project = state.project.write().await;
+    if project
+        .comm
+        .signals
+        .iter()
+        .any(|signal| signal.compu_method == Some(request.id))
+        || project
+            .model
+            .types
+            .iter()
+            .any(|data_type| data_type.compu_method == Some(request.id))
+    {
+        return Err(ApiError::bad(
+            "That computation method is still used by a signal or data type.",
+        ));
+    }
+    let before = project.clone();
+    project
+        .comm
+        .compu_methods
+        .retain(|method| method.id != request.id);
     state.remember(before).await;
     Ok(Json(state.snapshot(&project).await))
 }
@@ -369,6 +570,7 @@ pub async fn delete_object(
     let mut project = state.project.write().await;
     let before = project.clone();
     matrix::delete(&mut project, model::Key::new(request.kind, request.id));
+    model::sync_encoding_catalog(&mut project);
     state.remember(before).await;
     Json(state.snapshot(&project).await)
 }

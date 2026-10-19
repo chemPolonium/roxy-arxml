@@ -80,6 +80,8 @@ pub fn properties(project: &Project, key: Key) -> Vec<Group> {
         Kind::Interface => interface_properties(project, key.id),
         Kind::DataElement => element_properties(project, key.id),
         Kind::DataType => type_properties(project, key.id),
+        Kind::Unit => unit_properties(project, key.id),
+        Kind::CompuMethod => compu_method_properties(project, key.id),
         Kind::Rule => rules_properties(project),
     };
     if let Some(group) = why_group(project, key) {
@@ -711,6 +713,92 @@ fn type_properties(project: &Project, id: u32) -> Vec<Group> {
             rows
         }),
     ]
+}
+
+fn unit_properties(project: &Project, id: u32) -> Vec<Group> {
+    let Some(unit) = project.comm.units.iter().find(|unit| unit.id == id) else {
+        return vec![];
+    };
+    let used_by: Vec<(String, Key)> = project
+        .comm
+        .compu_methods
+        .iter()
+        .filter(|method| method.unit == Some(id))
+        .map(|method| (method.name.clone(), Key::new(Kind::CompuMethod, method.id)))
+        .collect();
+    vec![Group::new(
+        "General",
+        vec![
+            Row::new("Short name", Value::Text(unit.short_name.clone())),
+            Row::new("Long name", Value::Text(unit.long_name.clone())),
+            Row::new("Display name", Value::Text(unit.display_name.clone())),
+            Row::new(
+                "Factor SI → unit",
+                Value::Text(trim_number(unit.factor_si_to_unit)),
+            ),
+            Row::new(
+                "Offset SI → unit",
+                Value::Text(trim_number(unit.offset_si_to_unit)),
+            ),
+            Row::new(
+                "Used by",
+                if used_by.is_empty() {
+                    Value::Text("none".into())
+                } else {
+                    Value::Refs(used_by)
+                },
+            ),
+        ],
+    )]
+}
+
+fn compu_method_properties(project: &Project, id: u32) -> Vec<Group> {
+    let Some(method) = project
+        .comm
+        .compu_methods
+        .iter()
+        .find(|method| method.id == id)
+    else {
+        return vec![];
+    };
+    let mut general = vec![
+        Row::new("Name", Value::Text(method.name.clone())),
+        Row::new("Category", Value::Text(method.category.label().into())),
+        Row::new(
+            "Unit",
+            method
+                .unit
+                .and_then(|unit| project.comm.units.iter().find(|item| item.id == unit))
+                .map(|unit| Value::Ref {
+                    label: unit.display_name.clone(),
+                    target: Key::new(Kind::Unit, unit.id),
+                })
+                .unwrap_or(Value::Empty),
+        ),
+        Row::new("Factor", Value::Text(trim_number(method.factor))),
+        Row::new("Offset", Value::Text(trim_number(method.offset))),
+    ];
+    if let Some(row) = values_row(&method.values) {
+        general.push(row);
+    }
+    general.push(Row::new(
+        "Used by",
+        {
+            let used: Vec<(String, Key)> = project
+                .comm
+                .signals
+                .iter()
+                .filter(|signal| signal.compu_method == Some(id))
+                .map(|signal| (signal.name.clone(), Key::new(Kind::Signal, signal.id)))
+                .collect();
+            if used.is_empty() {
+                Value::Text("none".into())
+            } else {
+                Value::Refs(used)
+            }
+        },
+    ));
+    vec![Group::new("General", general)]
 }
 
 fn rules_properties(project: &Project) -> Vec<Group> {

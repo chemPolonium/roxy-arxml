@@ -30,6 +30,8 @@ pub enum Kind {
     Interface,
     DataElement,
     DataType,
+    Unit,
+    CompuMethod,
     Rule,
 }
 
@@ -222,6 +224,9 @@ pub struct Signal {
     pub min: f64,
     pub max: f64,
     pub unit: Option<String>,
+    /// The encoding catalog entry this signal uses.
+    #[serde(default)]
+    pub compu_method: Option<u32>,
     /// The text table the matrix stated for this signal (`0 = Off`, `1 = On`), when
     /// its compu method is a TEXTTABLE. Generation still uses the raw integer; the
     /// table is carried so the meaning is not lost on the way to the interface.
@@ -251,6 +256,10 @@ pub struct Comm {
     pub pdus: Vec<Pdu>,
     pub signals: Vec<Signal>,
     pub groups: Vec<SignalGroup>,
+    #[serde(default)]
+    pub units: Vec<Unit>,
+    #[serde(default)]
+    pub compu_methods: Vec<CompuMethod>,
 }
 
 impl Comm {
@@ -354,6 +363,42 @@ impl TypeCategory {
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Unit {
+    pub id: u32,
+    pub short_name: String,
+    pub long_name: String,
+    pub display_name: String,
+    pub factor_si_to_unit: f64,
+    pub offset_si_to_unit: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CompuMethodCategory {
+    Linear,
+    TextTable,
+}
+
+impl CompuMethodCategory {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Linear => "Linear",
+            Self::TextTable => "Text Table",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CompuMethod {
+    pub id: u32,
+    pub name: String,
+    pub category: CompuMethodCategory,
+    pub unit: Option<u32>,
+    pub factor: f64,
+    pub offset: f64,
+    pub values: Vec<(i64, String)>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DataType {
     pub id: u32,
@@ -362,6 +407,8 @@ pub struct DataType {
     pub impl_type: String,
     pub size_bits: u32,
     pub unit: Option<String>,
+    #[serde(default)]
+    pub compu_method: Option<u32>,
     /// The text table the type's signals carry (`0 = Off`), when enumerated.
     /// An enumerated type is written with a `TEXTTABLE` compu method, so the
     /// table is part of what makes the type what it is.
@@ -711,6 +758,20 @@ impl Project {
             Kind::Interface => self.model.interface(key.id)?.name.clone(),
             Kind::DataElement => self.model.element(key.id)?.name.clone(),
             Kind::DataType => self.model.data_type(key.id)?.name.clone(),
+            Kind::Unit => self
+                .comm
+                .units
+                .iter()
+                .find(|unit| unit.id == key.id)?
+                .display_name
+                .clone(),
+            Kind::CompuMethod => self
+                .comm
+                .compu_methods
+                .iter()
+                .find(|method| method.id == key.id)?
+                .name
+                .clone(),
             Kind::Rule => "Mapping Rules".into(),
         })
     }
@@ -766,6 +827,7 @@ pub(crate) fn scaling_of(data_type: &DataType) -> String {
 
 mod apply;
 mod build;
+mod catalog;
 mod export;
 mod generation;
 mod properties;
@@ -776,6 +838,7 @@ mod tests;
 mod validate;
 
 pub use build::build_generation;
+pub use catalog::sync as sync_encoding_catalog;
 pub use export::{ExportPlan, plan_export};
 pub use properties::{Group, properties};
 #[cfg(test)]

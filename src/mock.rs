@@ -344,6 +344,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             min: raw.min,
             max: raw.max,
             unit: raw.unit.map(Into::into),
+            compu_method: None,
             values: vec![],
             // A real matrix declares the storage type; the sample does too, so
             // generation has no bit-length guess to flag for review.
@@ -389,6 +390,8 @@ pub fn sample(source_file: Option<String>) -> Project {
             pdus: pdu_items,
             signals,
             groups,
+            units: vec![],
+            compu_methods: vec![],
         },
         model: Default::default(),
         rules: Rules::default(),

@@ -156,7 +156,10 @@ impl<'a> MatrixWriter<'a> {
         if let Some(short) = self.units.get(unit) {
             return format!("/Matrix/Units/{short}");
         }
-        let short = self.unit_names.unique(unit, "u");
+        let catalog = self.comm.units.iter().find(|item| item.display_name == unit);
+        let short = catalog
+            .map(|item| item.short_name.clone())
+            .unwrap_or_else(|| self.unit_names.unique(unit, "u"));
         if short != identifier(unit) {
             self.lines.push(ReportLine::new(
                 ReportKind::Note,
@@ -169,8 +172,10 @@ impl<'a> MatrixWriter<'a> {
             ));
         }
         let xml = format!(
-            "<UNIT>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <DISPLAY-NAME>{}</DISPLAY-NAME>\n  <FACTOR-SI-TO-UNIT>1</FACTOR-SI-TO-UNIT>\n  <OFFSET-SI-TO-UNIT>0</OFFSET-SI-TO-UNIT>\n</UNIT>",
-            escape(unit)
+            "<UNIT>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <DISPLAY-NAME>{}</DISPLAY-NAME>\n  <FACTOR-SI-TO-UNIT>{}</FACTOR-SI-TO-UNIT>\n  <OFFSET-SI-TO-UNIT>{}</OFFSET-SI-TO-UNIT>\n</UNIT>",
+            escape(unit),
+            number(catalog.map(|item| item.factor_si_to_unit).unwrap_or(1.0)),
+            number(catalog.map(|item| item.offset_si_to_unit).unwrap_or(0.0))
         );
         self.tree.push(&["Matrix", "Units"], xml);
         self.units.insert(unit.to_string(), short.clone());
@@ -240,4 +245,3 @@ impl<'a> MatrixWriter<'a> {
         ));
     }
 }
-

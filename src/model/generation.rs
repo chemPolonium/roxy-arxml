@@ -687,6 +687,7 @@ impl Builder {
             impl_type: name.to_string(),
             size_bits,
             unit: signal.unit.clone(),
+            compu_method: None,
             values: signal.values.clone(),
             factor: (signal.factor != 1.0).then_some(signal.factor),
             offset: (signal.offset != 0.0).then_some(signal.offset),

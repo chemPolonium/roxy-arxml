@@ -104,6 +104,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [encodingTab, setEncodingTab] = useState<"linear" | "table" | "scale" | "units">(
     signal?.values.length ? "table" : "linear",
   );
+  const [compuMethodId, setCompuMethodId] = useState(
+    signal?.compu_method != null ? String(signal.compu_method) : "",
+  );
   const [networkId, setNetworkId] = useState(
     frame?.network != null
       ? String(frame.network)
@@ -142,6 +145,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   );
   const ethernetNetwork = selectedNetwork?.medium.toLowerCase() === "ethernet";
   const selectedPdu = snapshot.comm.pdus.find((item) => item.id === Number(framePduId));
+  const chosenMethod = snapshot.comm.compu_methods.find(
+    (item) => item.id === Number(compuMethodId),
+  );
   const receiverSet = new Set(receivers);
   const availableEcus = snapshot.comm.ecus.filter(
     (item) => String(item.id) !== sender && !receiverSet.has(item.id),
@@ -221,6 +227,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         table.push([value, label]);
       }
       edit.values = table;
+      edit.compu_method = compuMethodId === "" ? null : Number(compuMethodId);
     } else if (kind === "Pdu") {
       edit.length = num(length, "Length");
       edit.sender = sender === "" ? NO_ECU : Number(sender);
@@ -289,6 +296,18 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     let next = 0;
     while (used.has(next)) next += 1;
     setValueRows((rows) => [...rows, { value: String(next), label: "" }]);
+  };
+
+  const chooseCompuMethod = (value: string) => {
+    setCompuMethodId(value);
+    const method = snapshot.comm.compu_methods.find((item) => item.id === Number(value));
+    if (!method) return;
+    setFactor(String(method.factor));
+    setOffset(String(method.offset));
+    setValueRows(method.values.map(([code, label]) => ({ value: String(code), label })));
+    setEncodingTab(method.values.length > 0 ? "table" : "linear");
+    const unit = snapshot.comm.units.find((item) => item.id === method.unit);
+    setUnit(unit?.display_name ?? "");
   };
 
   return (
@@ -384,13 +403,28 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               </label>
               <div className="field span-2 computation">
                 <div className="computation-head">
-                  <div>
+                  <div className="computation-method">
                     <span className="relation-label">Computation Method</span>
-                    <div className="computation-name mono">
-                      {(name || "NewSignal").replace(/\s+/g, "")}_Encoding
-                    </div>
+                    <select
+                      value={compuMethodId}
+                      onChange={(event) =>
+                        chooseCompuMethod((event.currentTarget as HTMLSelectElement).value)
+                      }
+                    >
+                      <option value="">(implicit / new)</option>
+                      {snapshot.comm.compu_methods.map((method) => (
+                        <option value={method.id} key={method.id}>
+                          {method.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <span className="inline-note">Category: &lt;None&gt;</span>
+                  <span className="inline-note">
+                    Category:{" "}
+                    {chosenMethod?.category === "TextTable"
+                      ? "Text Table"
+                      : chosenMethod?.category ?? "None"}
+                  </span>
                 </div>
                 <div className="encoding-tabs">
                   {(
@@ -541,13 +575,23 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 {encodingTab === "units" && (
                   <label className="field">
                     <span>Unit</span>
-                    <input
+                    <select
                       value={unit}
-                      placeholder="(none)"
-                      onInput={(event) =>
-                        setUnit((event.currentTarget as HTMLInputElement).value)
+                      onChange={(event) =>
+                        setUnit((event.currentTarget as HTMLSelectElement).value)
                       }
-                    />
+                    >
+                      <option value="">(none)</option>
+                      {snapshot.comm.units.map((item) => (
+                        <option value={item.display_name} key={item.id}>
+                          {item.display_name} ({item.short_name})
+                        </option>
+                      ))}
+                      {unit !== "" &&
+                        !snapshot.comm.units.some((item) => item.display_name === unit) && (
+                          <option value={unit}>{unit}</option>
+                        )}
+                    </select>
                   </label>
                 )}
               </div>
