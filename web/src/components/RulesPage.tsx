@@ -83,6 +83,24 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
           />
           Skip duplicate signal definitions
         </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={rules.preserve_signal_width}
+            onChange={(event) =>
+              change(
+                "preserve_signal_width",
+                (event.currentTarget as HTMLInputElement).checked,
+              )
+            }
+          />
+          Preserve exact signal width in numerictype
+        </label>
+        <p className="hint">
+          Uses custom SW-BASE-TYPE sizes such as 3 or 12 bit instead of the next
+          standard 8/16/32/64-bit platform type. Intended for Simulink numerictype
+          workflows; verify the target importer accepts non-standard base types.
+        </p>
 
         <h3>Signal selection</h3>
         <div className="pdu-list">

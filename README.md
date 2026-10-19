@@ -98,6 +98,12 @@ Signal 的 `Enumeration / value table` 可以增删值表行：值是原始整�
 标签不能为空。值表属于信号（矩阵），Data Types 页展示生成结果的 `Values` 行，确认后
 重新生成即可。
 
+默认导出把信号位宽向上取到 8/16/32/64 bit 的 AUTOSAR 平台类型，以便兼容通用工具。
+`Mapping Rules` 的 `Preserve exact signal width in numerictype` 开关会改用精确位宽的自定义
+`SW-BASE-TYPE`（例如 3 bit 的 `uint3`、12 bit 的 `sint12`），让 Simulink 导入后得到对应的
+非标准 `numerictype`。该模式面向 Simulink 工作流，默认关闭；启用后应先在目标 AUTOSAR
+导入器中验证。
+
 Frame 编辑器包含名称、网络、CAN ID、Addressing mode（Standard/Extended）、长度、周期、
 PDU 映射和 Sender / Receiver 双侧列表；CAN FD 是 CAN network 的属性，由 `Supports CAN FD`
 和独立的 data-phase bit rate 表示。
@@ -263,6 +269,7 @@ Ethernet, 100000000 bit/s
 | RXA-3208 | 文本表写成了 TEXTTABLE 计算方法 |
 | RXA-3209 | 类型同时有文本表和 factor/offset，只写文本表 |
 | RXA-3210 | 源文件名称被改写以符合命名规则 |
+| RXA-3211 | 保留非标准位宽，写出自定义 SW-BASE-TYPE；确认目标导入器支持 |
 
 ### 矩阵写出
 

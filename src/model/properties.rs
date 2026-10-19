@@ -874,6 +874,10 @@ fn rules_properties(project: &Project) -> Vec<Group> {
                     "Skip duplicate signals",
                     Value::Bool(rules.skip_duplicate_signals),
                 ),
+                Row::new(
+                    "Preserve signal width",
+                    Value::Bool(rules.preserve_signal_width),
+                ),
             ],
         ),
         Group::new(

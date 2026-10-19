@@ -37,6 +37,11 @@ pub struct Rules {
     pub package: String,
     pub interface_prefix: String,
     pub skip_duplicate_signals: bool,
+    /// Emit a custom SW-BASE-TYPE whose size is the signal's exact bit length,
+    /// instead of the next standard 8/16/32/64-bit platform type. Intended for
+    /// Simulink `numerictype` workflows; off by default for AUTOSAR portability.
+    #[serde(default)]
+    pub preserve_signal_width: bool,
     /// PDUs the operator took out of generation. Named by id, because the matrix
     /// decides what a PDU is for; the tool never guesses it from the name.
     #[serde(default)]
@@ -54,6 +59,7 @@ impl Default for Rules {
             // element class (TR_SWNR_00007), so the default has none.
             interface_prefix: String::new(),
             skip_duplicate_signals: true,
+            preserve_signal_width: false,
             excluded_pdus: vec![],
         }
     }

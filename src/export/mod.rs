@@ -132,6 +132,17 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
     let mut body = String::new();
     for name in &base_types {
         let (size, encoding) = base_type_shape(name);
+        if project.rules.preserve_signal_width && !matches!(size, 1 | 8 | 16 | 32 | 64) {
+            lines.push(ReportLine::new(
+                ReportKind::Note,
+                "RXA-3211",
+                None,
+                format!("Base type {name}"),
+                format!(
+                    "It is written with BASE-TYPE-SIZE {size}, preserving the exact signal width for a non-standard Simulink numerictype. Verify that the target AUTOSAR importer accepts custom base types."
+                ),
+            ));
+        }
         let _ = write!(
             body,
             "      <SW-BASE-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>FIXED_LENGTH</CATEGORY>\n        <BASE-TYPE-SIZE>{}</BASE-TYPE-SIZE>\n        <BASE-TYPE-ENCODING>{}</BASE-TYPE-ENCODING>\n        <NATIVE-DECLARATION>{}</NATIVE-DECLARATION>\n      </SW-BASE-TYPE>",

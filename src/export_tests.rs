@@ -278,6 +278,42 @@ fn enumerate(project: &mut model::Project, name: &str, table: &[(i64, &str)]) {
 /// A text table is a meaning the matrix stated. The exported application type
 /// must carry it as a `TEXTTABLE` compu method, with one closed scale per value.
 #[test]
+fn preserving_signal_width_emits_a_nonstandard_base_type() {
+    let mut project = generated();
+    project.rules.preserve_signal_width = true;
+    model::apply_generation(&mut project);
+
+    let data_type = project
+        .model
+        .types
+        .iter()
+        .find(|data_type| data_type.impl_type == "uint3")
+        .expect("the 3-bit signal keeps a 3-bit base type");
+    assert_eq!(data_type.size_bits, 3);
+
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(
+        text.contains("<SHORT-NAME>uint3</SHORT-NAME>"),
+        "the custom base type must be written"
+    );
+    assert!(
+        text.contains("<BASE-TYPE-SIZE>3</BASE-TYPE-SIZE>"),
+        "the base type must keep the exact 3-bit size"
+    );
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-3211" && line.severity() == model::Severity::Info),
+        "the optional non-standard width must be reported as Info"
+    );
+    assert_eq!(export::check_references(&text), Vec::<String>::new());
+}
+
+#[test]
 fn a_text_table_becomes_an_enumerated_type() {
     let mut project = generated();
     for signal in &mut project.comm.signals {

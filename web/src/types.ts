@@ -174,6 +174,7 @@ export interface Rules {
   package: string;
   interface_prefix: string;
   skip_duplicate_signals: boolean;
+  preserve_signal_width: boolean;
   excluded_pdus: number[];
 }
 

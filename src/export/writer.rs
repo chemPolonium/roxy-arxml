@@ -279,18 +279,33 @@ pub(super) fn base_type_shape(name: &str) -> (u32, &'static str) {
         "sint64" | "uint64" => (64, if name.starts_with('s') { "2C" } else { "NONE" }),
         "float32" => (32, "IEEE754"),
         "float64" => (64, "IEEE754"),
-        other => (
-            if other.contains("64") {
-                64
-            } else if other.contains("32") {
-                32
-            } else if other.contains("16") {
-                16
+        other => {
+            let digits: String = other
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect();
+            let size = digits
+                .parse::<u32>()
+                .ok()
+                .filter(|size| (1..=64).contains(size))
+                .unwrap_or_else(|| {
+                    if other.contains("64") {
+                        64
+                    } else if other.contains("32") {
+                        32
+                    } else if other.contains("16") {
+                        16
+                    } else {
+                        8
+                    }
+                });
+            let encoding = if other.starts_with('s') || other.starts_with("sint") {
+                "2C"
             } else {
-                8
-            },
-            "NONE",
-        ),
+                "NONE"
+            };
+            (size, encoding)
+        }
     }
 }
 
