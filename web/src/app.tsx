@@ -279,6 +279,7 @@ export function App() {
 
   const table = tableFor(snapshot, page);
   const pageInfo = PAGES.find((item) => item.id === page);
+  const tablePage = !["overview", "rules", "help", "export"].includes(page);
   const matrixKind =
     pageInfo?.kind != null && isMatrixKind(pageInfo.kind) ? pageInfo.kind : null;
   const reviewCount = snapshot.model.types.filter((type) => type.needs_review).length;
@@ -409,7 +410,7 @@ export function App() {
             )}
           </div>
 
-          <div className="main-body">
+          <div className={tablePage ? "main-body table-page" : "main-body"}>
             {page === "overview" ? (
               <Overview
                 snapshot={snapshot}
