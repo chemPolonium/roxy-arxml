@@ -98,11 +98,13 @@ impl<'a> MatrixWriter<'a> {
                     );
                 }
             }
-            if pdu.sender != u32::MAX && self.comm.ecu(pdu.sender).is_none() {
+            if (pdu.sender != u32::MAX && self.comm.ecu(pdu.sender).is_none())
+                || pdu.senders.iter().any(|id| self.comm.ecu(*id).is_none())
+            {
                 self.block(
                     Some(Key::new(Kind::Pdu, pdu.id)),
                     &format!("PDU {}", pdu.name),
-                    "Its sender is not an ECU in the matrix.",
+                    "A sender is not an ECU in the matrix.",
                 );
             }
             for id in &pdu.receivers {
@@ -235,7 +237,7 @@ impl<'a> MatrixWriter<'a> {
                 .comm
                 .pdus
                 .iter()
-                .any(|pdu| pdu.sender == ecu.id);
+                .any(|pdu| pdu.sender == ecu.id || pdu.senders.contains(&ecu.id));
             let received = self
                 .comm
                 .pdus
@@ -637,7 +639,7 @@ impl<'a> MatrixWriter<'a> {
                 .comm
                 .frame(*frame_id)
                 .and_then(|frame| self.comm.pdu(frame.pdu))
-                .is_some_and(|pdu| pdu.sender == ecu.id);
+                .is_some_and(|pdu| pdu.sender == ecu.id || pdu.senders.contains(&ecu.id));
             let _ = write!(
                 xml,
                 "        <FRAME-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n        </FRAME-PORT>\n",
@@ -659,7 +661,7 @@ impl<'a> MatrixWriter<'a> {
                     .pdus
                     .iter()
                     .filter(|pdu| match direction {
-                        "OUT" => pdu.sender == ecu.id,
+                        "OUT" => pdu.sender == ecu.id || pdu.senders.contains(&ecu.id),
                         _ => pdu.receivers.contains(&ecu.id),
                     })
                     .map(|pdu| pdu.id)
@@ -720,4 +722,3 @@ impl<'a> MatrixWriter<'a> {
         out
     }
 }
-

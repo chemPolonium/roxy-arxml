@@ -397,6 +397,7 @@ pub fn add_frame(project: &mut Project, name: &str, network: u32) -> Option<u32>
         cycle_ms: None,
         extended: false,
         ethernet: None,
+        senders: vec![],
     });
     project.matrix_edited = true;
     project.touch();
@@ -414,6 +415,7 @@ pub fn add_pdu(project: &mut Project, name: &str) -> Option<u32> {
         length: 8,
         frame: None,
         sender: u32::MAX,
+        senders: vec![],
         receivers: vec![],
         signals: vec![],
     });
@@ -453,6 +455,7 @@ pub fn add_signal(
         base_type: None,
         comment: None,
         duplicate_of: None,
+        senders: vec![],
     });
     project.comm.pdus.iter_mut().for_each(|carried| {
         if carried.id == pdu && !carried.signals.contains(&id) {
@@ -473,6 +476,7 @@ pub fn add_group(project: &mut Project, name: &str) -> Option<u32> {
         id,
         name: name.trim().to_string(),
         signals: vec![],
+        senders: vec![],
     });
     project.matrix_edited = true;
     project.touch();

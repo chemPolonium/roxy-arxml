@@ -28,6 +28,9 @@ pub struct MatrixEdit {
     #[serde(default, deserialize_with = "double_option")]
     pub frame: Option<Option<u32>>,
     pub sender: Option<u32>,
+    /// Multi-sender selection. For a PDU this must be a subset of the frame's
+    /// senders; for a signal it must be a subset of its PDU's senders.
+    pub senders: Option<Vec<u32>>,
     /// The complete receiver list for a PDU. `None` leaves it alone.
     pub receivers: Option<Vec<u32>>,
     /// The complete member list for a signal group. `None` leaves it alone.
@@ -136,9 +139,48 @@ pub fn apply_edit(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<
             if let Some(name) = &edit.name {
                 rename_or_refuse(project, key, name)?;
             }
+            let current_members = project
+                .comm
+                .group(key.id)
+                .map(|group| group.signals.clone())
+                .unwrap_or_default();
+            let effective_members = members.as_deref().unwrap_or(&current_members);
+            let allowed: Vec<u32> = effective_members
+                .iter()
+                .filter_map(|id| project.comm.signal(*id))
+                .filter_map(|signal| project.comm.pdu(signal.pdu))
+                .flat_map(pdu_sender_ids)
+                .collect();
+            let group_senders = edit
+                .senders
+                .as_ref()
+                .map(|senders| validate_senders(project, senders, Some(&allowed)))
+                .transpose()?;
             if let Some(members) = members {
                 if let Some(group) = project.comm.group_mut(key.id) {
-                    group.signals = members;
+                    group.signals = members.clone();
+                }
+                for signal in &mut project.comm.signals {
+                    if members.contains(&signal.id) {
+                        signal.senders.clear();
+                    }
+                }
+                project.matrix_edited = true;
+                project.touch();
+            }
+            if let Some(senders) = group_senders {
+                if let Some(group) = project.comm.group_mut(key.id) {
+                    group.senders = senders.clone();
+                }
+                let members = project
+                    .comm
+                    .group(key.id)
+                    .map(|group| group.signals.clone())
+                    .unwrap_or_default();
+                for signal in &mut project.comm.signals {
+                    if members.contains(&signal.id) {
+                        signal.senders.clear();
+                    }
                 }
                 project.matrix_edited = true;
                 project.touch();
@@ -164,8 +206,38 @@ fn rename_or_refuse(project: &mut Project, key: Key, name: &str) -> Result<(), S
     Ok(())
 }
 
-fn normalize_values(values: &[(i64, String)]) -> Result<Vec<(i64, String)>, String> {
-    let mut seen = BTreeSet::new();
+fn validate_senders(
+    project: &Project,
+    senders: &[u32],
+    allowed: Option<&[u32]>,
+) -> Result<Vec<u32>, String> {
+    let mut senders = senders.to_vec();
+    senders.sort();
+    senders.dedup();
+    for sender in &senders {
+        if project.comm.ecu(*sender).is_none() {
+            return Err("A sending ECU is not in the matrix.".into());
+        }
+        if let Some(allowed) = allowed
+            && !allowed.contains(sender)
+        {
+            return Err("A sender outside the selected parent scope is not allowed.".into());
+        }
+    }
+    Ok(senders)
+}
+
+fn pdu_sender_ids(pdu: &Pdu) -> Vec<u32> {
+    if !pdu.senders.is_empty() {
+        pdu.senders.clone()
+    } else if pdu.sender != u32::MAX {
+        vec![pdu.sender]
+    } else {
+        vec![]
+    }
+}
+
+fn normalize_values(values: &[(i64, String)]) -> Result<Vec<(i64, String)>, String> {    let mut seen = BTreeSet::new();
     let mut out = Vec::with_capacity(values.len());
     for (value, text) in values {
         if !seen.insert(*value) {
@@ -230,6 +302,27 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
     {
         return Err("That computation method is not in the catalog.".into());
     }
+    let in_group = project
+        .comm
+        .groups
+        .iter()
+        .any(|group| group.signals.contains(&key.id));
+    let signal_senders = match &edit.senders {
+        Some(_) if in_group => {
+            return Err(
+                "A signal in a signal group inherits the group's sender selection.".into(),
+            );
+        }
+        Some(senders) => {
+            let allowed = project
+                .comm
+                .pdu(target)
+                .map(pdu_sender_ids)
+                .unwrap_or_default();
+            Some(validate_senders(project, senders, Some(&allowed))?)
+        }
+        None => None,
+    };
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
     }
@@ -261,6 +354,9 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
                 .map(|text| text.trim().to_string())
                 .filter(|text| !text.is_empty());
         }
+        if let Some(senders) = signal_senders {
+            item.senders = senders;
+        }
     }
     project.matrix_edited = true;
     project.touch();
@@ -291,15 +387,31 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
             (u64::from(signal.start_bit) + u64::from(signal.length)).div_ceil(8)
         ));
     }
-    if let Some(frame) = edit.frame
-        && frame.is_some_and(|id| project.comm.frame(id).is_none())
+    let frame_id = edit.frame.unwrap_or(pdu.frame);
+    if let Some(frame) = frame_id
+        && project.comm.frame(frame).is_none()
     {
         return Err("That frame is not in the matrix.".into());
     }
-    let sender = edit.sender.unwrap_or(pdu.sender);
-    if sender != u32::MAX && project.comm.ecu(sender).is_none() {
-        return Err("That ECU is not in the matrix.".into());
-    }
+    let allowed = frame_id
+        .and_then(|id| project.comm.frame(id))
+        .map(|frame| frame.senders.clone())
+        .filter(|senders| !senders.is_empty());
+    let all_ecus: Vec<u32> = project.comm.ecus.iter().map(|ecu| ecu.id).collect();
+    let selected = edit
+        .senders
+        .clone()
+        .or_else(|| {
+            edit.sender
+                .map(|sender| (sender != u32::MAX).then_some(vec![sender]).unwrap_or_default())
+        })
+        .unwrap_or_else(|| pdu_sender_ids(&pdu));
+    let senders = validate_senders(
+        project,
+        &selected,
+        Some(allowed.as_deref().unwrap_or(&all_ecus)),
+    )?;
+    let sender = senders.first().copied().unwrap_or(u32::MAX);
     let mut receivers = edit
         .receivers
         .clone()
@@ -309,8 +421,8 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
     }
     receivers.sort();
     receivers.dedup();
-    if sender != u32::MAX && receivers.contains(&sender) {
-        return Err("The sending ECU cannot also receive this PDU.".into());
+    if receivers.iter().any(|receiver| senders.contains(receiver)) {
+        return Err("A sending ECU cannot also receive this PDU.".into());
     }
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
@@ -320,11 +432,17 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
     {
         link_pdu_frame(project, key.id, frame);
     }
-    if sender != pdu.sender || receivers != pdu.receivers {
+    if senders != pdu_sender_ids(&pdu) || receivers != pdu.receivers {
         let _ = set_pdu_ecus(project, key.id, sender, &receivers);
     }
     if let Some(item) = project.comm.pdu_mut(key.id) {
         item.length = length;
+        item.senders = senders.clone();
+    }
+    for signal in &mut project.comm.signals {
+        if signal.pdu == key.id {
+            signal.senders.retain(|id| senders.contains(id));
+        }
     }
     project.matrix_edited = true;
     project.touch();
@@ -379,6 +497,35 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
             return Err(format!(
                 "0x{can_id:X} is already used by frame {} on that network.",
                 twin.name
+            ));
+        }
+    }
+    let selected_senders = edit.senders.clone().unwrap_or_else(|| {
+        if !frame.senders.is_empty() {
+            frame.senders.clone()
+        } else {
+            project
+                .comm
+                .pdu(frame.pdu)
+                .map(pdu_sender_ids)
+                .unwrap_or_default()
+        }
+    });
+    let selected_senders = validate_senders(project, &selected_senders, None)?;
+    if let Some(pdu) = project
+        .comm
+        .pdus
+        .iter()
+        .find(|pdu| pdu.frame == Some(key.id))
+    {
+        let outside: Vec<u32> = pdu_sender_ids(pdu)
+            .into_iter()
+            .filter(|id| !selected_senders.contains(id))
+            .collect();
+        if !outside.is_empty() {
+            return Err(format!(
+                "PDU {} has sender(s) outside the frame's sender list.",
+                pdu.name
             ));
         }
     }
@@ -448,6 +595,7 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         item.network = network;
         item.cycle_ms = cycle;
         item.ethernet = ethernet_frame;
+        item.senders = selected_senders;
     }
     project.matrix_edited = true;
     project.touch();

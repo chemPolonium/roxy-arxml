@@ -19,6 +19,7 @@ fn a_pdu_with_no_sender_or_receiver_is_exported_whatever_ecus_are_ticked() {
     let mut project = generated();
     for pdu in &mut project.comm.pdus {
         pdu.sender = u32::MAX;
+        pdu.senders.clear();
         pdu.receivers.clear();
     }
     let ecu = project.comm.ecus[0].id;

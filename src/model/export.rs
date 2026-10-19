@@ -54,7 +54,9 @@ pub fn plan_export(project: &Project) -> ExportPlan {
         let unowned = project
             .comm
             .pdu(signal.pdu)
-            .is_some_and(|pdu| pdu.sender == u32::MAX && pdu.receivers.is_empty());
+            .is_some_and(|pdu| {
+                pdu.sender == u32::MAX && pdu.senders.is_empty() && pdu.receivers.is_empty()
+            });
         if unowned && !wanted_signals.contains(&signal.id) {
             wanted_signals.push(signal.id);
         }
@@ -64,7 +66,9 @@ pub fn plan_export(project: &Project) -> ExportPlan {
             let Some(pdu) = project.comm.pdu(signal.pdu) else {
                 continue;
             };
-            let touches = pdu.sender == *ecu || pdu.receivers.contains(ecu);
+            let touches = pdu.sender == *ecu
+                || pdu.senders.contains(ecu)
+                || pdu.receivers.contains(ecu);
             if touches && !wanted_signals.contains(&signal.id) {
                 wanted_signals.push(signal.id);
             }

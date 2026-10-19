@@ -107,6 +107,17 @@ Signal 的 `Enumeration / value table` 可以增删值表行：值是原始整�
 Frame 编辑器包含名称、网络、CAN ID、Addressing mode（Standard/Extended）、长度、周期、
 PDU 映射和 Sender / Receiver 双侧列表；CAN FD 是 CAN network 的属性，由 `Supports CAN FD`
 和独立的 data-phase bit rate 表示。
+
+Sender 是分层可多选的：
+
+```text
+Frame.senders
+  → PDU.senders（只能是所属 Frame senders 的子集）
+    → SignalGroup.senders（只能是成员 PDU senders 的并集子集）
+      → Signal.senders（仅限不属于 SignalGroup 的 Signal，且是所属 PDU senders 的子集）
+```
+
+属于 Signal Group 的 Signal 不单独选择 Sender，而是继承该组的 Sender。
 Signal 的物理编码放在 `Computation Method` 的 Linear / Text Table / Units 标签页中，
 Scale-Linear 使用同一组 Factor/Offset。PDU 与 Frame 在本模型中是一对一映射。
 

@@ -205,6 +205,9 @@ pub struct Frame {
     /// `None`; `can_id` is ignored for Ethernet frames.
     #[serde(default)]
     pub ethernet: Option<EthernetFrame>,
+    /// ECUs that transmit this frame. A PDU's senders are a subset of these.
+    #[serde(default)]
+    pub senders: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -214,6 +217,10 @@ pub struct Pdu {
     pub length: u32,
     pub frame: Option<u32>,
     pub sender: u32,
+    /// Multiple senders, in UI order. `sender` stays the primary/first for
+    /// compatibility with callers that still need one ECU.
+    #[serde(default)]
+    pub senders: Vec<u32>,
     pub receivers: Vec<u32>,
     pub signals: Vec<u32>,
 }
@@ -247,6 +254,10 @@ pub struct Signal {
     pub comment: Option<String>,
     /// Set when the matrix names the same signal twice with different encoding.
     pub duplicate_of: Option<u32>,
+    /// Sender ECUs for a signal that is not part of a signal group. A grouped
+    /// signal inherits its group's senders instead.
+    #[serde(default)]
+    pub senders: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -254,6 +265,9 @@ pub struct SignalGroup {
     pub id: u32,
     pub name: String,
     pub signals: Vec<u32>,
+    /// Sender ECUs shared by every member that does not override them.
+    #[serde(default)]
+    pub senders: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -343,8 +357,24 @@ impl Comm {
             return (vec![], vec![]);
         };
         let name = |id: u32| self.ecu(id).map(|e| e.name.clone()).unwrap_or_default();
+        let signal = self.signal(signal_id);
+        let group = self
+            .groups
+            .iter()
+            .find(|group| group.signals.contains(&signal_id));
+        let senders: Vec<u32> = if let Some(group) = group {
+            group.senders.clone()
+        } else if signal.is_some_and(|signal| !signal.senders.is_empty()) {
+            signal.map(|signal| signal.senders.clone()).unwrap_or_default()
+        } else if !pdu.senders.is_empty() {
+            pdu.senders.clone()
+        } else if pdu.sender != u32::MAX {
+            vec![pdu.sender]
+        } else {
+            vec![]
+        };
         (
-            vec![name(pdu.sender)],
+            senders.into_iter().map(name).collect(),
             pdu.receivers.iter().map(|id| name(*id)).collect(),
         )
     }

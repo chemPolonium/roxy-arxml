@@ -451,6 +451,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             ethernet: ethernet.then(|| EthernetFrame {
                 frame_type: "IEEE802.3".into(),
             }),
+            senders: vec![*sender],
         });
         pdu_items.push(Pdu {
             id,
@@ -458,9 +459,19 @@ pub fn sample(source_file: Option<String>) -> Project {
             length: *length,
             frame: Some(id),
             sender: *sender,
+            senders: vec![*sender],
             receivers: receivers.to_vec(),
             signals: vec![],
         });
+    }
+    // A frame may be sent by more than one ECU, and a PDU may name a subset of
+    // the frame's senders. These two frames demonstrate that hierarchy.
+    pdu_items[5].senders.push(2); // TelltaleAggregate: ClusterDisplay + BodyControl
+    pdu_items[6].senders.push(4); // WheelSpeed: TransmissionControl + SafetyController
+    for frame in &mut frames {
+        if let Some(pdu) = pdu_items.get(frame.pdu as usize) {
+            frame.senders = pdu.senders.clone();
+        }
     }
 
     let mut signals = vec![];
@@ -494,6 +505,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             base_type: Some(raw.base_type.into()),
             comment: raw.comment.map(Into::into),
             duplicate_of: None,
+            senders: vec![],
         });
     }
     for signal in &signals {
@@ -519,6 +531,7 @@ pub fn sample(source_file: Option<String>) -> Project {
                 id_of("WheelSpeedRearLeft"),
                 id_of("WheelSpeedRearRight"),
             ],
+            senders: vec![1, 4],
         },
         SignalGroup {
             id: 1,
@@ -532,6 +545,7 @@ pub fn sample(source_file: Option<String>) -> Project {
                 id_of("CentralLockState"),
                 id_of("DoorLockState"),
             ],
+            senders: vec![2],
         },
         SignalGroup {
             id: 2,
@@ -542,6 +556,7 @@ pub fn sample(source_file: Option<String>) -> Project {
                 id_of("GearRatio"),
                 id_of("ClutchSlip"),
             ],
+            senders: vec![0, 1],
         },
         SignalGroup {
             id: 3,
@@ -553,8 +568,20 @@ pub fn sample(source_file: Option<String>) -> Project {
                 id_of("ObjectId"),
                 id_of("ObjectClass"),
             ],
+            senders: vec![5],
         },
     ];
+    let grouped: std::collections::HashSet<u32> = groups
+        .iter()
+        .flat_map(|group| group.signals.iter().copied())
+        .collect();
+    for signal in &mut signals {
+        if !grouped.contains(&signal.id)
+            && let Some(pdu) = pdu_items.get(signal.pdu as usize)
+        {
+            signal.senders = pdu.senders.clone();
+        }
+    }
 
     let units = [
         ("Rpm", "Revolutions per minute", "rpm", 1.0, 0.0),

@@ -132,6 +132,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             cycle_ms: cycle,
             extended: matches!(message.id, MessageId::Extended(_)),
             ethernet: None,
+            senders: vec![],
         });
         comm.pdus.push(Pdu {
             id: pdu_id,
@@ -139,6 +140,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             length,
             frame: Some(frame_id),
             sender: u32::MAX,
+            senders: vec![],
             receivers: vec![],
             signals: vec![],
         });
@@ -262,6 +264,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                     .filter(|comment| !comment.is_empty())
                     .map(str::to_string),
                 duplicate_of: None,
+                senders: vec![],
             });
             provenance.insert(
                 Key::new(Kind::Signal, id),
@@ -304,6 +307,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             .collect();
         if let Some(pdu) = comm.pdus.iter_mut().find(|pdu| pdu.id == pdu_id) {
             pdu.sender = sender;
+            pdu.senders = (sender != u32::MAX).then_some(vec![sender]).unwrap_or_default();
             pdu.receivers = receivers;
             pdu.signals = signal_ids;
         }
@@ -395,6 +399,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             id: group_id,
             name,
             signals: members,
+            senders: vec![],
         });
         signal_groups_read += 1;
         provenance.insert(

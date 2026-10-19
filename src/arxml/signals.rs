@@ -187,6 +187,7 @@ impl<'a> Reader<'a> {
                 base_type: declared,
                 comment: comment(node),
                 duplicate_of,
+                senders: vec![],
             });
         }
     }
@@ -398,7 +399,7 @@ impl<'a> Reader<'a> {
         }
 
         let mut inferred = 0;
-        let mut disagreed: Vec<String> = vec![];
+        let disagreed: Vec<String> = vec![];
         for pdu in &mut comm.pdus {
             if let Some(input) = in_by_pdu.remove(&pdu.id) {
                 for ecu in input {
@@ -407,20 +408,23 @@ impl<'a> Reader<'a> {
                     }
                 }
             }
+            if let Some(senders) = out_by_pdu.get(&pdu.id)
+                && pdu.senders.is_empty()
+            {
+                pdu.senders = senders.clone();
+            }
             if pdu.sender != u32::MAX {
                 continue;
             }
-            let Some(senders) = out_by_pdu.get(&pdu.id) else {
-                continue;
-            };
-            let Some(first) = senders.first() else {
+            let Some(first) = pdu.senders.first().or_else(|| {
+                out_by_pdu
+                    .get(&pdu.id)
+                    .and_then(|senders| senders.first())
+            }) else {
                 continue;
             };
             pdu.sender = *first;
             inferred += 1;
-            if senders.len() > 1 {
-                disagreed.push(pdu.name.clone());
-            }
         }
         if inferred > 0 {
             let note = if disagreed.is_empty() {
@@ -488,6 +492,7 @@ impl<'a> Reader<'a> {
                 id: comm.groups.len() as u32,
                 name,
                 signals: members,
+                senders: vec![],
             });
             read += 1;
         }

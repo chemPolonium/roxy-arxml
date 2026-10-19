@@ -71,6 +71,7 @@ impl<'a> Reader<'a> {
                 cycle_ms: None,
                 extended: false,
                 ethernet: is_ethernet.then(|| Self::read_ethernet_frame(*node)),
+                senders: vec![],
             });
         }
         for (_, node) in self.nodes("I-SIGNAL-I-PDU") {
@@ -80,6 +81,7 @@ impl<'a> Reader<'a> {
                 length: number(node, "LENGTH").unwrap_or_default() as u32,
                 frame: None,
                 sender: u32::MAX,
+                senders: vec![],
                 receivers: vec![],
                 signals: vec![],
             });
@@ -128,6 +130,47 @@ impl<'a> Reader<'a> {
                 .filter(|ecu| ecu.networks.contains(&network.id))
                 .map(|ecu| ecu.id)
                 .collect();
+        }
+        let grouped: std::collections::HashSet<u32> = comm
+            .groups
+            .iter()
+            .flat_map(|group| group.signals.iter().copied())
+            .collect();
+        for signal in &mut comm.signals {
+            if !grouped.contains(&signal.id) && signal.senders.is_empty() {
+                if let Some(pdu) = comm.pdus.iter().find(|pdu| pdu.id == signal.pdu) {
+                    signal.senders = pdu.senders.clone();
+                }
+            }
+        }
+        for group in &mut comm.groups {
+            if group.senders.is_empty() {
+                let mut senders = vec![];
+                for signal_id in &group.signals {
+                    let Some(signal) = comm.signals.iter().find(|signal| signal.id == *signal_id)
+                    else {
+                        continue;
+                    };
+                    let Some(pdu) = comm.pdus.iter().find(|pdu| pdu.id == signal.pdu) else {
+                        continue;
+                    };
+                    for sender in &pdu.senders {
+                        if !senders.contains(sender) {
+                            senders.push(*sender);
+                        }
+                    }
+                }
+                group.senders = senders;
+            }
+        }
+        for frame in comm.frames.iter_mut() {
+            for pdu in comm.pdus.iter().filter(|pdu| pdu.frame == Some(frame.id)) {
+                for sender in &pdu.senders {
+                    if !frame.senders.contains(sender) {
+                        frame.senders.push(*sender);
+                    }
+                }
+            }
         }
         self.record_provenance(&comm);
         comm
@@ -368,7 +411,15 @@ impl<'a> Reader<'a> {
                         continue;
                     };
                     match direction.as_str() {
-                        "OUT" => comm.pdus[pdu as usize].sender = ecu_id,
+                        "OUT" => {
+                            let pdu = &mut comm.pdus[pdu as usize];
+                            if pdu.sender == u32::MAX {
+                                pdu.sender = ecu_id;
+                            }
+                            if !pdu.senders.contains(&ecu_id) {
+                                pdu.senders.push(ecu_id);
+                            }
+                        }
                         "IN" if !comm.pdus[pdu as usize].receivers.contains(&ecu_id) => {
                             comm.pdus[pdu as usize].receivers.push(ecu_id)
                         }

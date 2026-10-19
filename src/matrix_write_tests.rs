@@ -107,10 +107,27 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
             .find(|other| other.name == pdu.name)
             .unwrap_or_else(|| panic!("PDU {} missing", pdu.name));
         assert_eq!(written.length, pdu.length, "PDU {}", pdu.name);
+        let mut expected_senders: Vec<&str> = pdu
+            .senders
+            .iter()
+            .filter_map(|id| project.comm.ecu(*id).map(|ecu| ecu.name.as_str()))
+            .collect();
+        if expected_senders.is_empty() {
+            expected_senders.extend(project.comm.ecu(pdu.sender).map(|ecu| ecu.name.as_str()));
+        }
+        let mut written_senders: Vec<&str> = written
+            .senders
+            .iter()
+            .filter_map(|id| back.comm.ecu(*id).map(|ecu| ecu.name.as_str()))
+            .collect();
+        if written_senders.is_empty() {
+            written_senders.extend(back.comm.ecu(written.sender).map(|ecu| ecu.name.as_str()));
+        }
+        expected_senders.sort();
+        written_senders.sort();
         assert_eq!(
-            back.comm.ecu(written.sender).map(|ecu| &ecu.name),
-            project.comm.ecu(pdu.sender).map(|ecu| &ecu.name),
-            "sender of PDU {}",
+            written_senders, expected_senders,
+            "senders of PDU {}",
             pdu.name
         );
         let mut receivers: Vec<&str> = written
@@ -369,6 +386,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         ethernet: Some(EthernetFrame {
             frame_type: "IEEE802.3".into(),
         }),
+        senders: vec![0],
     }];
     project.comm.pdus = vec![Pdu {
         id: 0,
@@ -376,6 +394,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         length: 64,
         frame: Some(0),
         sender: 0,
+        senders: vec![0],
         receivers: vec![1],
         signals: vec![0],
     }];
@@ -397,6 +416,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         base_type: Some("uint8".into()),
         comment: None,
         duplicate_of: None,
+        senders: vec![0],
     }];
 
     let (text, report) = matrix_write::arxml(&project);

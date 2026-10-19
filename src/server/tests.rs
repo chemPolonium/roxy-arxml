@@ -316,6 +316,114 @@ async fn an_enum_value_table_becomes_a_generated_texttable_type() {
 }
 
 #[tokio::test]
+async fn sender_selections_follow_the_frame_pdu_group_hierarchy() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let frame = sample["comm"]["frames"]
+        .as_array()
+        .expect("frames")
+        .iter()
+        .find(|frame| frame["name"] == "WheelSpeed")
+        .expect("WheelSpeed frame")
+        .clone();
+    let pdu = sample["comm"]["pdus"]
+        .as_array()
+        .expect("pdus")
+        .iter()
+        .find(|pdu| pdu["name"] == "WheelSpeed")
+        .expect("WheelSpeed PDU")
+        .clone();
+    let group = sample["comm"]["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .find(|group| group["name"] == "WheelSpeeds")
+        .expect("WheelSpeeds group")
+        .clone();
+    let grouped_signal = sample["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["name"] == "WheelSpeedFrontLeft")
+        .expect("grouped signal")
+        .clone();
+    let free_signal = sample["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["name"] == "EngineTemperature")
+        .expect("free signal")
+        .clone();
+
+    let outside = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Pdu", "id": pdu["id"], "edit": {"senders": [0]}}),
+    )
+    .await;
+    assert_eq!(
+        outside.0,
+        StatusCode::BAD_REQUEST,
+        "a PDU sender outside the frame must be refused"
+    );
+
+    let pdu_ok = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Pdu", "id": pdu["id"], "edit": {"senders": [1, 4]}}),
+    )
+    .await;
+    assert_eq!(pdu_ok.0, StatusCode::OK);
+    assert_eq!(pdu_ok.1["comm"]["pdus"][6]["senders"], json!([1, 4]));
+
+    let group_ok = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "SignalGroup", "id": group["id"], "edit": {"senders": [1, 4]}}),
+    )
+    .await;
+    assert_eq!(group_ok.0, StatusCode::OK);
+
+    let grouped = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Signal", "id": grouped_signal["id"], "edit": {"senders": [1]}}),
+    )
+    .await;
+    assert_eq!(
+        grouped.0,
+        StatusCode::BAD_REQUEST,
+        "a grouped signal inherits its sender instead of overriding it"
+    );
+
+    let free = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Signal", "id": free_signal["id"], "edit": {"senders": [0]}}),
+    )
+    .await;
+    assert_eq!(free.0, StatusCode::OK);
+
+    let frame_bad = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Frame", "id": frame["id"], "edit": {"senders": [1]}}),
+    )
+    .await;
+    assert_eq!(
+        frame_bad.0,
+        StatusCode::BAD_REQUEST,
+        "a frame cannot drop a sender still used by its PDU"
+    );
+}
+
+#[tokio::test]
 async fn a_can_fd_network_is_a_can_network_with_a_data_rate() {
     let app = app();
     call(&app, Method::POST, "/api/sample", Value::Null).await;

@@ -413,6 +413,9 @@ button.danger:hover { background: #fff5f5; border-color: #cf8585; }
 .relation-arrows { display: flex; flex-direction: column; gap: 4px; }
 .mapping-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; padding: 5px 7px; background: #f8fafc; border: 1px solid var(--line); border-radius: 4px; font-size: 11.5px; }
 .mapping-summary span { color: var(--muted); }
+.sender-checks { max-height: 88px; padding: 5px 8px; }
+.frame-relations .sender-checks { max-height: 82px; }
+.sender-inherited { padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: #f8fafc; color: #475569; font-size: 11.5px; }
 .value-actions { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .form-error { margin-top: 10px; padding: 7px 9px; border-radius: 4px; background: #fff1f1; color: #a11a1a; border: 1px solid #efc4c4; }
 .preview-line { margin-top: 4px; padding: 6px 8px; background: #f8fafc; border: 1px dashed #c7d5e5; border-radius: 4px; color: #334155; }

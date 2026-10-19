@@ -54,6 +54,7 @@ export interface Frame {
   cycle_ms: number | null;
   extended: boolean;
   ethernet: EthernetFrame | null;
+  senders: number[];
 }
 
 export interface Pdu {
@@ -62,6 +63,7 @@ export interface Pdu {
   length: number;
   frame: number | null;
   sender: number;
+  senders: number[];
   receivers: number[];
   signals: number[];
 }
@@ -84,12 +86,14 @@ export interface Signal {
   base_type: string | null;
   comment: string | null;
   duplicate_of: number | null;
+  senders: number[];
 }
 
 export interface SignalGroup {
   id: number;
   name: string;
   signals: number[];
+  senders: number[];
 }
 
 export interface Comm {
@@ -196,6 +200,7 @@ export interface MatrixEdit {
   compu_method?: number | null;
   frame?: number | null;
   sender?: number;
+  senders?: number[];
   receivers?: number[];
   signals?: number[];
   network?: number;

@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import type { ByteOrder, Key, Kind, MatrixEdit, Snapshot } from "../types";
+import type { ByteOrder, Ecu, Key, Kind, MatrixEdit, Snapshot } from "../types";
 import { formatBitRate } from "../pages";
 
 interface Props {
@@ -44,6 +44,49 @@ const LABELS: Partial<Record<Kind, string>> = {
   Signal: "Signal",
   SignalGroup: "Signal Group",
 };
+
+function sendersOf(senders: number[] | undefined, primary: number): number[] {
+  if (senders != null && senders.length > 0) return senders;
+  return primary === NO_ECU ? [] : [primary];
+}
+
+function SenderChecks({
+  options,
+  selected,
+  disabled,
+  onChange,
+  empty,
+}: {
+  options: Ecu[];
+  selected: number[];
+  disabled?: boolean;
+  onChange: (ids: number[]) => void;
+  empty: string;
+}) {
+  if (options.length === 0) return <span className="inline-note">{empty}</span>;
+  return (
+    <div className="checks scroll sender-checks">
+      {options.map((ecu) => (
+        <label className="check" key={ecu.id}>
+          <input
+            type="checkbox"
+            disabled={disabled}
+            checked={selected.includes(ecu.id)}
+            onChange={(event) => {
+              const checked = (event.currentTarget as HTMLInputElement).checked;
+              onChange(
+                checked
+                  ? [...selected, ecu.id]
+                  : selected.filter((id) => id !== ecu.id),
+              );
+            }}
+          />
+          {ecu.name}
+        </label>
+      ))}
+    </div>
+  );
+}
 
 export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props) {
   const signal =
@@ -138,9 +181,16 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [dataRate, setDataRate] = useState(
     String(network?.data_rate ?? 2_000_000),
   );
-  const [sender, setSender] = useState(
-    relationPdu && relationPdu.sender !== NO_ECU ? String(relationPdu.sender) : "",
+  const [frameSenders, setFrameSenders] = useState<number[]>(() => {
+    const own = frame ? sendersOf(frame.senders, NO_ECU) : [];
+    if (own.length > 0) return own;
+    return linkedPdu ? sendersOf(linkedPdu.senders, linkedPdu.sender) : [];
+  });
+  const [pduSenders, setPduSenders] = useState<number[]>(() =>
+    pdu ? sendersOf(pdu.senders, pdu.sender) : [],
   );
+  const [groupSenders, setGroupSenders] = useState<number[]>(group?.senders ?? []);
+  const [signalSenders, setSignalSenders] = useState<number[]>(signal?.senders ?? []);
   const [receivers, setReceivers] = useState<number[]>(relationPdu?.receivers ?? []);
   const [leftPick, setLeftPick] = useState("");
   const [rightPick, setRightPick] = useState("");
@@ -159,9 +209,50 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     (item) => item.id === Number(compuMethodId),
   );
   const receiverSet = new Set(receivers);
+  const relationSenders = relationPdu
+    ? sendersOf(relationPdu.senders, relationPdu.sender)
+    : [];
+  const activeSenders =
+    kind === "Pdu"
+      ? new Set(pduSenders)
+      : kind === "Frame"
+        ? new Set(relationSenders)
+        : new Set<number>();
   const availableEcus = snapshot.comm.ecus.filter(
-    (item) => String(item.id) !== sender && !receiverSet.has(item.id),
+    (item) => !activeSenders.has(item.id) && !receiverSet.has(item.id),
   );
+  const signalGroup =
+    kind === "Signal"
+      ? snapshot.comm.groups.find((item) => item.signals.includes(signal?.id ?? -1))
+      : undefined;
+  const inheritedGroupSenders = signalGroup
+    ? sendersOf(signalGroup.senders, NO_ECU)
+    : [];
+  const pduForSignal = snapshot.comm.pdus.find((item) => item.id === Number(pduId));
+  const signalPduSenders = pduForSignal
+    ? sendersOf(pduForSignal.senders, pduForSignal.sender)
+    : [];
+  const pduParentFrame = snapshot.comm.frames.find(
+    (item) => item.id === Number(frameId),
+  );
+  const pduSenderOptions =
+    pduParentFrame && pduParentFrame.senders.length > 0
+      ? pduParentFrame.senders
+      : pdu
+        ? sendersOf(pdu.senders, pdu.sender)
+        : [];
+  const groupAllowedSenderIds = new Set<number>();
+  for (const id of members) {
+    const member = snapshot.comm.signals.find((item) => item.id === id);
+    const carried = member
+      ? snapshot.comm.pdus.find((item) => item.id === member.pdu)
+      : undefined;
+    if (carried) {
+      for (const senderId of sendersOf(carried.senders, carried.sender)) {
+        groupAllowedSenderIds.add(senderId);
+      }
+    }
+  }
   const ethernetMedium = medium.trim().toLowerCase() === "ethernet";
   const rates = ethernetMedium ? ETHERNET_RATES : CAN_RATES;
   const clusterPrefix = ethernetMedium ? "Ethernet" : "CAN";
@@ -250,9 +341,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       }
       edit.values = table;
       edit.compu_method = compuMethodId === "" ? null : Number(compuMethodId);
+      if (!signalGroup) edit.senders = signalSenders;
     } else if (kind === "Pdu") {
       edit.length = num(length, "Length");
-      edit.sender = sender === "" ? NO_ECU : Number(sender);
+      edit.senders = pduSenders;
       edit.receivers = receivers;
       edit.frame = frameId === "" ? null : Number(frameId);
     } else if (kind === "Frame") {
@@ -276,8 +368,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         edit.extended = extended === "EXTENDED";
       }
       edit.frame_pdu = framePduId === "" ? null : Number(framePduId);
+      edit.senders = frameSenders;
       if (framePduId !== "") {
-        edit.sender = sender === "" ? NO_ECU : Number(sender);
         edit.receivers = receivers;
       }
     } else if (kind === "Network") {
@@ -304,6 +396,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       }
     } else if (kind === "SignalGroup") {
       edit.signals = members;
+      edit.senders = groupSenders;
     }
 
     if (problem) {
@@ -382,9 +475,19 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 <span>PDU</span>
                 <select
                   value={pduId}
-                  onChange={(event) =>
-                    setPduId((event.currentTarget as HTMLSelectElement).value)
-                  }
+                  onChange={(event) => {
+                    const value = (event.currentTarget as HTMLSelectElement).value;
+                    setPduId(value);
+                    const nextPdu = snapshot.comm.pdus.find(
+                      (item) => item.id === Number(value),
+                    );
+                    const allowed = nextPdu
+                      ? sendersOf(nextPdu.senders, nextPdu.sender)
+                      : [];
+                    setSignalSenders((current) =>
+                      current.filter((id) => allowed.includes(id)),
+                    );
+                  }}
                 >
                   {snapshot.comm.pdus.map((item) => (
                     <option value={item.id} key={item.id}>
@@ -440,6 +543,35 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 />
                 Signed
               </label>
+              {signalGroup ? (
+                <div className="field span-2">
+                  <span>Sender (inherited)</span>
+                  <div className="sender-inherited">
+                    Inherited from signal group <strong>{signalGroup.name}</strong>
+                    {inheritedGroupSenders.length > 0
+                      ? `: ${inheritedGroupSenders
+                          .map(
+                            (id) =>
+                              snapshot.comm.ecus.find((ecu) => ecu.id === id)?.name ??
+                              `ECU ${id}`,
+                          )
+                          .join(", ")}`
+                      : ""}
+                  </div>
+                </div>
+              ) : (
+                <div className="field span-2">
+                  <span>Senders</span>
+                  <SenderChecks
+                    options={snapshot.comm.ecus.filter((ecu) =>
+                      signalPduSenders.includes(ecu.id),
+                    )}
+                    selected={signalSenders}
+                    onChange={setSignalSenders}
+                    empty="Select senders on the signal's PDU first."
+                  />
+                </div>
+              )}
               <div className="field span-2 computation">
                 <div className="computation-head">
                   <div className="computation-method">
@@ -657,9 +789,17 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     <span>Frame</span>
                     <select
                       value={frameId}
-                      onChange={(event) =>
-                        setFrameId((event.currentTarget as HTMLSelectElement).value)
-                      }
+                      onChange={(event) => {
+                        const value = (event.currentTarget as HTMLSelectElement).value;
+                        setFrameId(value);
+                        const parent = snapshot.comm.frames.find(
+                          (item) => item.id === Number(value),
+                        );
+                        const allowed = parent?.senders ?? [];
+                        setPduSenders((current) =>
+                          current.filter((id) => allowed.includes(id)),
+                        );
+                      }}
                     >
                       <option value="">(none)</option>
                       {snapshot.comm.frames.map((item) => (
@@ -671,29 +811,22 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   </label>
                 </div>
                 <div className="frame-column frame-relations">
-                  <h3 className="frame-section-title">Sender / Receiver</h3>
-                  <label className="field">
-                    <span>Sender</span>
-                    <select
-                      value={sender}
-                      onChange={(event) => {
-                        const value = (event.currentTarget as HTMLSelectElement).value;
-                        setSender(value);
-                        if (value !== "") {
-                          setReceivers((current) =>
-                            current.filter((id) => id !== Number(value)),
-                          );
-                        }
+                  <div className="field sender-field">
+                    <span>Senders</span>
+                    <SenderChecks
+                      options={snapshot.comm.ecus.filter((ecu) =>
+                        pduSenderOptions.includes(ecu.id),
+                      )}
+                      selected={pduSenders}
+                      onChange={(ids) => {
+                        setPduSenders(ids);
+                        setReceivers((current) =>
+                          current.filter((id) => !ids.includes(id)),
+                        );
                       }}
-                    >
-                      <option value="">(none)</option>
-                      {snapshot.comm.ecus.map((item) => (
-                        <option value={item.id} key={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      empty="Select senders on the parent frame first."
+                    />
+                  </div>
                   <div className="field span-2 sender-relations">
                     <span>Sender / Receiver Relations</span>
                     <div className="relation-grid">
@@ -873,9 +1006,6 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     const next = snapshot.comm.pdus.find(
                       (item) => item.id === Number(value),
                     );
-                    setSender(
-                      next && next.sender !== NO_ECU ? String(next.sender) : "",
-                    );
                     setReceivers(next?.receivers ?? []);
                     setLeftPick("");
                     setRightPick("");
@@ -909,30 +1039,20 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               </div>
               <div className="frame-column frame-relations">
                 <h3 className="frame-section-title">Sender / Receiver</h3>
+              <div className="field sender-field">
+                <span>Frame senders</span>
+                <SenderChecks
+                  options={snapshot.comm.ecus}
+                  selected={frameSenders}
+                  onChange={(ids) => {
+                    setFrameSenders(ids);
+                    setReceivers((current) => current.filter((id) => !ids.includes(id)));
+                  }}
+                  empty="Add ECUs to the matrix first."
+                />
+              </div>
               {framePduId !== "" && (
                 <>
-                  <label className="field">
-                    <span>Sender</span>
-                    <select
-                      value={sender}
-                      onChange={(event) => {
-                        const value = (event.currentTarget as HTMLSelectElement).value;
-                        setSender(value);
-                        if (value !== "") {
-                          setReceivers((current) =>
-                            current.filter((id) => id !== Number(value)),
-                          );
-                        }
-                      }}
-                    >
-                      <option value="">(none)</option>
-                      {snapshot.comm.ecus.map((item) => (
-                        <option value={item.id} key={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
                   <div className="field span-2 sender-relations">
                     <span>Sender / Receiver Relations</span>
                     <div className="relation-grid">
@@ -1149,28 +1269,41 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
           )}
 
           {kind === "SignalGroup" && (
-            <div className="field span-2">
-              <span>Members</span>
-              <div className="checks scroll">
-                {snapshot.comm.signals.map((item) => (
-                  <label className="check" key={item.id}>
-                    <input
-                      type="checkbox"
-                      checked={members.includes(item.id)}
-                      onChange={(event) => {
-                        const checked = (event.currentTarget as HTMLInputElement).checked;
-                        setMembers((current) =>
-                          checked
-                            ? [...current, item.id]
-                            : current.filter((id) => id !== item.id),
-                        );
-                      }}
-                    />
-                    {item.name}
-                  </label>
-                ))}
+            <>
+              <div className="field span-2">
+                <span>Senders</span>
+                <SenderChecks
+                  options={snapshot.comm.ecus.filter((ecu) =>
+                    groupAllowedSenderIds.has(ecu.id),
+                  )}
+                  selected={groupSenders}
+                  onChange={setGroupSenders}
+                  empty="Select group members whose PDUs have senders first."
+                />
               </div>
-            </div>
+              <div className="field span-2">
+                <span>Members</span>
+                <div className="checks scroll">
+                  {snapshot.comm.signals.map((item) => (
+                    <label className="check" key={item.id}>
+                      <input
+                        type="checkbox"
+                        checked={members.includes(item.id)}
+                        onChange={(event) => {
+                          const checked = (event.currentTarget as HTMLInputElement).checked;
+                          setMembers((current) =>
+                            checked
+                              ? [...current, item.id]
+                              : current.filter((id) => id !== item.id),
+                          );
+                        }}
+                      />
+                      {item.name}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </>
           )}
         </div>
 

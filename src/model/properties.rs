@@ -284,15 +284,26 @@ fn pdu_properties(project: &Project, id: u32) -> Vec<Group> {
                 Row::new("Name", Value::Text(pdu.name.clone())),
                 Row::new("Length", Value::Text(format!("{} bytes", pdu.length))),
                 Row::new(
-                    "Sender",
-                    project
-                        .comm
-                        .ecu(pdu.sender)
-                        .map(|e| Value::Ref {
-                            label: e.name.clone(),
-                            target: Key::new(Kind::Ecu, e.id),
-                        })
-                        .unwrap_or(Value::Empty),
+                    "Senders",
+                    {
+                        let ids: Vec<u32> = if !pdu.senders.is_empty() {
+                            pdu.senders.clone()
+                        } else if pdu.sender != u32::MAX {
+                            vec![pdu.sender]
+                        } else {
+                            vec![]
+                        };
+                        let refs: Vec<(String, Key)> = ids
+                            .iter()
+                            .filter_map(|id| project.comm.ecu(*id))
+                            .map(|ecu| (ecu.name.clone(), Key::new(Kind::Ecu, ecu.id)))
+                            .collect();
+                        if refs.is_empty() {
+                            Value::Empty
+                        } else {
+                            Value::Refs(refs)
+                        }
+                    },
                 ),
                 Row::new(
                     "Receivers",
@@ -382,6 +393,20 @@ fn frame_properties(project: &Project, id: u32) -> Vec<Group> {
             ),
         ));
     }
+    let frame_senders: Vec<(String, Key)> = frame
+        .senders
+        .iter()
+        .filter_map(|id| project.comm.ecu(*id))
+        .map(|ecu| (ecu.name.clone(), Key::new(Kind::Ecu, ecu.id)))
+        .collect();
+    general.push(Row::new(
+        "Senders",
+        if frame_senders.is_empty() {
+            Value::Empty
+        } else {
+            Value::Refs(frame_senders)
+        },
+    ));
     general.extend([
         Row::new("Length", Value::Text(format!("{} bytes", frame.length))),
         Row::new(
@@ -519,6 +544,22 @@ fn group_properties(project: &Project, id: u32) -> Vec<Group> {
         vec![
             Row::new("Name", Value::Text(group.name.clone())),
             Row::new("Signals", Value::Text(group.signals.len().to_string())),
+            Row::new(
+                "Senders",
+                {
+                    let refs: Vec<(String, Key)> = group
+                        .senders
+                        .iter()
+                        .filter_map(|id| project.comm.ecu(*id))
+                        .map(|ecu| (ecu.name.clone(), Key::new(Kind::Ecu, ecu.id)))
+                        .collect();
+                    if refs.is_empty() {
+                        Value::Empty
+                    } else {
+                        Value::Refs(refs)
+                    }
+                },
+            ),
             Row::new(
                 "Source",
                 source_path(project, Key::new(Kind::SignalGroup, id), &group.name),

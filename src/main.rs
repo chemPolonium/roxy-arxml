@@ -400,7 +400,7 @@ fn import_check(files: &[String]) -> i32 {
             .comm
             .pdus
             .iter()
-            .filter(|pdu| pdu.sender == u32::MAX)
+            .filter(|pdu| pdu.sender == u32::MAX && pdu.senders.is_empty())
             .count(),
         import
             .comm

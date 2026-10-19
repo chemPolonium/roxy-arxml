@@ -617,7 +617,7 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
         .comm
         .pdus
         .iter()
-        .filter(|pdu| pdu.sender == u32::MAX && pdu.receivers.is_empty())
+        .filter(|pdu| pdu.sender == u32::MAX && pdu.senders.is_empty() && pdu.receivers.is_empty())
         .count();
     if unowned > 0 {
         lines.push(ReportLine::new(
