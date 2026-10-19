@@ -160,6 +160,7 @@ export interface MatrixEdit {
   offset?: number;
   min?: number;
   max?: number;
+  values?: [number, string][];
   unit?: string | null;
   frame?: number | null;
   sender?: number;

@@ -320,6 +320,12 @@ button.danger:hover { background: #fff5f5; border-color: #cf8585; }
 }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; }
 .checks.scroll { max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
+.value-rows { display: grid; gap: 4px; margin-top: 4px; }
+.value-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) 30px; gap: 6px; align-items: center; }
+.value-row input { min-width: 0; }
+.row-button { padding: 3px 0; line-height: 1; border-color: #e0a3a3; color: #a11a1a; }
+.row-button:hover { background: #fff5f5; border-color: #cf8585; }
+.value-actions { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .form-error { margin-top: 10px; padding: 7px 9px; border-radius: 4px; background: #fff1f1; color: #a11a1a; border: 1px solid #efc4c4; }
 .preview-line { margin-top: 4px; padding: 6px 8px; background: #f8fafc; border: 1px dashed #c7d5e5; border-radius: 4px; color: #334155; }
 .inline-note { margin-top: 3px; color: var(--muted); font-size: 11px; }

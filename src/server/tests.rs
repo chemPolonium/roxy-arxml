@@ -129,6 +129,75 @@ async fn undo_and_redo_move_the_whole_project_snapshot() {
 }
 
 #[tokio::test]
+async fn an_enum_value_table_becomes_a_generated_texttable_type() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let pdu = sample["comm"]["pdus"][0]["id"].clone();
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({
+            "kind": "Signal",
+            "edit": {
+                "name": "EnumSignal",
+                "pdu": pdu,
+                "start_bit": 0,
+                "length": 8,
+                "factor": 1,
+                "offset": 0,
+                "min": 0,
+                "max": 1,
+                "values": [[0, "Off"], [1, "On"]]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let signal = created["project"]["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["name"] == "EnumSignal")
+        .expect("the enum signal");
+    assert_eq!(signal["values"], json!([[0, "Off"], [1, "On"]]));
+
+    let (status, generated) = call(&app, Method::POST, "/api/generate", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let element = generated["model"]["elements"]
+        .as_array()
+        .expect("elements")
+        .iter()
+        .find(|element| element["name"] == "EnumSignal")
+        .expect("the generated element");
+    let type_id = element["data_type"].as_u64().expect("type id");
+    let data_type = generated["model"]["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .find(|data_type| data_type["id"] == type_id)
+        .expect("the generated type");
+    assert_eq!(data_type["values"], json!([[0, "Off"], [1, "On"]]));
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({
+            "kind": "Signal",
+            "id": signal["id"],
+            "edit": {"values": [[0, "Off"], [0, "On"]]}
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a duplicate enum value must be refused"
+    );
+}
+
+#[tokio::test]
 async fn an_ethernet_network_and_frame_can_be_created_through_the_api() {
     let app = app();
     call(&app, Method::POST, "/api/sample", Value::Null).await;

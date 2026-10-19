@@ -87,6 +87,11 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 Network 的 Cluster 不要求手写字符串：编辑器用 `Medium` 和 `Bit rate` 生成
 `CAN, 500000 bit/s`，只有选择“Advanced: raw cluster text”时才直接编辑原文。
 
+Signal 的 `Enumeration / value table` 可以增删值表行：值是原始整数，标签是枚举名。
+非空值表会让生成的 Data Type 成为带 `TEXTTABLE` compu method 的枚举类型；值必须唯一，
+标签不能为空。值表属于信号（矩阵），Data Types 页展示生成结果的 `Values` 行，确认后
+重新生成即可。
+
 所有改变工程的操作都进入撤销历史，工具栏的 `Undo` / `Redo` 或 `Ctrl+Z` /
 `Ctrl+Shift+Z`（`Ctrl+Y`）可以前后移动；在输入框里时保留浏览器原生的文本撤销。
 

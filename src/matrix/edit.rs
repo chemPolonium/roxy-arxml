@@ -16,6 +16,8 @@ pub struct MatrixEdit {
     pub offset: Option<f64>,
     pub min: Option<f64>,
     pub max: Option<f64>,
+    /// The full enum table; `None` leaves it alone, `Some(vec![])` clears it.
+    pub values: Option<Vec<(i64, String)>>,
     /// `Some(None)` clears the unit; `None` leaves it alone.
     #[serde(default, deserialize_with = "double_option")]
     pub unit: Option<Option<String>>,
@@ -150,6 +152,23 @@ fn rename_or_refuse(project: &mut Project, key: Key, name: &str) -> Result<(), S
     Ok(())
 }
 
+fn normalize_values(values: &[(i64, String)]) -> Result<Vec<(i64, String)>, String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(values.len());
+    for (value, text) in values {
+        if !seen.insert(*value) {
+            return Err(format!("Enumeration value {value} is used more than once."));
+        }
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(format!("Enumeration value {value} needs a label."));
+        }
+        out.push((*value, text.to_string()));
+    }
+    out.sort_by_key(|(value, _)| *value);
+    Ok(out)
+}
+
 fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {
     let Some(signal) = project.comm.signal(key.id).cloned() else {
         return Err("That signal is no longer in the matrix.".into());
@@ -186,6 +205,10 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
     if min > max {
         return Err(format!("The minimum {min} is above the maximum {max}."));
     }
+    let values = match &edit.values {
+        Some(values) => normalize_values(values)?,
+        None => signal.values.clone(),
+    };
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
     }
@@ -207,6 +230,7 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
         item.offset = edit.offset.unwrap_or(signal.offset);
         item.min = min;
         item.max = max;
+        item.values = values;
         if let Some(unit) = &edit.unit {
             item.unit = unit
                 .clone()

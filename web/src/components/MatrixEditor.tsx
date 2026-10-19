@@ -90,6 +90,12 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [min, setMin] = useState(String(signal?.min ?? 0));
   const [max, setMax] = useState(String(signal?.max ?? 0));
   const [unit, setUnit] = useState(signal?.unit ?? "");
+  const [valueRows, setValueRows] = useState<{ value: string; label: string }[]>(
+    signal?.values.map(([value, label]) => ({
+      value: String(value),
+      label,
+    })) ?? [],
+  );
   const [networkId, setNetworkId] = useState(
     frame?.network != null
       ? String(frame.network)
@@ -170,6 +176,32 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.signed = signed;
       edit.byte_order = byteOrder;
       edit.unit = unit.trim() === "" ? null : unit.trim();
+      const table: [number, string][] = [];
+      const seenValues = new Set<number>();
+      for (const row of valueRows) {
+        const value = Number(row.value);
+        const label = row.label.trim();
+        if (row.label.trim() === "" && row.value.trim() === "") continue;
+        if (row.value.trim() === "") {
+          problem = "Every enumeration row needs a value.";
+          break;
+        }
+        if (!Number.isInteger(value)) {
+          problem = "Every enumeration value must be an integer.";
+          break;
+        }
+        if (label === "") {
+          problem = `Enumeration value ${row.value} needs a label.`;
+          break;
+        }
+        if (seenValues.has(value)) {
+          problem = `Enumeration value ${value} is used more than once.`;
+          break;
+        }
+        seenValues.add(value);
+        table.push([value, label]);
+      }
+      edit.values = table;
     } else if (kind === "Pdu") {
       edit.length = num(length, "Length");
       edit.sender = sender === "" ? NO_ECU : Number(sender);
@@ -225,6 +257,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     } finally {
       setSaving(false);
     }
+  };
+
+  const addValue = () => {
+    const used = new Set(valueRows.map((row) => Number(row.value)).filter(Number.isInteger));
+    let next = 0;
+    while (used.has(next)) next += 1;
+    setValueRows((rows) => [...rows, { value: String(next), label: "" }]);
   };
 
   return (
@@ -372,6 +411,72 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }
                 />
               </label>
+              <div className="field span-2">
+                <span>Enumeration / value table</span>
+                <div className="value-rows">
+                  {valueRows.map((row, index) => (
+                    <div className="value-row" key={index}>
+                      <input
+                        className="value-code"
+                        type="number"
+                        step="1"
+                        placeholder="0"
+                        value={row.value}
+                        onInput={(event) => {
+                          const value = (event.currentTarget as HTMLInputElement).value;
+                          setValueRows((rows) =>
+                            rows.map((item, at) =>
+                              at === index ? { ...item, value } : item,
+                            ),
+                          );
+                        }}
+                      />
+                      <input
+                        className="value-label"
+                        placeholder="Park, Drive, Fault…"
+                        value={row.label}
+                        onInput={(event) => {
+                          const label = (event.currentTarget as HTMLInputElement).value;
+                          setValueRows((rows) =>
+                            rows.map((item, at) =>
+                              at === index ? { ...item, label } : item,
+                            ),
+                          );
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="row-button"
+                        title="Remove this value"
+                        onClick={() =>
+                          setValueRows((rows) => rows.filter((_, at) => at !== index))
+                        }
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="value-actions">
+                  <button type="button" onClick={addValue}>
+                    Add value
+                  </button>
+                  {valueRows.length > 0 && (
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => setValueRows([])}
+                    >
+                      Clear table
+                    </button>
+                  )}
+                </div>
+                <span className="inline-note">
+                  A non-empty table makes this signal a TEXTTABLE enumeration. Values are
+                  raw integers; labels are the enumeration names. A TEXTTABLE cannot carry
+                  factor/offset, so the export reports RXA-3209 if they are not 1/0.
+                </span>
+              </div>
             </>
           )}
 
