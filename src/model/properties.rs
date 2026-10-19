@@ -453,25 +453,61 @@ fn network_properties(project: &Project, id: u32) -> Vec<Group> {
     let Some(network) = project.comm.network(id) else {
         return vec![];
     };
-    vec![Group::new(
-        "General",
-        vec![
-            Row::new("Name", Value::Text(network.name.clone())),
-            Row::new("Cluster", Value::Text(network.cluster.clone())),
-            Row::new("Medium", Value::Text(network.medium.clone())),
-            Row::new(
-                "ECUs",
-                Value::Text(join(
-                    &network
-                        .ecus
-                        .iter()
-                        .filter_map(|e| project.comm.ecu(*e))
-                        .map(|e| e.name.clone())
-                        .collect::<Vec<_>>(),
-                )),
-            ),
-        ],
-    )]
+    let mut rows = vec![
+        Row::new("Name", Value::Text(network.name.clone())),
+        Row::new("Medium", Value::Text(network.medium.clone())),
+    ];
+    if network.medium.eq_ignore_ascii_case("CAN") {
+        if let Some(rate) = cluster_rate(&network.cluster) {
+            rows.push(Row::new("Nominal bit rate", Value::Text(bit_rate(rate))));
+        }
+        rows.push(Row::new("Supports CAN FD", Value::Bool(network.can_fd)));
+        if network.can_fd {
+            rows.push(Row::new(
+                "Data bit rate",
+                network
+                    .data_rate
+                    .map(|rate| Value::Text(bit_rate(rate)))
+                    .unwrap_or(Value::Empty),
+            ));
+        }
+    } else if let Some(rate) = cluster_rate(&network.cluster) {
+        rows.push(Row::new("Link speed", Value::Text(bit_rate(rate))));
+    }
+    rows.push(Row::new(
+        "ECUs",
+        Value::Text(join(
+            &network
+                .ecus
+                .iter()
+                .filter_map(|e| project.comm.ecu(*e))
+                .map(|e| e.name.clone())
+                .collect::<Vec<_>>(),
+        )),
+    ));
+    vec![Group::new("General", rows)]
+}
+
+fn cluster_rate(cluster: &str) -> Option<u64> {
+    let mut words = cluster.split_whitespace();
+    while let Some(word) = words.next() {
+        if let Ok(rate) = word.trim_matches(',').parse::<u64>()
+            && words.next().is_some_and(|unit| unit == "bit/s")
+        {
+            return Some(rate);
+        }
+    }
+    None
+}
+
+fn bit_rate(rate: u64) -> String {
+    if rate >= 1_000_000 {
+        format!("{} Mbit/s", trim_number(rate as f64 / 1_000_000.0))
+    } else if rate >= 1_000 {
+        format!("{} kbit/s", trim_number(rate as f64 / 1_000.0))
+    } else {
+        format!("{rate} bit/s")
+    }
 }
 
 fn group_properties(project: &Project, id: u32) -> Vec<Group> {

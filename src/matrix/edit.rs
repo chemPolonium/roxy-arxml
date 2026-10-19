@@ -43,6 +43,11 @@ pub struct MatrixEdit {
     pub cycle_ms: Option<Option<u32>>,
     pub cluster: Option<String>,
     pub medium: Option<String>,
+    /// CAN FD support is a property of a CAN network, not a separate medium.
+    pub can_fd: Option<bool>,
+    /// `Some(None)` clears the data-phase rate when CAN FD is turned off.
+    #[serde(default, deserialize_with = "double_option")]
+    pub data_rate: Option<Option<u64>>,
 }
 
 /// JSON has no "missing" value, so `Option<Option<T>>` would collapse both the
@@ -343,8 +348,20 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         if length == 0 || length > 9000 {
             return Err("An Ethernet frame is 1 to 9000 bytes long.".into());
         }
-    } else if length == 0 || length > 64 {
-        return Err("A CAN frame is 1 to 64 bytes long.".into());
+    } else {
+        let can_fd = project
+            .comm
+            .network(network)
+            .is_some_and(|network| network.can_fd);
+        let max = if can_fd { 64 } else { 8 };
+        if length == 0 || length > max {
+            return Err(if can_fd {
+                "A CAN FD frame is 1 to 64 bytes long.".into()
+            } else {
+                "A classic CAN frame is 1 to 8 bytes long; enable CAN FD for larger payloads."
+                    .into()
+            });
+        }
     }
     let can_id = edit.can_id.unwrap_or(frame.can_id);
     let extended = edit.extended.unwrap_or(frame.extended);
@@ -440,19 +457,56 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
 
 
 fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {
-    if project.comm.network(key.id).is_none() {
+    let Some(current) = project.comm.network(key.id).cloned() else {
         return Err("That network is no longer in the matrix.".into());
-    }
+    };
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
+    }
+    let legacy_fd = edit
+        .medium
+        .as_deref()
+        .is_some_and(|medium| medium.eq_ignore_ascii_case("CAN FD"));
+    let medium = edit
+        .medium
+        .as_deref()
+        .map(str::trim)
+        .filter(|medium| !legacy_fd || !medium.eq_ignore_ascii_case("CAN FD"))
+        .unwrap_or(&current.medium)
+        .to_string();
+    let ethernet = medium.eq_ignore_ascii_case("Ethernet");
+    if !ethernet && !medium.eq_ignore_ascii_case("CAN") {
+        return Err("A network medium is CAN or Ethernet.".into());
+    }
+    let mut can_fd = !ethernet
+        && (edit.can_fd.unwrap_or(current.can_fd || legacy_fd));
+    let mut data_rate = match edit.data_rate {
+        Some(rate) => rate,
+        None if ethernet => None,
+        None => current.data_rate,
+    };
+    if can_fd {
+        let rate = data_rate.ok_or_else(|| {
+            "CAN FD support needs a data-phase bit rate (for example 2000000 bit/s)."
+                .to_string()
+        })?;
+        if rate == 0 || rate > 100_000_000 {
+            return Err("The CAN FD data-phase bit rate is out of range.".into());
+        }
+    } else {
+        data_rate = None;
+    }
+    if ethernet {
+        can_fd = false;
+        data_rate = None;
     }
     if let Some(item) = project.comm.network_mut(key.id) {
         if let Some(cluster) = &edit.cluster {
             item.cluster = cluster.trim().to_string();
         }
-        if let Some(medium) = &edit.medium {
-            item.medium = medium.trim().to_string();
-        }
+        item.medium = medium;
+        item.can_fd = can_fd;
+        item.data_rate = data_rate;
     }
     project.matrix_edited = true;
     project.touch();

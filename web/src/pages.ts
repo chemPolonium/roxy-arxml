@@ -5,6 +5,7 @@ import type {
   IfModel,
   Key,
   Kind,
+  Network,
   Snapshot,
 } from "./types";
 
@@ -175,8 +176,13 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
           key: { kind: "Network", id: network.id },
           cells: [
             { text: network.name },
-            { text: network.cluster },
-            { text: network.medium },
+            { text: clusterLabel(network) },
+            {
+              text:
+                network.medium === "CAN" && network.can_fd
+                  ? "CAN FD"
+                  : network.medium,
+            },
             { text: names(network.ecus, ecuName), tone: "muted" },
           ],
         })),
@@ -495,6 +501,33 @@ function worst(issues: Tone[]): Tone {
 
 function fmt(value: number): string {
   return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6)));
+}
+
+export function formatBitRate(rate: number): string {
+  if (rate >= 1_000_000) return `${fmt(rate / 1_000_000)} Mbit/s`;
+  if (rate >= 1_000) return `${fmt(rate / 1_000)} kbit/s`;
+  return `${fmt(rate)} bit/s`;
+}
+
+export function clusterNominalRate(cluster: string): number | null {
+  const match = /(\d+(?:\.\d+)?)\s*bit\/s/i.exec(cluster);
+  if (!match) return null;
+  const rate = Number(match[1]);
+  return Number.isFinite(rate) ? rate : null;
+}
+
+export function clusterLabel(network: Network): string {
+  const nominal = clusterNominalRate(network.cluster);
+  if (network.medium === "Ethernet") {
+    return nominal == null ? "Ethernet" : formatBitRate(nominal);
+  }
+  if (network.can_fd) {
+    const nominalLabel = nominal == null ? "nominal rate" : formatBitRate(nominal);
+    const dataLabel =
+      network.data_rate == null ? "data rate" : formatBitRate(network.data_rate);
+    return `${nominalLabel} nominal / ${dataLabel} data`;
+  }
+  return nominal == null ? network.cluster : formatBitRate(nominal);
 }
 
 export function findKey(comm: Comm, kind: Kind, id: number): string | null {

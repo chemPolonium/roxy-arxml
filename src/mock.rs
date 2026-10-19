@@ -280,28 +280,48 @@ pub fn sample(source_file: Option<String>) -> Project {
     .collect();
 
     let networks: Vec<Network> = [
-        ("CanPt", "CAN, 500000 bit/s", "CAN", vec![0, 1, 3]),
-        ("CanBd", "CAN, 125000 bit/s", "CAN", vec![2, 3]),
+        (
+            "CanPt",
+            "CAN, 500000 bit/s",
+            "CAN",
+            false,
+            None,
+            vec![0, 1, 3],
+        ),
+        (
+            "CanBd",
+            "CAN, 125000 bit/s",
+            "CAN",
+            false,
+            None,
+            vec![2, 3],
+        ),
         (
             "CanFd",
-            "CAN FD, 2000000 bit/s",
-            "CAN FD",
+            "CAN, 500000 bit/s",
+            "CAN",
+            true,
+            Some(2_000_000),
             vec![0, 1, 4],
         ),
         (
             "EthBackbone",
             "Ethernet, 100000000 bit/s",
             "Ethernet",
+            false,
+            None,
             vec![3, 4, 5],
         ),
     ]
     .iter()
     .enumerate()
-    .map(|(id, (name, cluster, medium, ecus))| Network {
+    .map(|(id, (name, cluster, medium, can_fd, data_rate, ecus))| Network {
         id: id as u32,
         name: (*name).into(),
         cluster: (*cluster).into(),
         medium: (*medium).into(),
+        can_fd: *can_fd,
+        data_rate: *data_rate,
         ecus: ecus.clone(),
     })
     .collect();

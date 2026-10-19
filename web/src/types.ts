@@ -35,6 +35,8 @@ export interface Network {
   name: string;
   cluster: string;
   medium: string;
+  can_fd: boolean;
+  data_rate: number | null;
   ecus: number[];
 }
 
@@ -198,6 +200,8 @@ export interface MatrixEdit {
   network?: number;
   can_id?: number;
   extended?: boolean;
+  can_fd?: boolean;
+  data_rate?: number | null;
   frame_pdu?: number | null;
   cycle_ms?: number | null;
   cluster?: string;

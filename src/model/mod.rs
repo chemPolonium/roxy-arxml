@@ -170,8 +170,16 @@ pub struct Ecu {
 pub struct Network {
     pub id: u32,
     pub name: String,
+    /// Human-readable cluster text. For CAN it carries the nominal bit rate;
+    /// `can_fd` and `data_rate` carry the optional data phase separately.
     pub cluster: String,
     pub medium: String,
+    /// True when this CAN network also supports a CAN FD data phase.
+    #[serde(default)]
+    pub can_fd: bool,
+    /// CAN FD data-phase bit rate in bit/s. `None` for classic CAN/Ethernet.
+    #[serde(default)]
+    pub data_rate: Option<u64>,
     pub ecus: Vec<u32>,
 }
 

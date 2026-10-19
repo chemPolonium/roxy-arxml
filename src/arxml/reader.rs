@@ -26,6 +26,9 @@ impl<'a> Reader<'a> {
         for (_, node) in self.nodes("CAN-CLUSTER") {
             // Vector writes the bit rate as SPEED, some tools as BAUDRATE.
             let baud = number(node, "BAUDRATE").or_else(|| number(node, "SPEED"));
+            let data_rate = number(node, "CAN-FD-BAUDRATE")
+                .map(|rate| rate as u64)
+                .filter(|rate| *rate > 0);
             comm.networks.push(Network {
                 id: comm.networks.len() as u32,
                 name: short_name(node),
@@ -34,6 +37,8 @@ impl<'a> Reader<'a> {
                     None => "CAN".into(),
                 },
                 medium: "CAN".into(),
+                can_fd: data_rate.is_some(),
+                data_rate,
                 ecus: vec![],
             });
         }
@@ -47,6 +52,8 @@ impl<'a> Reader<'a> {
                     None => "Ethernet".into(),
                 },
                 medium: "Ethernet".into(),
+                can_fd: false,
+                data_rate: None,
                 ecus: vec![],
             });
         }

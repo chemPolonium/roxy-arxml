@@ -785,7 +785,11 @@ fn the_sample_uses_the_documented_naming_conventions() {
         );
     }
     assert!(
-        project.comm.networks.iter().any(|network| network.medium == "CAN FD")
+        project
+            .comm
+            .networks
+            .iter()
+            .any(|network| network.can_fd && network.data_rate.is_some())
             && project
                 .comm
                 .networks

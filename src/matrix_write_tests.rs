@@ -156,6 +156,21 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
         );
     }
 
+    for network in &project.comm.networks {
+        let written = back
+            .comm
+            .networks
+            .iter()
+            .find(|other| other.name == network.name)
+            .unwrap_or_else(|| panic!("network {} missing", network.name));
+        assert_eq!(written.can_fd, network.can_fd, "CAN FD of {}", network.name);
+        assert_eq!(
+            written.data_rate, network.data_rate,
+            "data rate of {}",
+            network.name
+        );
+    }
+
     for ecu in &project.comm.ecus {
         let written = back
             .comm
@@ -338,6 +353,8 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         name: "EthBackbone".into(),
         cluster: "Ethernet, 100000000 bit/s".into(),
         medium: "Ethernet".into(),
+        can_fd: false,
+        data_rate: None,
         ecus: vec![0, 1],
     }];
     project.comm.frames = vec![Frame {

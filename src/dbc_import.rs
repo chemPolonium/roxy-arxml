@@ -63,13 +63,14 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
         .filter(|stem| !stem.is_empty())
         .unwrap_or_else(|| "DBC".into());
     let can_fd = is_can_fd(&dbc);
-    let medium = if can_fd { "CAN FD" } else { "CAN" };
     let mut comm = Comm::default();
     comm.networks.push(Network {
         id: 0,
         name: network_name.clone(),
-        cluster: medium.to_string(),
-        medium: medium.to_string(),
+        cluster: "CAN".to_string(),
+        medium: "CAN".into(),
+        can_fd,
+        data_rate: None,
         ecus: vec![],
     });
 
@@ -512,7 +513,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             Severity::Info,
             "RXA-1135",
             None,
-            "This DBC describes CAN FD; the model keeps the medium and frame lengths, but Save Matrix writes a classic CAN cluster.".to_string(),
+            "This DBC describes CAN FD, but states no data-phase bit rate; the model keeps CAN FD support and the frame lengths, and Save Matrix writes only the nominal CAN cluster.".to_string(),
             Some(file),
             None,
         ));

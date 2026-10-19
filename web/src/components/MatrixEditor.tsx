@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import type { ByteOrder, Key, Kind, MatrixEdit, Snapshot } from "../types";
+import { formatBitRate } from "../pages";
 
 interface Props {
   kind: Kind;
@@ -11,6 +12,7 @@ interface Props {
 
 const NO_ECU = 0xffffffff;
 const CAN_RATES = [125000, 250000, 500000, 1000000];
+const CAN_FD_DATA_RATES = [1000000, 2000000, 4000000, 5000000, 8000000];
 const ETHERNET_RATES = [100000000, 1000000000];
 
 type ClusterMode = "baud" | "none" | "custom";
@@ -127,7 +129,15 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [clusterMode, setClusterMode] = useState<ClusterMode>(initialCluster.mode);
   const [baud, setBaud] = useState(initialCluster.baud);
   const [rawCluster, setRawCluster] = useState(initialCluster.raw);
-  const [medium, setMedium] = useState(network?.medium ?? "CAN");
+  const [medium, setMedium] = useState(
+    network?.medium === "CAN FD" ? "CAN" : network?.medium ?? "CAN",
+  );
+  const [canFd, setCanFd] = useState(
+    network?.can_fd ?? network?.medium === "CAN FD",
+  );
+  const [dataRate, setDataRate] = useState(
+    String(network?.data_rate ?? 2_000_000),
+  );
   const [sender, setSender] = useState(
     relationPdu && relationPdu.sender !== NO_ECU ? String(relationPdu.sender) : "",
   );
@@ -169,7 +179,19 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       : clusterMode === "none"
         ? medium.trim() || clusterPrefix
         : `${clusterPrefix}, ${baud || "?"} bit/s`;
-  const mediums = ["CAN", "CAN FD", "Ethernet"];
+  const dataRatePreview = canFd ? formatBitRate(Number(dataRate) || 0) : "";
+  const nominalPreview = formatBitRate(Number(baud) || 0);
+  const clusterReadable =
+    clusterMode === "custom"
+      ? rawCluster
+      : clusterMode === "none"
+        ? "—"
+        : ethernetMedium
+          ? nominalPreview
+          : canFd
+            ? `${nominalPreview} nominal / ${dataRatePreview} data`
+            : nominalPreview;
+  const mediums = ["CAN", "Ethernet"];
   if (!mediums.includes(medium)) mediums.push(medium);
 
   const submit = async (event: Event) => {
@@ -271,7 +293,15 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         edit.cluster = rawCluster;
         if (rawCluster.trim() === "") problem = "Cluster text cannot be empty in advanced mode.";
       }
-      edit.medium = medium;
+      edit.medium = ethernetMedium ? "Ethernet" : "CAN";
+      edit.can_fd = !ethernetMedium && canFd;
+      edit.data_rate = !ethernetMedium && canFd ? Number(dataRate) : null;
+      if (!ethernetMedium && canFd) {
+        const rate = Number(dataRate);
+        if (!Number.isFinite(rate) || rate <= 0) {
+          problem = "A CAN FD network needs a data-phase bit rate.";
+        }
+      }
     } else if (kind === "SignalGroup") {
       edit.signals = members;
     }
@@ -717,7 +747,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 <input
                   type="number"
                   min="1"
-                  max={ethernetNetwork ? 9000 : 64}
+                  max={ethernetNetwork ? 9000 : selectedNetwork?.can_fd ? 64 : 8}
                   value={length}
                   onInput={(event) =>
                     setLength((event.currentTarget as HTMLInputElement).value)
@@ -740,10 +770,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 <label className="check span-2">
                   <input
                     type="checkbox"
-                    checked={selectedNetwork?.medium === "CAN FD"}
+                    checked={selectedNetwork?.can_fd ?? false}
                     disabled
                   />
-                  CAN FD supported by the network medium
+                  CAN FD supported by the network
                 </label>
               )}
               {ethernetNetwork && (
@@ -912,8 +942,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   onChange={(event) => {
                     const next = (event.currentTarget as HTMLSelectElement).value;
                     setMedium(next);
-                    const nextRates =
-                      next.trim().toLowerCase() === "ethernet" ? ETHERNET_RATES : CAN_RATES;
+                    const ethernet = next.trim().toLowerCase() === "ethernet";
+                    setCanFd(false);
+                    const nextRates = ethernet ? ETHERNET_RATES : CAN_RATES;
                     if (!nextRates.includes(Number(baud))) {
                       setBaud(String(nextRates[0]));
                       setClusterMode("baud");
@@ -928,7 +959,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 </select>
               </label>
               <label className="field span-2">
-                <span>Bit rate</span>
+                <span>{ethernetMedium ? "Link speed" : "Nominal bit rate"}</span>
                 <select
                   value={rateValue}
                   onChange={(event) => {
@@ -950,7 +981,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   <option value="none">Not specified</option>
                   {rates.map((rate) => (
                     <option value={rate} key={rate}>
-                      {rate >= 1000000 ? `${rate / 1000000} Mbit/s` : `${rate / 1000} kbit/s`}
+                      {formatBitRate(rate)}
                     </option>
                   ))}
                   <option value="custom-rate">Custom bit rate…</option>
@@ -983,13 +1014,47 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   />
                 </label>
               )}
+              {!ethernetMedium && (
+                <label className="check span-2">
+                  <input
+                    type="checkbox"
+                    checked={canFd}
+                    onChange={(event) =>
+                      setCanFd((event.currentTarget as HTMLInputElement).checked)
+                    }
+                  />
+                  Supports CAN FD
+                </label>
+              )}
+              {!ethernetMedium && canFd && (
+                <label className="field span-2">
+                  <span>CAN FD data bit rate</span>
+                  <select
+                    value={dataRate}
+                    onChange={(event) =>
+                      setDataRate((event.currentTarget as HTMLSelectElement).value)
+                    }
+                  >
+                    {CAN_FD_DATA_RATES.map((rate) => (
+                      <option value={rate} key={rate}>
+                        {formatBitRate(rate)}
+                      </option>
+                    ))}
+                    {!CAN_FD_DATA_RATES.includes(Number(dataRate)) && (
+                      <option value={dataRate}>{formatBitRate(Number(dataRate) || 0)}</option>
+                    )}
+                  </select>
+                </label>
+              )}
               <div className="field span-2">
-                <span>Cluster</span>
-                <div className="preview-line mono">{clusterPreview || "—"}</div>
+                <span>Bit rates</span>
+                <div className="preview-line mono">{clusterReadable || "—"}</div>
                 <span className="inline-note">
-                  The writer expects{" "}
-                  <code>{clusterPrefix}, &lt;bit rate&gt; bit/s</code>. Choose a rate here
-                  instead of typing the string.
+                  {ethernetMedium
+                    ? "The writer expects Ethernet, <link speed> bit/s."
+                    : canFd
+                      ? "CAN FD keeps the nominal bit rate and adds a separate data-phase bit rate."
+                      : "The writer expects CAN, <nominal bit rate> bit/s."}
                 </span>
               </div>
             </>

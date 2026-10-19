@@ -304,6 +304,38 @@ async fn an_enum_value_table_becomes_a_generated_texttable_type() {
 }
 
 #[tokio::test]
+async fn a_can_fd_network_is_a_can_network_with_a_data_rate() {
+    let app = app();
+    call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({
+            "kind": "Network",
+            "edit": {
+                "name": "CanFdTest",
+                "medium": "CAN",
+                "cluster": "CAN, 500000 bit/s",
+                "can_fd": true,
+                "data_rate": 2000000
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let network = created["project"]["comm"]["networks"]
+        .as_array()
+        .expect("networks")
+        .iter()
+        .find(|network| network["name"] == "CanFdTest")
+        .expect("the CAN FD network");
+    assert_eq!(network["medium"], "CAN");
+    assert_eq!(network["can_fd"], true);
+    assert_eq!(network["data_rate"], 2_000_000);
+}
+
+#[tokio::test]
 async fn an_ethernet_network_and_frame_can_be_created_through_the_api() {
     let app = app();
     call(&app, Method::POST, "/api/sample", Value::Null).await;

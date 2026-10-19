@@ -86,8 +86,10 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 页面表格支持按列排序和文本过滤；右侧 `PROPERTIES` 显示所选对象的详情，引用项和
 `Used by` 列表均可点击跳转。矩阵对象（ECU、Network、Frame、PDU、Signal、Signal Group）
 可以直接 `New` 新建，或从属性面板 `Edit` 修改字段、`Rename` 改名、`Delete` 删除。
-Network 的 Cluster 不要求手写字符串：编辑器用 `Medium` 和 `Bit rate` 生成
-`CAN, 500000 bit/s`，只有选择“Advanced: raw cluster text”时才直接编辑原文。
+Network 的 Cluster 不要求手写字符串：编辑器用 `Medium`（CAN / Ethernet）和 `Nominal bit rate`
+生成速率文本；CAN 勾选 `Supports CAN FD` 后，再单独填写 `CAN FD data bit rate`，
+表格显示为 `500 kbit/s nominal / 2 Mbit/s data`，不再需要数零。只有选择
+“Advanced: raw cluster text”时才直接编辑原文。
 
 Signal 的 `Enumeration / value table` 可以增删值表行：值是原始整数，标签是枚举名。
 非空值表会让生成的 Data Type 成为带 `TEXTTABLE` compu method 的枚举类型；值必须唯一，
@@ -95,7 +97,8 @@ Signal 的 `Enumeration / value table` 可以增删值表行：值是原始整�
 重新生成即可。
 
 Frame 编辑器包含名称、网络、CAN ID、Addressing mode（Standard/Extended）、长度、周期、
-PDU 映射和 Sender / Receiver 双侧列表；CAN FD 是网络介质属性，编辑器只显示该网络是否支持。
+PDU 映射和 Sender / Receiver 双侧列表；CAN FD 是 CAN network 的属性，由 `Supports CAN FD`
+和独立的 data-phase bit rate 表示。
 Signal 的物理编码放在 `Computation Method` 的 Linear / Text Table / Units 标签页中，
 Scale-Linear 使用同一组 Factor/Offset。PDU 与 Frame 在本模型中是一对一映射。
 
@@ -114,8 +117,8 @@ Units 和 Compu Methods 是与 Signal 同级的独立目录页：
 
 ## 车载以太网
 
-Network 的 `Medium` 可选 `CAN`、`CAN FD` 或 `Ethernet`。Ethernet 的 Cluster 同样是
-结构化编辑，例如：
+Network 的 `Medium` 可选 `CAN` 或 `Ethernet`。CAN 可以单独勾选 `Supports CAN FD`，
+并填写 data-phase bit rate；Ethernet 的 Cluster 同样是结构化编辑，例如：
 
 ```text
 Ethernet, 100000000 bit/s
@@ -209,7 +212,7 @@ Ethernet, 100000000 bit/s
 | RXA-1132 | DBC 的每信号接收者被合并成每 PDU 的并集 |
 | RXA-1133 | DBC 报文/节点注释没有字段可放 |
 | RXA-1134 | 一条 DBC 消息有多个发送节点，取第一个 |
-| RXA-1135 | CAN FD 只保留介质与长度，写回矩阵是经典 CAN |
+| RXA-1135 | DBC 说明 CAN FD 但没有 data-phase bit rate，写回只有 nominal CAN cluster |
 | RXA-1136 | 同名信号或信号组被改名或取第一个 |
 | RXA-1137 | 扩展帧 ID 写回会变成标准帧 |
 | RXA-1138 | DBC 属性、初始值、环境变量和信号类型不导入 |

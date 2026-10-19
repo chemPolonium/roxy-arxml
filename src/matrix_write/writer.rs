@@ -363,6 +363,20 @@ impl<'a> MatrixWriter<'a> {
                         ),
                     ));
                 }
+                if network.can_fd {
+                    match network.data_rate {
+                        Some(rate) => {
+                            let _ = writeln!(cluster, "      <CAN-FD-BAUDRATE>{rate}</CAN-FD-BAUDRATE>");
+                        }
+                        None => self.lines.push(ReportLine::new(
+                            ReportKind::Note,
+                            "RXA-3309",
+                            Some(Key::new(Kind::Network, network.id)),
+                            format!("Network {}", network.name),
+                            "CAN FD is enabled but no data-phase bit rate is stated; the written cluster keeps only the nominal rate.".to_string(),
+                        )),
+                    }
+                }
                 cluster.push_str(
                     "    </CAN-CLUSTER-CONDITIONAL>\n  </CAN-CLUSTER-VARIANTS>\n</CAN-CLUSTER>",
                 );

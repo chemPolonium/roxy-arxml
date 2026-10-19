@@ -369,6 +369,8 @@ pub fn add_network(project: &mut Project, name: &str) -> Option<u32> {
         name: name.trim().to_string(),
         cluster: name.trim().to_string(),
         medium: "CAN".into(),
+        can_fd: false,
+        data_rate: None,
         ecus: vec![],
     });
     project.matrix_edited = true;
