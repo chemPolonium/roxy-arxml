@@ -5,8 +5,11 @@ export type BottomTab = "problems" | "generation" | "export" | "matrix";
 interface Props {
   snapshot: Snapshot;
   tab: BottomTab;
+  height: number;
   onTab: (tab: BottomTab) => void;
   onSelect: (key: Key) => void;
+  onResizeStart: (event: PointerEvent) => void;
+  onResetLayout: () => void;
 }
 
 const TABS: { id: BottomTab; label: string }[] = [
@@ -56,9 +59,25 @@ function label(kind: ReportKind): string {
   }
 }
 
-export function Reports({ snapshot, tab, onTab, onSelect }: Props) {
+export function Reports({
+  snapshot,
+  tab,
+  height,
+  onTab,
+  onSelect,
+  onResizeStart,
+  onResetLayout,
+}: Props) {
   return (
-    <section className="bottom">
+    <section className="bottom" style={{ height: `${height}px` }}>
+      <div
+        className="resize-handle horizontal"
+        role="separator"
+        aria-orientation="horizontal"
+        title="Drag to resize the bottom panel; double-click to reset"
+        onPointerDown={onResizeStart}
+        onDblClick={onResetLayout}
+      />
       <div className="tabs">
         {TABS.map((item) => (
           <button

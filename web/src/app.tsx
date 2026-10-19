@@ -18,6 +18,36 @@ const STAGE_LABEL: Record<Snapshot["stage"], string> = {
   Exported: "Exported",
 };
 
+type PanelAxis = "left" | "right" | "bottom";
+
+interface PanelLayout {
+  left: number;
+  right: number;
+  bottom: number;
+}
+
+const DEFAULT_LAYOUT: PanelLayout = { left: 196, right: 320, bottom: 210 };
+const LAYOUT_KEY = "roxy-arxml.layout";
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function loadLayout(): PanelLayout {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY);
+    if (!raw) return DEFAULT_LAYOUT;
+    const saved = JSON.parse(raw) as Partial<PanelLayout>;
+    return {
+      left: clamp(Number(saved.left) || DEFAULT_LAYOUT.left, 150, 420),
+      right: clamp(Number(saved.right) || DEFAULT_LAYOUT.right, 240, 620),
+      bottom: clamp(Number(saved.bottom) || DEFAULT_LAYOUT.bottom, 120, 520),
+    };
+  } catch {
+    return DEFAULT_LAYOUT;
+  }
+}
+
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [page, setPage] = useState<PageId>("overview");
@@ -32,6 +62,73 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [layout, setLayout] = useState<PanelLayout>(loadLayout);
+  const dragStart = useRef<{
+    axis: PanelAxis;
+    x: number;
+    y: number;
+    layout: PanelLayout;
+  } | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+    } catch {
+      // A private-mode browser may refuse storage; the layout still works for
+      // this session.
+    }
+  }, [layout]);
+
+  const moveResize = (event: PointerEvent) => {
+    const start = dragStart.current;
+    if (!start) return;
+    if (start.axis === "left") {
+      setLayout((current) => ({
+        ...current,
+        left: clamp(start.layout.left + event.clientX - start.x, 150, 420),
+      }));
+    } else if (start.axis === "right") {
+      setLayout((current) => ({
+        ...current,
+        right: clamp(start.layout.right - (event.clientX - start.x), 240, 620),
+      }));
+    } else {
+      setLayout((current) => ({
+        ...current,
+        bottom: clamp(start.layout.bottom - (event.clientY - start.y), 120, 520),
+      }));
+    }
+  };
+
+  const stopResize = () => {
+    dragStart.current = null;
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    window.removeEventListener("pointermove", moveResize);
+    window.removeEventListener("pointerup", stopResize);
+    window.removeEventListener("pointercancel", stopResize);
+  };
+
+  const startResize = (axis: PanelAxis, event: PointerEvent) => {
+    event.preventDefault();
+    stopResize();
+    dragStart.current = {
+      axis,
+      x: event.clientX,
+      y: event.clientY,
+      layout,
+    };
+    document.body.style.cursor = axis === "bottom" ? "row-resize" : "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", moveResize);
+    window.addEventListener("pointerup", stopResize);
+    window.addEventListener("pointercancel", stopResize);
+  };
+
+  const resetLayout = () => {
+    stopResize();
+    setLayout(DEFAULT_LAYOUT);
+  };
 
   useEffect(() => {
     api
@@ -357,7 +454,12 @@ export function App() {
         </div>
       )}
 
-      <div className="workspace">
+      <div
+        className="workspace"
+        style={{
+          gridTemplateColumns: `${layout.left}px 5px minmax(0, 1fr) 5px ${layout.right}px`,
+        }}
+      >
         <nav className="sidebar">
           <div className="sidebar-title">PAGES</div>
           {PAGES.map((item) => (
@@ -379,6 +481,15 @@ export function App() {
             <div>{snapshot.counts.types} data types</div>
           </div>
         </nav>
+
+        <div
+          className="resize-handle vertical"
+          role="separator"
+          aria-orientation="vertical"
+          title="Drag to resize the page list; double-click to reset"
+          onPointerDown={(event) => startResize("left", event)}
+          onDblClick={resetLayout}
+        />
 
         <main className="main">
           <div className="main-head">
@@ -449,6 +560,15 @@ export function App() {
           </div>
         </main>
 
+        <div
+          className="resize-handle vertical"
+          role="separator"
+          aria-orientation="vertical"
+          title="Drag to resize the inspector; double-click to reset"
+          onPointerDown={(event) => startResize("right", event)}
+          onDblClick={resetLayout}
+        />
+
         <Inspector
           inspect={inspect}
           selected={selected}
@@ -467,6 +587,9 @@ export function App() {
       <Reports
         snapshot={snapshot}
         tab={bottom}
+        height={layout.bottom}
+        onResizeStart={(event) => startResize("bottom", event)}
+        onResetLayout={resetLayout}
         onTab={setBottom}
         onSelect={(key) => {
           setSelected(key);

@@ -90,6 +90,9 @@ Network 的 Cluster 不要求手写字符串：编辑器用 `Medium` 和 `Bit ra
 所有改变工程的操作都进入撤销历史，工具栏的 `Undo` / `Redo` 或 `Ctrl+Z` /
 `Ctrl+Shift+Z`（`Ctrl+Y`）可以前后移动；在输入框里时保留浏览器原生的文本撤销。
 
+左侧页面栏、右侧属性面板和底部日志栏之间的分隔线可以拖动调整大小，双击分隔线恢复默认布局；
+布局保存在浏览器本地。
+
 ## 车载以太网
 
 Network 的 `Medium` 可选 `CAN`、`CAN FD` 或 `Ethernet`。Ethernet 的 Cluster 同样是
