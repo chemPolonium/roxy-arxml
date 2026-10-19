@@ -68,6 +68,7 @@ export function DataTable({ model, selected, filter, onSelect }: Props) {
                 {row.cells.map((cell, index) => (
                   <td
                     key={index}
+                    title={cell.title}
                     className={[
                       cell.right ? "right" : "",
                       cell.mono ? "mono" : "",

@@ -6,6 +6,7 @@ import type {
   Key,
   Kind,
   Network,
+  Pdu,
   Snapshot,
 } from "./types";
 
@@ -88,6 +89,7 @@ export interface Cell {
   count?: number;
   mono?: boolean;
   right?: boolean;
+  title?: string;
 }
 
 export interface Column {
@@ -151,6 +153,16 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
     model.interfaces.find((item) => item.id === id)?.name ?? "—";
   const names = (ids: number[], lookup: (id: number) => string) =>
     ids.length === 0 ? "—" : ids.map(lookup).join(", ");
+  const pduSenderCell = (pdu: Pdu): Cell => {
+    const ids = pdu.senders.length > 0 ? pdu.senders : pdu.sender === 0xffffffff ? [] : [pdu.sender];
+    const labels = ids.map(ecuName).filter((name) => name !== "—");
+    if (labels.length === 0) return { text: "—", tone: "muted" };
+    if (labels.length === 1) return { text: labels[0] };
+    return {
+      text: `${labels[0]} +${labels.length - 1}`,
+      title: labels.join(", "),
+    };
+  };
 
   switch (page) {
     case "ecus":
@@ -226,7 +238,7 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
         columns: [
           { label: "Name" },
           { label: "Frame" },
-          { label: "Sender" },
+            { label: "Senders" },
           { label: "Receivers" },
           { label: "Signals" },
           { label: "Length" },
@@ -236,7 +248,7 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
           cells: [
             { text: pdu.name },
             { text: frameName(pdu.frame), tone: "muted" },
-            { text: ecuName(pdu.sender) },
+            pduSenderCell(pdu),
             { text: names(pdu.receivers, ecuName), tone: "muted" },
             { text: `${pdu.signals.length}`, right: true },
             { text: `${pdu.length} B`, right: true },
