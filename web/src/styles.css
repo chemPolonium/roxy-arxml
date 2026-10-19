@@ -277,6 +277,9 @@ button.danger:hover { background: #fff5f5; border-color: #cf8585; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; }
 .checks.scroll { max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
 .form-error { margin-top: 10px; padding: 7px 9px; border-radius: 4px; background: #fff1f1; color: #a11a1a; border: 1px solid #efc4c4; }
+.preview-line { margin-top: 4px; padding: 6px 8px; background: #f8fafc; border: 1px dashed #c7d5e5; border-radius: 4px; color: #334155; }
+.inline-note { margin-top: 3px; color: var(--muted); font-size: 11px; }
+.inline-note code { background: #eef2f7; padding: 1px 3px; border-radius: 3px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 
 @media (max-width: 1040px) {

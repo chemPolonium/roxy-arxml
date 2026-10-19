@@ -84,6 +84,8 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 页面表格支持按列排序和文本过滤；右侧 `PROPERTIES` 显示所选对象的详情，引用项和
 `Used by` 列表均可点击跳转。矩阵对象（ECU、Network、Frame、PDU、Signal、Signal Group）
 可以直接 `New` 新建，或从属性面板 `Edit` 修改字段、`Rename` 改名、`Delete` 删除。
+Network 的 Cluster 不要求手写字符串：编辑器用 `Medium` 和 `Bit rate` 生成
+`CAN, 500000 bit/s`，只有选择“Advanced: raw cluster text”时才直接编辑原文。
 
 所有改变工程的操作都进入撤销历史，工具栏的 `Undo` / `Redo` 或 `Ctrl+Z` /
 `Ctrl+Shift+Z`（`Ctrl+Y`）可以前后移动；在输入框里时保留浏览器原生的文本撤销。

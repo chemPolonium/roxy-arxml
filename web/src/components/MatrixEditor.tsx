@@ -10,6 +10,22 @@ interface Props {
 }
 
 const NO_ECU = 0xffffffff;
+const COMMON_RATES = [125000, 250000, 500000, 1000000];
+
+type ClusterMode = "baud" | "none" | "custom";
+
+function parseCluster(cluster: string, medium: string): {
+  mode: ClusterMode;
+  baud: string;
+  raw: string;
+} {
+  const match = /^CAN,\s*(\d+)\s*bit\/s$/i.exec(cluster.trim());
+  if (match) return { mode: "baud", baud: match[1], raw: cluster };
+  if (cluster.trim() === "" || cluster === medium || cluster === "CAN" || cluster === "CAN FD") {
+    return { mode: "none", baud: "", raw: cluster };
+  }
+  return { mode: "custom", baud: "", raw: cluster };
+}
 
 const LABELS: Partial<Record<Kind, string>> = {
   Ecu: "ECU",
@@ -76,7 +92,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     frame ? `0x${frame.can_id.toString(16).toUpperCase()}` : "0x100",
   );
   const [cycle, setCycle] = useState(frame?.cycle_ms?.toString() ?? "");
-  const [cluster, setCluster] = useState(network?.cluster ?? "CAN, 500000 bit/s");
+  const initialCluster = parseCluster(
+    network?.cluster ?? "CAN, 500000 bit/s",
+    network?.medium ?? "CAN",
+  );
+  const [clusterMode, setClusterMode] = useState<ClusterMode>(initialCluster.mode);
+  const [baud, setBaud] = useState(initialCluster.baud);
+  const [rawCluster, setRawCluster] = useState(initialCluster.raw);
   const [medium, setMedium] = useState(network?.medium ?? "CAN");
   const [sender, setSender] = useState(
     pdu && pdu.sender !== NO_ECU ? String(pdu.sender) : "",
@@ -88,6 +110,22 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [saving, setSaving] = useState(false);
 
   const label = LABELS[kind] ?? kind;
+  const rateValue =
+    clusterMode === "custom"
+      ? "raw"
+      : clusterMode === "none"
+        ? "none"
+        : COMMON_RATES.includes(Number(baud))
+          ? baud
+          : "custom-rate";
+  const clusterPreview =
+    clusterMode === "custom"
+      ? rawCluster
+      : clusterMode === "none"
+        ? medium.trim() || "CAN"
+        : `CAN, ${baud || "?"} bit/s`;
+  const mediums = ["CAN", "CAN FD"];
+  if (!mediums.includes(medium)) mediums.push(medium);
 
   const submit = async (event: Event) => {
     event.preventDefault();
@@ -134,7 +172,18 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.length = num(length, "Length");
       edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "Cycle time");
     } else if (kind === "Network") {
-      edit.cluster = cluster;
+      if (clusterMode === "baud") {
+        const rate = num(baud, "Bit rate");
+        if (rate != null) {
+          if (rate <= 0) problem = "Bit rate must be greater than zero.";
+          else edit.cluster = `CAN, ${Math.trunc(rate)} bit/s`;
+        }
+      } else if (clusterMode === "none") {
+        edit.cluster = medium.trim() || "CAN";
+      } else {
+        edit.cluster = rawCluster;
+        if (rawCluster.trim() === "") problem = "Cluster text cannot be empty in advanced mode.";
+      }
       edit.medium = medium;
     } else if (kind === "SignalGroup") {
       edit.signals = members;
@@ -431,23 +480,84 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
           {kind === "Network" && (
             <>
               <label className="field span-2">
-                <span>Cluster</span>
-                <input
-                  value={cluster}
-                  onInput={(event) =>
-                    setCluster((event.currentTarget as HTMLInputElement).value)
+                <span>Medium</span>
+                <select
+                  value={medium}
+                  onChange={(event) =>
+                    setMedium((event.currentTarget as HTMLSelectElement).value)
                   }
-                />
+                >
+                  {mediums.map((item) => (
+                    <option value={item} key={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
               </label>
               <label className="field span-2">
-                <span>Medium</span>
-                <input
-                  value={medium}
-                  onInput={(event) =>
-                    setMedium((event.currentTarget as HTMLInputElement).value)
-                  }
-                />
+                <span>Bit rate</span>
+                <select
+                  value={rateValue}
+                  onChange={(event) => {
+                    const value = (event.currentTarget as HTMLSelectElement).value;
+                    if (value === "none") {
+                      setClusterMode("none");
+                    } else if (value === "raw") {
+                      setClusterMode("custom");
+                      if (rawCluster === "") setRawCluster("CAN, 500000 bit/s");
+                    } else if (value === "custom-rate") {
+                      setClusterMode("baud");
+                      if (COMMON_RATES.includes(Number(baud))) setBaud("");
+                    } else {
+                      setClusterMode("baud");
+                      setBaud(value);
+                    }
+                  }}
+                >
+                  <option value="none">Not specified</option>
+                  {COMMON_RATES.map((rate) => (
+                    <option value={rate} key={rate}>
+                      {rate >= 1000000 ? `${rate / 1000000} Mbit/s` : `${rate / 1000} kbit/s`}
+                    </option>
+                  ))}
+                  <option value="custom-rate">Custom bit rate…</option>
+                  <option value="raw">Advanced: raw cluster text</option>
+                </select>
               </label>
+              {clusterMode === "baud" && !COMMON_RATES.includes(Number(baud)) && (
+                <label className="field span-2">
+                  <span>Custom bit rate (bit/s)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="500000"
+                    value={baud}
+                    onInput={(event) =>
+                      setBaud((event.currentTarget as HTMLInputElement).value)
+                    }
+                  />
+                </label>
+              )}
+              {clusterMode === "custom" && (
+                <label className="field span-2">
+                  <span>Raw cluster text</span>
+                  <input
+                    value={rawCluster}
+                    placeholder="CAN, 500000 bit/s"
+                    onInput={(event) =>
+                      setRawCluster((event.currentTarget as HTMLInputElement).value)
+                    }
+                  />
+                </label>
+              )}
+              <div className="field span-2">
+                <span>Cluster</span>
+                <div className="preview-line mono">{clusterPreview || "—"}</div>
+                <span className="inline-note">
+                  The writer expects <code>CAN, &lt;bit rate&gt; bit/s</code>. Choose a
+                  rate here instead of typing the string.
+                </span>
+              </div>
             </>
           )}
 
