@@ -35,10 +35,17 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
   const change = <K extends keyof Rules>(key: K, value: Rules[K]) =>
     setRules((current) => ({ ...current, [key]: value }));
 
+  const commit = (next: Rules) => {
+    setRules(next);
+    onApply(next);
+  };
+
   const chooseOption = (section: number, index: number) => {
-    if (section === 0) change("grouping", GROUPINGS[index]);
-    if (section === 1) change("naming", NAMINGS[index]);
-    if (section === 2) change("type_mapping", TYPES[index]);
+    const next = { ...rules };
+    if (section === 0) next.grouping = GROUPINGS[index];
+    if (section === 1) next.naming = NAMINGS[index];
+    if (section === 2) next.type_mapping = TYPES[index];
+    commit(next);
   };
 
   return (
@@ -59,6 +66,7 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
             onInput={(event) =>
               change("interface_prefix", (event.currentTarget as HTMLInputElement).value)
             }
+            onBlur={() => onApply(rules)}
           />
         </label>
         <label className="field">
@@ -68,17 +76,19 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
             onInput={(event) =>
               change("package", (event.currentTarget as HTMLInputElement).value)
             }
+            onBlur={() => onApply(rules)}
           />
         </label>
         <label className="check">
           <input
             type="checkbox"
+            disabled={busy}
             checked={rules.skip_duplicate_signals}
             onChange={(event) =>
-              change(
-                "skip_duplicate_signals",
-                (event.currentTarget as HTMLInputElement).checked,
-              )
+              commit({
+                ...rules,
+                skip_duplicate_signals: (event.currentTarget as HTMLInputElement).checked,
+              })
             }
           />
           Skip duplicate signal definitions
@@ -86,12 +96,13 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
         <label className="check">
           <input
             type="checkbox"
+            disabled={busy}
             checked={rules.preserve_signal_width}
             onChange={(event) =>
-              change(
-                "preserve_signal_width",
-                (event.currentTarget as HTMLInputElement).checked,
-              )
+              commit({
+                ...rules,
+                preserve_signal_width: (event.currentTarget as HTMLInputElement).checked,
+              })
             }
           />
           Preserve exact signal width in numerictype
@@ -110,11 +121,15 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
               <label className="check" key={pdu.id}>
                 <input
                   type="checkbox"
+                  disabled={busy}
                   checked={included}
                   onChange={(event) => {
                     const checked = (event.currentTarget as HTMLInputElement).checked;
                     const others = rules.excluded_pdus.filter((id) => id !== pdu.id);
-                    change("excluded_pdus", checked ? others : [...others, pdu.id]);
+                    commit({
+                      ...rules,
+                      excluded_pdus: checked ? others : [...others, pdu.id],
+                    });
                   }}
                 />
                 {pdu.name}
@@ -135,6 +150,7 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
             {section.options.map((option, index) => (
               <button
                 key={option.name}
+                disabled={busy}
                 className={`rule-option ${option.current ? "current" : ""}`}
                 onClick={() => chooseOption(sectionIndex, index)}
               >
