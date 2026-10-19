@@ -4,7 +4,7 @@ use super::*;
 
 /// The fields the matrix form can change. Only the ones the edited kind uses are set,
 /// so one form serves every kind and the model decides what a field means.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct MatrixEdit {
     pub name: Option<String>,
     pub pdu: Option<u32>,
@@ -17,8 +17,10 @@ pub struct MatrixEdit {
     pub min: Option<f64>,
     pub max: Option<f64>,
     /// `Some(None)` clears the unit; `None` leaves it alone.
+    #[serde(default, deserialize_with = "double_option")]
     pub unit: Option<Option<String>>,
     /// `Some(None)` detaches the PDU from its frame.
+    #[serde(default, deserialize_with = "double_option")]
     pub frame: Option<Option<u32>>,
     pub sender: Option<u32>,
     /// The complete receiver list for a PDU. `None` leaves it alone.
@@ -28,9 +30,21 @@ pub struct MatrixEdit {
     pub network: Option<u32>,
     pub can_id: Option<u32>,
     /// `Some(None)` clears the cycle time.
+    #[serde(default, deserialize_with = "double_option")]
     pub cycle_ms: Option<Option<u32>>,
     pub cluster: Option<String>,
     pub medium: Option<String>,
+}
+
+/// JSON has no "missing" value, so `Option<Option<T>>` would collapse both the
+/// absent field and an explicit `null` to `None`. This keeps an explicit `null`
+/// as `Some(None)`, which is how the form clears a unit, frame or cycle time.
+fn double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    <Option<T> as serde::Deserialize>::deserialize(deserializer).map(Some)
 }
 
 /// Create an object from the form and apply the rest of the fields. The object exists

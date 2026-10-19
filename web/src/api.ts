@@ -1,8 +1,10 @@
 import type {
+  CreateResponse,
   FileResponse,
   ExportReport,
   InspectResponse,
   Kind,
+  MatrixEdit,
   MatrixReport,
   PlanResponse,
   RuleOptionsResponse,
@@ -47,6 +49,10 @@ export const api = {
   exportEcus: (ecus: number[]) => post<Snapshot>("/api/export-ecus", { ecus }),
   rename: (kind: Kind, id: number, name: string) =>
     post<Snapshot>("/api/matrix/rename", { kind, id, name }),
+  createObject: (kind: Kind, edit: MatrixEdit) =>
+    post<CreateResponse>("/api/matrix/create", { kind, edit }),
+  updateObject: (kind: Kind, id: number, edit: MatrixEdit) =>
+    post<Snapshot>("/api/matrix/update", { kind, id, edit }),
   deleteObject: (kind: Kind, id: number) =>
     post<Snapshot>("/api/matrix/delete", { kind, id }),
 };

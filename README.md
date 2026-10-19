@@ -83,7 +83,7 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 
 页面表格支持按列排序和文本过滤；右侧 `PROPERTIES` 显示所选对象的详情，引用项和
 `Used by` 列表均可点击跳转。矩阵对象（ECU、Network、Frame、PDU、Signal、Signal Group）
-支持在属性面板中重命名和删除。
+可以直接 `New` 新建，或从属性面板 `Edit` 修改字段、`Rename` 改名、`Delete` 删除。
 
 ## AUTOSAR 命名
 
@@ -118,6 +118,8 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 | POST | `/api/export-ecus` | 更新导出 ECU 选择 |
 | POST | `/api/matrix/rename` | 重命名矩阵对象 |
 | POST | `/api/matrix/delete` | 删除矩阵对象 |
+| POST | `/api/matrix/create` | 新建矩阵对象 |
+| POST | `/api/matrix/update` | 修改矩阵对象字段 |
 
 所有会改变工程的操作返回新的完整快照，前端不需要自行推测变更结果。
 

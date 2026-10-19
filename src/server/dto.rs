@@ -7,6 +7,27 @@ use crate::model::{
     RuleOption, Rules, Stage,
 };
 
+/// The result of creating a matrix object: the new state and the id the frontend
+/// should select.
+#[derive(Serialize)]
+pub struct CreateResponse {
+    pub project: Snapshot,
+    pub id: u32,
+}
+
+#[derive(Deserialize)]
+pub struct CreateRequest {
+    pub kind: Kind,
+    pub edit: crate::matrix::MatrixEdit,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateRequest {
+    pub kind: Kind,
+    pub id: u32,
+    pub edit: crate::matrix::MatrixEdit,
+}
+
 /// Everything the workbench needs to paint one revision of the project.
 #[derive(Serialize)]
 pub struct Snapshot {

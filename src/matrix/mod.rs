@@ -578,5 +578,4 @@ mod edit;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
 pub use edit::{MatrixEdit, apply_edit, create};

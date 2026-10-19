@@ -142,6 +142,36 @@ export interface Rules {
   excluded_pdus: number[];
 }
 
+/// The patch accepted by the matrix editor. A missing field means "leave it
+/// alone"; `null` clears an optional value.
+export interface MatrixEdit {
+  name?: string;
+  pdu?: number;
+  start_bit?: number;
+  length?: number;
+  signed?: boolean;
+  byte_order?: ByteOrder;
+  factor?: number;
+  offset?: number;
+  min?: number;
+  max?: number;
+  unit?: string | null;
+  frame?: number | null;
+  sender?: number;
+  receivers?: number[];
+  signals?: number[];
+  network?: number;
+  can_id?: number;
+  cycle_ms?: number | null;
+  cluster?: string;
+  medium?: string;
+}
+
+export interface CreateResponse {
+  project: Snapshot;
+  id: number;
+}
+
 export interface Fix {
   ConfirmType?: number;
   ResetElement?: number;

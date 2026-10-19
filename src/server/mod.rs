@@ -70,6 +70,8 @@ pub fn router(state: AppState) -> Router {
         .route("/export-ecus", post(handlers::export_ecus))
         .route("/matrix/rename", post(handlers::rename_object))
         .route("/matrix/delete", post(handlers::delete_object))
+        .route("/matrix/create", post(handlers::create_object))
+        .route("/matrix/update", post(handlers::update_object))
         .fallback(handlers::api_not_found)
         .with_state(state);
 

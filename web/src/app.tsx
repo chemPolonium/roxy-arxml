@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { Key, PlanResponse, RuleOptionsResponse, Rules, Snapshot } from "./types";
+import type { Key, Kind, MatrixEdit, PlanResponse, RuleOptionsResponse, Rules, Snapshot } from "./types";
 import { api, download, readBase64 } from "./api";
 import { DataTable } from "./components/Table";
 import { Inspector } from "./components/Inspector";
 import { RulesPage } from "./components/RulesPage";
 import { HelpPage } from "./components/HelpPage";
 import { ExportPreview } from "./components/ExportPreview";
+import { MatrixEditor } from "./components/MatrixEditor";
 import { Reports, reportHeadline, type BottomTab } from "./components/Reports";
-import { PAGES, countFor, nameOf, tableFor, type PageId } from "./pages";
+import { PAGES, countFor, isMatrixKind, kindLabel, nameOf, tableFor, type PageId } from "./pages";
 
 const STAGE_LABEL: Record<Snapshot["stage"], string> = {
   Empty: "Nothing imported",
@@ -25,6 +26,7 @@ export function App() {
   const [inspectLoading, setInspectLoading] = useState(false);
   const [options, setOptions] = useState<RuleOptionsResponse | null>(null);
   const [plan, setPlan] = useState<PlanResponse | null>(null);
+  const [editor, setEditor] = useState<{ kind: Kind; editKey: Key | null } | null>(null);
   const [bottom, setBottom] = useState<BottomTab>("problems");
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
@@ -218,12 +220,33 @@ export function App() {
     );
   };
 
+  const saveMatrixEdit = async (edit: MatrixEdit): Promise<string | null> => {
+    if (!editor) return "The matrix form is not open.";
+    try {
+      if (editor.editKey == null) {
+        const response = await api.createObject(editor.kind, edit);
+        setSnapshot(response.project);
+        setSelected({ kind: editor.kind, id: response.id });
+      } else {
+        const next = await api.updateObject(editor.kind, editor.editKey.id, edit);
+        setSnapshot(next);
+        setSelected(editor.editKey);
+      }
+      setBottom("problems");
+      return null;
+    } catch (reason) {
+      return reason instanceof Error ? reason.message : String(reason);
+    }
+  };
+
   if (!snapshot) {
     return <div className="boot">Connecting to the Roxy backend…</div>;
   }
 
   const table = tableFor(snapshot, page);
   const pageInfo = PAGES.find((item) => item.id === page);
+  const matrixKind =
+    pageInfo?.kind != null && isMatrixKind(pageInfo.kind) ? pageInfo.kind : null;
   const reviewCount = snapshot.model.types.filter((type) => type.needs_review).length;
 
   return (
@@ -327,6 +350,15 @@ export function App() {
                 Confirm {reviewCount} data types
               </button>
             )}
+            {matrixKind && (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => setEditor({ kind: matrixKind, editKey: null })}
+              >
+                New {kindLabel(matrixKind)}
+              </button>
+            )}
           </div>
 
           <div className="main-body">
@@ -377,6 +409,7 @@ export function App() {
             const target = PAGES.find((item) => item.kind === key.kind);
             if (target) setPage(target.id);
           }}
+          onEdit={(key) => setEditor({ kind: key.kind, editKey: key })}
           onRename={renameSelected}
           onDelete={deleteSelected}
         />
@@ -392,6 +425,16 @@ export function App() {
           if (target) setPage(target.id);
         }}
       />
+      {editor && (
+        <MatrixEditor
+          key={`${editor.kind}-${editor.editKey?.id ?? "new"}`}
+          kind={editor.kind}
+          editKey={editor.editKey}
+          snapshot={snapshot}
+          onClose={() => setEditor(null)}
+          onSave={saveMatrixEdit}
+        />
+      )}
       {busy && <div className="busy">Working…</div>}
     </div>
   );

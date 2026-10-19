@@ -9,9 +9,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use super::{
-    AppState, ExportEcusRequest, FileResponse, ImportRequest, InspectRequest, InspectResponse,
-    ObjectRequest, PlanResponse, RenameRequest, RuleOptionsResponse, RuleSection, RulesRequest,
-    Snapshot, TypeIdsRequest, TypeNameRequest,
+    AppState, CreateRequest, CreateResponse, ExportEcusRequest, FileResponse, ImportRequest,
+    InspectRequest, InspectResponse, ObjectRequest, PlanResponse, RenameRequest,
+    RuleOptionsResponse, RuleSection, RulesRequest, Snapshot, TypeIdsRequest, TypeNameRequest,
+    UpdateRequest,
 };
 use crate::model::{Diagnostic, Phase, Project, Severity, Stage};
 use crate::{export, import, matrix, matrix_write, mock, model};
@@ -286,6 +287,28 @@ pub async fn rename_object(
             "That name is empty or already used by another object of the same kind.",
         ));
     }
+    Ok(Json(Snapshot::of(&project)))
+}
+
+pub async fn create_object(
+    State(state): State<AppState>,
+    Json(request): Json<CreateRequest>,
+) -> ApiResult<Json<CreateResponse>> {
+    let mut project = state.project.write().await;
+    let id = matrix::create(&mut project, request.kind, &request.edit).map_err(ApiError::bad)?;
+    Ok(Json(CreateResponse {
+        project: Snapshot::of(&project),
+        id,
+    }))
+}
+
+pub async fn update_object(
+    State(state): State<AppState>,
+    Json(request): Json<UpdateRequest>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut project = state.project.write().await;
+    let key = model::Key::new(request.kind, request.id);
+    matrix::apply_edit(&mut project, key, &request.edit).map_err(ApiError::bad)?;
     Ok(Json(Snapshot::of(&project)))
 }
 

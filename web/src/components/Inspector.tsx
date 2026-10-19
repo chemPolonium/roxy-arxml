@@ -1,15 +1,25 @@
 import type { InspectResponse, Key, Row, Value } from "../types";
+import { isMatrixKind } from "../pages";
 
 interface Props {
   inspect: InspectResponse | null;
   selected: Key | null;
   loading: boolean;
   onSelect: (key: Key) => void;
+  onEdit: (key: Key) => void;
   onRename: (key: Key) => void;
   onDelete: (key: Key) => void;
 }
 
-export function Inspector({ inspect, selected, loading, onSelect, onRename, onDelete }: Props) {
+export function Inspector({
+  inspect,
+  selected,
+  loading,
+  onSelect,
+  onEdit,
+  onRename,
+  onDelete,
+}: Props) {
   if (selected == null) {
     return (
       <aside className="inspector">
@@ -27,15 +37,16 @@ export function Inspector({ inspect, selected, loading, onSelect, onRename, onDe
     );
   }
 
-  const matrixKinds = ["Ecu", "Network", "Frame", "Pdu", "Signal", "SignalGroup"];
+  const matrixKind = isMatrixKind(selected.kind);
 
   return (
     <aside className="inspector">
       <h2>PROPERTIES</h2>
       <div className="inspector-path">
         <span>{inspect.description || selected.kind}</span>
-        {matrixKinds.includes(selected.kind) && (
+        {matrixKind && (
           <span className="inspector-actions">
+            <button onClick={() => onEdit(selected)}>Edit</button>
             <button onClick={() => onRename(selected)}>Rename</button>
             <button className="danger" onClick={() => onDelete(selected)}>
               Delete

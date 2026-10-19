@@ -1,0 +1,493 @@
+import { useState } from "preact/hooks";
+import type { ByteOrder, Key, Kind, MatrixEdit, Snapshot } from "../types";
+
+interface Props {
+  kind: Kind;
+  editKey: Key | null;
+  snapshot: Snapshot;
+  onClose: () => void;
+  onSave: (edit: MatrixEdit) => Promise<string | null>;
+}
+
+const NO_ECU = 0xffffffff;
+
+const LABELS: Partial<Record<Kind, string>> = {
+  Ecu: "ECU",
+  Network: "Network",
+  Frame: "Frame",
+  Pdu: "PDU",
+  Signal: "Signal",
+  SignalGroup: "Signal Group",
+};
+
+export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props) {
+  const signal =
+    kind === "Signal"
+      ? snapshot.comm.signals.find((item) => item.id === editKey?.id)
+      : undefined;
+  const pdu =
+    kind === "Pdu" ? snapshot.comm.pdus.find((item) => item.id === editKey?.id) : undefined;
+  const frame =
+    kind === "Frame"
+      ? snapshot.comm.frames.find((item) => item.id === editKey?.id)
+      : undefined;
+  const network =
+    kind === "Network"
+      ? snapshot.comm.networks.find((item) => item.id === editKey?.id)
+      : undefined;
+  const group =
+    kind === "SignalGroup"
+      ? snapshot.comm.groups.find((item) => item.id === editKey?.id)
+      : undefined;
+  const ecu =
+    kind === "Ecu" ? snapshot.comm.ecus.find((item) => item.id === editKey?.id) : undefined;
+
+  const [name, setName] = useState(
+    signal?.name ??
+      pdu?.name ??
+      frame?.name ??
+      network?.name ??
+      group?.name ??
+      ecu?.name ??
+      "",
+  );
+  const [pduId, setPduId] = useState(
+    signal?.pdu != null ? String(signal.pdu) : snapshot.comm.pdus[0]?.id?.toString() ?? "",
+  );
+  const [startBit, setStartBit] = useState(String(signal?.start_bit ?? 0));
+  const [length, setLength] = useState(
+    String(signal?.length ?? pdu?.length ?? frame?.length ?? 8),
+  );
+  const [signed, setSigned] = useState(signal?.signed ?? false);
+  const [byteOrder, setByteOrder] = useState<ByteOrder>(
+    signal?.byte_order ?? "LeastSignificantFirst",
+  );
+  const [factor, setFactor] = useState(String(signal?.factor ?? 1));
+  const [offset, setOffset] = useState(String(signal?.offset ?? 0));
+  const [min, setMin] = useState(String(signal?.min ?? 0));
+  const [max, setMax] = useState(String(signal?.max ?? 0));
+  const [unit, setUnit] = useState(signal?.unit ?? "");
+  const [networkId, setNetworkId] = useState(
+    frame?.network != null
+      ? String(frame.network)
+      : snapshot.comm.networks[0]?.id?.toString() ?? "",
+  );
+  const [canId, setCanId] = useState(
+    frame ? `0x${frame.can_id.toString(16).toUpperCase()}` : "0x100",
+  );
+  const [cycle, setCycle] = useState(frame?.cycle_ms?.toString() ?? "");
+  const [cluster, setCluster] = useState(network?.cluster ?? "CAN, 500000 bit/s");
+  const [medium, setMedium] = useState(network?.medium ?? "CAN");
+  const [sender, setSender] = useState(
+    pdu && pdu.sender !== NO_ECU ? String(pdu.sender) : "",
+  );
+  const [receivers, setReceivers] = useState<number[]>(pdu?.receivers ?? []);
+  const [frameId, setFrameId] = useState(pdu?.frame != null ? String(pdu.frame) : "");
+  const [members, setMembers] = useState<number[]>(group?.signals ?? []);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const label = LABELS[kind] ?? kind;
+
+  const submit = async (event: Event) => {
+    event.preventDefault();
+    let problem: string | null = null;
+    const num = (raw: string, field: string): number | undefined => {
+      if (raw.trim() === "") {
+        problem = `${field} is required.`;
+        return undefined;
+      }
+      const value = Number(raw);
+      if (!Number.isFinite(value)) {
+        problem = `${field} must be a number.`;
+        return undefined;
+      }
+      return value;
+    };
+    const edit: MatrixEdit = { name: name.trim() };
+    if (name.trim() === "") problem = `A ${label} needs a name.`;
+
+    if (kind === "Signal") {
+      edit.pdu = num(pduId, "PDU");
+      edit.start_bit = num(startBit, "Start bit");
+      edit.length = num(length, "Length");
+      edit.factor = num(factor, "Factor");
+      edit.offset = num(offset, "Offset");
+      edit.min = num(min, "Minimum");
+      edit.max = num(max, "Maximum");
+      edit.signed = signed;
+      edit.byte_order = byteOrder;
+      edit.unit = unit.trim() === "" ? null : unit.trim();
+    } else if (kind === "Pdu") {
+      edit.length = num(length, "Length");
+      edit.sender = sender === "" ? NO_ECU : Number(sender);
+      edit.receivers = receivers;
+      edit.frame = frameId === "" ? null : Number(frameId);
+    } else if (kind === "Frame") {
+      edit.network = num(networkId, "Network");
+      const rawId = canId.trim().toLowerCase();
+      const parsed = rawId.startsWith("0x")
+        ? Number.parseInt(rawId.slice(2), 16)
+        : Number(rawId);
+      if (!Number.isFinite(parsed)) problem = "CAN ID must be a number or 0x… hex value.";
+      edit.can_id = parsed;
+      edit.length = num(length, "Length");
+      edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "Cycle time");
+    } else if (kind === "Network") {
+      edit.cluster = cluster;
+      edit.medium = medium;
+    } else if (kind === "SignalGroup") {
+      edit.signals = members;
+    }
+
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setError(null);
+    setSaving(true);
+    try {
+      const message = await onSave(edit);
+      if (message) setError(message);
+      else onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <form className="modal" onSubmit={(event) => void submit(event)}>
+        <div className="modal-head">
+          <h2>
+            {editKey == null ? "New" : "Edit"} {label}
+          </h2>
+          <button type="button" className="link" onClick={onClose}>
+            close
+          </button>
+        </div>
+
+        <div className="form-grid">
+          <label className="field span-2">
+            <span>Name</span>
+            <input
+              autoFocus
+              value={name}
+              onInput={(event) => setName((event.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+
+          {kind === "Signal" && (
+            <>
+              <label className="field">
+                <span>PDU</span>
+                <select
+                  value={pduId}
+                  onChange={(event) =>
+                    setPduId((event.currentTarget as HTMLSelectElement).value)
+                  }
+                >
+                  {snapshot.comm.pdus.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>Byte order</span>
+                <select
+                  value={byteOrder}
+                  onChange={(event) =>
+                    setByteOrder(
+                      (event.currentTarget as HTMLSelectElement).value as ByteOrder,
+                    )
+                  }
+                >
+                  <option value="LeastSignificantFirst">Intel / little endian</option>
+                  <option value="MostSignificantFirst">Motorola / big endian</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Start bit</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={startBit}
+                  onInput={(event) =>
+                    setStartBit((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>Length (bit)</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="64"
+                  value={length}
+                  onInput={(event) =>
+                    setLength((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={signed}
+                  onChange={(event) =>
+                    setSigned((event.currentTarget as HTMLInputElement).checked)
+                  }
+                />
+                Signed
+              </label>
+              <label className="field">
+                <span>Factor</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={factor}
+                  onInput={(event) =>
+                    setFactor((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>Offset</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={offset}
+                  onInput={(event) =>
+                    setOffset((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>Minimum</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={min}
+                  onInput={(event) =>
+                    setMin((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>Maximum</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={max}
+                  onInput={(event) =>
+                    setMax((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+              <label className="field span-2">
+                <span>Unit</span>
+                <input
+                  value={unit}
+                  placeholder="(none)"
+                  onInput={(event) =>
+                    setUnit((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+            </>
+          )}
+
+          {kind === "Pdu" && (
+            <>
+              <label className="field">
+                <span>Length (byte)</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="64"
+                  value={length}
+                  onInput={(event) =>
+                    setLength((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>Frame</span>
+                <select
+                  value={frameId}
+                  onChange={(event) =>
+                    setFrameId((event.currentTarget as HTMLSelectElement).value)
+                  }
+                >
+                  <option value="">(none)</option>
+                  {snapshot.comm.frames.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>Sender</span>
+                <select
+                  value={sender}
+                  onChange={(event) =>
+                    setSender((event.currentTarget as HTMLSelectElement).value)
+                  }
+                >
+                  <option value="">(none)</option>
+                  {snapshot.comm.ecus.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="field span-2">
+                <span>Receivers</span>
+                <div className="checks">
+                  {snapshot.comm.ecus.map((item) => (
+                    <label className="check" key={item.id}>
+                      <input
+                        type="checkbox"
+                        checked={receivers.includes(item.id)}
+                        onChange={(event) => {
+                          const checked = (event.currentTarget as HTMLInputElement).checked;
+                          setReceivers((current) =>
+                            checked
+                              ? [...current, item.id]
+                              : current.filter((id) => id !== item.id),
+                          );
+                        }}
+                      />
+                      {item.name}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {kind === "Frame" && (
+            <>
+              <label className="field">
+                <span>Network</span>
+                <select
+                  value={networkId}
+                  onChange={(event) =>
+                    setNetworkId((event.currentTarget as HTMLSelectElement).value)
+                  }
+                >
+                  {snapshot.comm.networks.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>CAN ID</span>
+                <input
+                  value={canId}
+                  placeholder="0x100"
+                  onInput={(event) =>
+                    setCanId((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>Length (byte)</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="64"
+                  value={length}
+                  onInput={(event) =>
+                    setLength((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>Cycle (ms)</span>
+                <input
+                  type="number"
+                  min="1"
+                  value={cycle}
+                  placeholder="(none)"
+                  onInput={(event) =>
+                    setCycle((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+            </>
+          )}
+
+          {kind === "Network" && (
+            <>
+              <label className="field span-2">
+                <span>Cluster</span>
+                <input
+                  value={cluster}
+                  onInput={(event) =>
+                    setCluster((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+              <label className="field span-2">
+                <span>Medium</span>
+                <input
+                  value={medium}
+                  onInput={(event) =>
+                    setMedium((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+            </>
+          )}
+
+          {kind === "SignalGroup" && (
+            <div className="field span-2">
+              <span>Members</span>
+              <div className="checks scroll">
+                {snapshot.comm.signals.map((item) => (
+                  <label className="check" key={item.id}>
+                    <input
+                      type="checkbox"
+                      checked={members.includes(item.id)}
+                      onChange={(event) => {
+                        const checked = (event.currentTarget as HTMLInputElement).checked;
+                        setMembers((current) =>
+                          checked
+                            ? [...current, item.id]
+                            : current.filter((id) => id !== item.id),
+                        );
+                      }}
+                    />
+                    {item.name}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {error && <div className="form-error">{error}</div>}
+
+        <div className="modal-actions">
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={saving}>
+            {saving ? "Saving…" : editKey == null ? `Create ${label}` : "Save changes"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

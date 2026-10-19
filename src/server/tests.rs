@@ -79,6 +79,90 @@ async fn the_export_endpoint_returns_a_checked_document() {
 }
 
 #[tokio::test]
+async fn matrix_objects_can_be_created_and_updated_through_the_api() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let pdu = sample["comm"]["pdus"][0]["id"].clone();
+
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Ecu", "edit": {"name": "AuxEcu"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let ecu_id = created["id"].as_u64().expect("the new ECU id");
+    assert!(created["project"]["comm"]["ecus"]
+        .as_array()
+        .expect("ECUs")
+        .iter()
+        .any(|ecu| ecu["id"] == ecu_id && ecu["name"] == "AuxEcu"));
+
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({
+            "kind": "Signal",
+            "edit": {
+                "name": "AuxSignal",
+                "pdu": pdu,
+                "start_bit": 0,
+                "length": 8,
+                "factor": 1,
+                "offset": 0,
+                "min": 0,
+                "max": 255,
+                "unit": "km/h"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let signal_id = created["id"].as_u64().expect("the new signal id");
+
+    let (status, updated) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({
+            "kind": "Signal",
+            "id": signal_id,
+            "edit": {"name": "AuxSignal2", "start_bit": 8, "length": 16}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let signal = updated["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["id"] == signal_id)
+        .expect("the edited signal");
+    assert_eq!(signal["name"], "AuxSignal2");
+    assert_eq!(signal["start_bit"], 8);
+    assert_eq!(signal["length"], 16);
+    assert_eq!(signal["unit"], "km/h");
+
+    let (status, updated) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Signal", "id": signal_id, "edit": {"unit": null}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let signal = updated["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["id"] == signal_id)
+        .expect("the edited signal");
+    assert!(signal["unit"].is_null(), "an explicit null must clear the unit");
+}
+
+#[tokio::test]
 async fn an_unknown_api_route_is_a_404_not_the_index_page() {
     let (status, _) = call(&app(), Method::GET, "/api/nope", Value::Null).await;
     assert_eq!(status, StatusCode::NOT_FOUND);

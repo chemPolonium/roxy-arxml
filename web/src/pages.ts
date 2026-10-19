@@ -39,6 +39,32 @@ export const PAGES: { id: PageId; label: string; kind?: Kind }[] = [
   { id: "help", label: "Help" },
 ];
 
+export const MATRIX_KINDS: Kind[] = [
+  "Ecu",
+  "Network",
+  "Frame",
+  "Pdu",
+  "Signal",
+  "SignalGroup",
+];
+
+export function isMatrixKind(kind: Kind): boolean {
+  return MATRIX_KINDS.includes(kind);
+}
+
+export function kindLabel(kind: Kind): string {
+  switch (kind) {
+    case "Ecu":
+      return "ECU";
+    case "Pdu":
+      return "PDU";
+    case "SignalGroup":
+      return "Signal Group";
+    default:
+      return kind;
+  }
+}
+
 export type Tone = "danger" | "warning" | "success" | "muted" | "accent";
 
 export interface Cell {
