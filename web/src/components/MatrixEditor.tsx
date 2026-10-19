@@ -347,7 +347,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <form className="modal" onSubmit={(event) => void submit(event)}>
+      <form
+        className={kind === "Frame" ? "modal frame-modal" : "modal"}
+        onSubmit={(event) => void submit(event)}
+      >
         <div className="modal-head">
           <h2>
             {editKey == null ? "New" : "Edit"} {label}
@@ -701,6 +704,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
 
           {kind === "Frame" && (
             <>
+              <div className="frame-columns span-2">
+                <div className="frame-column">
               <label className="field">
                 <span>Network</span>
                 <select
@@ -828,6 +833,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   </span>
                 )}
               </div>
+              </div>
+              <div className="frame-column frame-relations">
+                <h3 className="frame-section-title">Sender / Receiver</h3>
               {framePduId !== "" && (
                 <>
                   <label className="field">
@@ -930,6 +938,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   </div>
                 </>
               )}
+              {framePduId === "" && (
+                <p className="hint">
+                  Choose a PDU on the left to edit its sender and receivers.
+                </p>
+              )}
+              </div>
+              </div>
             </>
           )}
 

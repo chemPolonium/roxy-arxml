@@ -341,16 +341,13 @@ button.danger:hover { background: #fff5f5; border-color: #cf8585; }
   padding: 16px;
   background: rgb(15 23 42 / 38%);
 }
-.modal {
-  width: min(520px, 100%);
-  max-height: min(720px, 92vh);
-  overflow: auto;
-  background: var(--panel);
-  border: 1px solid #c7d5e5;
-  border-radius: 8px;
-  padding: 14px;
-  box-shadow: 0 18px 50px rgb(15 23 42 / 24%);
-}
+.modal { width: min(520px, 100%); max-height: min(720px, 92vh); overflow: auto; background: var(--panel); border: 1px solid #c7d5e5; border-radius: 8px; padding: 14px; box-shadow: 0 18px 50px rgb(15 23 42 / 24%); }
+.modal.frame-modal { width: min(900px, 100%); }
+.frame-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.frame-column { display: grid; gap: 2px; align-content: start; min-width: 0; }
+.frame-relations { border-left: 1px solid var(--line); padding-left: 16px; }
+.frame-section-title { margin: 2px 0 6px; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.frame-relations .relation-list select { height: 132px; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
 .modal-head h2 { margin: 0; font-size: 16px; color: #0f172a; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
@@ -418,4 +415,6 @@ button.danger:hover { background: #fff5f5; border-color: #cf8585; }
   .rules-page { grid-template-columns: 1fr; }
   .overview-row { grid-template-columns: 1fr; }
   .actions button { padding: 4px 7px; }
+  .frame-columns { grid-template-columns: 1fr; }
+  .frame-relations { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; }
 }
