@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { ByteOrder, Ecu, Key, Kind, MatrixEdit, Snapshot } from "../types";
 import { formatBitRate } from "../pages";
 
@@ -63,27 +63,61 @@ function SenderChecks({
   onChange: (ids: number[]) => void;
   empty: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => {
+      if (root.current && !root.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+
   if (options.length === 0) return <span className="inline-note">{empty}</span>;
+  const selectedNames = options
+    .filter((ecu) => selected.includes(ecu.id))
+    .map((ecu) => ecu.name);
+
   return (
-    <div className="checks scroll sender-checks">
-      {options.map((ecu) => (
-        <label className="check" key={ecu.id}>
-          <input
-            type="checkbox"
-            disabled={disabled}
-            checked={selected.includes(ecu.id)}
-            onChange={(event) => {
-              const checked = (event.currentTarget as HTMLInputElement).checked;
-              onChange(
-                checked
-                  ? [...selected, ecu.id]
-                  : selected.filter((id) => id !== ecu.id),
-              );
-            }}
-          />
-          {ecu.name}
-        </label>
-      ))}
+    <div className="sender-multiselect" ref={root}>
+      <button
+        type="button"
+        className="sender-select"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className={selectedNames.length === 0 ? "placeholder" : ""}>
+          {selectedNames.length === 0 ? "Select ECUs…" : selectedNames.join(", ")}
+        </span>
+        <span className="sender-caret">▾</span>
+      </button>
+      {open && (
+        <div className="sender-menu" role="listbox" aria-multiselectable="true">
+          {options.map((ecu) => (
+            <label className="sender-option" key={ecu.id}>
+              <input
+                type="checkbox"
+                checked={selected.includes(ecu.id)}
+                onChange={(event) => {
+                  const checked = (event.currentTarget as HTMLInputElement).checked;
+                  onChange(
+                    checked
+                      ? [...selected, ecu.id]
+                      : selected.filter((id) => id !== ecu.id),
+                  );
+                }}
+              />
+              {ecu.name}
+            </label>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
