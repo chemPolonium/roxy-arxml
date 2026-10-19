@@ -72,7 +72,7 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 ## 使用流程
 
 1. `Import Matrix` 选择 ARXML/DBC（可多选），或 `Load Sample`。
-2. 在左侧页面检查 ECUs、Networks、Frames、PDUs、Signals、Signal Groups。
+2. 在左侧页面按 Networks → ECUs → Frames → PDUs → Signal Groups → Signals → Compu Methods → Units 的顺序检查矩阵。
 3. 在 `Mapping Rules` 选择分组、命名、类型映射，设置包路径、接口前缀和排除的 PDU。
 4. `Generate Interfaces`：生成 Interface、Data Element、Data Type，并显示逐条报告。
 5. 在 `Interfaces / Data Elements / Data Types` 检查结果；类型是按位宽猜测的会标
