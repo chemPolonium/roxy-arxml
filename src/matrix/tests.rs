@@ -1,0 +1,794 @@
+//! Matrix edit tests: ids, relations, refusal paths and generation after an edit.
+
+use super::*;
+use crate::model;
+
+fn project() -> Project {
+    let mut project = crate::mock::sample(None);
+    model::apply_generation(&mut project);
+    project
+}
+
+#[test]
+fn an_added_object_takes_an_id_nothing_else_holds() {
+    let mut project = project();
+    let pdu = project.comm.pdus[0].id;
+    let first = add_signal(&mut project, "AddedSignal", pdu, 0, 8).expect("the PDU is there");
+    let second = add_signal(&mut project, "AddedAgain", pdu, 8, 8).expect("the PDU is there");
+    assert!(
+        second > first,
+        "ids must climb above what the matrix already used"
+    );
+    let ids: BTreeSet<u32> = project.comm.signals.iter().map(|s| s.id).collect();
+    assert_eq!(
+        ids.len(),
+        project.comm.signals.len(),
+        "two signals share one id"
+    );
+    assert!(
+        project
+            .comm
+            .pdus
+            .iter()
+            .find(|carried| carried.id == pdu)
+            .is_some_and(|carried| carried.signals.contains(&second)),
+        "an added signal must sit in its PDU's list too, or generation never sees it"
+    );
+}
+
+/// Deleting a PDU has to take its signals; a signal with no PDU cannot be reached
+/// by any later step, so leaving it behind would be inventing an object.
+#[test]
+fn deleting_a_pdu_takes_its_signals_and_leaves_no_reference_behind() {
+    let mut project = project();
+    let pdu = project
+        .comm
+        .pdus
+        .iter()
+        .find(|carried| !carried.signals.is_empty())
+        .map(|carried| Key::new(Kind::Pdu, carried.id))
+        .expect("the sample has a PDU with signals");
+    let impact = delete_impact(&project, pdu);
+    assert_eq!(impact.pdus, 1);
+    assert!(
+        impact.signals > 0,
+        "the dialog must count the signals: {impact:?}"
+    );
+
+    let removal = delete(&mut project, pdu);
+    assert_eq!(removal.signals, impact.signals);
+    assert_eq!(
+        project.comm.pdus.iter().filter(|c| c.id == pdu.id).count(),
+        0,
+        "the PDU must be gone"
+    );
+    assert!(
+        project
+            .comm
+            .signals
+            .iter()
+            .all(|signal| project.comm.pdu(signal.pdu).is_some()),
+        "a signal was left pointing at the deleted PDU"
+    );
+    assert!(
+        project.comm.pdus.iter().all(|carried| carried
+            .signals
+            .iter()
+            .all(|id| project.comm.signal(*id).is_some())),
+        "a PDU still lists a signal that is gone"
+    );
+    assert!(
+        project.comm.groups.iter().all(|group| group
+            .signals
+            .iter()
+            .all(|id| project.comm.signal(*id).is_some())),
+        "a signal group still lists a signal that is gone"
+    );
+}
+
+#[test]
+fn a_removal_names_everything_it_takes() {
+    let project = project();
+    let frame = project.comm.frames[0].name.clone();
+    let impact = delete_impact(&project, Key::new(Kind::Frame, project.comm.frames[0].id));
+    let sentence = impact.sentence();
+    assert!(
+        sentence.contains(&frame) && sentence.contains("frame"),
+        "the sentence must name the object: {sentence}"
+    );
+    let gone = delete_impact(
+        &project,
+        Key::new(Kind::Network, project.comm.networks[0].id),
+    );
+    assert!(
+        gone.frames > 0,
+        "a network delete must count the frames that lose it"
+    );
+    let ghost = delete_impact(&project, Key::new(Kind::Signal, u32::MAX - 3));
+    assert!(
+        ghost.is_nothing() && ghost.sentence().contains("no longer in the matrix"),
+        "an id that is not in the matrix must say so, not count zero of everything: {}",
+        ghost.sentence()
+    );
+}
+
+/// Deleting the last ECU of a PDU must not leave a sender id that nothing answers.
+#[test]
+fn deleting_an_ecu_clears_the_relations_it_was_in() {
+    let mut project = project();
+    let sender = project
+        .comm
+        .pdus
+        .iter()
+        .find(|carried| carried.sender != u32::MAX && !carried.receivers.is_empty())
+        .cloned()
+        .expect("the sample has a PDU with a sender and receivers");
+    let ecu = Key::new(Kind::Ecu, sender.sender);
+    let removal = delete(&mut project, ecu);
+    assert!(!removal.is_nothing());
+    let after = project.comm.pdu(sender.id).expect("the PDU is still there");
+    assert_eq!(
+        after.sender,
+        u32::MAX,
+        "the deleted ECU is still the sender"
+    );
+    assert!(
+        after
+            .receivers
+            .iter()
+            .all(|id| project.comm.ecu(*id).is_some()),
+        "a receiver points at the deleted ECU"
+    );
+    assert!(
+        project.comm.networks.iter().all(|network| network
+            .ecus
+            .iter()
+            .all(|id| project.comm.ecu(*id).is_some())),
+        "a network still lists the deleted ECU"
+    );
+    assert!(
+        !project.export_ecus.contains(&ecu.id),
+        "the export scope still ticks an ECU that is gone"
+    );
+}
+
+/// Regeneration after a delete is what proves the matrix is still consistent: it
+/// must neither panic nor lose a signal that is still there.
+#[test]
+fn the_matrix_still_generates_after_a_delete() {
+    let mut project = project();
+    let signal = project.comm.signals[2].id;
+    delete(&mut project, Key::new(Kind::Signal, signal));
+    let report = model::apply_generation(&mut project);
+    let remaining = project.comm.signals.len();
+    assert_eq!(
+        project
+            .model
+            .elements
+            .iter()
+            .filter(|element| element
+                .source_signal
+                .is_some_and(|id| project.comm.signal(id).is_some()))
+            .count(),
+        project
+            .model
+            .elements
+            .iter()
+            .filter(|element| element.source_signal.is_some())
+            .count(),
+        "a data element traces to a signal the matrix no longer has"
+    );
+    assert!(remaining > 0, "the delete must not empty the matrix");
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.kind == model::ReportKind::Removed
+                || line.kind == model::ReportKind::Skipped),
+        "generation owes a line for what the delete took away: {:?}",
+        report.headline()
+    );
+}
+
+#[test]
+fn a_relation_is_only_moved_when_both_ends_exist() {
+    let mut project = project();
+    let signal = project.comm.signals[0].id;
+    assert!(
+        !move_signal(&mut project, signal, u32::MAX - 7),
+        "moving a signal into a PDU that is not in the matrix must be refused"
+    );
+    let target = project
+        .comm
+        .pdus
+        .iter()
+        .find(|carried| carried.id != project.comm.signal(signal).unwrap().pdu)
+        .map(|carried| carried.id)
+        .expect("the sample has more than one PDU");
+    assert!(move_signal(&mut project, signal, target));
+    assert_eq!(project.comm.signal(signal).unwrap().pdu, target);
+    assert!(
+        project
+            .comm
+            .pdu(target)
+            .is_some_and(|carried| carried.signals.contains(&signal)),
+        "the new PDU must list the signal it now carries"
+    );
+    assert!(
+        project
+            .comm
+            .pdus
+            .iter()
+            .filter(|carried| carried.id != target)
+            .all(|carried| !carried.signals.contains(&signal)),
+        "the old PDU still lists the moved signal"
+    );
+}
+
+/// Two objects of one kind cannot share an ARXML name, and an empty one cannot be
+/// written at all, so a new object is refused rather than made un-writable.
+/// The point of adding matrix objects is that generation sees them, so this checks
+/// every kind reaches the interface model, and that a name a sibling already holds
+/// cannot be taken.
+#[test]
+fn each_kind_can_be_added_renamed_and_generated_from() {
+    let mut project = project();
+    let ecu = add_ecu(&mut project, "TrailerController").expect("a fresh name");
+    let network = add_network(&mut project, "TrailerBus").expect("a fresh name");
+    let frame =
+        add_frame(&mut project, "TrailerStatus", network).expect("the network is there");
+    let pdu = add_pdu(&mut project, "TrailerData").expect("a fresh name");
+    let signal = add_signal(&mut project, "TrailerLamp", pdu, 0, 8).expect("the PDU is there");
+    let group = add_group(&mut project, "TrailerLamps").expect("a fresh name");
+    assert!(
+        add_frame(&mut project, "Orphan", 777_777).is_none(),
+        "no such network"
+    );
+
+    assert!(link_pdu_frame(&mut project, pdu, Some(frame)));
+    assert!(set_pdu_ecus(&mut project, pdu, ecu, &[]));
+    let before = project.model.elements.len();
+    let report = model::apply_generation(&mut project);
+    assert_eq!(
+        project.model.elements.len(),
+        before + 1,
+        "the new signal must add one data element, and no other: {}",
+        report.headline()
+    );
+    let made = project
+        .model
+        .elements
+        .iter()
+        .find(|element| element.source_signal == Some(signal))
+        .expect("the new signal must produce a data element");
+    let interface = project
+        .model
+        .interface(made.interface_id)
+        .expect("its interface");
+    assert_eq!(
+        interface.name, "TrailerStatus",
+        "a frame added to the matrix must group its signals the same way"
+    );
+
+    let sibling = project
+        .comm
+        .ecus
+        .iter()
+        .find(|other| other.id != ecu)
+        .map(|other| other.name.clone())
+        .expect("the sample has other ECUs");
+    assert!(
+        !rename(&mut project, Key::new(Kind::Ecu, ecu), &sibling),
+        "two ECUs cannot answer to {sibling}"
+    );
+    assert_eq!(project.comm.ecu(ecu).unwrap().name, "TrailerController");
+    assert!(rename(
+        &mut project,
+        Key::new(Kind::Ecu, ecu),
+        "  TractorUnit  "
+    ));
+    assert_eq!(project.comm.ecu(ecu).unwrap().name, "TractorUnit");
+    assert!(
+        !rename(&mut project, Key::new(Kind::SignalGroup, group), " "),
+        "an empty name cannot be written"
+    );
+    assert_eq!(
+        project.comm.groups.len(),
+        3,
+        "the sample's two groups plus the new one"
+    );
+}
+
+#[test]
+fn an_added_object_must_have_a_name_the_matrix_does_not_already_use() {
+    let mut project = project();
+    let taken = project.comm.pdus[0].name.clone();
+    assert!(
+        add_pdu(&mut project, &taken).is_none(),
+        "a second PDU called {taken:?} must be refused"
+    );
+    assert!(
+        add_pdu(&mut project, "   ").is_none(),
+        "a PDU with no name must be refused"
+    );
+    assert_eq!(
+        add_pdu(&mut project, " NewOne ").expect("a fresh name is accepted"),
+        project
+            .comm
+            .pdus
+            .iter()
+            .map(|carried| carried.id)
+            .max()
+            .unwrap_or(0),
+        "the accepted PDU must be the last one in the matrix"
+    );
+    assert_eq!(
+        project
+            .comm
+            .pdus
+            .last()
+            .map(|carried| carried.name.as_str()),
+        Some("NewOne"),
+        "the name must be written without the padding"
+    );
+    assert_eq!(
+        project
+            .comm
+            .pdus
+            .iter()
+            .filter(|carried| carried.name == taken)
+            .count(),
+        1,
+        "the refused add must not have created a second {taken}"
+    );
+}
+
+/// Deleting a signal is only half the story: the data element it produced must not
+/// go on claiming a signal the matrix no longer holds.
+#[test]
+fn a_deleted_signal_leaves_a_named_orphan_behind() {
+    let mut project = project();
+    let signal = project
+        .model
+        .elements
+        .iter()
+        .find_map(|element| element.source_signal)
+        .expect("the sample maps signals into elements");
+    let removal = delete(&mut project, Key::new(Kind::Signal, signal));
+    assert!(!removal.is_nothing());
+    assert!(
+        removal.elements > 0,
+        "the dialog must count the elements that lose their signal: {removal:?}"
+    );
+    let report = model::apply_generation(&mut project);
+    let removed: Vec<&model::ReportLine> = report
+        .lines
+        .iter()
+        .filter(|line| line.kind == model::ReportKind::Removed)
+        .collect();
+    assert!(
+        !removed.is_empty()
+            && removed
+                .iter()
+                .all(|line| line.reason.contains("no longer in the imported matrix")),
+        "generation must name the element it drops with the signal: {:?}",
+        removed.iter().map(|line| &line.reason).collect::<Vec<_>>()
+    );
+    assert!(
+        project.model.elements.iter().all(|element| element
+            .source_signal
+            .is_none_or(|id| project.comm.signal(id).is_some())),
+        "an element was left tracing to a signal the matrix no longer has"
+    );
+}
+
+/// A delete frees an id, and the next object added takes the highest id back. If a
+/// tick list still holds the dead id, the new object is silently pre-ticked.
+#[test]
+fn a_deleted_object_frees_its_id_from_every_list_that_holds_ids() {
+    let mut project = project();
+    let ecu = project
+        .comm
+        .ecus
+        .iter()
+        .map(|other| other.id)
+        .max()
+        .expect("ECUs");
+    let pdu = project
+        .comm
+        .pdus
+        .iter()
+        .map(|other| other.id)
+        .max()
+        .expect("PDUs");
+    project.export_ecus = project.comm.ecus.iter().map(|other| other.id).collect();
+    project.rules.excluded_pdus.push(pdu);
+
+    delete(&mut project, Key::new(Kind::Ecu, ecu));
+    delete(&mut project, Key::new(Kind::Pdu, pdu));
+    assert!(
+        !project.export_ecus.contains(&ecu),
+        "a dead ECU is still ticked"
+    );
+    assert!(
+        !project.rules.excluded_pdus.contains(&pdu),
+        "a dead PDU is still excluded"
+    );
+
+    let again = add_ecu(&mut project, "ReusedSlot").expect("a fresh name");
+    assert_eq!(again, ecu, "the freed id is handed out again");
+    assert!(
+        !project.export_ecus.contains(&again),
+        "a brand new ECU must not inherit the tick list of the one it replaced"
+    );
+    let pdu_again = add_pdu(&mut project, "ReusedPdu").expect("a fresh name");
+    assert_eq!(pdu_again, pdu);
+    assert!(
+        !project.rules.excluded_pdus.contains(&pdu_again),
+        "a brand new PDU must not inherit the exclusions of the one it replaced"
+    );
+}
+
+#[test]
+fn a_frame_and_its_pdu_agree_in_both_directions() {
+    let mut project = project();
+    let pdu = project.comm.pdus[0].id;
+    let frame = project.comm.frames[0].id;
+    assert!(link_pdu_frame(&mut project, pdu, Some(frame)));
+    assert_eq!(project.comm.pdu(pdu).unwrap().frame, Some(frame));
+    assert_eq!(project.comm.frame(frame).unwrap().pdu, pdu);
+    // Moving the PDU to another frame must release the first one.
+    let other = project.comm.frames[1].id;
+    assert!(link_pdu_frame(&mut project, pdu, Some(other)));
+    assert_eq!(
+        project.comm.frame(frame).unwrap().pdu,
+        u32::MAX,
+        "the frame the PDU left still points at it"
+    );
+    assert!(link_pdu_frame(&mut project, pdu, None));
+    assert!(project.comm.frames.iter().all(|f| f.pdu != pdu));
+}
+
+/// A new object is only worth having if generation sees it, so the form's create
+/// path is checked through to the interface model.
+#[test]
+fn a_new_signal_lands_in_its_pdu_and_generates() {
+    let mut project = project();
+    let pdu = project
+        .comm
+        .pdus
+        .iter()
+        .find(|pdu| !pdu.signals.is_empty())
+        .map(|pdu| pdu.id)
+        .expect("a PDU with signals");
+    let id = create(
+        &mut project,
+        Kind::Signal,
+        &MatrixEdit {
+            name: Some("BrakeLamp".into()),
+            pdu: Some(pdu),
+            start_bit: Some(0),
+            length: Some(1),
+            ..Default::default()
+        },
+    )
+    .expect("a fresh signal");
+    assert!(project.comm.signal(id).is_some());
+    assert!(
+        project.comm.pdu(pdu).unwrap().signals.contains(&id),
+        "the PDU must list the signal it now carries"
+    );
+    assert!(project.matrix_edited);
+    model::apply_generation(&mut project);
+    assert!(
+        project
+            .model
+            .elements
+            .iter()
+            .any(|element| element.source_signal == Some(id)),
+        "the new signal must produce a data element"
+    );
+}
+
+#[test]
+fn an_edit_that_does_not_fit_is_refused_and_writes_nothing() {
+    let mut project = project();
+    let signal = project.comm.signals[0].clone();
+    let error = apply_edit(
+        &mut project,
+        Key::new(Kind::Signal, signal.id),
+        &MatrixEdit {
+            start_bit: Some(60),
+            length: Some(8),
+            ..Default::default()
+        },
+    )
+    .expect_err("8 bits at bit 60 cannot fit an 8-byte PDU");
+    assert!(error.contains("do not fit"), "{error}");
+    let after = project.comm.signal(signal.id).unwrap();
+    assert_eq!(
+        (after.start_bit, after.length),
+        (signal.start_bit, signal.length),
+        "the refused edit must leave the signal as it was"
+    );
+    assert!(!project.matrix_edited, "a refused edit is not an edit");
+}
+
+#[test]
+fn a_pdu_cannot_shrink_over_the_signals_it_carries() {
+    let mut project = project();
+    let pdu = project
+        .comm
+        .pdus
+        .iter()
+        .find(|pdu| {
+            pdu.signals.iter().any(|id| {
+                project
+                    .comm
+                    .signal(*id)
+                    .is_some_and(|signal| signal.start_bit + signal.length > 8)
+            })
+        })
+        .cloned()
+        .expect("the sample has a PDU whose signals need more than one byte");
+    let error = apply_edit(
+        &mut project,
+        Key::new(Kind::Pdu, pdu.id),
+        &MatrixEdit {
+            length: Some(1),
+            ..Default::default()
+        },
+    )
+    .expect_err("one byte cannot hold signals that end past bit 8");
+    assert!(error.contains("needs at least"), "{error}");
+    assert_eq!(
+        project.comm.pdu(pdu.id).unwrap().length,
+        pdu.length,
+        "the refused length must not be written"
+    );
+}
+
+#[test]
+fn two_frames_on_one_network_cannot_share_a_can_identifier() {
+    let mut project = project();
+    let first = project
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.can_id != 0)
+        .cloned()
+        .expect("a frame with an identifier");
+    let second = project
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.id != first.id && frame.network == first.network)
+        .map(|frame| frame.id)
+        .expect("two frames on one network");
+    let error = apply_edit(
+        &mut project,
+        Key::new(Kind::Frame, second),
+        &MatrixEdit {
+            can_id: Some(first.can_id),
+            ..Default::default()
+        },
+    )
+    .expect_err("two frames on one network cannot answer to one identifier");
+    assert!(error.contains("already used"), "{error}");
+}
+
+#[test]
+fn a_refused_create_leaves_no_object_behind() {
+    let mut project = project();
+    let count = project.comm.signals.len();
+    let pdu = project.comm.pdus[0].id;
+    let error = create(
+        &mut project,
+        Kind::Signal,
+        &MatrixEdit {
+            name: Some("TooWide".into()),
+            pdu: Some(pdu),
+            start_bit: Some(0),
+            length: Some(65),
+            ..Default::default()
+        },
+    )
+    .expect_err("a 65-bit signal is not a thing");
+    assert!(error.contains("1 to 64"), "{error}");
+    assert_eq!(project.comm.signals.len(), count);
+    assert!(
+        !project
+            .comm
+            .signals
+            .iter()
+            .any(|signal| signal.name == "TooWide"),
+        "the refused object must be rolled back, not left half-made"
+    );
+    assert!(!project.matrix_edited);
+}
+
+/// The PDU form writes the whole receiver list; the sender stays what it was
+/// and can never appear in the receivers.
+#[test]
+fn the_pdu_form_replaces_the_receiver_list() {
+    let mut project = project();
+    let pdu = project
+        .comm
+        .pdus
+        .iter()
+        .find(|pdu| pdu.sender != u32::MAX)
+        .cloned()
+        .expect("a PDU with a sender");
+    let candidate = project
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.id != pdu.sender && !pdu.receivers.contains(&ecu.id))
+        .map(|ecu| ecu.id)
+        .expect("an ECU that is neither sender nor receiver yet");
+    let key = Key::new(Kind::Pdu, pdu.id);
+
+    apply_edit(
+        &mut project,
+        key,
+        &MatrixEdit {
+            receivers: Some(vec![candidate]),
+            ..Default::default()
+        },
+    )
+    .expect("one existing ECU is a valid receiver list");
+    let after = project.comm.pdu(pdu.id).expect("the PDU");
+    assert_eq!(after.receivers, vec![candidate]);
+    assert_eq!(after.sender, pdu.sender, "receivers must not move the sender");
+
+    let error = apply_edit(
+        &mut project,
+        key,
+        &MatrixEdit {
+            receivers: Some(vec![pdu.sender]),
+            ..Default::default()
+        },
+    )
+    .expect_err("the sender cannot receive its own PDU");
+    assert!(error.contains("cannot also receive"), "{error}");
+
+    let error = apply_edit(
+        &mut project,
+        key,
+        &MatrixEdit {
+            receivers: Some(vec![u32::MAX - 1]),
+            ..Default::default()
+        },
+    )
+    .expect_err("an ECU that is not in the matrix cannot receive");
+    assert!(error.contains("not in the matrix"), "{error}");
+}
+
+/// Signal-group membership is the whole member list, kept sorted and unique;
+/// creating a group with members does not leave it empty.
+#[test]
+fn the_group_form_replaces_and_sorts_its_members() {
+    let mut project = project();
+    let group = project.comm.groups[0].id;
+    let ids: Vec<u32> = project
+        .comm
+        .signals
+        .iter()
+        .take(3)
+        .map(|signal| signal.id)
+        .collect();
+    apply_edit(
+        &mut project,
+        Key::new(Kind::SignalGroup, group),
+        &MatrixEdit {
+            signals: Some(vec![ids[2], ids[0], ids[2]]),
+            ..Default::default()
+        },
+    )
+    .expect("existing signals are valid members");
+    assert_eq!(
+        project.comm.group(group).expect("the group").signals,
+        vec![ids[0], ids[2]],
+        "members are sorted and deduplicated"
+    );
+
+    let created = create(
+        &mut project,
+        Kind::SignalGroup,
+        &MatrixEdit {
+            name: Some("AddedMembers".into()),
+            signals: Some(vec![ids[1]]),
+            ..Default::default()
+        },
+    )
+    .expect("a group with one member");
+    assert_eq!(
+        project.comm.group(created).expect("the new group").signals,
+        vec![ids[1]],
+        "create must write the membership, not leave the group empty"
+    );
+
+    let error = apply_edit(
+        &mut project,
+        Key::new(Kind::SignalGroup, group),
+        &MatrixEdit {
+            signals: Some(vec![u32::MAX - 1]),
+            ..Default::default()
+        },
+    )
+    .expect_err("a missing signal cannot be a member");
+    assert!(error.contains("not a signal"), "{error}");
+}
+
+/// The built-in sample is also the naming example the Help page points at: a
+/// frame and its PDU share one content stem, the sender is part of that stem,
+/// no PDU keeps the old `P_` prefix, and a network carries a real CAN speed
+/// description instead of an opaque `PT1`. Every name is CamelCase without
+/// underscores, as the AUTOSAR SW-C naming guide asks.
+#[test]
+fn the_sample_uses_the_documented_naming_conventions() {
+    let project = project();
+    for frame in &project.comm.frames {
+        let pdu = project
+            .comm
+            .pdu(frame.pdu)
+            .expect("every sample frame carries its PDU");
+        assert_eq!(
+            frame.name, pdu.name,
+            "frame and PDU must share one content stem"
+        );
+        assert!(
+            !frame.name.contains('_'),
+            "the sample frame {} must not use underscores",
+            frame.name
+        );
+        assert!(
+            !pdu.name.starts_with("P_"),
+            "the element class already says PDU; {} must not use the old prefix",
+            pdu.name
+        );
+        assert!(
+            !frame.name.contains("Telltaib"),
+            "the sample must not keep the Telltaib typo"
+        );
+    }
+    for group in &project.comm.groups {
+        assert!(
+            !group.name.ends_with("Group") && !group.name.contains('_'),
+            "the signal group {} must name its contents, without a kind suffix",
+            group.name
+        );
+    }
+    for ecu in &project.comm.ecus {
+        assert!(
+            !ecu.name.contains('_'),
+            "the ECU {} must not use underscores",
+            ecu.name
+        );
+    }
+    for signal in &project.comm.signals {
+        assert!(
+            !signal.name.contains('_'),
+            "the signal {} must not use underscores",
+            signal.name
+        );
+        assert!(
+            signal.base_type.is_some(),
+            "the sample signal {} must declare its storage type",
+            signal.name
+        );
+    }
+    for network in &project.comm.networks {
+        assert!(
+            network.name.starts_with("Can") && !network.name.contains('_'),
+            "the sample network {} must use a descriptive CamelCase CAN name",
+            network.name
+        );
+        assert!(
+            network.cluster.starts_with("CAN, ") && network.cluster.ends_with(" bit/s"),
+            "the sample cluster text {} must state the CAN speed",
+            network.cluster
+        );
+    }
+}
+

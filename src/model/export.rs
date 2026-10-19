@@ -1,0 +1,242 @@
+//! Deciding which model objects an export writes, and which are excluded.
+
+use super::*;
+
+// ---------------------------------------------------------------------------
+// Export planning
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct ExportItem {
+    pub key: Key,
+    pub name: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ExportPlan {
+    pub interfaces: Vec<ExportItem>,
+    pub elements: Vec<ExportItem>,
+    pub types: Vec<ExportItem>,
+    /// `(key, name, why it is out, what to do about it)`. Every model object that is
+    /// not written has to appear here, so the export accounts for the whole model.
+    pub excluded: Vec<(Key, String, String, String)>,
+    pub blockers: Vec<Diagnostic>,
+}
+
+impl ExportPlan {
+    pub fn total(&self) -> usize {
+        self.interfaces.len() + self.elements.len() + self.types.len()
+    }
+
+    pub fn is_blocked(&self) -> bool {
+        self.blockers.iter().any(|d| d.severity == Severity::Error)
+    }
+}
+
+/// Dependency closure for the selected ECUs, following real references rather
+/// than name filters.
+pub fn plan_export(project: &Project) -> ExportPlan {
+    let mut plan = ExportPlan::default();
+
+    let selected: Vec<u32> = if project.export_ecus.is_empty() {
+        project.comm.ecus.iter().map(|e| e.id).collect()
+    } else {
+        project.export_ecus.clone()
+    };
+
+    let mut wanted_signals: Vec<u32> = vec![];
+    // A PDU that names no sender and no receiver belongs to no ECU, so the target
+    // selection cannot reach it. It is exported anyway: the matrix simply did not
+    // write the relation, and dropping its signals would make the file depend on a
+    // field the source never had. Interfaces are grouped by frame, not by ECU.
+    for signal in &project.comm.signals {
+        let unowned = project
+            .comm
+            .pdu(signal.pdu)
+            .is_some_and(|pdu| pdu.sender == u32::MAX && pdu.receivers.is_empty());
+        if unowned && !wanted_signals.contains(&signal.id) {
+            wanted_signals.push(signal.id);
+        }
+    }
+    for ecu in &selected {
+        for signal in &project.comm.signals {
+            let Some(pdu) = project.comm.pdu(signal.pdu) else {
+                continue;
+            };
+            let touches = pdu.sender == *ecu || pdu.receivers.contains(ecu);
+            if touches && !wanted_signals.contains(&signal.id) {
+                wanted_signals.push(signal.id);
+            }
+        }
+    }
+
+    for signal_id in &wanted_signals {
+        let Some(signal) = project.comm.signal(*signal_id) else {
+            continue;
+        };
+        let matching: Vec<&DataElement> = project
+            .model
+            .elements
+            .iter()
+            .filter(|e| e.source_signal == Some(*signal_id))
+            .collect();
+        let Some(element) = matching.first() else {
+            plan.excluded.push((
+                Key::new(Kind::Signal, *signal_id),
+                signal.name.clone(),
+                "no generated data element".into(),
+                "Generate interfaces for it, or leave it out of this export.".into(),
+            ));
+            continue;
+        };
+        if element.status == GenStatus::Conflict {
+            plan.blockers.push(
+                Diagnostic::new(
+                    Severity::Error,
+                    "RXA-3100",
+                    format!(
+                        "Data element {} conflicts with another element of the same name.",
+                        element.name
+                    ),
+                    Phase::Export,
+                )
+                .object(Key::new(Kind::DataElement, element.id))
+                .action("Rename it in Properties, or change the data element naming rule."),
+            );
+        }
+        push_element(&mut plan, project, element);
+    }
+
+    // Account for what the selection leaves out. Without this the preview lists only
+    // the survivors, so an object that is simply absent looks like nothing happened
+    // rather than like a deliberate exclusion with a reason.
+    for element in &project.model.elements {
+        let key = Key::new(Kind::DataElement, element.id);
+        if !plan.elements.iter().any(|item| item.key == key)
+            && !plan.excluded.iter().any(|(at, _, _, _)| *at == key)
+        {
+            plan.excluded.push((
+                key,
+                element.name.clone(),
+                "No selected ECU sends or receives its source signal.".into(),
+                "Tick the ECU that uses it, or leave it out of this export.".into(),
+            ));
+        }
+    }
+    for interface in &project.model.interfaces {
+        let key = Key::new(Kind::Interface, interface.id);
+        if !plan.interfaces.iter().any(|item| item.key == key)
+            && !plan.excluded.iter().any(|(at, _, _, _)| *at == key)
+        {
+            plan.excluded.push((
+                key,
+                interface.name.clone(),
+                "None of its data elements are exported.".into(),
+                "Tick the ECU that uses its data elements, or check the grouping rule.".into(),
+            ));
+        }
+    }
+    for data_type in &project.model.types {
+        let key = Key::new(Kind::DataType, data_type.id);
+        if !plan.types.iter().any(|item| item.key == key)
+            && !plan.excluded.iter().any(|(at, _, _, _)| *at == key)
+        {
+            plan.excluded.push((
+                key,
+                data_type.name.clone(),
+                "No exported data element uses it.".into(),
+                "Nothing to do: it stays in the model and out of this file.".into(),
+            ));
+        }
+    }
+
+    // One row per unconfirmed type, not one per element that uses it: the decision is
+    // per type, so an element row per user would repeat the same question.
+    for item in &plan.types {
+        let Some(data_type) = project.model.data_type(item.key.id) else {
+            continue;
+        };
+        if !data_type.needs_review {
+            continue;
+        }
+        let used = project
+            .model
+            .elements
+            .iter()
+            .filter(|element| element.data_type == Some(data_type.id))
+            .count();
+        plan.blockers.push(
+            Diagnostic::new(
+                Severity::Warning,
+                "RXA-3101",
+                format!(
+                    "Data type {} is an unconfirmed candidate used by {used} data element(s).",
+                    data_type.name
+                ),
+                Phase::Export,
+            )
+            .object(Key::new(Kind::DataType, data_type.id)),
+        );
+    }
+
+    plan
+}
+
+fn push_element(plan: &mut ExportPlan, project: &Project, element: &DataElement) {
+    if plan.elements.iter().any(|i| i.key.id == element.id) {
+        return;
+    }
+    plan.elements.push(ExportItem {
+        key: Key::new(Kind::DataElement, element.id),
+        name: element.name.clone(),
+        detail: format!("from {}", format_signal(project, element)),
+    });
+
+    if let Some(interface) = project.model.interface(element.interface_id)
+        && !plan.interfaces.iter().any(|i| i.key.id == interface.id)
+    {
+        plan.interfaces.push(ExportItem {
+            key: Key::new(Kind::Interface, interface.id),
+            name: interface.name.clone(),
+            detail: interface.package.clone(),
+        });
+    }
+
+    if let Some(id) = element.data_type
+        && let Some(data_type) = project.model.data_type(id)
+    {
+        if !plan.types.iter().any(|i| i.key.id == data_type.id) {
+            plan.types.push(ExportItem {
+                key: Key::new(Kind::DataType, data_type.id),
+                name: data_type.name.clone(),
+                detail: format!(
+                    "{} · {} bit",
+                    data_type.category.label(),
+                    data_type.size_bits
+                ),
+            });
+        }
+    } else {
+        plan.blockers.push(
+            Diagnostic::new(
+                Severity::Error,
+                "RXA-3102",
+                format!(
+                    "Data element {} has no data type; it cannot be exported.",
+                    element.name
+                ),
+                Phase::Export,
+            )
+            .object(Key::new(Kind::DataElement, element.id)),
+        );
+    }
+}
+
+fn format_signal(project: &Project, element: &DataElement) -> String {
+    element
+        .source_signal
+        .and_then(|id| project.comm.signal(id))
+        .map(|s| s.name.clone())
+        .unwrap_or_else(|| "manual object".into())
+}

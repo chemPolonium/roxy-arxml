@@ -1,0 +1,277 @@
+//! What a generation decides, and what it says about the matrix.
+
+use super::*;
+
+#[test]
+fn the_sample_generates_without_warnings() {
+    let mut project = mock::sample(None);
+    assert!(
+        project
+            .comm
+            .signals
+            .iter()
+            .all(|signal| signal.base_type.is_some()),
+        "a compliant sample declares a storage type for every signal"
+    );
+    let report = apply_generation(&mut project);
+    assert!(
+        report
+            .lines
+            .iter()
+            .all(|line| line.severity() == Severity::Info),
+        "the built-in sample must generate with 0 warnings: {:?}",
+        report
+            .lines
+            .iter()
+            .filter(|line| line.severity() != Severity::Info)
+            .map(|line| (&line.code, &line.reason))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_skipped_signal_is_reported_with_its_reason() {
+    let report = preview_generation(&sample());
+    let line = line(&report, ReportKind::Note, "EngineSpeed")
+        .expect("the duplicate EngineSpeed signal is skipped by the default rules");
+    assert!(
+        line.reason.contains("duplicate of EngineSpeed"),
+        "the reason must name the original: {}",
+        line.reason
+    );
+    assert!(line.action.is_some(), "a skip must say how to undo it");
+    assert_eq!(line.object.map(|key| key.kind), Some(Kind::Signal));
+}
+
+#[test]
+fn a_name_conflict_names_both_source_signals() {
+    let mut project = sample();
+    // The two DoorLockStatus signals sit in two frames, so only a grouping that
+    // puts one ECU's signals into one interface brings them into collision.
+    project.rules.grouping = Grouping::PerSendingEcu;
+    let report = preview_generation(&project);
+    let line = line(&report, ReportKind::Conflict, "DoorLockStatus")
+        .expect("two DoorLockStatus signals collide");
+    assert_eq!(line.code, "RXA-2202");
+    assert!(
+        line.reason.contains("naming rule") && line.reason.contains("data element #"),
+        "the reason must name the twin: {}",
+        line.reason
+    );
+    assert_eq!(line.object.map(|key| key.kind), Some(Kind::DataElement));
+}
+
+/// Two signals of one interface that share a name *and* an encoding are one
+/// data element, not a collision - that is what a matrix carrying the same
+/// signal in two frames means. Give them different encodings and the
+/// collision is real, and stays reported.
+#[test]
+fn one_signal_in_two_frames_becomes_one_element() {
+    let mut project = sample();
+    let twins: Vec<u32> = project
+        .comm
+        .signals
+        .iter()
+        .filter(|signal| signal.name == "DoorLockStatus")
+        .map(|signal| signal.id)
+        .collect();
+    assert_eq!(twins.len(), 2, "the sample carries the name twice");
+
+    let (model, report) = plan_generation(&project);
+    assert!(
+        report.lines.iter().any(|line| line.code == "RXA-2202"),
+        "two different widths under one name must collide: {:?}",
+        codes(&report)
+    );
+    assert_eq!(
+        model
+            .elements
+            .iter()
+            .filter(|element| element.name == "DoorLockStatus")
+            .count(),
+        2,
+        "a real collision keeps both elements for the operator to settle"
+    );
+
+    // Same width, same type: one element, and the other signal is named.
+    for signal in &mut project.comm.signals {
+        if signal.id == twins[1] {
+            signal.length = 1;
+        }
+    }
+    let (model, report) = plan_generation(&project);
+    assert!(
+        !report.lines.iter().any(|line| line.code == "RXA-2202"),
+        "identical encodings must not be called a collision: {:?}",
+        codes(&report)
+    );
+    let merged = report
+        .lines
+        .iter()
+        .find(|line| line.code == "RXA-2214")
+        .expect("the merged signal has to be named somewhere");
+    assert_eq!(
+        merged.object,
+        Some(Key::new(Kind::Signal, twins[1])),
+        "the line must name the signal that did not get its own element"
+    );
+    assert_eq!(
+        model
+            .elements
+            .iter()
+            .filter(|element| element.name == "DoorLockStatus")
+            .count(),
+        1,
+        "one element carries both PDUs"
+    );
+
+    // The same two signals in two different interfaces do not collide: a data
+    // element name only has to be unique inside its own interface.
+    for signal in &mut project.comm.signals {
+        if signal.id == twins[1] {
+            signal.pdu = 2;
+        }
+    }
+    let (model, report) = plan_generation(&project);
+    assert!(
+        !report.lines.iter().any(|line| line.code == "RXA-2202"),
+        "one name in two interfaces is not a collision: {:?}",
+        codes(&report)
+    );
+    assert_eq!(
+        model
+            .elements
+            .iter()
+            .filter(|element| element.name == "DoorLockStatus")
+            .count(),
+        2,
+        "each interface carries its own element"
+    );
+}
+
+/// A type taken from a base type the matrix named is not a guess, so nothing
+/// asks about it; a type taken from the bit length alone is. The scaling is
+/// not the question - the type carries it either way.
+#[test]
+fn only_an_undeclared_base_type_is_flagged() {
+    /// The platform type a matrix would name for a signal of this width.
+    fn base_for(length: u32) -> &'static str {
+        match length {
+            0..=1 => "boolean",
+            2..=8 => "uint8",
+            9..=16 => "uint16",
+            17..=32 => "uint32",
+            _ => "uint64",
+        }
+    }
+
+    let mut project = sample();
+    for signal in &mut project.comm.signals {
+        signal.base_type = Some(base_for(signal.length).into());
+    }
+    let declared = preview_generation(&project);
+    let asked: Vec<&str> = declared
+        .lines
+        .iter()
+        .filter(|line| line.code == "RXA-2211" || line.reason.contains("guess"))
+        .map(|line| line.reason.as_str())
+        .collect();
+    assert!(
+        asked.is_empty(),
+        "a matrix that named every base type still got asked to confirm a guessed type: \
+         {asked:?}"
+    );
+
+    project.comm.signals[0].base_type = None;
+    let guessed = preview_generation(&project);
+    let line = guessed
+        .lines
+        .iter()
+        .find(|line| line.code == "RXA-2211")
+        .expect("the signal without a base type makes its type a guess");
+    assert!(
+        line.reason.contains("no storage type"),
+        "the line has to say what is missing: {}",
+        line.reason
+    );
+    assert!(
+        !line.reason.contains("scaling") && !line.reason.contains("factor"),
+        "a carried scaling is not a reason to review: {}",
+        line.reason
+    );
+}
+
+#[test]
+fn hand_edited_names_survive_regeneration_and_are_reported() {
+    let mut project = sample();
+    apply_generation(&mut project);
+    let edited = project.model.elements[0].id;
+    let element = project.model.element_mut(edited).expect("element exists");
+    element.name = "OperatorChosenName".into();
+    element.status = GenStatus::Modified;
+
+    let report = apply_generation(&mut project);
+    assert!(
+        project
+            .model
+            .elements
+            .iter()
+            .any(|element| element.name == "OperatorChosenName"),
+        "a hand edit must not be overwritten"
+    );
+    let kept = line(&report, ReportKind::Kept, "OperatorChosenName")
+        .expect("the protection is reported, not silent");
+    assert!(
+        kept.reason.contains("Hand-edited name kept"),
+        "{}",
+        kept.reason
+    );
+}
+
+/// Setting a type by hand changes no name, so the protection line has to talk
+/// about the type. Saying "name kept" would point at an edit never made.
+#[test]
+fn a_hand_set_type_is_reported_as_a_type_not_a_name() {
+    let mut project = sample();
+    apply_generation(&mut project);
+    let edited = project.model.elements[0].id;
+    let name = project.model.elements[0].name.clone();
+    let other = project
+        .model
+        .types
+        .iter()
+        .find(|data_type| Some(data_type.id) != project.model.elements[0].data_type)
+        .expect("a type this element does not use yet")
+        .id;
+    let element = project.model.element_mut(edited).expect("element exists");
+    element.data_type = Some(other);
+    element.status = GenStatus::Modified;
+
+    let report = apply_generation(&mut project);
+    let kept = line(&report, ReportKind::Kept, &name).expect("the hand type is reported");
+    assert!(
+        kept.reason.contains("Hand-set data type kept"),
+        "{}",
+        kept.reason
+    );
+    assert!(
+        !kept.reason.contains("name kept"),
+        "no name was edited: {}",
+        kept.reason
+    );
+    assert_eq!(
+        kept.action,
+        Some("Accept the type you set, or choose Reset to the rules.".into()),
+        "the suggested action must name the command that does it"
+    );
+    assert_eq!(
+        project.model.element(edited).expect("element").data_type,
+        Some(other),
+        "the rules must not overwrite a type set by hand"
+    );
+}
+
+/// Every problem the tool raises has to say what to do next: the Problems list
+/// carries a Suggested action column, and an empty one leaves the operator with
+/// a finding and no way forward.
+#[test]

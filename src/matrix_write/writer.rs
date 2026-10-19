@@ -1,0 +1,559 @@
+//! The writer itself: validation, naming, and the packages for clusters, PDUs,
+//! frames, ECUs, base types and groups.
+
+use super::*;
+
+impl<'a> MatrixWriter<'a> {
+    pub(super) fn new(project: &'a Project) -> Self {
+        Self {
+            project,
+            comm: &project.comm,
+            tree: Tree::default(),
+            lines: vec![],
+            blocked: false,
+            written_groups: 0,
+            used_bases: BTreeSet::new(),
+            units: BTreeMap::new(),
+            unit_names: Names::default(),
+            pdu_names: Names::default(),
+            frame_names: Names::default(),
+            ecu_names: Names::default(),
+            network_names: Names::default(),
+            group_names: Names::default(),
+            compu_names: Names::default(),
+            pdu_group_names: Names::default(),
+            signal_names: HashMap::new(),
+            trigger_names: HashMap::new(),
+            port_names: HashMap::new(),
+            pdu_short: HashMap::new(),
+            pdu_paths: HashMap::new(),
+            signal_short: HashMap::new(),
+            signal_paths: HashMap::new(),
+            system_paths: HashMap::new(),
+            frame_short: HashMap::new(),
+            frame_paths: HashMap::new(),
+            trigger_short: HashMap::new(),
+            group_short: HashMap::new(),
+            ecu_short: HashMap::new(),
+            ecu_paths: HashMap::new(),
+            network_short: HashMap::new(),
+            ecu_ports: HashMap::new(),
+            ecu_groups: HashMap::new(),
+        }
+    }
+
+    pub(super) fn run(&mut self) {
+        self.validate();
+        if self.blocked {
+            return;
+        }
+        self.prepare_names();
+        self.write_clusters();
+        self.write_pdu_groups();
+        self.write_pdus();
+        self.write_frames();
+        self.write_ecus();
+        self.write_signals();
+        self.write_base_types();
+        self.write_signal_groups();
+        self.write_notes();
+        self.lines.insert(0, self.summary_line());
+    }
+
+    // -- validation and names -------------------------------------------------
+
+    fn validate(&mut self) {
+        if self.comm.signals.is_empty() {
+            self.block(None, "Written matrix", "The matrix has no signals, so there is nothing to write.");
+            return;
+        }
+        for signal in &self.comm.signals {
+            if self.comm.pdu(signal.pdu).is_none() {
+                self.block(
+                    Some(Key::new(Kind::Signal, signal.id)),
+                    &format!("Signal {}", signal.name),
+                    format!(
+                        "It names PDU #{}, which the matrix does not contain; its position has nowhere to go.",
+                        signal.pdu
+                    ),
+                );
+            }
+            if let Some(base) = &signal.base_type
+                && !crate::model::known_base(base)
+            {
+                self.block(
+                    Some(Key::new(Kind::Signal, signal.id)),
+                    &format!("Signal {}", signal.name),
+                    format!("It carries base type {base}, which this tool cannot write as a platform type."),
+                );
+            }
+        }
+        for pdu in &self.comm.pdus {
+            for id in &pdu.signals {
+                if self.comm.signal(*id).is_none() {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("PDU {}", pdu.name),
+                        format!("It lists signal #{id}, which no longer exists in the matrix."),
+                    );
+                }
+            }
+            if pdu.sender != u32::MAX && self.comm.ecu(pdu.sender).is_none() {
+                self.block(
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("PDU {}", pdu.name),
+                    "Its sender is not an ECU in the matrix.",
+                );
+            }
+            for id in &pdu.receivers {
+                if self.comm.ecu(*id).is_none() {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("PDU {}", pdu.name),
+                        format!("Its receiver list names ECU #{id}, which is not in the matrix."),
+                    );
+                }
+            }
+            if let Some(frame) = pdu.frame
+                && self.comm.frame(frame).is_none()
+            {
+                self.block(
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("PDU {}", pdu.name),
+                    format!("It names frame #{frame}, which no longer exists in the matrix."),
+                );
+            }
+        }
+        for frame in &self.comm.frames {
+            if frame.pdu != u32::MAX && self.comm.pdu(frame.pdu).is_none() {
+                self.block(
+                    Some(Key::new(Kind::Frame, frame.id)),
+                    &format!("Frame {}", frame.name),
+                    "It carries a PDU that is no longer in the matrix.",
+                );
+            }
+            if self.comm.network(frame.network).is_none() {
+                self.block(
+                    Some(Key::new(Kind::Frame, frame.id)),
+                    &format!("Frame {}", frame.name),
+                    "Its network is not in the matrix, so the frame has no cluster to sit under.",
+                );
+            }
+        }
+        for group in &self.comm.groups {
+            for id in &group.signals {
+                if self.comm.signal(*id).is_none() {
+                    self.block(
+                        Some(Key::new(Kind::SignalGroup, group.id)),
+                        &format!("Signal group {}", group.name),
+                        format!("It lists signal #{id}, which no longer exists in the matrix."),
+                    );
+                }
+            }
+        }
+    }
+
+    fn prepare_names(&mut self) {
+        for pdu in self.comm.pdus.clone() {
+            let key = Key::new(Kind::Pdu, pdu.id);
+            let short = self.pdu_names.unique(&pdu.name, &pdu.id.to_string());
+            self.note_rename(key, "PDU", &pdu.name, &short);
+            self.pdu_paths
+                .insert(pdu.id, format!("/Matrix/Pdus/{short}"));
+            self.pdu_short.insert(pdu.id, short);
+        }
+        for frame in self.comm.frames.clone() {
+            let key = Key::new(Kind::Frame, frame.id);
+            let short = self.frame_names.unique(&frame.name, &frame.id.to_string());
+            self.note_rename(key, "Frame", &frame.name, &short);
+            self.frame_paths
+                .insert(frame.id, format!("/Matrix/Frames/{short}"));
+            self.frame_short.insert(frame.id, short);
+        }
+        for ecu in self.comm.ecus.clone() {
+            let key = Key::new(Kind::Ecu, ecu.id);
+            let short = self.ecu_names.unique(&ecu.name, &ecu.id.to_string());
+            self.note_rename(key, "ECU", &ecu.name, &short);
+            self.ecu_paths.insert(ecu.id, format!("/ECU/{short}"));
+            self.ecu_short.insert(ecu.id, short);
+        }
+        for network in self.comm.networks.clone() {
+            let key = Key::new(Kind::Network, network.id);
+            let short = self
+                .network_names
+                .unique(&network.name, &network.id.to_string());
+            self.note_rename(key, "Network", &network.name, &short);
+            self.network_short.insert(network.id, short);
+        }
+        for signal in self.comm.signals.clone() {
+            let Some(pdu_short) = self.pdu_short.get(&signal.pdu).cloned() else {
+                continue;
+            };
+            let key = Key::new(Kind::Signal, signal.id);
+            let names = self.signal_names.entry(signal.pdu).or_default();
+            let short = names.unique(&signal.name, &signal.id.to_string());
+            self.note_rename(key, "Signal", &signal.name, &short);
+            let signal_path = format!("/Matrix/Signals/{pdu_short}/{short}");
+            let system_path = format!("/Matrix/SystemSignals/{pdu_short}/{short}");
+            self.signal_paths.insert(signal.id, signal_path);
+            self.system_paths.insert(signal.id, system_path);
+            self.signal_short.insert(signal.id, short);
+        }
+        for group in self.comm.groups.clone() {
+            let key = Key::new(Kind::SignalGroup, group.id);
+            let short = self.group_names.unique(&group.name, &group.id.to_string());
+            self.note_rename(key, "Signal group", &group.name, &short);
+            self.group_short.insert(group.id, short);
+        }
+        for frame in self.comm.frames.clone() {
+            let short = self.frame_short[&frame.id].clone();
+            let wanted = format!("{short}Triggering");
+            let names = self
+                .trigger_names
+                .entry(frame.network)
+                .or_insert_with(Names::default);
+            let trigger = names.unique(&wanted, &frame.id.to_string());
+            self.trigger_short.insert(frame.id, trigger);
+        }
+        for ecu in self.comm.ecus.clone() {
+            let mut ports = vec![];
+            for frame in self
+                .comm
+                .frames
+                .iter()
+                .filter(|frame| ecu.networks.contains(&frame.network))
+            {
+                let short = self.frame_short[&frame.id].clone();
+                let names = self.port_names.entry(ecu.id).or_insert_with(Names::default);
+                let port = names.unique(&format!("{short}Port"), &frame.id.to_string());
+                ports.push((frame.id, port));
+            }
+            self.ecu_ports.insert(ecu.id, ports);
+        }
+        for ecu in self.comm.ecus.clone() {
+            let sent = self
+                .comm
+                .pdus
+                .iter()
+                .any(|pdu| pdu.sender == ecu.id);
+            let received = self
+                .comm
+                .pdus
+                .iter()
+                .any(|pdu| pdu.receivers.contains(&ecu.id));
+            let tx = sent.then(|| {
+                self.pdu_group_names
+                    .unique(&format!("{}Tx", self.ecu_short[&ecu.id]), &ecu.id.to_string())
+            });
+            let rx = received.then(|| {
+                self.pdu_group_names
+                    .unique(&format!("{}Rx", self.ecu_short[&ecu.id]), &ecu.id.to_string())
+            });
+            self.ecu_groups.insert(ecu.id, (tx, rx));
+        }
+    }
+
+    fn note_rename(&mut self, key: Key, label: &str, original: &str, written: &str) {
+        if original == written {
+            return;
+        }
+        let reason = if written == identifier(original) {
+            format!(
+                "Written as {written}: ARXML names must start with a letter and use only letters and digits."
+            )
+        } else {
+            format!(
+                "Written as {written}: another object in the same ARXML package already uses {original}."
+            )
+        };
+        self.lines.push(ReportLine::new(
+            ReportKind::Note,
+            "RXA-3301",
+            Some(key),
+            format!("{label} {original}"),
+            reason,
+        ));
+    }
+
+    // -- objects --------------------------------------------------------------
+
+    fn write_clusters(&mut self) {
+        for network in self.comm.networks.clone() {
+            let short = self.network_short[&network.id].clone();
+            let mut cluster = format!(
+                "<CAN-CLUSTER>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <CAN-CLUSTER-VARIANTS>\n    <CAN-CLUSTER-CONDITIONAL>\n"
+            );
+            let triggerings: Vec<String> = self
+                .comm
+                .frames
+                .iter()
+                .filter(|frame| frame.network == network.id)
+                .map(|frame| self.triggering_xml(frame))
+                .collect();
+            if !triggerings.is_empty() {
+                cluster.push_str("      <PHYSICAL-CHANNELS>\n        <CAN-PHYSICAL-CHANNEL>\n");
+                let _ = writeln!(
+                    cluster,
+                    "          <SHORT-NAME>{short}Channel</SHORT-NAME>"
+                );
+                cluster.push_str("          <FRAME-TRIGGERINGS>\n");
+                for triggering in &triggerings {
+                    cluster.push_str(&indent_lines(triggering, 12));
+                }
+                cluster.push_str(
+                    "          </FRAME-TRIGGERINGS>\n        </CAN-PHYSICAL-CHANNEL>\n      </PHYSICAL-CHANNELS>\n",
+                );
+            }
+            if let Some(baud) = baud_of(&network.cluster) {
+                let _ = writeln!(cluster, "      <SPEED>{baud}</SPEED>");
+            } else if !matches!(network.cluster.as_str(), "CAN" | "") {
+                self.lines.push(ReportLine::new(
+                    ReportKind::Note,
+                    "RXA-3308",
+                    Some(Key::new(Kind::Network, network.id)),
+                    format!("Network {}", network.name),
+                    format!(
+                        "Its cluster text {} is not carried over; the written cluster states CAN without a bit rate.",
+                        network.cluster
+                    ),
+                ));
+            }
+            cluster.push_str(
+                "    </CAN-CLUSTER-CONDITIONAL>\n  </CAN-CLUSTER-VARIANTS>\n</CAN-CLUSTER>",
+            );
+            self.tree.push(&["Cluster", &short], cluster);
+        }
+    }
+
+    /// One frame triggering, at zero indentation; the cluster indents it into place.
+    fn triggering_xml(&self, frame: &crate::model::Frame) -> String {
+        let field = self.trigger_short[&frame.id].clone();
+        let frame_path = &self.frame_paths[&frame.id];
+        let mut xml =
+            format!("<CAN-FRAME-TRIGGERING>\n  <SHORT-NAME>{field}</SHORT-NAME>\n");
+        let mut ports = vec![];
+        for ecu in &self.comm.ecus {
+            if let Some(list) = self.ecu_ports.get(&ecu.id)
+                && let Some((_, port)) = list.iter().find(|(id, _)| *id == frame.id)
+            {
+                let ecu_short = &self.ecu_short[&ecu.id];
+                ports.push(format!(
+                    "  <FRAME-PORT-REF DEST=\"FRAME-PORT\">/ECU/{ecu_short}/{ecu_short}Connector/{port}</FRAME-PORT-REF>"
+                ));
+            }
+        }
+        if !ports.is_empty() {
+            xml.push_str("  <FRAME-PORT-REFS>\n");
+            for port in ports {
+                let _ = writeln!(xml, "{port}");
+            }
+            xml.push_str("  </FRAME-PORT-REFS>\n");
+        }
+        let _ = write!(
+            xml,
+            "  <FRAME-REF DEST=\"CAN-FRAME\">{frame_path}</FRAME-REF>\n  <CAN-ADDRESSING-MODE>{}</CAN-ADDRESSING-MODE>\n  <IDENTIFIER>{}</IDENTIFIER>\n</CAN-FRAME-TRIGGERING>",
+            if frame.can_id > 0x7FF {
+                "EXTENDED"
+            } else {
+                "STANDARD"
+            },
+            frame.can_id
+        );
+        xml
+    }
+
+    fn write_pdus(&mut self) {
+        for pdu in self.comm.pdus.clone() {
+            let short = self.pdu_short[&pdu.id].clone();
+            let mut xml = format!(
+                "<I-SIGNAL-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <LENGTH>{}</LENGTH>\n",
+                pdu.length
+            );
+            if let Some(cycle) = self
+                .comm
+                .frames
+                .iter()
+                .find(|frame| frame.pdu == pdu.id)
+                .and_then(|frame| frame.cycle_ms)
+            {
+                let seconds = number(cycle as f64 / 1000.0);
+                let _ = write!(
+                    xml,
+                    "  <I-PDU-TIMING-SPECIFICATIONS>\n    <I-PDU-TIMING>\n      <TRANSMISSION-MODE-DECLARATION>\n        <TRANSMISSION-MODE-TRUE-TIMING>\n          <CYCLIC-TIMING>\n            <TIME-OFFSET>\n              <VALUE>0</VALUE>\n            </TIME-OFFSET>\n            <TIME-PERIOD>\n              <VALUE>{seconds}</VALUE>\n            </TIME-PERIOD>\n          </CYCLIC-TIMING>\n        </TRANSMISSION-MODE-TRUE-TIMING>\n      </TRANSMISSION-MODE-DECLARATION>\n    </I-PDU-TIMING>\n  </I-PDU-TIMING-SPECIFICATIONS>\n"
+                );
+            }
+            if !pdu.signals.is_empty() {
+                xml.push_str("  <I-SIGNAL-TO-PDU-MAPPINGS>\n");
+                for id in &pdu.signals {
+                    let Some(signal) = self.comm.signal(*id) else {
+                        continue;
+                    };
+                    let signal_short = &self.signal_short[id];
+                    let signal_path = &self.signal_paths[id];
+                    let _ = write!(
+                        xml,
+                        "    <I-SIGNAL-TO-I-PDU-MAPPING>\n      <SHORT-NAME>{signal_short}</SHORT-NAME>\n      <I-SIGNAL-REF DEST=\"I-SIGNAL\">{signal_path}</I-SIGNAL-REF>\n      <PACKING-BYTE-ORDER>{}</PACKING-BYTE-ORDER>\n      <START-POSITION>{}</START-POSITION>\n    </I-SIGNAL-TO-I-PDU-MAPPING>\n",
+                        match signal.byte_order {
+                            ByteOrder::MostSignificantFirst => "MOST-SIGNIFICANT-BYTE-FIRST",
+                            ByteOrder::LeastSignificantFirst => "MOST-SIGNIFICANT-BYTE-LAST",
+                        },
+                        signal.start_bit
+                    );
+                }
+                xml.push_str("  </I-SIGNAL-TO-PDU-MAPPINGS>\n");
+            }
+            xml.push_str("</I-SIGNAL-I-PDU>");
+            self.tree.push(&["Matrix", "Pdus"], xml);
+        }
+    }
+
+    fn write_frames(&mut self) {
+        for frame in self.comm.frames.clone() {
+            let short = self.frame_short[&frame.id].clone();
+            let mut xml = format!(
+                "<CAN-FRAME>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <FRAME-LENGTH>{}</FRAME-LENGTH>\n",
+                frame.length
+            );
+            if frame.pdu != u32::MAX
+                && let Some(pdu_path) = self.pdu_paths.get(&frame.pdu)
+            {
+                let pdu_short = &self.pdu_short[&frame.pdu];
+                let _ = write!(
+                    xml,
+                    "  <PDU-TO-FRAME-MAPPINGS>\n    <PDU-TO-FRAME-MAPPING>\n      <SHORT-NAME>{pdu_short}</SHORT-NAME>\n      <PDU-REF DEST=\"I-SIGNAL-I-PDU\">{pdu_path}</PDU-REF>\n    </PDU-TO-FRAME-MAPPING>\n  </PDU-TO-FRAME-MAPPINGS>\n"
+                );
+            } else {
+                self.lines.push(
+                    ReportLine::new(
+                        ReportKind::NeedsReview,
+                        "RXA-3306",
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        format!("Frame {}", frame.name),
+                        "It carries no PDU, so the written frame has no signal mapping.",
+                    )
+                    .action("Edit the frame and assign the PDU it should carry, then write again."),
+                );
+            }
+            xml.push_str("</CAN-FRAME>");
+            self.tree.push(&["Matrix", "Frames"], xml);
+        }
+    }
+
+    fn write_ecus(&mut self) {
+        for ecu in self.comm.ecus.clone() {
+            let short = self.ecu_short[&ecu.id].clone();
+            let (tx, rx) = &self.ecu_groups[&ecu.id];
+            let mut xml = format!("<ECU-INSTANCE>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
+            if tx.is_some() || rx.is_some() {
+                xml.push_str("  <ASSOCIATED-COM-I-PDU-GROUP-REFS>\n");
+                for name in [tx, rx].into_iter().flatten() {
+                    let _ = writeln!(
+                        xml,
+                        "    <ASSOCIATED-COM-I-PDU-GROUP-REF DEST=\"I-SIGNAL-I-PDU-GROUP\">/Matrix/PduGroups/{name}</ASSOCIATED-COM-I-PDU-GROUP-REF>"
+                    );
+                }
+                xml.push_str("  </ASSOCIATED-COM-I-PDU-GROUP-REFS>\n");
+            }
+            let _ = write!(
+                xml,
+                "  <COMM-CONTROLLERS>\n    <CAN-COMMUNICATION-CONTROLLER>\n      <SHORT-NAME>{short}Controller</SHORT-NAME>\n      <CAN-COMMUNICATION-CONTROLLER-VARIANTS>\n        <CAN-COMMUNICATION-CONTROLLER-CONDITIONAL>\n          <CAN-CONTROLLER-ATTRIBUTES>\n            <CAN-CONTROLLER-CONFIGURATION/>\n          </CAN-CONTROLLER-ATTRIBUTES>\n        </CAN-COMMUNICATION-CONTROLLER-CONDITIONAL>\n      </CAN-COMMUNICATION-CONTROLLER-VARIANTS>\n    </CAN-COMMUNICATION-CONTROLLER>\n  </COMM-CONTROLLERS>\n  <CONNECTORS>\n    <CAN-COMMUNICATION-CONNECTOR>\n      <SHORT-NAME>{short}Connector</SHORT-NAME>\n      <COMM-CONTROLLER-REF DEST=\"CAN-COMMUNICATION-CONTROLLER\">/ECU/{short}/{short}Controller</COMM-CONTROLLER-REF>\n"
+            );
+            if let Some(ports) = self.ecu_ports.get(&ecu.id)
+                && !ports.is_empty()
+            {
+                xml.push_str("      <ECU-COMM-PORT-INSTANCES>\n");
+                for (frame_id, port) in ports {
+                    let direction = self
+                        .comm
+                        .frame(*frame_id)
+                        .and_then(|frame| self.comm.pdu(frame.pdu))
+                        .is_some_and(|pdu| pdu.sender == ecu.id);
+                    let _ = write!(
+                        xml,
+                        "        <FRAME-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n        </FRAME-PORT>\n",
+                        if direction { "OUT" } else { "IN" }
+                    );
+                }
+                xml.push_str("      </ECU-COMM-PORT-INSTANCES>\n");
+            }
+            xml.push_str(
+                "    </CAN-COMMUNICATION-CONNECTOR>\n  </CONNECTORS>\n</ECU-INSTANCE>",
+            );
+            self.tree.push(&["ECU"], xml);
+        }
+    }
+
+    fn write_pdu_groups(&mut self) {
+        for ecu in self.comm.ecus.clone() {
+            let (tx, rx) = self.ecu_groups[&ecu.id].clone();
+            for (name, direction) in [(tx, "OUT"), (rx, "IN")] {
+                let Some(name) = name else {
+                    continue;
+                };
+                let mut pdus: Vec<u32> = self
+                    .comm
+                    .pdus
+                    .iter()
+                    .filter(|pdu| match direction {
+                        "OUT" => pdu.sender == ecu.id,
+                        _ => pdu.receivers.contains(&ecu.id),
+                    })
+                    .map(|pdu| pdu.id)
+                    .collect();
+                pdus.sort();
+                if pdus.is_empty() {
+                    continue;
+                }
+                let mut xml = format!(
+                    "<I-SIGNAL-I-PDU-GROUP>\n  <SHORT-NAME>{name}</SHORT-NAME>\n  <COMMUNICATION-DIRECTION>{direction}</COMMUNICATION-DIRECTION>\n  <I-SIGNAL-I-PDUS>\n"
+                );
+                for id in pdus {
+                    let Some(path) = self.pdu_paths.get(&id) else {
+                        continue;
+                    };
+                    let _ = write!(
+                        xml,
+                        "    <I-SIGNAL-I-PDU-REF-CONDITIONAL>\n      <I-SIGNAL-I-PDU-REF DEST=\"I-SIGNAL-I-PDU\">{path}</I-SIGNAL-I-PDU-REF>\n    </I-SIGNAL-I-PDU-REF-CONDITIONAL>\n"
+                    );
+                }
+                xml.push_str("  </I-SIGNAL-I-PDUS>\n</I-SIGNAL-I-PDU-GROUP>");
+                self.tree.push(&["Matrix", "PduGroups"], xml);
+            }
+        }
+    }
+
+    fn summary_line(&self) -> ReportLine {
+        ReportLine::new(
+            ReportKind::Created,
+            "RXA-3300",
+            None,
+            format!("Matrix {}", self.project.name),
+            "Written as a new System Description; the imported matrix files were not modified."
+                .to_string(),
+        )
+    }
+
+    fn block(&mut self, key: Option<Key>, subject: &str, reason: impl Into<String>) {
+        self.blocked = true;
+        self.lines.push(
+            ReportLine::new(ReportKind::Blocked, "RXA-3302", key, subject, reason)
+                .action("Fix this object in the matrix, then write the file again."),
+        );
+    }
+
+    // -- text -----------------------------------------------------------------
+
+    pub(super) fn render(&self) -> String {
+        let mut out = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!--Written by Roxy ARXML from the project's in-memory matrix; a new file, not a patch of the source. -->\n\
+             <AUTOSAR xmlns=\"http://autosar.org/schema/r4.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://autosar.org/schema/r4.0 AUTOSAR_00052.xsd\">\n  <AR-PACKAGES>\n",
+        );
+        for (name, tree) in &self.tree.children {
+            render_package(name, tree, 2, &mut out);
+        }
+        out.push_str("  </AR-PACKAGES>\n</AUTOSAR>\n");
+        out
+    }
+}
+

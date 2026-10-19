@@ -1,11 +1,19 @@
 //! A hand-made communication matrix, shaped like what Phase 1 will parse.
 //!
+//! The names follow the conventions the Help page recommends rather than the
+//! minimum the schema allows: frames and PDUs share one content stem, all names
+//! are English CamelCase without underscores or kind prefixes, and signals keep
+//! the physical field name (`EngineSpeed`) so the generated data elements do not
+//! inherit an instance prefix. Every signal also declares its storage type, as a
+//! real matrix does, so generation has no type guess to review.
+//!
 //! It is not a real import: every screen that can reach this data marks it as
 //! sample data, and the counts come from the file below, not from anything on
-//! disk. It deliberately keeps rough edges a real matrix has — a signal name
-//! used by two ECUs, a duplicated signal, physical scaling that implies an
-//! application data type nobody declared — so the conflict, unmapped and
-//! needs-review states are reachable without inventing them later.
+//! disk. It keeps one rough edge a real matrix has — a signal name used twice in
+//! different PDUs — so the duplicate handling is reachable without inventing it
+//! later. The two same-named signals live in different PDU subpackages, so the
+//! duplicate is a valid ARXML layout; the duplicate marker only asks the skip
+//! rule to leave the second one out, and that decision is Information.
 
 use crate::model::{
     ByteOrder, Comm, Diagnostic, Ecu, Frame, Network, Pdu, Phase, Project, Rules, Severity, Signal,
@@ -16,6 +24,7 @@ use crate::model::{
 /// factor, offset, min, max, unit)`.
 struct Raw<'a> {
     name: &'a str,
+    base_type: &'a str,
     pdu: u32,
     start: u32,
     length: u32,
@@ -32,6 +41,7 @@ struct Raw<'a> {
 const fn sig(name: &str, pdu: u32, start: u32, length: u32) -> Raw<'_> {
     Raw {
         name,
+        base_type: "uint8",
         pdu,
         start,
         length,
@@ -47,6 +57,11 @@ const fn sig(name: &str, pdu: u32, start: u32, length: u32) -> Raw<'_> {
 }
 
 impl<'a> Raw<'a> {
+    const fn base(mut self, base_type: &'a str) -> Self {
+        self.base_type = base_type;
+        self
+    }
+
     const fn signed(mut self) -> Self {
         self.signed = true;
         self
@@ -81,59 +96,82 @@ impl<'a> Raw<'a> {
 }
 
 const SIGNALS: &[Raw<'_>] = &[
-    // P_EngineStatus, sent by EngineControl
-    sig("EngineSpeed", 0, 0, 16).unit("rpm").range(0.0, 6500.0),
+    // EngineStatus, sent by EngineControl
+    sig("EngineSpeed", 0, 0, 16)
+        .base("uint16")
+        .unit("rpm")
+        .range(0.0, 6500.0),
     sig("EngineTemperature", 0, 16, 8)
+        .base("uint8")
         .scale(0.5, -40.0)
         .unit("degC")
         .comment("Scaled 0.5, offset -40 as in the OEM matrix."),
-    sig("CoolantLevel", 0, 24, 3),
-    sig("EngineRunning", 0, 27, 1),
+    sig("CoolantLevel", 0, 24, 3).base("uint8"),
+    sig("EngineRunning", 0, 27, 1).base("boolean"),
     sig("TorqueRequestActual", 0, 32, 13)
+        .base("sint16")
         .signed()
         .scale(0.1, 0.0)
         .unit("Nm")
         .range(-500.0, 500.0),
-    sig("OilPressure", 0, 48, 8).scale(0.2, 0.0).unit("bar"),
-    // P_GearboxStatus, sent by TransmissionControl
-    sig("GearPosition", 1, 0, 4),
-    sig("GearRatio", 1, 4, 16).intel().scale(0.001, 0.0),
+    sig("OilPressure", 0, 48, 8)
+        .base("uint8")
+        .scale(0.2, 0.0)
+        .unit("bar"),
+    // GearboxStatus, sent by TransmissionControl
+    sig("GearPosition", 1, 0, 4).base("uint8"),
+    sig("GearRatio", 1, 4, 16)
+        .base("uint16")
+        .intel()
+        .scale(0.001, 0.0),
     sig("ClutchSlip", 1, 24, 12)
+        .base("sint16")
         .signed()
         .scale(0.1, 0.0)
         .unit("rpm"),
-    sig("TransmissionMode", 1, 36, 2),
-    sig("TransmissionOverTemp", 1, 38, 1),
-    // P_TorqueDriverRequest, sent by ClusterDisplay (driver input)
-    sig("AcceleratorPedal", 2, 0, 8).scale(0.4, 0.0).unit("%"),
-    sig("BrakeSwitch", 2, 8, 1),
-    // P_DoorLayout, sent by BodyControl
-    sig("DoorLockStatus", 3, 0, 1),
-    sig("DriverDoorOpen", 3, 1, 1),
-    sig("PassengerDoorOpen", 3, 2, 1),
-    sig("RearDoorOpen", 3, 3, 2),
-    sig("BonnetOpen", 3, 5, 1),
-    // P_LockStatus, also sent by BodyControl on the body CAN
-    sig("CentralLockState", 4, 0, 2),
+    sig("TransmissionMode", 1, 36, 2).base("uint8"),
+    sig("TransmissionOverTemp", 1, 38, 1).base("boolean"),
+    // TorqueDriverRequest, sent by ClusterDisplay (driver input)
+    sig("AcceleratorPedal", 2, 0, 8)
+        .base("uint8")
+        .scale(0.4, 0.0)
+        .unit("%"),
+    sig("BrakeSwitch", 2, 8, 1).base("boolean"),
+    // DoorLayout, sent by BodyControl
+    sig("DoorLockStatus", 3, 0, 1).base("boolean"),
+    sig("DriverDoorOpen", 3, 1, 1).base("boolean"),
+    sig("PassengerDoorOpen", 3, 2, 1).base("boolean"),
+    sig("RearDoorOpen", 3, 3, 2).base("uint8"),
+    sig("BonnetOpen", 3, 5, 1).base("boolean"),
+    // LockStatus, also sent by BodyControl on the body CAN
+    sig("CentralLockState", 4, 0, 2).base("uint8"),
     // Same name as the door layout signal but a different width, so the naming
     // rule really does produce two elements wanting one name inside one interface.
-    sig("DoorLockStatus", 4, 2, 2).comment("Same name as the door layout signal; different PDU."),
-    // P_TelltaibAggregate, sent by ClusterDisplay
-    sig("TelltaibEngine", 5, 0, 2),
-    sig("TelltaibAbs", 5, 2, 2),
-    sig("TelltaibAirbag", 5, 4, 2),
-    // P_WheelSpeed, sent by TransmissionControl
+    sig("DoorLockStatus", 4, 2, 2)
+        .base("uint8")
+        .comment("Same name as the door layout signal; different PDU."),
+    // TelltaleAggregate, sent by ClusterDisplay
+    sig("TelltaleEngine", 5, 0, 2).base("uint8"),
+    sig("TelltaleAbs", 5, 2, 2).base("uint8"),
+    sig("TelltaleAirbag", 5, 4, 2).base("uint8"),
+    // WheelSpeed, sent by TransmissionControl
     sig("WheelSpeedFrontLeft", 6, 0, 13)
+        .base("uint16")
         .scale(0.056, 0.0)
         .unit("km/h"),
     sig("WheelSpeedFrontRight", 6, 13, 13)
+        .base("uint16")
         .scale(0.056, 0.0)
         .unit("km/h"),
     sig("WheelSpeedRearLeft", 6, 26, 13)
+        .base("uint16")
         .scale(0.056, 0.0)
         .unit("km/h"),
-    // Duplicated definition of EngineSpeed inside the diagnostic PDU.
+    // Duplicated definition of EngineSpeed inside DiagResponse. The same short
+    // name in a different PDU subpackage is valid ARXML; the duplicate marker
+    // asks the skip rule to leave this copy out, and that is Information.
     sig("EngineSpeed", 7, 0, 8)
+        .base("uint8")
         .scale(4.0, 0.0)
         .unit("rpm")
         .comment("Coarse copy used by the diagnostic responder."),
@@ -156,8 +194,8 @@ pub fn sample(source_file: Option<String>) -> Project {
     .collect();
 
     let networks = [
-        ("PowertrainCan", "PT1", "CAN", vec![0, 1, 3]),
-        ("BodyCan", "BD1", "CAN", vec![2, 3]),
+        ("CanPt", "CAN, 500000 bit/s", "CAN", vec![0, 1, 3]),
+        ("CanBd", "CAN, 125000 bit/s", "CAN", vec![2, 3]),
     ]
     .iter()
     .enumerate()
@@ -170,13 +208,15 @@ pub fn sample(source_file: Option<String>) -> Project {
     })
     .collect();
 
-    // `(frame name, can-id, network, pdu name, length, cycle, sender, receivers)`
+    // `(frame name, can-id, network, pdu name, length, cycle, sender, receivers)`.
+    // Frame and PDU carry the same content stem; no instance or kind prefix is
+    // needed, and the names stay CamelCase without underscores.
     let pdus: &[(&str, u32, u32, &str, u32, Option<u32>, u32, &[u32])] = &[
         (
             "EngineStatus",
             0x1A0,
             0,
-            "P_EngineStatus",
+            "EngineStatus",
             8,
             Some(10),
             0,
@@ -186,7 +226,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             "GearboxStatus",
             0x220,
             0,
-            "P_GearboxStatus",
+            "GearboxStatus",
             6,
             Some(20),
             1,
@@ -196,7 +236,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             "TorqueDriverRequest",
             0x0C1,
             0,
-            "P_TorqueDriverRequest",
+            "TorqueDriverRequest",
             4,
             Some(10),
             3,
@@ -206,7 +246,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             "DoorLayout",
             0x310,
             1,
-            "P_DoorLayout",
+            "DoorLayout",
             8,
             Some(100),
             2,
@@ -216,28 +256,37 @@ pub fn sample(source_file: Option<String>) -> Project {
             "LockStatus",
             0x318,
             1,
-            "P_LockStatus",
+            "LockStatus",
             2,
             Some(100),
             2,
             &[3],
         ),
         (
-            "TelltaibAggregate",
+            "TelltaleAggregate",
             0x410,
             1,
-            "P_TelltaibAggregate",
+            "TelltaleAggregate",
             8,
             Some(50),
             3,
             &[2],
         ),
-        ("WheelSpeed", 0x260, 0, "P_WheelSpeed", 8, Some(20), 1, &[3]),
+        (
+            "WheelSpeed",
+            0x260,
+            0,
+            "WheelSpeed",
+            8,
+            Some(20),
+            1,
+            &[3],
+        ),
         (
             "DiagResponse",
             0x7E8,
             1,
-            "P_DiagResponse",
+            "DiagResponse",
             8,
             None,
             0,
@@ -293,9 +342,10 @@ pub fn sample(source_file: Option<String>) -> Project {
             min: raw.min,
             max: raw.max,
             unit: raw.unit.map(Into::into),
-            // A DBC-style matrix states the bit length and the sign, not the
-            // storage type, so every type the sample makes is a choice to confirm.
-            base_type: None,
+            values: vec![],
+            // A real matrix declares the storage type; the sample does too, so
+            // generation has no bit-length guess to flag for review.
+            base_type: Some(raw.base_type.into()),
             comment: raw.comment.map(Into::into),
             duplicate_of: duplicate_of.contains(&id).then_some(0),
         });
@@ -309,12 +359,12 @@ pub fn sample(source_file: Option<String>) -> Project {
     let groups = vec![
         SignalGroup {
             id: 0,
-            name: "WheelSpeedGroup".into(),
+            name: "WheelSpeeds".into(),
             signals: vec![23, 24, 25],
         },
         SignalGroup {
             id: 1,
-            name: "DoorStateGroup".into(),
+            name: "ClosureStates".into(),
             signals: vec![13, 14, 15, 16, 17],
         },
     ];
@@ -346,6 +396,7 @@ pub fn sample(source_file: Option<String>) -> Project {
         confirmed_types: vec![],
         provenance: Default::default(),
         export_report: None,
+        matrix_report: None,
         logs: vec![],
         last_export: None,
         layout: vec![],

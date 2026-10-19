@@ -1,0 +1,537 @@
+//! Signals: encodings, positions, ports, groups and duplicate detection.
+
+use super::*;
+
+impl<'a> Reader<'a> {
+    pub(super) fn read_signals(&mut self, comm: &mut Comm, _pdu_ids: &HashMap<String, u32>) {
+        let signals = self.nodes("I-SIGNAL");
+        // A matrix may state the physical scaling on the SYSTEM-SIGNAL (that is where
+        // Vector puts it) rather than on the I-SIGNAL. Read those first, keyed by the
+        // path the I-SIGNAL refers to.
+        let system_compu: HashMap<String, String> = self
+            .nodes("SYSTEM-SIGNAL")
+            .into_iter()
+            .filter_map(|(path, node)| {
+                reference(node, "COMPU-METHOD-REF").map(|compu| (path, compu))
+            })
+            .collect();
+        // A repeated short name is only a duplicate definition when the encoding
+        // matches too: two different signals that happen to share a name (the
+        // same switch in two frames) are not one signal defined twice.
+        let mut first_of: HashMap<String, (u32, (u32, bool, bool, f64, f64, Option<String>))> =
+            HashMap::new();
+        for (path, node) in signals {
+            let name = short_name(node);
+            let length = match number(node, "LENGTH") {
+                Some(length) => length as u32,
+                None => {
+                    self.report(
+                        Severity::Error,
+                        "RXA-1105",
+                        format!("Signal {name} has no LENGTH, so its bit width is unknown."),
+                        &path,
+                    );
+                    0
+                }
+            };
+            let base_path = reference(node, "BASE-TYPE-REF");
+            let base_node = base_path
+                .as_deref()
+                .and_then(|path| self.objects.get(path))
+                .copied();
+            let base_name = base_node.map(short_name);
+            if base_path.is_some() && base_node.is_none() {
+                self.report_action(
+                    Severity::Error,
+                    "RXA-1101",
+                    format!(
+                        "Signal {name} refers to a SW-BASE-TYPE that is not defined by the files read, so signedness is unknown."
+                    ),
+                    &path,
+                    "Add the file that defines the SW-BASE-TYPE to the import; the signal is read as unsigned.",
+                );
+            }
+            // The declared encoding and width are the fact; the short name is only
+            // what the author called it.
+            let declared = base_node.and_then(declared_base);
+            if declared.is_none() {
+                // Both ways the storage type ends up as a choice, and that choice is
+                // questioned once per type by RXA-2211 with a button to settle it. A
+                // matrix that states no base type is normal (that is how a DBC-style
+                // export reads), and a character array is outside what this tool
+                // writes, so this row only states which of the two it was. A base
+                // type that is named but missing is already the Error RXA-1101;
+                // repeating it here would only add a second row for one defect.
+                if !(base_path.is_some() && base_node.is_none()) {
+                    let (why, action) = match base_node {
+                        Some(base) => (
+                            unsupported_base_reason(base),
+                            if character_array(base) {
+                                "Exclude its PDU under Mapping Rules / Signal selection, or confirm the integer type if those bytes really are one number."
+                            } else {
+                                "Open Data Types and confirm the type the reader guessed, or replace it on the elements that use it."
+                            },
+                        ),
+                        None => (
+                            "names no base type, so signedness cannot be decided".to_string(),
+                            "Open Data Types and confirm the type the reader guessed, or replace it on the elements that use it.",
+                        ),
+                    };
+                    self.report_action(
+                        Severity::Info,
+                        "RXA-1106",
+                        format!("Signal {name} {why}."),
+                        &path,
+                        action,
+                    );
+                }
+            }
+            let signed = declared
+                .as_deref()
+                .map(|base| base.starts_with("sint"))
+                .unwrap_or_else(|| {
+                    base_name
+                        .as_deref()
+                        .is_some_and(|base| base.starts_with("sint") || base.starts_with("sfloat"))
+                });
+            let compu = reference(node, "COMPU-METHOD-REF").or_else(|| {
+                reference(node, "SYSTEM-SIGNAL-REF")
+                    .and_then(|signal| system_compu.get(&signal).cloned())
+            });
+            let compu_node = compu
+                .as_deref()
+                .and_then(|path| self.objects.get(path))
+                .copied();
+            if compu.is_some() && compu_node.is_none() {
+                self.report(
+                    Severity::Warning,
+                    "RXA-1109",
+                    format!(
+                        "Signal {name} refers to a COMPU-METHOD that is not defined by the files read, so its physical values are unknown."
+                    ),
+                    &path,
+                );
+            }
+            let scaling = match compu_node {
+                Some(node) => self.scaling(node),
+                None => (1.0, 0.0, None, 0.0, 0.0),
+            };
+            let values = compu_node
+                .map(|node| self.text_table(node))
+                .unwrap_or_default();
+
+            let mapping = self.mappings.get(&path).copied();
+            let Some(mapping) = mapping else {
+                self.report_action(
+                    Severity::Warning,
+                    "RXA-1107",
+                    format!(
+                        "Signal {name} is not mapped into any PDU, so it is not part of the traffic."
+                    ),
+                    &path,
+                    "Map the signal into a PDU in the database; an unmapped signal gets no data element.",
+                );
+                continue;
+            };
+            let encoding = (
+                length,
+                signed,
+                mapping.big_endian,
+                scaling.0,
+                scaling.1,
+                scaling.2.clone(),
+            );
+            let duplicate_of = match first_of.get(&name) {
+                Some((first, kept)) if kept == &encoding => Some(*first),
+                _ => None,
+            };
+            match duplicate_of {
+                Some(first) => self.report(
+                    Severity::Info,
+                    "RXA-1108",
+                    format!(
+                        "Signal {name} is defined more than once with the same encoding (first as #{first}); the later definition is marked as a duplicate."
+                    ),
+                    &path,
+                ),
+                None => {
+                    if !first_of.contains_key(&name) {
+                        first_of
+                            .insert(name.clone(), (comm.signals.len() as u32, encoding.clone()));
+                    }
+                }
+            }
+
+            let id = comm.signals.len() as u32;
+            self.signal_ids.insert(path, id);
+            comm.pdus[mapping.pdu as usize].signals.push(id);
+            comm.signals.push(Signal {
+                id,
+                name,
+                pdu: mapping.pdu,
+                start_bit: mapping.start_bit,
+                length,
+                signed,
+                byte_order: if mapping.big_endian {
+                    ByteOrder::MostSignificantFirst
+                } else {
+                    ByteOrder::LeastSignificantFirst
+                },
+                factor: scaling.0,
+                offset: scaling.1,
+                min: scaling.3,
+                max: scaling.4,
+                unit: scaling.2,
+                values,
+                base_type: declared,
+                comment: comment(node),
+                duplicate_of,
+            });
+        }
+    }
+
+    /// Point each imported object back at the file and ARXML path it came from.
+    /// A name that occurs twice in the read files is skipped rather than
+    /// attributed to the wrong one; that case is already reported as RXA-1108.
+    pub(super) fn record_provenance(&mut self, comm: &Comm) {
+        let objects: Vec<(String, String)> = self
+            .objects
+            .iter()
+            .map(|(path, node)| (path.clone(), node.tag_name().name().to_string()))
+            .collect();
+        let mut repeated: HashSet<(String, String)> = HashSet::new();
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        for (path, tag) in &objects {
+            let name = path.rsplit('/').next().unwrap_or_default().to_string();
+            if !seen.insert((tag.clone(), name.clone())) {
+                repeated.insert((tag.clone(), name));
+            }
+        }
+        for (path, tag) in objects {
+            let name = match path.rsplit('/').next() {
+                Some(name) => name,
+                None => continue,
+            };
+            if repeated.contains(&(tag.clone(), name.to_string())) {
+                continue;
+            }
+            let key = match tag.as_str() {
+                "ECU-INSTANCE" => comm
+                    .ecus
+                    .iter()
+                    .find(|item| item.name == name)
+                    .map(|item| Key::new(Kind::Ecu, item.id)),
+                "CAN-CLUSTER" => comm
+                    .networks
+                    .iter()
+                    .find(|item| item.name == name)
+                    .map(|item| Key::new(Kind::Network, item.id)),
+                "CAN-FRAME" => comm
+                    .frames
+                    .iter()
+                    .find(|item| item.name == name)
+                    .map(|item| Key::new(Kind::Frame, item.id)),
+                "I-SIGNAL-I-PDU" => comm
+                    .pdus
+                    .iter()
+                    .find(|item| item.name == name)
+                    .map(|item| Key::new(Kind::Pdu, item.id)),
+                "I-SIGNAL" => comm
+                    .signals
+                    .iter()
+                    .find(|item| item.name == name)
+                    .map(|item| Key::new(Kind::Signal, item.id)),
+                "I-SIGNAL-GROUP" => comm
+                    .groups
+                    .iter()
+                    .find(|item| item.name == name)
+                    .map(|item| Key::new(Kind::SignalGroup, item.id)),
+                _ => None,
+            };
+            if let Some(key) = key {
+                self.note(key, &path);
+            }
+        }
+        // A text table is a meaning, not a scaling; generation keeps the raw integer,
+        // so say how many signals carry one instead of silently dropping the table.
+        let enumerated = comm
+            .signals
+            .iter()
+            .filter(|signal| !signal.values.is_empty())
+            .count();
+        if enumerated > 0 {
+            self.report(
+                Severity::Info,
+                "RXA-1120",
+                format!(
+                    "{enumerated} signal(s) carry a text table (enumerated values); generation keeps their raw integers and Properties shows the table."
+                ),
+                "/",
+            );
+        }
+    }
+
+    /// `factor`, `offset`, `unit`, `min`, `max` from a COMPU-METHOD. A text table
+    /// (`COMPU-CONST`) carries no scaling, and none is invented for it.
+    fn scaling(&self, node: Node) -> (f64, f64, Option<String>, f64, f64) {
+        let unit = reference(node, "UNIT-REF")
+            .as_deref()
+            .and_then(|path| self.objects.get(path))
+            .and_then(|unit| child_text(*unit, "DISPLAY-NAME").or_else(|| Some(short_name(*unit))));
+        let Some(scale) = below(node, "COMPU-SCALE") else {
+            return (1.0, 0.0, unit, 0.0, 0.0);
+        };
+        let lower = number(scale, "LOWER-LIMIT").unwrap_or_default();
+        let upper = number(scale, "UPPER-LIMIT").unwrap_or_default();
+        if below(scale, "COMPU-CONST").is_some() {
+            return (1.0, 0.0, unit, lower, upper);
+        }
+        let numerator: Vec<f64> = below(scale, "COMPU-NUMERATOR")
+            .into_iter()
+            .flat_map(|node| node.children())
+            .filter_map(|value| value.text()?.trim().parse().ok())
+            .collect();
+        let denominator = below(scale, "COMPU-DENOMINATOR")
+            .and_then(|node| node.children().next())
+            .and_then(|value| value.text()?.trim().parse::<f64>().ok())
+            .filter(|value| *value != 0.0)
+            .unwrap_or(1.0);
+        let offset = numerator.first().copied().unwrap_or_default() / denominator;
+        let factor = numerator.get(1).copied().unwrap_or(1.0) / denominator;
+        (
+            factor,
+            offset,
+            unit,
+            offset + factor * lower,
+            offset + factor * upper,
+        )
+    }
+
+    /// The value→text pairs of a TEXTTABLE compu method, in the matrix's order.
+    fn text_table(&self, node: Node) -> Vec<(i64, String)> {
+        node.descendants()
+            .filter(|scale| scale.has_tag_name("COMPU-SCALE"))
+            .filter_map(|scale| {
+                let value = number(scale, "LOWER-LIMIT")?;
+                let text = below(scale, "COMPU-CONST")
+                    .and_then(|constant| child_text(constant, "VT"))?;
+                let text = text.trim();
+                if text.is_empty() {
+                    return None;
+                }
+                Some((value as i64, text.to_string()))
+            })
+            .collect()
+    }
+
+    /// A matrix may carry the ECU usage on signal ports instead of PDU groups: every
+    /// I-SIGNAL-TRIGGERING lists the ports of one signal, and a port belongs to the
+    /// ECU whose connector owns it. Fill a PDU's sender and receivers from those
+    /// ports when no OUT group named them; nothing a group set is overwritten.
+    pub(super) fn read_signal_ports(&mut self, comm: &mut Comm) {
+        let port_nodes = self.nested_nodes("I-SIGNAL-PORT");
+        let triggering_nodes = self.nested_nodes("I-SIGNAL-TRIGGERING");
+        if port_nodes.is_empty() || triggering_nodes.is_empty() {
+            return;
+        }
+
+        // The port short name is unique enough to match the I-SIGNAL-PORT-REF tail;
+        // its ECU is the ECU-INSTANCE it sits in.
+        let mut ports: HashMap<String, (String, u32)> = HashMap::new();
+        for node in port_nodes {
+            let Some(ecu_name) = ancestor_ecu(node) else {
+                continue;
+            };
+            let Some(ecu) = comm.ecus.iter().find(|ecu| ecu.name == ecu_name) else {
+                continue;
+            };
+            let direction = child_text(node, "COMMUNICATION-DIRECTION").unwrap_or_default();
+            ports.insert(short_name(node), (direction, ecu.id));
+        }
+        if ports.is_empty() {
+            return;
+        }
+
+        let mut usage: HashMap<String, (Vec<u32>, Vec<u32>)> = HashMap::new();
+        for node in triggering_nodes {
+            let Some(signal) = reference(node, "I-SIGNAL-REF") else {
+                continue;
+            };
+            let name = signal.rsplit('/').next().unwrap_or_default().to_string();
+            let entry = usage.entry(name).or_default();
+            for port in references(node, "I-SIGNAL-PORT-REF") {
+                let Some((direction, ecu)) =
+                    port.rsplit('/').next().and_then(|port| ports.get(port))
+                else {
+                    continue;
+                };
+                match direction.as_str() {
+                    "OUT" if !entry.0.contains(ecu) => entry.0.push(*ecu),
+                    "IN" if !entry.1.contains(ecu) => entry.1.push(*ecu),
+                    _ => {}
+                }
+            }
+        }
+        if usage.is_empty() {
+            return;
+        }
+
+        let mut out_by_pdu: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut in_by_pdu: HashMap<u32, Vec<u32>> = HashMap::new();
+        for signal in &comm.signals {
+            let Some((out, input)) = usage.get(&signal.name) else {
+                continue;
+            };
+            for ecu in out {
+                let list = out_by_pdu.entry(signal.pdu).or_default();
+                if !list.contains(ecu) {
+                    list.push(*ecu);
+                }
+            }
+            for ecu in input {
+                let list = in_by_pdu.entry(signal.pdu).or_default();
+                if !list.contains(ecu) {
+                    list.push(*ecu);
+                }
+            }
+        }
+
+        let mut inferred = 0;
+        let mut disagreed: Vec<String> = vec![];
+        for pdu in &mut comm.pdus {
+            if let Some(input) = in_by_pdu.remove(&pdu.id) {
+                for ecu in input {
+                    if !pdu.receivers.contains(&ecu) {
+                        pdu.receivers.push(ecu);
+                    }
+                }
+            }
+            if pdu.sender != u32::MAX {
+                continue;
+            }
+            let Some(senders) = out_by_pdu.get(&pdu.id) else {
+                continue;
+            };
+            let Some(first) = senders.first() else {
+                continue;
+            };
+            pdu.sender = *first;
+            inferred += 1;
+            if senders.len() > 1 {
+                disagreed.push(pdu.name.clone());
+            }
+        }
+        if inferred > 0 {
+            let note = if disagreed.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " {} PDU(s) named more than one sending ECU, and the first was taken: {}.",
+                    disagreed.len(),
+                    disagreed.join(", ")
+                )
+            };
+            self.report(
+                Severity::Info,
+                "RXA-1119",
+                format!(
+                    "{inferred} PDU(s) named no sender in a PDU group; their sender was taken from the I-SIGNAL-PORT directions.{note}"
+                ),
+                "/",
+            );
+        }
+    }
+
+    /// Signal groups are stated beside the signals, not inside the PDUs. Their
+    /// members are resolved against the signals that made it into the traffic;
+    /// membership is a grouping rule input, not an encoding.
+    pub(super) fn read_signal_groups(&mut self, comm: &mut Comm) {
+        let groups = self.nodes("I-SIGNAL-GROUP");
+        if groups.is_empty() {
+            return;
+        }
+        let mut read = 0usize;
+        for (path, node) in groups {
+            let name = short_name(node);
+            let mut members: Vec<u32> = vec![];
+            for reference_node in node
+                .descendants()
+                .filter(|child| child.has_tag_name("I-SIGNAL-REF"))
+            {
+                let Some(target) = reference_node
+                    .text()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                else {
+                    continue;
+                };
+                match self.signal_ids.get(target).copied() {
+                    Some(id) if !members.contains(&id) => members.push(id),
+                    Some(_) => {}
+                    None => self.report_action(
+                        Severity::Warning,
+                        "RXA-1122",
+                        format!(
+                            "Signal group {name} names {target}, which is not a signal in the read traffic, so that member was dropped."
+                        ),
+                        &path,
+                        "Add the file that defines the signal to the import, or remove the member in the matrix.",
+                    ),
+                }
+            }
+            if members.is_empty() {
+                continue;
+            }
+            members.sort();
+            comm.groups.push(SignalGroup {
+                id: comm.groups.len() as u32,
+                name,
+                signals: members,
+            });
+            read += 1;
+        }
+        if read > 0 {
+            self.report(
+                Severity::Info,
+                "RXA-1121",
+                format!("{read} signal group(s) read from the matrix."),
+                "/",
+            );
+        }
+    }
+
+    /// What the reader could not decide, phrased against the finished model.
+    pub(super) fn note_duplicates(&mut self, comm: &Comm) {
+        let unmapped = comm
+            .pdus
+            .iter()
+            .filter(|pdu| pdu.signals.is_empty())
+            .count();
+        if unmapped > 0 {
+            self.report(
+                Severity::Info,
+                "RXA-1111",
+                format!("{unmapped} PDU(s) in this file carry no signal."),
+                "/",
+            );
+        }
+        let senderless = comm
+            .pdus
+            .iter()
+            .filter(|pdu| pdu.sender == u32::MAX)
+            .count();
+        if senderless > 0 {
+            self.report_action(
+                Severity::Warning,
+                "RXA-1112",
+                format!(
+                    "{senderless} PDU(s) are not in any ECU's OUT PDU group, so their sender is unknown."
+                ),
+                "/",
+                "Put these PDUs into an ECU's OUT PDU group, or group interfaces by network instead of by sending ECU.",
+            );
+        }
+    }
+}
+
+

@@ -1,0 +1,327 @@
+//! The matrix form: create an object, then apply the validated field edits.
+
+use super::*;
+
+/// The fields the matrix form can change. Only the ones the edited kind uses are set,
+/// so one form serves every kind and the model decides what a field means.
+#[derive(Clone, Debug, Default)]
+pub struct MatrixEdit {
+    pub name: Option<String>,
+    pub pdu: Option<u32>,
+    pub start_bit: Option<u32>,
+    pub length: Option<u32>,
+    pub signed: Option<bool>,
+    pub byte_order: Option<ByteOrder>,
+    pub factor: Option<f64>,
+    pub offset: Option<f64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    /// `Some(None)` clears the unit; `None` leaves it alone.
+    pub unit: Option<Option<String>>,
+    /// `Some(None)` detaches the PDU from its frame.
+    pub frame: Option<Option<u32>>,
+    pub sender: Option<u32>,
+    /// The complete receiver list for a PDU. `None` leaves it alone.
+    pub receivers: Option<Vec<u32>>,
+    /// The complete member list for a signal group. `None` leaves it alone.
+    pub signals: Option<Vec<u32>>,
+    pub network: Option<u32>,
+    pub can_id: Option<u32>,
+    /// `Some(None)` clears the cycle time.
+    pub cycle_ms: Option<Option<u32>>,
+    pub cluster: Option<String>,
+    pub medium: Option<String>,
+}
+
+/// Create an object from the form and apply the rest of the fields. The object exists
+/// only when every value is acceptable: a half-written one would be harder to undo
+/// than a refused one is to retype.
+pub fn create(project: &mut Project, kind: Kind, edit: &MatrixEdit) -> Result<u32, String> {
+    let was_edited = project.matrix_edited;
+    let name = edit.name.clone().unwrap_or_default();
+    let id = match kind {
+        Kind::Ecu => add_ecu(project, &name),
+        Kind::Network => add_network(project, &name),
+        Kind::Frame => add_frame(project, &name, edit.network.unwrap_or(u32::MAX)),
+        Kind::Pdu => add_pdu(project, &name),
+        Kind::Signal => match edit.pdu {
+            Some(pdu) => add_signal(
+                project,
+                &name,
+                pdu,
+                edit.start_bit.unwrap_or(0),
+                edit.length.unwrap_or(8),
+            ),
+            None => return Err("A signal needs a PDU to sit in.".into()),
+        },
+        Kind::SignalGroup => add_group(project, &name),
+        _ => return Err("That kind is not part of the communication matrix.".into()),
+    }
+    .ok_or_else(|| {
+        if name.trim().is_empty() {
+            format!("A {} needs a name.", label(kind))
+        } else {
+            format!(
+                "{} is already used by another {}.",
+                name.trim(),
+                label(kind)
+            )
+        }
+    })?;
+    let key = Key::new(kind, id);
+    if let Err(error) = apply_edit(project, key, edit) {
+        // The form is all-or-nothing: undo the half-made object and the edited flag.
+        delete(project, key);
+        project.matrix_edited = was_edited;
+        return Err(error);
+    }
+    Ok(id)
+}
+
+/// Change the fields the form offered. Every value is checked against the matrix as it
+/// is now; the error text names the field so the form can say why it refused.
+pub fn apply_edit(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {
+    match key.kind {
+        Kind::Signal => edit_signal(project, key, edit),
+        Kind::Pdu => edit_pdu(project, key, edit),
+        Kind::Frame => edit_frame(project, key, edit),
+        Kind::Network => edit_network(project, key, edit),
+        Kind::Ecu => {
+            if let Some(name) = &edit.name {
+                rename_or_refuse(project, key, name)?;
+            }
+            Ok(())
+        }
+        Kind::SignalGroup => {
+            let members = match &edit.signals {
+                Some(ids) => {
+                    if ids.iter().any(|id| project.comm.signal(*id).is_none()) {
+                        return Err("A group member is not a signal in the matrix.".into());
+                    }
+                    let mut ids = ids.clone();
+                    ids.sort();
+                    ids.dedup();
+                    Some(ids)
+                }
+                None => None,
+            };
+            if let Some(name) = &edit.name {
+                rename_or_refuse(project, key, name)?;
+            }
+            if let Some(members) = members {
+                if let Some(group) = project.comm.group_mut(key.id) {
+                    group.signals = members;
+                }
+                project.matrix_edited = true;
+                project.touch();
+            }
+            Ok(())
+        }
+        _ => Err("That kind is not part of the communication matrix.".into()),
+    }
+}
+
+fn rename_or_refuse(project: &mut Project, key: Key, name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err(format!("A {} needs a name.", label(key.kind)));
+    }
+    if name_taken(&project.comm, key.kind, name, key.id) {
+        return Err(format!(
+            "{} is already used by another {}.",
+            name.trim(),
+            label(key.kind)
+        ));
+    }
+    rename(project, key, name);
+    Ok(())
+}
+
+fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {
+    let Some(signal) = project.comm.signal(key.id).cloned() else {
+        return Err("That signal is no longer in the matrix.".into());
+    };
+    let length = edit.length.unwrap_or(signal.length);
+    if length == 0 || length > 64 {
+        return Err("A signal is 1 to 64 bits long.".into());
+    }
+    let start_bit = edit.start_bit.unwrap_or(signal.start_bit);
+    if let Some(pdu) = edit.pdu
+        && project.comm.pdu(pdu).is_none()
+    {
+        return Err("That PDU is not in the matrix.".into());
+    }
+    let target = edit.pdu.unwrap_or(signal.pdu);
+    if let Some(pdu) = project.comm.pdu(target)
+        && pdu.length > 0
+        && u64::from(start_bit) + u64::from(length) > u64::from(pdu.length) * 8
+    {
+        return Err(format!(
+            "Bits {}..{} do not fit PDU {}, which is {} byte(s) long.",
+            start_bit,
+            start_bit + length,
+            pdu.name,
+            pdu.length
+        ));
+    }
+    let factor = edit.factor.unwrap_or(signal.factor);
+    if factor == 0.0 {
+        return Err("A factor of 0 would make every physical value the offset.".into());
+    }
+    let min = edit.min.unwrap_or(signal.min);
+    let max = edit.max.unwrap_or(signal.max);
+    if min > max {
+        return Err(format!("The minimum {min} is above the maximum {max}."));
+    }
+    if let Some(name) = &edit.name {
+        rename_or_refuse(project, key, name)?;
+    }
+    if let Some(pdu) = edit.pdu
+        && pdu != signal.pdu
+    {
+        move_signal(project, key.id, pdu);
+    }
+    if let Some(item) = project.comm.signal_mut(key.id) {
+        item.start_bit = start_bit;
+        item.length = length;
+        if let Some(signed) = edit.signed {
+            item.signed = signed;
+        }
+        if let Some(order) = edit.byte_order {
+            item.byte_order = order;
+        }
+        item.factor = factor;
+        item.offset = edit.offset.unwrap_or(signal.offset);
+        item.min = min;
+        item.max = max;
+        if let Some(unit) = &edit.unit {
+            item.unit = unit.clone().map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+        }
+    }
+    project.matrix_edited = true;
+    project.touch();
+    Ok(())
+}
+
+fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {
+    let Some(pdu) = project.comm.pdu(key.id).cloned() else {
+        return Err("That PDU is no longer in the matrix.".into());
+    };
+    let length = edit.length.unwrap_or(pdu.length);
+    if length == 0 || length > 64 {
+        return Err("A PDU is 1 to 64 bytes long.".into());
+    }
+    if let Some(signal) = project
+        .comm
+        .signals
+        .iter()
+        .filter(|signal| signal.pdu == key.id)
+        .find(|signal| u64::from(signal.start_bit) + u64::from(signal.length) > u64::from(length) * 8)
+    {
+        return Err(format!(
+            "Signal {} ends at bit {}, so the PDU needs at least {} byte(s).",
+            signal.name,
+            signal.start_bit + signal.length,
+            (u64::from(signal.start_bit) + u64::from(signal.length)).div_ceil(8)
+        ));
+    }
+    if let Some(frame) = edit.frame
+        && frame.is_some_and(|id| project.comm.frame(id).is_none())
+    {
+        return Err("That frame is not in the matrix.".into());
+    }
+    let sender = edit.sender.unwrap_or(pdu.sender);
+    if sender != u32::MAX && project.comm.ecu(sender).is_none() {
+        return Err("That ECU is not in the matrix.".into());
+    }
+    let mut receivers = edit.receivers.clone().unwrap_or_else(|| pdu.receivers.clone());
+    if receivers.iter().any(|id| project.comm.ecu(*id).is_none()) {
+        return Err("A receiving ECU is not in the matrix.".into());
+    }
+    receivers.sort();
+    receivers.dedup();
+    if sender != u32::MAX && receivers.contains(&sender) {
+        return Err("The sending ECU cannot also receive this PDU.".into());
+    }
+    if let Some(name) = &edit.name {
+        rename_or_refuse(project, key, name)?;
+    }
+    if let Some(frame) = edit.frame
+        && pdu.frame != frame
+    {
+        link_pdu_frame(project, key.id, frame);
+    }
+    if sender != pdu.sender || receivers != pdu.receivers {
+        let _ = set_pdu_ecus(project, key.id, sender, &receivers);
+    }
+    if let Some(item) = project.comm.pdu_mut(key.id) {
+        item.length = length;
+    }
+    project.matrix_edited = true;
+    project.touch();
+    Ok(())
+}
+
+fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {
+    let Some(frame) = project.comm.frame(key.id).cloned() else {
+        return Err("That frame is no longer in the matrix.".into());
+    };
+    let can_id = edit.can_id.unwrap_or(frame.can_id);
+    if can_id > 0x1FFF_FFFF {
+        return Err("A CAN identifier is at most 0x1FFFFFFF.".into());
+    }
+    let length = edit.length.unwrap_or(frame.length);
+    if length == 0 || length > 64 {
+        return Err("A frame is 1 to 64 bytes long.".into());
+    }
+    let network = edit.network.unwrap_or(frame.network);
+    if network != u32::MAX && project.comm.network(network).is_none() {
+        return Err("That network is not in the matrix.".into());
+    }
+    if let Some(twin) = project.comm.frames.iter().find(|other| {
+        other.id != key.id
+            && other.network == network
+            && other.can_id == can_id
+            && can_id != 0
+    }) {
+        return Err(format!(
+            "0x{can_id:X} is already used by frame {} on that network.",
+            twin.name
+        ));
+    }
+    if let Some(name) = &edit.name {
+        rename_or_refuse(project, key, name)?;
+    }
+    let cycle = match edit.cycle_ms {
+        Some(cycle) => cycle.filter(|ms| *ms > 0),
+        None => frame.cycle_ms,
+    };
+    if let Some(item) = project.comm.frame_mut(key.id) {
+        item.can_id = can_id;
+        item.length = length;
+        item.network = network;
+        item.cycle_ms = cycle;
+    }
+    project.matrix_edited = true;
+    project.touch();
+    Ok(())
+}
+
+fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {
+    if project.comm.network(key.id).is_none() {
+        return Err("That network is no longer in the matrix.".into());
+    }
+    if let Some(name) = &edit.name {
+        rename_or_refuse(project, key, name)?;
+    }
+    if let Some(item) = project.comm.network_mut(key.id) {
+        if let Some(cluster) = &edit.cluster {
+            item.cluster = cluster.trim().to_string();
+        }
+        if let Some(medium) = &edit.medium {
+            item.medium = medium.trim().to_string();
+        }
+    }
+    project.matrix_edited = true;
+    project.touch();
+    Ok(())
+}

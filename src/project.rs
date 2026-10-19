@@ -36,6 +36,9 @@ struct ProjectFile {
     /// The report of the last export, so reopening still shows what was written.
     #[serde(default)]
     export_report: Option<crate::export::ExportReport>,
+    /// The report of the last matrix write, kept for the same reason.
+    #[serde(default)]
+    matrix_report: Option<crate::matrix_write::MatrixReport>,
     /// Absolute paths of the matrices this project was read from, so a reopen can
     /// re-read the whole set instead of the first file only.
     #[serde(default)]
@@ -78,6 +81,7 @@ impl ProjectFile {
             model: clone_model(&project.model),
             generation: project.generation.clone(),
             export_report: project.export_report.clone(),
+            matrix_report: project.matrix_report.clone(),
             source_paths: project
                 .source_paths
                 .iter()
@@ -157,7 +161,7 @@ pub fn load(path: &Path) -> Result<Project, String> {
                     "The matrix edits this project carries were restored; the files they were read from are not where they were, so nothing was re-read.",
                 );
             } else {
-                match crate::arxml::parse_files(&present) {
+                match crate::import::parse_files(&present) {
                     Ok(import) => {
                         let changed = file.source_stamps.iter().any(|(path, stamp)| {
                             import
@@ -229,7 +233,7 @@ pub fn load(path: &Path) -> Result<Project, String> {
         );
         sample
     }
-    None => match crate::arxml::parse_files(&present) {
+    None => match crate::import::parse_files(&present) {
             Ok(import) => {
                 let mut read = Project::default();
                 read.name = file.name.clone();
@@ -281,6 +285,7 @@ pub fn load(path: &Path) -> Result<Project, String> {
     project.model = file.model;
     project.generation = file.generation;
     project.export_report = file.export_report;
+    project.matrix_report = file.matrix_report;
     project.confirmed_types = file.confirmed_types;
     project.last_export = file.last_export;
     project.layout = file.layout;

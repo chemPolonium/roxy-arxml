@@ -7,14 +7,22 @@
 
 mod app;
 mod arxml;
+mod dbc_import;
+#[cfg(test)]
+mod dbc_import_tests;
 mod export;
 #[cfg(test)]
 mod export_tests;
 mod grid;
+mod help;
 mod history;
+mod import;
 #[cfg(test)]
 mod import_tests;
 mod matrix;
+#[cfg(test)]
+mod matrix_write_tests;
+mod matrix_write;
 mod mock;
 mod model;
 mod panels;
@@ -59,6 +67,25 @@ fn main() {
         }
         std::process::exit(export_check(std::path::Path::new(out), &files));
     }
+    if let Some(index) = args.iter().position(|arg| arg == "--write-matrix") {
+        let Some(out) = args.get(index + 1) else {
+            eprintln!("--write-matrix needs <out.arxml>, then the matrix files");
+            std::process::exit(2);
+        };
+        let files = &args[index + 2..];
+        if files.is_empty() {
+            eprintln!("--write-matrix needs at least one matrix file");
+            std::process::exit(2);
+        }
+        std::process::exit(write_matrix_check(std::path::Path::new(out), files));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--write-sample-matrix") {
+        let Some(out) = args.get(index + 1) else {
+            eprintln!("--write-sample-matrix needs <out.arxml>");
+            std::process::exit(2);
+        };
+        std::process::exit(write_sample_matrix(std::path::Path::new(out)));
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--export-sample") {
         let Some(out) = args.get(index + 1) else {
             eprintln!("--export-sample needs <out.arxml>");
@@ -75,10 +102,17 @@ fn read_entries(files: &[String]) -> Result<Vec<(String, String)>, String> {
     for file in files {
         if file == "-" {
             use std::io::Read as _;
-            let mut text = String::new();
+            let mut bytes = Vec::new();
             std::io::stdin()
-                .read_to_string(&mut text)
+                .read_to_end(&mut bytes)
                 .map_err(|error| format!("Could not read stdin: {error}"))?;
+            let text = match String::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(error) => {
+                    let bytes = error.into_bytes();
+                    crate::dbc_import::decode(&bytes, "stdin")?.0.into_owned()
+                }
+            };
             entries.push(("stdin.arxml".to_string(), text));
             continue;
         }
@@ -87,8 +121,13 @@ fn read_entries(files: &[String]) -> Result<Vec<(String, String)>, String> {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| file.clone());
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| format!("Could not read {name}: {error}"))?;
+        let bytes = std::fs::read(path).map_err(|error| format!("Could not read {name}: {error}"))?;
+        let text = if crate::import::is_dbc_path(path) {
+            crate::dbc_import::decode(&bytes, &name)?.0.into_owned()
+        } else {
+            String::from_utf8(bytes)
+                .map_err(|_| format!("Could not read {name}: the file is not UTF-8."))?
+        };
         entries.push((name, text));
     }
     Ok(entries)
@@ -106,7 +145,7 @@ fn export_check(out_path: &std::path::Path, files: &[String]) -> i32 {
             return 1;
         }
     };
-    let import = match arxml::parse_all(&entries) {
+    let import = match crate::import::parse_entries(&entries) {
         Ok(import) => import,
         Err(error) => {
             let _ = writeln!(out, "IMPORT FAILED: {error}");
@@ -129,10 +168,126 @@ fn export_check(out_path: &std::path::Path, files: &[String]) -> i32 {
     write_export(&mut project, out_path)
 }
 
+/// Headless matrix write: read a matrix, write the in-memory model as a new
+/// System Description, then read the written file back and report both sides.
+fn write_matrix_check(out_path: &std::path::Path, files: &[String]) -> i32 {
+    let entries = match read_entries(files) {
+        Ok(entries) => entries,
+        Err(error) => {
+            println!("READ FAILED: {error}");
+            return 1;
+        }
+    };
+    let import = match crate::import::parse_entries(&entries) {
+        Ok(import) => import,
+        Err(error) => {
+            println!("READ FAILED: {error}");
+            return 1;
+        }
+    };
+    let mut project = model::Project::default();
+    project.name = files
+        .first()
+        .map(|file| {
+            std::path::Path::new(file)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "matrix".into())
+        })
+        .unwrap_or_else(|| "matrix".into());
+    project.source_file = Some(import.files.join(" + "));
+    project.source_paths = files.iter().map(std::path::PathBuf::from).collect();
+    project.source_stamps = import.stamps.clone();
+    project.provenance = import.provenance;
+    project.mock = false;
+    project.comm = import.comm;
+    project.diagnostics = import.diagnostics;
+
+    let (text, report) = matrix_write::arxml(&project);
+    println!("{}", report.headline());
+    for line in &report.lines {
+        println!(
+            "  {} {}: {} — {}",
+            line.kind.label(),
+            line.code,
+            line.subject,
+            line.reason
+        );
+    }
+    if text.is_empty() {
+        println!("NOT WRITTEN");
+        return 1;
+    }
+    if let Err(error) = std::fs::write(out_path, &text) {
+        println!("Could not write {}: {error}", out_path.display());
+        return 1;
+    }
+    let problems = export::check_references(&text);
+    println!(
+        "wrote {} bytes to {}; unresolved references: {}",
+        text.len(),
+        out_path.display(),
+        problems.len()
+    );
+    for problem in &problems {
+        println!("  {problem}");
+    }
+    match arxml::parse_all(&[("written_matrix.arxml".to_string(), text)]) {
+        Ok(back) => {
+            let errors = back
+                .diagnostics
+                .iter()
+                .filter(|entry| entry.severity == model::Severity::Error)
+                .count();
+            let warnings = back
+                .diagnostics
+                .iter()
+                .filter(|entry| entry.severity == model::Severity::Warning)
+                .count();
+            println!(
+                "read back: {} signals · {} pdus · {} frames · {} ecus · {} networks · {errors} errors / {warnings} warnings",
+                back.comm.signals.len(),
+                back.comm.pdus.len(),
+                back.comm.frames.len(),
+                back.comm.ecus.len(),
+                back.comm.networks.len()
+            );
+            if problems.is_empty() && errors == 0 { 0 } else { 1 }
+        }
+        Err(error) => {
+            println!("READ BACK FAILED: {error}");
+            1
+        }
+    }
+}
+
+/// Write the built-in sample matrix as a file, for the same out-of-window check.
+fn write_sample_matrix(out_path: &std::path::Path) -> i32 {
+    let project = mock::sample(Some("VehiclePlatform_Communication.arxml".into()));
+    let (text, report) = matrix_write::arxml(&project);
+    println!("{}", report.headline());
+    if text.is_empty() {
+        println!("NOT WRITTEN");
+        return 1;
+    }
+    if let Err(error) = std::fs::write(out_path, &text) {
+        println!("Could not write {}: {error}", out_path.display());
+        return 1;
+    }
+    let problems = export::check_references(&text);
+    println!(
+        "wrote {} bytes to {}; unresolved references: {}",
+        text.len(),
+        out_path.display(),
+        problems.len()
+    );
+    if problems.is_empty() { 0 } else { 1 }
+}
+
 /// Generate the tool's own sample and write its export, so a file can be checked
 /// against a real importer without opening the window.
 fn sample_export(out_path: &std::path::Path) -> i32 {
-    let mut project = mock::sample(Some("VehiclePlatform_Comm.arxml".into()));
+    let mut project = mock::sample(Some("VehiclePlatform_Communication.arxml".into()));
     write_export(&mut project, out_path)
 }
 
@@ -190,7 +345,7 @@ fn import_check(files: &[String]) -> i32 {
             return 1;
         }
     };
-    let import = match arxml::parse_all(&entries) {
+    let import = match crate::import::parse_entries(&entries) {
         Ok(import) => import,
         Err(error) => {
             let _ = writeln!(out, "IMPORT FAILED: {error}");
@@ -300,7 +455,7 @@ fn import_check(files: &[String]) -> i32 {
 /// Headless smoke path: builds the sample model, generates, validates and plans
 /// an export, then prints what happened. Used by tests and CI.
 fn selfcheck() -> i32 {
-    let mut project = mock::sample(Some("VehiclePlatform_Comm.arxml".into()));
+    let mut project = mock::sample(Some("VehiclePlatform_Communication.arxml".into()));
     let report = model::apply_generation(&mut project);
     model::validate(&mut project);
     let plan = model::plan_export(&project);
@@ -380,19 +535,19 @@ fn selfcheck() -> i32 {
         let _ = writeln!(out, "MISMATCH: expected {expected:?}");
         return 1;
     }
-    // Under the default grouping the sample carries no collision at all: its two
-    // same-named door signals ride in two frames, so each frame gets its own
-    // element. What is left to answer is the skipped duplicate and the ten types the
-    // matrix left to the tool; everything else is a fact the report just states.
+    // The sample is a fully specified matrix: every signal declares its storage
+    // type, and the one duplicate is left out by an Info line rather than a
+    // warning. Under the default grouping its two same-named door signals ride
+    // in two frames, so each frame gets its own element and no collision is left.
     let levels = (
         level(model::Severity::Error),
         level(model::Severity::Warning),
         level(model::Severity::Info),
     );
-    if levels != (0, 11, 24) || report.lines.len() != 35 {
+    if levels != (0, 0, 25) || report.lines.len() != 25 {
         let _ = writeln!(
             out,
-            "MISMATCH: levels {levels:?} of {} rows, expected (0, 11, 24) of 35",
+            "MISMATCH: levels {levels:?} of {} rows, expected (0, 0, 25) of 25",
             report.lines.len()
         );
         return 1;

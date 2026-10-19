@@ -1,26 +1,27 @@
 # Roxy ARXML 使用说明
 
-把通信矩阵 ARXML 变成可以交给 MATLAB System Composer 的接口模型：浏览矩阵、按规则生成
+把通信矩阵（ARXML 或 DBC）变成可以交给 MATLAB System Composer 的接口模型：浏览矩阵、按规则生成
 Sender-Receiver Interface、Data Element、Data Type，检查结果，再按指定 ECU 导出。
 
-通信矩阵的读取已经实现：`Import ARXML` 解析 AUTOSAR Classic 系统描述（FIBEX：CAN-CLUSTER、
-CAN-FRAME、I-SIGNAL-I-PDU、I-SIGNAL、ECU-INSTANCE、SW-BASE-TYPE、COMPU-METHOD、UNIT），
-读不到的东西一律报诊断，不猜。导出写出真正的 ARXML（接口 + 应用/实现数据类型 + 类型映射），
-但**不写 SWC / Composition / Port**——那是 System Composer 的事，见文末的验证状态。
+通信矩阵的读取已经实现：`Import Matrix` 解析 AUTOSAR Classic 系统描述（ARXML，FIBEX：
+CAN-CLUSTER、CAN-FRAME、I-SIGNAL-I-PDU、I-SIGNAL、ECU-INSTANCE、SW-BASE-TYPE、COMPU-METHOD、UNIT）
+或 Vector DBC 数据库，读不到的东西一律报诊断，不猜。导出写出真正的 ARXML（接口 + 应用/实现数据类型 +
+类型映射），但**不写 SWC / Composition / Port**——那是 System Composer 的事，见文末的验证状态。
 
 ## 编译与运行
 
 ```
 cargo build --release
-target\release\roxy-arxml.exe                       # 空工程，从 Import ARXML 开始
+target\release\roxy-arxml.exe                       # 空工程，从 Import Matrix 开始
 target\release\roxy-arxml.exe --sample             # 启动即载入内置示例矩阵
 target\release\roxy-arxml.exe --sample --generate  # 再执行一次 Generate Interfaces
 target\release\roxy-arxml.exe --open <矩阵.arxml> [更多矩阵.arxml…]   # 启动即读取真实 ARXML（可多份）
+target\release\roxy-arxml.exe --open <矩阵.dbc>    # 启动即读取一份 DBC
 target\release\roxy-arxml.exe --selfcheck          # 无界面：走与界面同一条生成路径，打印报告结论与各结论行数
 target\release\roxy-arxml.exe --open <矩阵.arxml> --rules  # 启动后直接打开 Mapping Rules 页
-target\release\roxy-arxml.exe --import <矩阵.arxml…> # 无界面：读文件并打印对象数与全部诊断（- 表示从标准输入读一份）
-target\release\roxy-arxml.exe --import <矩阵.arxml…> --generate   # 再对真实数据生成一次
-target\release\roxy-arxml.exe --export-arxml <出.arxml> <矩阵.arxml…>   # 无界面：读→生成→写出 ARXML 并检查引用
+target\release\roxy-arxml.exe --import <矩阵.arxml|dbc…> # 无界面：读文件并打印对象数与全部诊断（- 表示从标准输入读一份）
+target\release\roxy-arxml.exe --import <矩阵.arxml|dbc…> --generate   # 再对真实数据生成一次
+target\release\roxy-arxml.exe --export-arxml <出.arxml> <矩阵.arxml|dbc…>   # 无界面：读→生成→写出 ARXML 并检查引用
 target\release\roxy-arxml.exe --export-sample <出.arxml>   # 无界面：用内置示例矩阵走同一条导出路径
 ```
 
@@ -38,12 +39,56 @@ release 配置：`opt-level = "s"`、`lto = "thin"`、`strip = true`、`codegen-
 本机实测（Windows x64，2026-10-17）：`roxy-arxml.exe` 20,983,808 字节 ≈ **20.0 MiB**；
 同目录的 `roxy_arxml.pdb` 是调试符号，发布时不必带上。
 
+## 源码结构
+
+代码按"输入 → 模型 → 生成 → 输出 → 界面"分层，每个源文件控制在约 800 行以内，
+测试放在对应模块的 `tests/` 子目录里，不和生产代码挤在同一个文件。
+
+```
+src/
+  main.rs              命令行入口：--selfcheck / --import / --export-arxml / --write-matrix
+  import.rs            按扩展名/内容把文件分派给 ARXML 或 DBC 读取器
+  arxml/               ARXML 读取：路径索引、通信骨架、信号/端口/信号组
+  dbc_import.rs        DBC 读取（一份 DBC 是一个 CAN 网络）
+  model/               领域模型与生成规则
+    mod.rs             Comm / IfModel / Project 等数据结构
+    rules.rs           分组、命名、类型映射规则及其试算
+    generation.rs      按规则规划接口、数据元素和数据类型
+    build.rs           重新生成时保留手工修改，并报告变化
+    apply.rs           应用生成、复核队列、类型确认
+    validate.rs        生成结果与矩阵的一致性检查
+    export.rs          导出计划（写出谁、排除谁）
+    properties.rs      右侧属性面板的数据行
+    report.rs          生成报告的条目、级别与按钮
+  matrix/              通信矩阵的内存编辑：增删改、关系修复、表单校验
+  matrix_write/        把内存矩阵写成新的 ARXML（不改源文件）
+  export/              把接口模型写成 System Composer 可读的 ARXML
+  grid/                模型页、Problems、报告三套表格的构建与绘制
+  panels/              Overview、Mapping Rules、Export Preview 三页
+  app/                 窗口与交互
+    mod.rs             Workbench 状态、窗口初始化
+    types.rs           页面、动作和表单局部状态
+    state.rs           选择、跳转、属性编辑、重新生成
+    io.rs              导入/打开/保存/导出及确认框
+    review.rs          复核队列和类型确认
+    view.rs            标题栏、工具栏、页面列表与批量操作
+    inspector.rs       Problems 面板、属性面板
+    render.rs          根视图
+    actions/           按对象分组的动作处理
+    form.rs            矩阵编辑表单控件
+    menu.rs            菜单、页面列表和搜索
+    run.rs             窗口入口与快捷键
+  project.rs            .roxyproj 工程文件的读写
+  style.rs / help.rs / history.rs / mock.rs   样式、帮助页、撤销历史、内置示例
+```
+
 ## 主窗口
 
 - 顶部：标题栏（工程名 + 示例模型标记）、菜单栏、工具栏
-  （`Import ARXML`、`Load Sample Model`、`Generate Interfaces`、`Validate`、`Rules`、`Export ARXML`）。
+  （`Import Matrix`、`Load Sample Model`、`Generate Interfaces`、`Validate`、`Rules`、`Save Matrix`、`Export ARXML`）。
   未实现的项显示为灰色，不会执行任何操作。
-- 左侧 `PAGES`：十二个目标一列摆开，不折叠、不分组，每行是"类型图标 + 页面名 + 这一页有多少条"，
+- 左侧 `PAGES`：十三个目标一列摆开，不折叠、不分组，每行是"类型图标 + 页面名 + 这一页有多少条"，
+  最后的 `Help` 页是 AUTOSAR 命名与软件架构层映射指南（也可以走 `Help ▸ Naming Guide`），
   有问题的页面在后面再跟一个圆点和条数：红点写 `N errors`，黄点写 `N warnings`（生成报告里那些
   "需要你确认"的行就是 Warning）。同一页既有 Error 又有 Warning 时只写更严重的那个，手工改过的
   数据元素不算问题，所以不会让这一行凭空多出计数。只有 Info 的不算问题。所以生成完不用先翻报告，
@@ -68,20 +113,23 @@ release 配置：`opt-level = "s"`、`lto = "thin"`、`strip = true`、`codegen-
   后面跟着这个状态的行数（例如 `Unmapped 1`、`Needs Review 3`），点一下表格只剩这些行，点 `All` 全部回来。
   数字始终是整页的计数，所以筛过之后仍然看得见别的状态有多少条。筛选只看屏幕上留下的行：
   被筛掉的行上原本勾掉的勾选框会一起取消，复制与批量改类型也就不会碰到看不见的行。
-- 右侧 `PROPERTIES`：当前选中对象的分组属性，名称与值同一行，长值换行显示。灰底的名称列是只读项，
-  白框是可编辑项；
-  名称框改完按回车生效，非法值会在下方给出原因。矩阵对象（ECU、网络、帧、PDU、信号、信号组）
-  的属性在这里只读；新增与修改用页头的 `New…` / `Edit…`（或双击行、行右键）——见下面的"修改通信矩阵"。
-- 底部：`Problems`、`Import Log`、`Generation Log`、`Export Log` 四个标签。
+- 右侧 `PROPERTIES`：当前选中对象的分组属性，左侧是名称、右侧是值，长值换行显示。
+  可编辑项是白框输入；矩阵对象的属性在这里只读，新增与修改用页头的 `New…` / `Edit…`
+  （或双击行、行右键）——见下面的"修改通信矩阵"。
+  信号带文本表（枚举）时，`Physical / Encoding` 组多一行 `Values`，显示前三个值与总数，悬停看完整对照。
+- 底部：`Problems`、`Import Log`、`Generation Log`、`Export Log`、`Matrix Log` 五个标签。
   `Problems` 可按 Error / Warning / Info 过滤，双击一行跳到出问题的对象；这条命令在工具里就能做完的问题
   （例如"类型只是按位长挑的"）行末带 `Apply` 按钮，与 `Generation Log` 里同一个按钮是同一件事。
 - 最底部状态栏：当前阶段、选中数量、信号/元素/接口计数、Error 与 Warning 数量。
 
 ## 工作流程
 
-1. `Import ARXML` 选择通信矩阵文件，读到的对象数、schema 版本与全部诊断写入 `Import Log`
-   和 `Problems`，中央自动打开 Signals 页。文件不是 AUTOSAR、或里面没有 I-SIGNAL 时，
+1. `Import Matrix` 选择 ARXML 或 DBC 通信矩阵，读到的对象数、格式版本与全部诊断写入 `Import Log`
+   和 `Problems`，中央自动打开 Signals 页。文件不是 AUTOSAR/DBC、或里面没有信号时，
    会明确报错而不是装出结果。想先看界面可以用 `Load Sample Model` 载入内置示例矩阵。
+   示例按帮助页的约定命名：帧和 PDU 共用内容词干并用 UpperCamel（如 `EngineStatus`），
+   不用下划线或元素种类前缀；CAN 集群写明 `CAN, 500000 bit/s` 这样的速度，信号组只写集合内容。
+   每个信号都声明了存储类型，所以默认生成和导出都是 **0 warning**。
 2. `Rules` 打开 Mapping Rules 页面配置生成规则，先 `Preview Changes` 看影响，再
    `Apply and Regenerate` 写入模型。
 3. `Generate Interfaces` 生成模型，底部自动停在 `Generation Log`，中央选中第一条需要你决定的对象。
@@ -89,6 +137,34 @@ release 配置：`opt-level = "s"`、`lto = "thin"`、`strip = true`、`codegen-
    而是说明 `Nothing to validate yet: generate interfaces first.`。
 5. `Export Preview` 选择目标 ECU、确认导出路径与将被写出/被排除的对象，再 `Export ARXML`。
    存在阻断项时会先要求确认，不会静默写出不完整的文件。
+
+## 从 DBC 导入
+
+`Import Matrix` 同时接受 ARXML 和 DBC；`File ▸ Import DBC…` 只筛选 `.dbc`。一份 DBC 是一张
+CAN 网络：网络名取文件名，`BU_` 节点成为 ECU，每条 `BO_` 报文成为一帧和一个同名 PDU（长度、
+发送节点、接收者都在），`SG_` 信号的起始位、位长、字节序、符号、factor/offset、min/max、单位、
+`CM_` 注释和 `VAL_` 文本表都保留。`SIG_VALTYPE_` 声明为浮点的信号直接得到 `float32`/`float64`
+基础类型；其余信号只给了位宽和符号，存储类型仍由生成阶段按位宽问一次（`RXA-2211`）。
+周期读 `BA_ "GenMsgCycleTime"`，没有时读 `BA_ "CycleTime"`；`SIG_GROUP_` 进入信号组。
+**起始位不转换**：DBC 与 AUTOSAR 的约定一致（Motorola 取 MSB，Intel 取 LSB），写出的
+`START-POSITION` 就是 DBC 里的数字。
+
+模型装不下的地方会明说：
+
+- 多路复用信号按普通信号导入，`RXA-1131` Warning；可以在 `Mapping Rules / Signal selection`
+  里排除相关消息。
+- DBC 的接收者是**每信号**的，模型只存**每 PDU** 一个列表；取并集，`RXA-1132` Info 说明。
+- 报文/节点注释没有字段可放（信号注释保留），`RXA-1133` Info。
+- 多个发送节点（含 `BO_TX_BU_`）只取第一个，`RXA-1134` Info；没有发送节点的消息保留，`RXA-1112` Warning。
+- 属性、初始值、环境变量和信号类型不导入，`RXA-1138` Info。
+- 扩展帧只保存数字 ID，不保存标准/扩展标志；ID ≤ 0x7FF 的扩展帧写回时会变成标准帧，
+  `RXA-1137` Info。CAN FD 的介质和长度保留，但 `Save Matrix` 写的是经典 CAN cluster，
+  `RXA-1135` Info。
+- 超过 64 位的信号或超过 64 字节的报文不导入，`RXA-1130` Error 点名对象。
+- 非 UTF-8 的 DBC 按国内工具链常见的 GBK/ANSI 读取，读不了再试 Windows-1252，`RXA-1139` Info 说明用了哪一种。
+
+DBC 工程随工程文件保存源路径，重新打开会重新读这份 DBC；`.dbc` 与 `.arxml` 不能混在一次导入里
+（它们描述不同来源），一次也只导入一份 DBC。
 
 ## 修改通信矩阵
 
@@ -101,9 +177,10 @@ release 配置：`opt-level = "s"`、`lto = "thin"`、`strip = true`、`codegen-
   信号必须选一个 PDU，帧可以选网络。建好后自动切到该对象所在的页并选中它，接口模型立即重新生成。
 - **`Edit…`**（或双击一行）打开同一个表单，按对象类型给出字段：
   - 信号：名称、PDU、起始位、位长（1–64）、字节序、有无符号、factor、offset、最小值/最大值、单位；
-  - PDU：名称、长度（1–64 字节）、挂在哪个帧、发送 ECU；
+  - PDU：名称、长度（1–64 字节）、挂在哪个帧、发送 ECU、接收 ECU（勾选列表，显示已选数量）；
   - 帧：名称、CAN 标识符（接受 `0x1A0` 这种写法）、长度、周期（留空表示非周期）、网络；
-  - 网络：名称、Cluster、Medium；ECU / 信号组：名称。
+  - 网络：名称、Cluster、Medium；ECU：名称；
+  - 信号组：名称、成员（所有信号的可滚动勾选列表，名字后面写它所在的 PDU；显示已选数量）。
 - 表单的值在写入前逐项检查：位长/字节序/符号之外，**信号必须装进它的 PDU**（起始位+位长 ≤ PDU 字节数×8）、
   PDU 不能缩到装不下已有信号、同一网络里两个帧不能共用一个 CAN 标识符、factor 不能为 0、最小值不能大于最大值、
   名字不能为空或与同类重名。被拒绝时表单**不关**，下方写出 `Not applied: …` 指出是哪个字段，矩阵一个字都不改。
@@ -113,18 +190,38 @@ release 配置：`opt-level = "s"`、`lto = "thin"`、`strip = true`、`codegen-
   `Generation Log` 里能看到哪个元素、哪个类型、哪个接口跟着变了。
 - 改过的矩阵随工程保存（见下），重新打开看到的还是你改过的那份，不会被源文件覆盖。
 
-**当前还不支持**：PDU 的接收 ECU 列表、信号组的成员编辑，以及把信号从一条帧挪到另一条帧之外的批量操作。
-其余字段都能在表单里改。
+**当前还不支持**：把多条信号批量挪到另一个 PDU 或帧。其余字段都能在表单里改。
+
+### 另存为矩阵 ARXML
+
+`Save Matrix`（工具栏、`File ▸ Save Matrix ARXML…`、`Communication ▸ Save Matrix ARXML…`）把当前工程里的
+通信矩阵写成一个**新的** AUTOSAR System Description，磁盘上的源文件一个字节都不改；在文件对话框里选中导入过的
+源文件会被直接拒绝（`RXA-3310`）。文件包含 ECU、CAN cluster（带 `SPEED`）、CAN 帧、PDU（含循环周期）、
+信号（位置、字节序、基础类型、factor/offset/单位、文本表、注释）、帧触发（含 CAN ID）和信号组。
+所有对象都写入新文件的 `/Matrix`、`/ECU`、`/Cluster/<network>` 路径，和源文件里的旧路径无关；写出前检查
+文件内每个引用都能解析，否则不写。`Matrix Log` 逐条说明这次写了什么、改了什么名、丢了什么：
+
+`RXA-3300` 写出汇总（Info）、`RXA-3301` 哪个对象因为同包重名或 ARXML 命名规则改写（Info，带对象链接）、
+`RXA-3302` 矩阵里有悬空引用，文件不写（Error）、`RXA-3303` 多少信号原来没声明存储类型，文件按位宽与符号
+写成平台类型（Info；这些信号读回时就是声明过的类型）、`RXA-3304` 一个信号同时有文本表和 factor/offset，
+只写文本表（Warning，用 `Edit…` 把缩放改回 1/0）、`RXA-3305` 单位名改写、原文保留在 `DISPLAY-NAME`（Info）、
+`RXA-3306` 帧没有 PDU，写出一个空帧（Warning，用 `Edit…` 给它指定 PDU 后重写）、`RXA-3307` 没有可用成员的
+信号组不写（Info）、`RXA-3308` 网络的 Cluster 文本不是位率写法，文件只写 CAN、不写 `SPEED`（Info）、
+`RXA-3309` 这份文件不携带 SWC/ECUC、UUID、原路径、初始值、数据约束、传输属性和厂商扩展，且源文件没有被修改
+（Info）、`RXA-3310` 选中的是导入的源文件，拒绝覆盖（Error）。
+
+写出的文件再被本工具读入时，信号、PDU、帧、收发关系、网络、信号组和类型含义必须一致；`--write-matrix`
+做同样的读回检查并打印计数。
 
 ## 生成规则
 
 `Mapping Rules` 页面左侧五节，右侧编辑当前节，底部一行给出示例
-`Signal: EngineSpeed  →  Data Element: EngineSpeed  →  Interface: If_EngineStatus`（内置示例在默认分组下的真实一行）。
+`Signal: EngineSpeed  →  Data Element: EngineSpeed  →  Interface: EngineStatus`（内置示例在默认分组下的真实一行）。
 
 前三节（分组、命名、类型）的编辑区下方各有 **`On this matrix`**：把该节的每个选项都在当前这份
 矩阵上试算一遍，直接写出后果——`One interface per frame · 7 interfaces · 26 data elements`、
 `One interface per sending ECU · 4 interfaces · 26 data elements`、`One common interface · 1 interfaces · 26 data elements`（内置示例上的真实数字），
-命名一节给出 `EngineSpeed → If_EngineSpeed` 这样的实例，类型一节给出 `10 data types · 10 flagged for review`。当前选项标 `current`。
+命名一节给出 `EngineSpeed → EngineStatus` 这样的实例，类型一节给出 `10 data types · 0 flagged for review`。当前选项标 `current`。
 这些数字来自生成器本身（与 `Generate Interfaces` 同一条代码路径），所以不会和真正的结果不一致；
 规则输入非法时该行改说 `blocked by an invalid rule input`，不给算不出来的数字；
 这份矩阵满足不了的分组方式（例如矩阵里没有信号组时选"按信号组分组"）在该行标
@@ -132,17 +229,20 @@ release 配置：`opt-level = "s"`、`lto = "thin"`、`strip = true`、`codegen-
 
 - **Interface grouping**：**按帧（默认）** / 按发送 ECU / 按网络 / 按信号组 / 单一接口；接口名前缀
   `Interface prefix`；包路径 `Package`。按帧就是"一个帧一个接口"：帧里每个信号成为这个帧接口的一条数据元素，
-  接口名取自帧名（`If_<帧名>`）。同一个信号名出现在两个帧里（同一信号被打进两帧，矩阵里很常见）就是两条
+  接口名取自帧名（`<帧名>`，默认不再加 `If_` 前缀）。同一个信号名出现在两个帧里（同一信号被打进两帧，矩阵里很常见）就是两条
   数据元素、一边一条，不会互相撞名；只有同一个帧（或同一接口）里出现两条同名不同编码的信号才算 `RXA-2202` 冲突。
   矩阵里若有两个帧共用同一个名字，按帧分组会把它们并到一个接口里，报告用一条 `RXA-2212` 点名是哪几个帧、
   让你改帧名或换分组方式。
 - **Data element naming**：保留信号名 / 转大驼峰 / 加发送 ECU 前缀。改名不会丢失与源信号的关系。
-- **Data type mapping**：两个选项都按"基础类型 + factor + offset + 单位"给类型（基础类型的名字里已经写了位长
-  与符号，信号的位长属于数据元素，不参与类型的划分），所以缩放或单位不同的信号
+- **Data type mapping**：两个选项都按"基础类型 + factor + offset + 单位 + 文本表"给类型（基础类型的名字里
+  已经写了位长与符号，信号的位长属于数据元素，不参与类型的划分），所以缩放、单位或枚举表不同的信号
   不会挤进同一个类型里，每个类型带着自己的 factor/offset/单位写进导出的 `COMPU-METHOD`（MATLAB 侧就是
   `numerictype` 的 Slope/Offset，不会被丢掉）。两者只差在要不要把"按位长猜出来的类型"标成待确认：
-  `Flag the guessed type` 标，`Accept the guessed type` 不标。类型名带上单位（`uint16_mph`、`uint16_rpm`），
-  没有单位时带上缩放（`uint8_x0_5`）。`Data Types` 页的 `Scaling` 列直接写出每个类型带的值。
+  `Flag the guessed type` 标，`Accept the guessed type` 不标。类型名带上单位（`uint16Mph`、`uint16Rpm`），
+  没有单位时带上缩放（`uint8X05`）；带文本表的信号用信号名（`uint8GearPosition`），因为这张表只属于它。
+  `Data Types` 页的 `Scaling` 列写出每个类型带的缩放，有文本表时写出 `text table, N values`。
+  `Category` 是导出形状的预告：**只有带 factor/offset 的类型是 Application**（写出应用类型 + 映射）；
+  枚举和"只有单位、没有缩放"的类型是 Implementation（写出带 compu 的实现类型，不需要映射）。
 - **ECU export filtering**：勾选参与导出的 ECU；依赖对象始终自动收集。
 - `Skip duplicate signal definitions`（在 Data type mapping 一节）：跳过被判定为重复的信号定义，
   被跳过的信号在报告里逐条列出，不会因为重名就静默合并。
@@ -192,7 +292,7 @@ Info / Removed / Blocked）、`Code`、`Object`、`Apply`、`Why`、`Suggested a
 | 代码 | 结论 | 含义 |
 | --- | --- | --- |
 | RXA-2200 | Created | 生成的接口及其数据元素数量、分组依据 |
-| RXA-2201 | Skipped | 该信号没有生成数据元素：重复定义被跳过，或它指向的 PDU 不在矩阵里 |
+| RXA-2201 | Info / Skipped | 该信号没有生成数据元素：重复定义被跳过是 Info（生成文件仍然合规）；PDU 被排除或指向不存在的 PDU 时是 Skipped（Warning） |
 | RXA-2202 | Conflict | 命名规则让**同一个接口里**的两个信号得到同名数据元素，而它们的编码不一样（位宽或类型不同），两个都保留，需要改名或改规则 |
 | RXA-2203 | Info | 这一格的数据元素比信号宽：例如 3 bit 的信号落在 uint8 上，类型多留了 5 位。存储类型只有 1/8/16/32/64 位，所以这不是一个决定，只是事实 |
 | RXA-2204 | Needs Review | 分组落点与规则不符：PDU 没有映射到帧、发送 ECU 不在矩阵里、信号不属于任何信号组 |
@@ -202,7 +302,7 @@ Info / Removed / Blocked）、`Code`、`Object`、`Apply`、`Why`、`Suggested a
 | RXA-2208 | Needs Review | 两个编码得到同名类型，后一个已加序号区分 |
 | RXA-2209 | Info | 这条 `RXA-2211` 你已经确认过（`Confirm data types` 或那一行的 `Confirm` 按钮），所以类型标记被清掉了；决定已经做了，它只留作记录，想改回去在 `Data Types` 表里右键 `Flag this data type for review` |
 | RXA-2210 | Changed | 改规则以后，这个数据元素的名字、数据类型或所属接口和上次不一样了，`Why` 列写明 `旧 → 新`。级别是 **Info**：这是新规则已经写下去的结果，不是等你决定的事 |
-| RXA-2211 | Needs Review | 矩阵只给了位长和符号、没给存储类型，所以这个类型是工具按宽度挑的，并写出有多少数据元素在用它；确认或换类型都是**一次决定一个类型**，不是逐个元素，行末的 `Confirm` 按钮就接受这一个类型。矩阵里声明过数值基础类型的信号不会出现这条；只有声明成字符数组这类写不进数值类型的（读进来的 Comfort.arxml 有一条）才会 |
+| RXA-2211 | Needs Review | 矩阵只给了位长和符号、没给存储类型，所以这个类型是工具按宽度挑的，并写出有多少数据元素在用它；确认或换类型都是**一次决定一个类型**，不是逐个元素，行末的 `Confirm` 按钮就接受这一个类型。矩阵里声明过数值基础类型的信号不会出现这条；只有声明成字符数组这类写不进数值类型的（读进来的 Comfort.arxml 有三条，PowerTrain.arxml 有两条）才会 |
 | RXA-2212 | Needs Review | 选的分组方式这份矩阵根本满足不了（没有信号组 / PDU 全都没映射到帧 / 矩阵里没有 ECU），或按帧分组时有两个帧共用同一个名字（它们的信号会被并到一个接口里）：整份报告只说一次原因和改法，不靠几十条重复行让你自己悟 |
 | RXA-2213 | Created | 某个位长的基础类型被缩放或单位不同的信号用到（例如 uint16 同时是 CarSpeed 的 0.5·mph、EngSpeed 的 rpm 与 Voltage 的 V）：按基础类型给一行，列出拆出来的每个类型和它各自带的 factor/offset/单位，缩放不会丢 |
 | RXA-2214 | Info | 同名同编码的信号在同一个接口里又出现一次（同一信号被打进两个 PDU/两帧）：只生成一个数据元素，报告点出被并入的那个信号，不算冲突也不丢信息 |
@@ -233,21 +333,39 @@ Info（模型已经是你要的样子、或规则已经写下去了），所以�
 不算在这份名单里，那些行照旧双击打开对应页面。
 
 读取矩阵时的代码：`RXA-1000` 当前对象来自内置示例而不是读入的文件、
-`RXA-1001` 这次把哪几份文件读成了什么（对象数、schema 版本、耗时）、
+`RXA-1001` 这次把哪几份文件读成了什么（对象数、格式版本、耗时）、
 `RXA-1100` 文件里没有 I-SIGNAL、`RXA-1101` 引用指向不存在的对象、
 `RXA-1102` 帧没有挂在任何簇上、`RXA-1103` 帧里没有有效 PDU、`RXA-1104` PDU 组方向不是
-IN/OUT、`RXA-1105` 信号没有 LENGTH、`RXA-1106` 信号的基本类型没法直接用（矩阵完全没写，或写的是字符数组这类本工具写不成数值类型的）——两种都记为 **Info**：要不要接受这个按宽度挑出来的类型，由 `RXA-2211` 一处问，一行一个类型，还带 `Confirm` 按钮、`RXA-1107` 信号没有映射进
+IN/OUT、`RXA-1105` 信号没有 LENGTH、`RXA-1106` 信号的基本类型没法直接用（矩阵完全没写，或写的是字符数组这类
+本工具写不成数值类型的）——记为 **Info**：要不要接受这个按宽度挑出来的类型，由 `RXA-2211` 一处问，一行一个类型，
+还带 `Confirm` 按钮。矩阵声明的位宽不是平台位宽时（`Uint1`…`Uint7`、48 位等）不算猜：优先用能装下它的最小平台类型
+（1–8 位 → `uint8`，9–16 → `uint16`，33–64 → `uint64`，依此类推），字符数组仍然按位长猜，`Why` 里点名编码
+（例如 `ISO-8859-1`）、`RXA-1107` 信号没有映射进
 任何 PDU、`RXA-1108` 同名同编码信号重复定义（合并成一条，**Info**）、`RXA-1109` COMPU-METHOD 找不到、`RXA-1110` 信号被
 映射多次、`RXA-1111` 有 PDU 不含信号、`RXA-1112` 有 PDU 找不到发送 ECU、`RXA-1113` 文件声明的
 schema 版本本构建没实测过（测过的 `AUTOSAR_4-2-1.xsd`、`AUTOSAR_00052.xsd` 记为 Info）、
 `RXA-1114` 多个文件里出现同名 ARXML 路径（先出现的胜出，汇总成一条 **Info**，给出数量与前几个例子）、`RXA-1115` 本次把哪几份
 文件当成一张矩阵读取、`RXA-1116` 重新打开工程时发现磁盘上的矩阵已经不是生成这个模型时的那一份（见下）、
 `RXA-1117` 工程里改过的矩阵恢复了，但源文件读不到（改过的矩阵本身不受影响）、
-`RXA-1118` 工程里改过的矩阵恢复了，同时磁盘上的矩阵文件在保存之后被改过（工具不会再拿新文件覆盖你的修改）。
+`RXA-1118` 工程里改过的矩阵恢复了，同时磁盘上的矩阵文件在保存之后被改过（工具不会再拿新文件覆盖你的修改）、
+`RXA-1119` 有 PDU 不在任何 OUT 组里，发送 ECU 是从 `I-SIGNAL-PORT` 的方向推出来的（Info；矩阵用端口
+而不是 PDU 组表达收发时，这份信息照样能用来收窄导出）、
+`RXA-1120` 有多少信号带文本表（枚举值）：生成仍用原始整数，`Properties` 的 `Values` 行显示对照表（Info）、
+`RXA-1121` 读到了多少个信号组（Info；成员列在 `Signal Groups` 页，可作为分组规则的输入）、
+`RXA-1122` 信号组里的成员指向不存在的信号，该成员被丢掉（Warning；补上定义它的文件，或在矩阵里删掉这个成员）。
+
+DBC 导入的代码：`RXA-1130` 信号位宽或报文长度超出本工具能写的范围，该对象不导入（Error，点名对象）、
+`RXA-1131` 多路复用信号按普通信号导入（Warning，排除相关消息见 Signal selection）、
+`RXA-1132` DBC 的每信号接收者被合并成每 PDU 的并集（Info）、`RXA-1133` 报文/节点注释没有字段可放（Info）、
+`RXA-1134` 一条消息有多个发送节点，取第一个（Info）、`RXA-1135` CAN FD 只保留介质与长度，写回矩阵是经典 CAN（Info）、
+`RXA-1136` 同名信号或信号组被改名/取第一个（Info，点名对象）、`RXA-1137` 扩展帧 ID ≤ 0x7FF 写回会变成标准帧（Info）、
+`RXA-1138` 属性、初始值、环境变量和信号类型不导入（Info）、`RXA-1139` 非 UTF-8 的 DBC 按 GBK/ANSI（必要时 Windows-1252）读取（Info）。
+
 这些条目在 `Problems` 里都带一列 **Suggested action**：说清下一步做什么（补哪个文件、改数据库里的
 哪个引用、还是接受当前的读法），没有一条只报问题不给办法。
 
-真读进来的对象，Inspector 的 `Source` 行显示**文件名 + ARXML 路径**（例如
+真读进来的对象，Inspector 的 `Source` 行显示**文件名 + 来源位置**（ARXML 是路径，DBC 是
+`BO_`/`SG_`/`SIG_GROUP_` 那一行；例如
 `Comfort.arxml  /ISignal/CarSpeed`）；内置示例则明确写 `(mock sample)`。
 
 校验与导出的代码：`RXA-2100` 信号没有对应数据元素、`RXA-2101` 源信号已不存在、
@@ -275,13 +393,13 @@ schema 版本本构建没实测过（测过的 `AUTOSAR_4-2-1.xsd`、`AUTOSAR_00
 `Save Project` 写 `.roxyproj`（JSON，当前格式版本 4）：格式版本、**读过的每一个矩阵文件的路径**、
 这些文件当时的内容指纹、映射规则、接口模型、来源追溯、已确认的数据类型、ECU 导出选择、上次导出位置、
 每张表的布局（排序列、状态筛选、拖过的列宽）、
-最近一次生成报告与最近一次导出报告；**如果你在工具里改过矩阵**，矩阵本身（以及被改名的对象原来的名字）
+最近一次生成报告、最近一次导出报告与最近一次矩阵写出报告；**如果你在工具里改过矩阵**，矩阵本身（以及被改名的对象原来的名字）
 也属于工程的一部分。没改过的矩阵不会复制进工程文件，工程仍只是一份指向源文件的指针。
 重新打开时：矩阵没改过就照旧把这些文件**全部重新读取**（合并读取的工程不会只回来第一个）；
 改过就直接用工程里存的矩阵，源文件只重新读一遍用来核对指纹，绝不覆盖你的修改。找不到源文件时，
 改过的矩阵照常恢复（`RXA-1117` 只说明文件读不到）；没改过的矩阵写明退回内置示例模型，而不是假装读到了。
 如果某个文件在保存之后被改过，`Problems` 与 `Import Log` 会给出 `RXA-1116`（矩阵没改过，提示你重新生成
-与磁盘对齐）或 `RXA-1118`（矩阵改过，说明工具用的是你改过的那份；想改用文件里的版本就重新 `Import ARXML`），
+与磁盘对齐）或 `RXA-1118`（矩阵改过，说明工具用的是你改过的那份；想改用文件里的版本就重新 `Import Matrix`），
 点名是哪几份。旧版（版本 1）只记了一个路径、版本 2 没有表格布局、版本 3 不存矩阵，这些工程文件仍能打开，
 按原来的方式重新读取源文件。
 保存的报告里还没有 `Apply` 那一项时，恢复出来的行只有文字建议，重新生成一次就带上按钮。
@@ -296,15 +414,47 @@ schema 版本本构建没实测过（测过的 `AUTOSAR_4-2-1.xsd`、`AUTOSAR_00
 数据元素、接口与数据类型，模型里的每个对象要么在写出清单里，要么在排除清单里。
 
 `Export ARXML` 写出的文件包含：`AUTOSAR_Platform` 的 `SW-BASE-TYPE` 与
-`IMPLEMENTATION-DATA-TYPE`、`APPLICATION-PRIMITIVE-DATA-TYPE`（带 `COMPU-METHOD`、`UNIT`、
-`DATA-CONSTR`）、`DATA-TYPE-MAPPING-SET` 里每个应用数据类型一条 `DATA-TYPE-MAP`、以及
+`IMPLEMENTATION-DATA-TYPE`、本工程的 `IMPLEMENTATION-DATA-TYPE`/`APPLICATION-PRIMITIVE-DATA-TYPE`
+（带 `COMPU-METHOD`、`UNIT`、`DATA-CONSTR`）、`DATA-TYPE-MAPPING-SET`、以及
 `SENDER-RECEIVER-INTERFACE` + `VARIABLE-DATA-PROTOTYPE` + `TYPE-TREF`。写之前会检查文件内
-每个引用是否指向同一文件里的对象；有未解析引用时**不写文件**，`Export Log` 逐条列出原因：
-`RXA-3200` 写出的数据类型（应用类型叠在平台类型上；类型还没确认时 `Why` 会点明缩放仍未确认）、
+每个引用是否指向同一文件里的对象；有未解析引用时**不写文件**，`Export Log` 逐条列出原因。
+
+元素的 `TYPE-TREF` 按类型形状选择，和 Simulink 自己能正常生成代码的组件写法一致：
+
+- 没有缩放、没有单位、没有文本表 → 直接指向 `IMPLEMENTATION-DATA-TYPE`（平台类型）；
+- 枚举文本表、或只有单位没有 factor/offset → 指向本工程写出的 `IMPLEMENTATION-DATA-TYPE`，
+  它带 `TEXTTABLE` 或 `LINEAR` 的 `COMPU-METHOD`；这类元素**不需要**数据映射；
+- 带 factor/offset → 写 `APPLICATION-PRIMITIVE-DATA-TYPE`，同时写一个同名
+  `IMPLEMENTATION-DATA-TYPE`，并在 `.../DataTypeMappings/RoxyDataTypeMappings` 里给出
+  `DATA-TYPE-MAP`。只有这类元素需要 Simulink 侧有应用类型到实现类型的映射。
+
+这是为了解决 Simulink 的 `Expected application type to be mapped`：以前所有元素都是应用类型，
+连 plain `uint8` 都要映射；现在普通、枚举、仅单位的元素直接落到实现类型，只有真正带缩放的
+元素才进入映射集。带缩放的类型仍需要在 SLDD 里导入这份映射集（或在 AUTOSAR 字典里配置
+App→Impl），最小可生成代码的示例就是用组件内部行为的 `DATA-TYPE-MAPPING-REFS` 指向这个映射集。
+
+`RXA-3200` 写出的数据类型（应用类型叠在实现类型上；类型还没确认时 `Why` 会点明缩放仍未确认）、
 `RXA-3201` 数据元素没有类型、`RXA-3202` 接口没有可写元素、`RXA-3203` 引用未解析、
 `RXA-3204` 被排除对象及其原因、`RXA-3206` 单位名为了符合 ARXML 命名规则改写（Info，矩阵原文保留在
-`DISPLAY-NAME` 里）、`RXA-3205` 勾选的 ECU 什么都够不着（没有可写对象）——最后这种**不写文件**，
-过去这种情况会写出一份格式正确但空无一物的 ARXML，看起来像成功了。
+`DISPLAY-NAME` 里）、`RXA-3207` 有多少 PDU 没写发送/接收 ECU，因此目标 ECU 收不窄它们、
+它们的信号总会导出（Info）、`RXA-3208` 哪些类型的文本表写成了 `TEXTTABLE` 计算方法（Info）、
+`RXA-3209` 同一个类型既有文本表又有 factor/offset，文件只写文本表，缩放没有写进去（Warning，
+用 `Edit…` 把缩放改回 1/0，或在矩阵文件里去掉文本表后重新导入）、`RXA-3210` 源文件里的名字不能直接
+当 ARXML SHORT-NAME（含空格/符号/下划线、超长，或与同包对象只差大小写），文件里改写成合法且唯一的短名
+（Info，报告行写明原文和实际写出的名字）、`RXA-3205` 勾选的 ECU 什么都够不着（没有可写对象）——
+最后这种**不写文件**，过去这种情况会写出一份格式正确但空无一物的 ARXML，看起来像成功了。
+
+矩阵里写成文本表的信号（例如 `0 = 停车`、`1 = 前进`）在导出的文件里是
+`CATEGORY TEXTTABLE` 的 `COMPU-METHOD`：每个值一条 `COMPU-SCALE`，上下限都是那个原始码，
+`VT` 保留矩阵里的原文（中文也原样写出），类型的 `SHORT-NAME` 由信号名构成。MATLAB 要求每条
+`COMPU-SCALE` 有一个能当 C 标识符的名字（`SYMBOL` / `SHORT-LABEL`），所以文本是标识符时直接用
+（`Off`），否则转写成标识符（`0 = Drive` → `N0_Drive`），完全不含 ASCII 的中文按原始码写成
+`Value_0`、`Value_1`，同一张表里重名再编号；原文仍在 `VT` 里。文本表与 factor/offset 不能同时
+表达，两者都有时文件保留文本表，`RXA-3209` 点名被舍掉的缩放。
+
+目标 ECU 的勾选只收窄**声明了收发关系**的 PDU：没有写 sender/receiver 的 PDU 不属于任何 ECU，
+按帧分组的接口照常导出，并在 `Export Log` 里由 `RXA-3207` 说明。所以像 `<redacted-network>.arxml` 这样
+52 个 PDU 全都没有 OUT 组的矩阵，仍然能导出全部接口，不会被"什么都够不着"拦住。
 
 文件里的每个名字与路径段都必须是 ARXML 标识符（字母开头，后面只能是字母、数字、下划线）。
 一个不合格的名字会让 MATLAB 整份文件校验失败，所以矩阵里写成 `%`、`km/h`、`°C`、`1/s` 的单位
@@ -312,13 +462,16 @@ schema 版本本构建没实测过（测过的 `AUTOSAR_4-2-1.xsd`、`AUTOSAR_00
 `DISPLAY-NAME` 里；名字以数字开头时补一个 `N`（`1/s` → `N1_per_s`）；两个单位写成同一个名字时，
 后出现的编号（`m`、`m_2`、`m_3`）。
 
-无界面验证：`--export-arxml <out.arxml> <矩阵.arxml>` 会读矩阵、生成、按全部 ECU 规划、
+无界面验证：`--export-arxml <out.arxml> <矩阵.arxml|dbc>` 会读矩阵、生成、按全部 ECU 规划、
 写出文件并打印未解析引用数（不为 0 时退出码 1）。`--export-sample <out.arxml>` 走同一条路，
-但用的是内置示例矩阵。
+但用的是内置示例矩阵。`--write-matrix <out.arxml> <矩阵.arxml|dbc>` 把矩阵写回成新文件，再读回并打印
+计数、错误与警告数；`--write-sample-matrix <out.arxml>` 对内置示例做同一件事。
 
 已在本机 MATLAB R2025b 实测：`arxml.importer` 能打开并校验导出的文件——内置示例和
-`Comfort.arxml` 生成的两份都通过了，`getComponentNames` 正常返回 0 个组件，说明通过了 schema
-校验而不是报"无法验证"。
+`Comfort.arxml` 生成的两份接口文件都通过了；另存的矩阵文件（内置示例与
+`<redacted-network>_500K.arxml`）也通过了 `arxml.importer` 的 schema 校验。从 `<redacted-network>.dbc`
+导入后生成的接口文件与矩阵文件同样通过。`getComponentNames` 正常返回 0 个组件，说明通过了
+schema 校验而不是报"无法验证"。
 **未实测**：在 System Composer 里用这些接口建模型。按第一版边界本工具不写 SWC / Composition /
 Port，这一步需要你在 System Composer 里引用接口后自行确认；确认之前不要宣称 System Composer 兼容。
 
@@ -337,8 +490,10 @@ Port，这一步需要你在 System Composer 里引用接口后自行确认；�
 ## 当前限制
 
 - 读取只覆盖通信矩阵（AUTOSAR Classic 系统描述 / FIBEX）。跨文件引用、SWC 与
-  服务接口暂不解析，遇到缺失的部分会报诊断。信号组只在内置示例里有数据：读真实矩阵时
-  `SIGNAL-GROUP` 与 `MULTIPLEXED-I-PDU` 还不解析，所以 Signal Groups 页是空的。
+  服务接口暂不解析，遇到缺失的部分会报诊断。信号组会从真实矩阵的 `I-SIGNAL-GROUP`
+  读进来（成员也各自有 PDU 内的位置，分组不影响位置）；`MULTIPLEXED-I-PDU` 还不解析，
+  本机没有带多路复用的真实矩阵可对照，这类 PDU 不会被当成普通 PDU 读入，其中的信号会以
+  “没有映射进任何 PDU”出现。
 - 导出不写 SWC / Composition / Port，也不写 `SW-ADDR-METHOD` 之外的地址分配配置。
 - `Undo` / `Redo` 只回到上一次**你的操作**为止（最多 25 步，见上）。
 - `Edit ▸ Preferences…` 只管理工程的表格布局：列出工程记住了哪几张表的排序、状态筛选和拖过的列宽，

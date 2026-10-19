@@ -125,6 +125,7 @@ pub fn reference(
     Button::new(id)
         .ghost()
         .xsmall()
+        .px_0()
         .icon(icon)
         .label(text)
         .tooltip(tip)
@@ -173,7 +174,6 @@ pub fn divider() -> AnyElement {
 /// Page heading: the page name, its purpose, and the actions belonging to it.
 pub fn page_header(
     title: impl Into<SharedString>,
-    description: impl Into<SharedString>,
     actions: Vec<AnyElement>,
 ) -> AnyElement {
     div()
@@ -191,7 +191,7 @@ pub fn page_header(
                 .child(
                     div()
                         .min_w_0()
-                        .child(Label::new(title).secondary(description)),
+                        .child(Label::new(title)),
                 )
                 .child(
                     div()

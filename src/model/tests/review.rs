@@ -1,0 +1,385 @@
+//! Hand edits, fixes, and the decisions that remain open.
+
+use super::*;
+
+fn validation_does_not_repeat_what_the_report_already_explained() {
+    let mut project = sample();
+    apply_generation(&mut project);
+    validate(&mut project);
+    let twice: Vec<u32> = project
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "RXA-2100")
+        .filter_map(|d| d.object.filter(|key| key.kind == Kind::Signal))
+        .map(|key| key.id)
+        .filter(|id| {
+            project.diagnostics.iter().any(|other| {
+                other.code == "RXA-2201" && other.object == Some(Key::new(Kind::Signal, *id))
+            })
+        })
+        .collect();
+    assert!(
+        twice.is_empty(),
+        "signal reported by both passes: {twice:?}"
+    );
+    assert!(
+        preview_generation(&project).count(ReportKind::Note) > 0,
+        "the sample still has a skipped signal to talk about"
+    );
+}
+
+/// A type may only be shared by signals that agree on the scaling it has to
+/// carry, under either mapping rule: the exported application type is the one
+/// place a `numerictype` factor and offset can live, so a type holding two of
+/// them would have to drop one.
+#[test]
+fn no_type_is_shared_by_signals_that_disagree_on_scaling() {
+    for rule in [TypeMapping::Conservative, TypeMapping::WithApplicationTypes] {
+        let mut project = sample();
+        project.rules.type_mapping = rule;
+        let (model, report) = plan_generation(&project);
+        for data_type in &model.types {
+            let mut seen: Option<(f64, f64, Option<String>)> = None;
+            for element in model
+                .elements
+                .iter()
+                .filter(|element| element.data_type == Some(data_type.id))
+            {
+                let Some(signal) = element.source_signal.and_then(|id| project.comm.signal(id))
+                else {
+                    continue;
+                };
+                let form = (signal.factor, signal.offset, signal.unit.clone());
+                if let Some(previous) = seen {
+                    assert_eq!(
+                        previous, form,
+                        "{rule:?}: type {} carries two different scalings",
+                        data_type.name
+                    );
+                }
+                seen = Some(form);
+            }
+            if let Some((factor, offset, unit)) = seen {
+                assert_eq!(
+                    data_type.unit, unit,
+                    "{rule:?}: type {} lost or invented a unit",
+                    data_type.name
+                );
+                assert_eq!(
+                    data_type.factor.unwrap_or(1.0),
+                    factor,
+                    "{rule:?}: type {} does not carry its signals' factor",
+                    data_type.name
+                );
+                assert_eq!(
+                    data_type.offset.unwrap_or(0.0),
+                    offset,
+                    "{rule:?}: type {} does not carry its signals' offset",
+                    data_type.name
+                );
+            }
+        }
+        assert!(
+            model.types.len() > 4,
+            "{rule:?}: the sample's scalings should make more than the four base types, \
+             got {}",
+            model.types.len()
+        );
+        assert!(
+            report.lines.iter().any(|line| line.code == "RXA-2213"),
+            "{rule:?}: splitting a base type has to be reported"
+        );
+    }
+}
+
+/// An enumerated signal must not hide behind "no scaling": the type carries
+/// the table, the Data Types page says so, and the inspector lists the values.
+#[test]
+fn an_enumerated_type_carries_its_table_into_the_inspector() {
+    let mut project = sample();
+    let signal = project
+        .comm
+        .signals
+        .iter_mut()
+        .find(|signal| signal.name == "GearPosition")
+        .expect("the plain signal");
+    signal.values = vec![(0, "Park".into()), (1, "Reverse".into())];
+    apply_generation(&mut project);
+
+    let data_type = project
+        .model
+        .types
+        .iter()
+        .find(|data_type| !data_type.values.is_empty())
+        .expect("an enumerated type");
+    assert_eq!(data_type.category, TypeCategory::Implementation);
+    assert_eq!(scaling_of(data_type), "text table, 2 values");
+
+    let groups = properties(&project, Key::new(Kind::DataType, data_type.id));
+    let values = groups
+        .iter()
+        .flat_map(|group| group.rows.iter())
+        .find(|row| row.label == "Values")
+        .expect("the inspector row");
+    assert!(
+        matches!(&values.value, Value::Text(text) if text == "0 = Park · 1 = Reverse"),
+        "the values row must list the table"
+    );
+    assert_eq!(
+        values.tooltip.as_deref(),
+        Some("0 = Park · 1 = Reverse")
+    );
+}
+
+#[test]
+fn confirming_a_data_type_clears_its_flag_and_says_so_next_time() {
+    let mut project = sample();
+    apply_generation(&mut project);
+    let flagged = reviewable_types(&project);
+    assert!(
+        !flagged.is_empty(),
+        "the sample has bit-length guesses the operator can confirm"
+    );
+    let ids: Vec<u32> = flagged.iter().map(|(id, _, _)| *id).collect();
+    assert!(
+        project
+            .generation
+            .as_ref()
+            .is_some_and(|report| report.lines.iter().any(|line| line.code == "RXA-2211")),
+        "the first report must ask about them"
+    );
+    // The width facts are not questions, so confirming types may not silence them.
+    let rows = |report: &GenerationReport, code: &str| {
+        report.lines.iter().filter(|line| line.code == code).count()
+    };
+    let infos = rows(project.generation.as_ref().expect("a report"), "RXA-2203");
+
+    let names = confirm_data_types(&mut project, &ids);
+    assert_eq!(names.len(), ids.len(), "every flagged type is confirmed");
+    let report = apply_generation(&mut project);
+    assert!(
+        report.lines.iter().all(|line| line.code != "RXA-2211"),
+        "a confirmed type must not be flagged again"
+    );
+    assert_eq!(
+        rows(&report, "RXA-2203"),
+        infos,
+        "the info rows are facts, so they stay whether or not a type was confirmed"
+    );
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-2209" && line.reason.contains("You confirmed")),
+        "the report says why the flag is gone instead of going quiet"
+    );
+    assert!(
+        project
+            .model
+            .types
+            .iter()
+            .all(|data_type| !data_type.needs_review),
+        "the model on screen matches the report"
+    );
+
+    let first = project.confirmed_types[0].clone();
+    assert!(clear_type_confirmation(&mut project, &first));
+    let report = apply_generation(&mut project);
+    assert!(
+        report.lines.iter().any(|line| line.code == "RXA-2211"),
+        "dropping the confirmation hands the decision back to the rules"
+    );
+}
+
+/// Answering a warning has to take the warning away. A row that stays a
+/// warning after the operator decided trains them to ignore the count.
+#[test]
+fn answering_a_warning_leaves_no_warning() {
+    let mut project = sample();
+    apply_generation(&mut project);
+    let asked = project
+        .generation
+        .as_ref()
+        .expect("a report")
+        .lines
+        .iter()
+        .filter(|line| line.code == "RXA-2211")
+        .count();
+    assert!(
+        asked > 1,
+        "the sample must offer more than one type to confirm, got {asked}"
+    );
+
+    let ids: Vec<u32> = reviewable_types(&project)
+        .iter()
+        .map(|(id, _, _)| *id)
+        .collect();
+    confirm_data_types(&mut project, &ids);
+    apply_generation(&mut project);
+    let report = project.generation.as_ref().expect("a fresh report");
+    let settled: Vec<&ReportLine> = report
+        .lines
+        .iter()
+        .filter(|line| line.code == "RXA-2209")
+        .collect();
+    assert_eq!(
+        report
+            .lines
+            .iter()
+            .filter(|line| line.code == "RXA-2211")
+            .count(),
+        0,
+        "every type the operator answered still asks"
+    );
+    assert_eq!(
+        settled.len(),
+        asked,
+        "each answered row must stay readable as a record"
+    );
+    assert!(
+        settled.iter().all(|line| line.severity() == Severity::Info),
+        "an answered question may not still count as a warning"
+    );
+    assert!(
+        project
+            .diagnostics
+            .iter()
+            .all(|entry| entry.code != "RXA-2209" && entry.code != "RXA-2211"),
+        "the answered types must leave Problems, not only the report"
+    );
+    assert!(
+        review_queue(&project)
+            .iter()
+            .all(|(key, _)| key.kind != Kind::DataType),
+        "the review walk may not stop at a type that was already confirmed"
+    );
+}
+
+/// A frame is what actually carries the signals, so one interface per frame is
+/// the choice a new project starts on: the same signal name in two frames of one
+/// ECU is two data elements, not a collision.
+#[test]
+fn the_default_groups_one_interface_per_frame() {
+    assert_eq!(
+        Rules::default().grouping,
+        Grouping::PerFrame,
+        "a new project must start on the frame grouping"
+    );
+    let mut project = mock::sample(None);
+    project.rules.grouping = Grouping::PerFrame;
+    let (model, report) = plan_generation(&project);
+    assert!(
+        !report.lines.iter().any(|line| line.code == "RXA-2202"),
+        "two door signals in two frames must not be called a collision: {:?}",
+        codes(&report)
+    );
+    let mut from_frames: Vec<&str> = model
+        .elements
+        .iter()
+        .filter_map(|element| element.source_signal)
+        .filter_map(|id| project.comm.signal(id))
+        .filter_map(|signal| project.comm.pdu(signal.pdu))
+        .filter_map(|pdu| pdu.frame)
+        .filter_map(|id| project.comm.frame(id))
+        .map(|frame| frame.name.as_str())
+        .collect();
+    from_frames.sort();
+    from_frames.dedup();
+    assert_eq!(
+        model.interfaces.len(),
+        from_frames.len(),
+        "one interface per frame that contributed a signal"
+    );
+    for interface in &model.interfaces {
+        let signals: Vec<u32> = model
+            .elements
+            .iter()
+            .filter(|element| element.interface_id == interface.id)
+            .filter_map(|element| element.source_signal)
+            .collect();
+        let frame_of = |id: u32| {
+            project
+                .comm
+                .signal(id)
+                .and_then(|signal| project.comm.pdu(signal.pdu))
+                .and_then(|pdu| pdu.frame)
+        };
+        assert!(
+            signals.len() < 2
+                || signals
+                    .iter()
+                    .all(|second| frame_of(*second) == frame_of(signals[0])),
+            "{} mixes signals from more than one frame",
+            interface.name
+        );
+        assert_eq!(
+            interface.name,
+            project
+                .comm
+                .frame(
+                    frame_of(*signals.first().expect("an interface with a signal"))
+                        .expect("a signal whose PDU is mapped")
+                )
+                .expect("the frame")
+                .name,
+            "the interface must be named after the frame it carries"
+        );
+    }
+    // And the door name still has to be reachable: it exists twice, once per frame.
+    project.rules.naming = Naming::KeepSignalName;
+    let (model, _) = plan_generation(&project);
+    assert_eq!(
+        model
+            .elements
+            .iter()
+            .filter(|element| element.name == "DoorLockStatus")
+            .count(),
+        2,
+        "each frame's interface carries its own DoorLockStatus"
+    );
+}
+
+/// The rules page example is the one place a rule choice is shown as a name, so
+/// it has to be the name the generator writes - for every grouping and naming.
+#[test]
+fn the_rules_page_example_names_what_generation_actually_writes() {
+    let mut project = mock::sample(None);
+    for grouping in Grouping::all() {
+        for naming in Naming::all() {
+            project.rules.grouping = grouping;
+            project.rules.naming = naming;
+            let (model, _) = plan_generation(&project);
+            let signal = project
+                .comm
+                .signals
+                .first()
+                .expect("the sample has signals");
+            let element = model
+                .elements
+                .iter()
+                .find(|element| element.source_signal == Some(signal.id))
+                .unwrap_or_else(|| {
+                    panic!("{grouping:?} {naming:?}: no element for the example signal")
+                });
+            let interface = model
+                .interface(element.interface_id)
+                .expect("its interface");
+            let example = rule_preview_example(&project);
+            assert!(
+                example.contains(&format!(
+                    "Data Element: {}  →  Interface: {}",
+                    element.name, interface.name
+                )),
+                "{grouping:?} {naming:?}: the example says {example}, generation wrote \
+                 {} in {}",
+                element.name,
+                interface.name
+            );
+        }
+    }
+}
+
+/// The guard behind the buttons: a row from an older report may not run the
+/// opposite of its label, so a fix only applies while its object waits for it.
+#[test]
+

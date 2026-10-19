@@ -1,0 +1,426 @@
+//! Tests for the matrix writer: the written file must read back as the same
+//! matrix, and anything that could not be carried over must be reported.
+
+use crate::matrix_write;
+use crate::model;
+use crate::{arxml, mock};
+
+fn sample() -> model::Project {
+    let mut project = mock::sample(Some("VehiclePlatform_Communication.arxml".into()));
+    model::apply_generation(&mut project);
+    project
+}
+
+fn read_back(project: &model::Project) -> arxml::Import {
+    let (text, report) = matrix_write::arxml(project);
+    assert!(
+        !text.is_empty(),
+        "the sample matrix must write: {}",
+        report.headline()
+    );
+    assert!(!report.blocked(), "{}", report.headline());
+    assert_eq!(
+        crate::export::check_references(&text),
+        Vec::<String>::new(),
+        "every reference in the written matrix must resolve inside it"
+    );
+    arxml::parse_all(&[("written_matrix.arxml".to_string(), text)]).expect("read the written matrix")
+}
+
+/// One row per signal: the written matrix must still say the same name, place,
+/// encoding and meaning. Matching on the tuple is what makes this work with the
+/// sample's repeated signal names.
+fn signal_shape(signal: &model::Signal, comm: &model::Comm) -> String {
+    format!(
+        "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}",
+        signal.name,
+        comm.pdu(signal.pdu).map(|pdu| pdu.name.as_str()).unwrap_or("?"),
+        signal.start_bit,
+        signal.length,
+        signal.byte_order,
+        signal.signed,
+        signal.factor,
+        signal.offset,
+        signal.unit.clone().unwrap_or_default(),
+        signal.values,
+        expected_base(signal),
+        signal.comment
+    )
+}
+
+/// The base type the file must state: the declared one, or the one the writer
+/// chooses from width and sign for a signal that stated none.
+fn expected_base(signal: &model::Signal) -> String {
+    if let Some(base) = &signal.base_type {
+        return base.clone();
+    }
+    if signal.length <= 1 {
+        return "boolean".into();
+    }
+    let width = if signal.length <= 8 {
+        8
+    } else if signal.length <= 16 {
+        16
+    } else if signal.length <= 32 {
+        32
+    } else {
+        64
+    };
+    format!("{}{width}", if signal.signed { "sint" } else { "uint" })
+}
+
+fn sorted_shapes(comm: &model::Comm) -> Vec<String> {
+    let mut shapes: Vec<String> = comm
+        .signals
+        .iter()
+        .map(|signal| signal_shape(signal, comm))
+        .collect();
+    shapes.sort();
+    shapes
+}
+
+#[test]
+fn the_sample_matrix_survives_a_write_and_a_read() {
+    let project = sample();
+    let back = read_back(&project);
+    assert_eq!(
+        back.comm.signals.len(),
+        project.comm.signals.len(),
+        "signal count"
+    );
+    assert_eq!(back.comm.ecus.len(), project.comm.ecus.len());
+    assert_eq!(back.comm.networks.len(), project.comm.networks.len());
+    assert_eq!(back.comm.frames.len(), project.comm.frames.len());
+    assert_eq!(back.comm.pdus.len(), project.comm.pdus.len());
+    assert_eq!(back.comm.groups.len(), project.comm.groups.len());
+    assert_eq!(
+        sorted_shapes(&back.comm),
+        sorted_shapes(&project.comm),
+        "every signal must come back with the same place and meaning"
+    );
+
+    for pdu in &project.comm.pdus {
+        let written = back
+            .comm
+            .pdus
+            .iter()
+            .find(|other| other.name == pdu.name)
+            .unwrap_or_else(|| panic!("PDU {} missing", pdu.name));
+        assert_eq!(written.length, pdu.length, "PDU {}", pdu.name);
+        assert_eq!(
+            back.comm.ecu(written.sender).map(|ecu| &ecu.name),
+            project.comm.ecu(pdu.sender).map(|ecu| &ecu.name),
+            "sender of PDU {}",
+            pdu.name
+        );
+        let mut receivers: Vec<&str> = written
+            .receivers
+            .iter()
+            .filter_map(|id| back.comm.ecu(*id).map(|ecu| ecu.name.as_str()))
+            .collect();
+        let mut expected: Vec<&str> = pdu
+            .receivers
+            .iter()
+            .filter_map(|id| project.comm.ecu(*id).map(|ecu| ecu.name.as_str()))
+            .collect();
+        receivers.sort();
+        expected.sort();
+        assert_eq!(receivers, expected, "receivers of PDU {}", pdu.name);
+    }
+
+    for frame in &project.comm.frames {
+        let written = back
+            .comm
+            .frames
+            .iter()
+            .find(|other| other.name == frame.name)
+            .unwrap_or_else(|| panic!("frame {} missing", frame.name));
+        assert_eq!(written.can_id, frame.can_id, "CAN id of {}", frame.name);
+        assert_eq!(written.length, frame.length, "length of {}", frame.name);
+        assert_eq!(
+            written.cycle_ms, frame.cycle_ms,
+            "cycle of {}",
+            frame.name
+        );
+        assert_eq!(
+            project.comm.network(frame.network).map(|net| &net.name),
+            back.comm.network(written.network).map(|net| &net.name),
+            "network of {}",
+            frame.name
+        );
+        assert_eq!(
+            project.comm.pdu(frame.pdu).map(|pdu| &pdu.name),
+            back.comm.pdu(written.pdu).map(|pdu| &pdu.name),
+            "PDU of {}",
+            frame.name
+        );
+    }
+
+    for ecu in &project.comm.ecus {
+        let written = back
+            .comm
+            .ecus
+            .iter()
+            .find(|other| other.name == ecu.name)
+            .unwrap_or_else(|| panic!("ECU {} missing", ecu.name));
+        let mut expected: Vec<&str> = ecu
+            .networks
+            .iter()
+            .filter_map(|id| project.comm.network(*id).map(|net| net.name.as_str()))
+            .collect();
+        let mut got: Vec<&str> = written
+            .networks
+            .iter()
+            .filter_map(|id| back.comm.network(*id).map(|net| net.name.as_str()))
+            .collect();
+        expected.sort();
+        got.sort();
+        assert_eq!(got, expected, "networks of ECU {}", ecu.name);
+    }
+
+    for group in &project.comm.groups {
+        let written = back
+            .comm
+            .groups
+            .iter()
+            .find(|other| other.name == group.name)
+            .unwrap_or_else(|| panic!("signal group {} missing", group.name));
+        let members = |group: &model::SignalGroup, comm: &model::Comm| {
+            let mut names: Vec<String> = group
+                .signals
+                .iter()
+                .filter_map(|id| comm.signal(*id))
+                .map(|signal| {
+                    format!(
+                        "{}.{}",
+                        comm.pdu(signal.pdu).map(|pdu| pdu.name.as_str()).unwrap_or("?"),
+                        signal.name
+                    )
+                })
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            members(written, &back.comm),
+            members(group, &project.comm),
+            "members of signal group {}",
+            group.name
+        );
+    }
+}
+
+/// Meaning that is not a number must survive the file: a text table, a unit and
+/// a scaling all have to read back on the signal.
+#[test]
+fn a_text_table_a_unit_and_a_scaling_come_back() {
+    let mut project = sample();
+    let gear = project
+        .comm
+        .signals
+        .iter_mut()
+        .find(|signal| signal.name == "GearPosition")
+        .expect("the gear signal");
+    gear.values = vec![(0, "Park".into()), (1, "Drive".into())];
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(text.contains("<CATEGORY>TEXTTABLE</CATEGORY>"));
+    assert!(text.contains("<VT>Park</VT>"));
+    assert!(
+        text.contains("<UNIT-REF DEST=\"UNIT\">/Matrix/Units/rpm</UNIT-REF>"),
+        "a unit has to be written and referenced"
+    );
+    let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");
+    let written = back
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "GearPosition")
+        .expect("the gear signal");
+    assert_eq!(
+        written.values,
+        vec![(0, "Park".to_string()), (1, "Drive".to_string())]
+    );
+    let temperature = back
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "EngineTemperature")
+        .expect("the temperature signal");
+    assert_eq!(temperature.factor, 0.5);
+    assert_eq!(temperature.offset, -40.0);
+    assert_eq!(temperature.unit.as_deref(), Some("degC"));
+    assert!(temperature.comment.is_some(), "a comment must survive too");
+}
+
+/// A text table and a scaling cannot both be written; the table wins and the
+/// report asks the operator to clear the scaling.
+#[test]
+fn a_text_table_wins_over_a_scaling_in_the_matrix_file_too() {
+    let mut project = sample();
+    let gear = project
+        .comm
+        .signals
+        .iter_mut()
+        .find(|signal| signal.name == "GearPosition")
+        .expect("the gear signal");
+    gear.values = vec![(0, "Off".into()), (1, "On".into())];
+    gear.factor = 2.0;
+    gear.offset = 1.0;
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-3304" && line.severity() == model::Severity::Warning),
+        "the lost scaling must be a warning with a fix route"
+    );
+    let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");
+    let written = back
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "GearPosition")
+        .expect("the gear signal");
+    assert_eq!(written.factor, 1.0);
+    assert_eq!(written.values.len(), 2);
+}
+
+/// A frame the editor left without a PDU is still written, and the report says
+/// the file will read back with no signals in it.
+#[test]
+fn a_frame_without_a_pdu_is_written_and_reported() {
+    let mut project = sample();
+    let frame = project.comm.frames[0].id;
+    project.comm.frames[0].pdu = u32::MAX;
+    let pdu = project
+        .comm
+        .pdus
+        .iter_mut()
+        .find(|pdu| pdu.frame == Some(frame))
+        .expect("the PDU that was on the frame");
+    pdu.frame = None;
+
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-3306" && line.action.is_some()),
+        "the empty frame must be reported with an action"
+    );
+    let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");
+    let written = back
+        .comm
+        .frames
+        .iter()
+        .find(|other| other.name == project.comm.frames[0].name)
+        .expect("the frame");
+    assert_eq!(written.pdu, u32::MAX);
+}
+
+/// An object the matrix points at but no longer contains must stop the write
+/// instead of producing a file that is short of that object.
+#[test]
+fn a_dangling_reference_stops_the_write() {
+    let mut project = sample();
+    project.comm.pdus[0].signals.push(999);
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(text.is_empty(), "nothing may be written with a dangling id");
+    assert!(report.blocked());
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-3302" && line.kind == model::ReportKind::Blocked)
+    );
+}
+
+
+/// Two signals of one PDU cannot share a short name inside one package; the
+/// later one is renamed and the report says so, instead of dropping it.
+#[test]
+fn a_name_taken_inside_one_pdu_is_made_unique_and_reported() {
+    let mut project = sample();
+    let first = project.comm.signals[0].id;
+    let pdu = project.comm.signals[0].pdu;
+    let first_name = project
+        .comm
+        .signal(first)
+        .expect("the first signal")
+        .name
+        .clone();
+    let second = project
+        .comm
+        .signals
+        .iter_mut()
+        .find(|signal| signal.pdu == pdu && signal.id != first)
+        .expect("a second signal in the same PDU");
+    let id = second.id;
+    second.name = first_name.clone();
+
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-3301" && line.object.map(|key| key.id) == Some(id)),
+        "the rename must name the signal"
+    );
+    let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");
+    assert_eq!(back.comm.signals.len(), project.comm.signals.len());
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    for signal in &back.comm.signals {
+        let pdu = back
+            .comm
+            .pdu(signal.pdu)
+            .map(|pdu| pdu.name.clone())
+            .unwrap_or_default();
+        assert!(
+            seen.insert((pdu.clone(), signal.name.clone())),
+            "two signals in PDU {pdu} were written with the same name"
+        );
+    }
+    assert!(
+        seen.iter()
+            .any(|(_, name)| name.starts_with(first_name.as_str())),
+        "the renamed signal must keep its original name as the stem"
+    );
+}
+
+/// AUTOSAR compares SHORT-NAME uniqueness case-insensitively; the matrix writer
+/// must not emit `ECU` and `ecu` into one `/ECU` package.
+#[test]
+fn names_that_differ_only_by_case_get_unique_short_names() {
+    let mut project = sample();
+    let first = project.comm.ecus[0].name.clone();
+    project.comm.ecus[1].name = first.to_lowercase();
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(
+        report.lines.iter().any(|line| {
+            line.code == "RXA-3301" && line.severity() == model::Severity::Info
+        }),
+        "the case-only collision must be reported as Info"
+    );
+    assert_eq!(
+        crate::export::check_references(&text),
+        Vec::<String>::new(),
+        "every reference in the written matrix must resolve inside it"
+    );
+
+    let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");
+    let mut names = std::collections::HashSet::new();
+    for ecu in &back.comm.ecus {
+        assert!(
+            names.insert(ecu.name.to_ascii_lowercase()),
+            "two ECUs were written with the same case-insensitive name: {}",
+            ecu.name
+        );
+    }
+}
+
+

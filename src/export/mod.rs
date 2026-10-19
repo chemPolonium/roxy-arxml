@@ -1,0 +1,648 @@
+//! Writing the interface model out as AUTOSAR ARXML.
+//!
+//! The shape follows the files MATLAB's own code generator writes for R2025b
+//! (`SENDER-RECEIVER-INTERFACE` with `VARIABLE-DATA-PROTOTYPE` and a
+//! `TYPE-TREF` to an `APPLICATION-PRIMITIVE-DATA-TYPE`, that type mapped to an
+//! `IMPLEMENTATION-DATA-TYPE` through a `DATA-TYPE-MAP`, and the implementation
+//! type pointing at an `AUTOSAR_Platform` `SW-BASE-TYPE`). Every reference the
+//! file contains is checked to resolve inside the same file before it is
+//! offered for writing, so a broken export is reported rather than written.
+//!
+//! The writer itself (identifiers, packages, platform types) is in `writer`;
+//! `check` verifies the references of finished text; `tests` covers both.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+
+use crate::model::{self, DataType, ExportPlan, Key, Kind, ReportKind, ReportLine};
+
+mod check;
+#[cfg(test)]
+mod tests;
+mod writer;
+
+pub use check::check_references;
+use check::excluded_lines;
+pub(crate) use writer::{escape, enum_label, identifier, identifier_ok, unit_names};
+use writer::{Names, base_type_shape, implementation_base, number};
+
+/// What one export run produced.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ExportReport {
+    pub stamp: String,
+    /// Path the text was written to, when it was written.
+    pub path: Option<String>,
+    pub interfaces: usize,
+    pub elements: usize,
+    pub types: usize,
+    pub lines: Vec<ReportLine>,
+}
+
+impl ExportReport {
+    pub fn headline(&self) -> String {
+        let stops: Vec<&ReportLine> = self
+            .lines
+            .iter()
+            .filter(|line| line.kind == ReportKind::Blocked)
+            .collect();
+        if stops.iter().any(|line| line.code == "RXA-3205") {
+            return "Export stopped: no object is reachable from the selected ECUs. Nothing was written.".into();
+        }
+        if !stops.is_empty() {
+            return format!(
+                "Export stopped: {} unresolved reference(s). Nothing was written.",
+                stops.len()
+            );
+        }
+        format!(
+            "Wrote {} interfaces, {} data elements, {} data types",
+            self.interfaces, self.elements, self.types
+        )
+    }
+
+    pub fn blocked(&self) -> bool {
+        self.lines
+            .iter()
+            .any(|line| line.kind == ReportKind::Blocked)
+    }
+}
+
+/// One package: a name plus the ARXML text of its elements.
+struct Package {
+    path: String,
+    body: String,
+}
+
+struct Writer {
+    base: String,
+    packages: Vec<Package>,
+}
+
+/// Give an object an Info row when its source name had to be rewritten for the
+/// file. A matrix may legally call a signal `Speed km/h`, but an ARXML SHORT-NAME
+/// may not; the file is fixed, and this is the record of what changed.
+fn name_note(
+    lines: &mut Vec<ReportLine>,
+    key: Key,
+    label: &str,
+    original: &str,
+    written: &str,
+) {
+    if original == written {
+        return;
+    }
+    let reason = if written == identifier(original) {
+        format!(
+            "ARXML short names must start with a letter and use only letters and digits, so it is written as {written}."
+        )
+    } else {
+        format!(
+            "Another object in the same ARXML package already uses {original} (names are compared case-insensitively), so it is written as {written}."
+        )
+    };
+    lines.push(ReportLine::new(
+        ReportKind::Note,
+        "RXA-3210",
+        Some(key),
+        format!("{label} {original}"),
+        reason,
+    ));
+}
+
+/// Build the ARXML text for the objects in `plan`, plus the report of what was
+/// written and what could not be.
+pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportReport) {
+    let mut writer = Writer::new(project.rules.package.clone());
+    let mut lines: Vec<ReportLine> = vec![];
+    let mut written_types = 0usize;
+    let mut written_elements = 0usize;
+    let mut written_interfaces = 0usize;
+    let mut type_names = Names::default();
+    let mut compu_names = Names::default();
+    let mut constr_names = Names::default();
+    let mut interface_names = Names::default();
+
+    // Platform implementation types, as MATLAB expects them.
+    let mut base_types: BTreeSet<String> = BTreeSet::new();
+    for item in &plan.types {
+        if let Some(data_type) = project.model.data_type(item.key.id) {
+            base_types.insert(implementation_base(data_type));
+        }
+    }
+    let mut body = String::new();
+    for name in &base_types {
+        let (size, encoding) = base_type_shape(name);
+        let _ = write!(
+            body,
+            "      <SW-BASE-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>FIXED_LENGTH</CATEGORY>\n        <BASE-TYPE-SIZE>{}</BASE-TYPE-SIZE>\n        <BASE-TYPE-ENCODING>{}</BASE-TYPE-ENCODING>\n        <NATIVE-DECLARATION>{}</NATIVE-DECLARATION>\n      </SW-BASE-TYPE>",
+            escape(name),
+            size,
+            encoding,
+            escape(name)
+        );
+    }
+    let platform_base = "/AUTOSAR_Platform/BaseTypes".to_string();
+    if !body.is_empty() {
+        writer.packages.push(Package {
+            path: platform_base.clone(),
+            body,
+        });
+    }
+    let mut impl_body = String::new();
+    for name in &base_types {
+        let _ = write!(
+            impl_body,
+            "      <IMPLEMENTATION-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>VALUE</CATEGORY>\n        <SW-DATA-DEF-PROPS>\n          <SW-DATA-DEF-PROPS-VARIANTS>\n            <SW-DATA-DEF-PROPS-CONDITIONAL>\n              <BASE-TYPE-REF DEST=\"SW-BASE-TYPE\">{}/{}</BASE-TYPE-REF>\n            </SW-DATA-DEF-PROPS-CONDITIONAL>\n          </SW-DATA-DEF-PROPS-VARIANTS>\n        </SW-DATA-DEF-PROPS>\n      </IMPLEMENTATION-DATA-TYPE>",
+            escape(name),
+            platform_base,
+            escape(name)
+        );
+    }
+    let platform_impl = "/AUTOSAR_Platform/ImplementationDataTypes".to_string();
+    if !impl_body.is_empty() {
+        writer.packages.push(Package {
+            path: platform_impl.clone(),
+            body: impl_body,
+        });
+    }
+
+    // Address method the data elements point at.
+    let addr = format!("{}/SwAddrMethods", writer.base());
+    writer.packages.push(Package {
+        path: addr.clone(),
+        body: "      <SW-ADDR-METHOD>\n        <SHORT-NAME>VAR</SHORT-NAME>\n        <MEMORY-ALLOCATION-KEYWORD-POLICY>ADDR-METHOD-SHORT-NAME</MEMORY-ALLOCATION-KEYWORD-POLICY>\n        <SECTION-INITIALIZATION-POLICY>INIT</SECTION-INITIALIZATION-POLICY>\n        <SECTION-TYPE>VAR</SECTION-TYPE>\n      </SW-ADDR-METHOD>".to_string(),
+    });
+
+    // Units and compu methods, only for what the matrix actually stated. The unit
+    // names are settled first, because two different units can sanitize to the same
+    // short name (`m.` and `m*` both read as `mx`) and a package cannot hold two
+    // objects of one name.
+    let mut stated_units: Vec<&str> = Vec::new();
+    for item in &plan.types {
+        if let Some(unit) = project
+            .model
+            .data_type(item.key.id)
+            .and_then(|data_type| data_type.unit.as_deref())
+            && !stated_units.contains(&unit)
+        {
+            stated_units.push(unit);
+        }
+    }
+    let units = unit_names(stated_units.iter().copied());
+    let unit_short = |unit: &str| {
+        units
+            .iter()
+            .find(|(_, stated)| *stated == unit)
+            .map(|(short, _)| short.clone())
+            .unwrap_or_else(|| identifier(unit))
+    };
+    let mut compus = String::new();
+    let mut data_constrs = String::new();
+    let mut appl_body = String::new();
+    let mut implementation_body = String::new();
+    let mut maps = String::new();
+    let mut noted_units: Vec<&str> = Vec::new();
+    // Type id → (is an application type, the path a TYPE-TREF must use).
+    let mut written: HashMap<u32, (bool, String)> = HashMap::new();
+    for item in &plan.types {
+        let Some(data_type) = project.model.data_type(item.key.id) else {
+            continue;
+        };
+        let name = type_names.unique(&data_type.name);
+        name_note(
+            &mut lines,
+            Key::new(Kind::DataType, data_type.id),
+            "Data type",
+            &data_type.name,
+            &name,
+        );
+        let base_name = implementation_base(data_type);
+        let mut compu: Option<String> = None;
+        let enumerated = !data_type.values.is_empty();
+        let scaled = data_type.factor.is_some()
+            || data_type.offset.is_some()
+            || data_type.unit.is_some();
+        // A text table or a unit alone is written as an implementation type with
+        // a compu method. Only a factor or offset needs an application type, and
+        // therefore a data type map. This matches what Simulink writes for a
+        // component whose code generation works: plain, enum and unit-only
+        // elements point at implementation types, scaled elements at application
+        // types with a mapping.
+        let application =
+            !enumerated && (data_type.factor.is_some() || data_type.offset.is_some());
+        if enumerated || scaled {
+            let cm = compu_names.unique(&name);
+            let unit_ref = data_type.unit.as_ref().map(|unit| {
+                let short = unit_short(unit);
+                if short.as_str() != unit.as_str() && !noted_units.contains(&unit.as_str()) {
+                    noted_units.push(unit);
+                    lines.push(ReportLine::new(
+                        ReportKind::Note,
+                        "RXA-3206",
+                        Some(Key::new(Kind::DataType, data_type.id)),
+                        format!("Unit {unit}"),
+                        format!(
+                            "ARXML names use only letters and digits, so this unit is written as {short} \
+                             in the file; the matrix text {unit} stays as its display name."
+                        ),
+                    ));
+                }
+                format!("{}/Units/{}", writer.base(), short)
+            });
+            let factor = data_type.factor.unwrap_or(1.0);
+            let offset = data_type.offset.unwrap_or(0.0);
+            if enumerated {
+                let mut scales = String::new();
+                let mut labels = BTreeSet::new();
+                for (value, text) in &data_type.values {
+                    let label = enum_label(text, *value, &mut labels);
+                    let _ = write!(
+                        scales,
+                        "            <COMPU-SCALE>\n              <SHORT-LABEL>{label}</SHORT-LABEL>\n              <SYMBOL>{label}</SYMBOL>\n              <LOWER-LIMIT>{value}</LOWER-LIMIT>\n              <UPPER-LIMIT>{value}</UPPER-LIMIT>\n              <COMPU-CONST>\n                <VT>{}</VT>\n              </COMPU-CONST>\n            </COMPU-SCALE>\n",
+                        escape(text)
+                    );
+                }
+                let _ = write!(
+                    compus,
+                    "      <COMPU-METHOD>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>TEXTTABLE</CATEGORY>\n        {}\n        <COMPU-INTERNAL-TO-PHYS>\n          <COMPU-SCALES>\n{}          </COMPU-SCALES>\n        </COMPU-INTERNAL-TO-PHYS>\n      </COMPU-METHOD>",
+                    escape(&cm),
+                    unit_ref
+                        .as_ref()
+                        .map(|path| format!("<UNIT-REF DEST=\"UNIT\">{}</UNIT-REF>", escape(path)))
+                        .unwrap_or_default(),
+                    scales
+                );
+                lines.push(ReportLine::new(
+                    ReportKind::Note,
+                    "RXA-3208",
+                    Some(Key::new(Kind::DataType, data_type.id)),
+                    format!("Data type {}", data_type.name),
+                    format!(
+                        "Its {}-value text table is written as a TEXTTABLE compu method.",
+                        data_type.values.len()
+                    ),
+                ));
+                if factor != 1.0 || offset != 0.0 {
+                    lines.push(
+                        ReportLine::new(
+                            ReportKind::NeedsReview,
+                            "RXA-3209",
+                            Some(Key::new(Kind::DataType, data_type.id)),
+                            format!("Data type {}", data_type.name),
+                            format!(
+                                "It carries both a text table and the scaling factor {factor}, offset {offset}; only the text table is written, because it already fixes the physical meaning of every raw value."
+                            ),
+                        )
+                        .action(
+                            "Edit the signal and set factor 1 and offset 0; the text table is what gets written.",
+                        ),
+                    );
+                }
+            } else {
+                let _ = write!(
+                    compus,
+                    "      <COMPU-METHOD>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>LINEAR</CATEGORY>\n        {}\n        <COMPU-INTERNAL-TO-PHYS>\n          <COMPU-SCALES>\n            <COMPU-SCALE>\n              <LOWER-LIMIT>-INF</LOWER-LIMIT>\n              <UPPER-LIMIT>INF</UPPER-LIMIT>\n              <COMPU-RATIONAL-COEFFS>\n                <COMPU-NUMERATOR>\n                  <V>{}</V>\n                  <V>{}</V>\n                </COMPU-NUMERATOR>\n                <COMPU-DENOMINATOR>\n                  <V>1</V>\n                </COMPU-DENOMINATOR>\n              </COMPU-RATIONAL-COEFFS>\n            </COMPU-SCALE>\n          </COMPU-SCALES>\n        </COMPU-INTERNAL-TO-PHYS>\n      </COMPU-METHOD>",
+                    escape(&cm),
+                    unit_ref
+                        .as_ref()
+                        .map(|path| format!("<UNIT-REF DEST=\"UNIT\">{}</UNIT-REF>", escape(path)))
+                        .unwrap_or_default(),
+                    number(offset),
+                    number(factor)
+                );
+            }
+            compu = Some(format!("{}/CompuMethods/{}", writer.base(), cm));
+        }
+        let constr = if application && !data_type.needs_review {
+            let dc = constr_names.unique(&name);
+            let _ = write!(
+                data_constrs,
+                "      <DATA-CONSTR>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <DATA-CONSTR-RULES>\n          <DATA-CONSTR-RULE>\n            <PHYS-CONSTRS>\n              <LOWER-LIMIT INTERVAL-TYPE=\"CLOSED\">-INF</LOWER-LIMIT>\n              <UPPER-LIMIT INTERVAL-TYPE=\"CLOSED\">INF</UPPER-LIMIT>\n            </PHYS-CONSTRS>\n          </DATA-CONSTR-RULE>\n        </DATA-CONSTR-RULES>\n      </DATA-CONSTR>",
+                escape(&dc)
+            );
+            Some(format!("{}/DataConstrs/{}", writer.base(), dc))
+        } else {
+            None
+        };
+        let implementation_path =
+            format!("{}/ImplementationDataTypes/{}", writer.base(), name);
+        if application {
+            let _ = write!(
+                appl_body,
+                "      <APPLICATION-PRIMITIVE-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>VALUE</CATEGORY>\n        <SW-DATA-DEF-PROPS>\n          <SW-DATA-DEF-PROPS-VARIANTS>\n            <SW-DATA-DEF-PROPS-CONDITIONAL>\n              <SW-ADDR-METHOD-REF DEST=\"SW-ADDR-METHOD\">{}/VAR</SW-ADDR-METHOD-REF>\n              <SW-CALIBRATION-ACCESS>NOT-ACCESSIBLE</SW-CALIBRATION-ACCESS>\n              {}\n              {}\n            </SW-DATA-DEF-PROPS-CONDITIONAL>\n          </SW-DATA-DEF-PROPS-VARIANTS>\n        </SW-DATA-DEF-PROPS>\n      </APPLICATION-PRIMITIVE-DATA-TYPE>",
+                escape(&name),
+                escape(&addr),
+                compu
+                    .as_ref()
+                    .map(|path| format!(
+                        "<COMPU-METHOD-REF DEST=\"COMPU-METHOD\">{}</COMPU-METHOD-REF>",
+                        escape(path)
+                    ))
+                    .unwrap_or_default(),
+                constr
+                    .as_ref()
+                    .map(|path| format!(
+                        "<DATA-CONSTR-REF DEST=\"DATA-CONSTR\">{}</DATA-CONSTR-REF>",
+                        escape(path)
+                    ))
+                    .unwrap_or_default()
+            );
+            let _ = write!(
+                implementation_body,
+                "      <IMPLEMENTATION-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>VALUE</CATEGORY>\n        <SW-DATA-DEF-PROPS>\n          <SW-DATA-DEF-PROPS-VARIANTS>\n            <SW-DATA-DEF-PROPS-CONDITIONAL>\n              <BASE-TYPE-REF DEST=\"SW-BASE-TYPE\">{}/{}</BASE-TYPE-REF>\n            </SW-DATA-DEF-PROPS-CONDITIONAL>\n          </SW-DATA-DEF-PROPS-VARIANTS>\n        </SW-DATA-DEF-PROPS>\n      </IMPLEMENTATION-DATA-TYPE>",
+                escape(&name), platform_base, escape(&base_name)
+            );
+            let _ = write!(
+                maps,
+                "        <DATA-TYPE-MAP>\n          <APPLICATION-DATA-TYPE-REF DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\">{}/ApplDataTypes/{}</APPLICATION-DATA-TYPE-REF>\n          <IMPLEMENTATION-DATA-TYPE-REF DEST=\"IMPLEMENTATION-DATA-TYPE\">{}</IMPLEMENTATION-DATA-TYPE-REF>\n        </DATA-TYPE-MAP>",
+                escape(&writer.base()),
+                escape(&name),
+                escape(&implementation_path)
+            );
+            written.insert(
+                data_type.id,
+                (true, format!("{}/ApplDataTypes/{}", writer.base(), name)),
+            );
+            lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-3200",
+                Some(Key::new(Kind::DataType, data_type.id)),
+                format!("Data type {}", data_type.name),
+                if data_type.needs_review {
+                    format!(
+                        "Written as an application type over implementation type {name}; its scaling is still unconfirmed."
+                    )
+                } else {
+                    format!(
+                        "Written as an application type over implementation type {name}."
+                    )
+                },
+            ));
+        } else if compu.is_some() {
+            let _ = write!(
+                implementation_body,
+                "      <IMPLEMENTATION-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>VALUE</CATEGORY>\n        <SW-DATA-DEF-PROPS>\n          <SW-DATA-DEF-PROPS-VARIANTS>\n            <SW-DATA-DEF-PROPS-CONDITIONAL>\n              <BASE-TYPE-REF DEST=\"SW-BASE-TYPE\">{}/{}</BASE-TYPE-REF>\n              {}\n            </SW-DATA-DEF-PROPS-CONDITIONAL>\n          </SW-DATA-DEF-PROPS-VARIANTS>\n        </SW-DATA-DEF-PROPS>\n      </IMPLEMENTATION-DATA-TYPE>",
+                escape(&name),
+                platform_base,
+                escape(&base_name),
+                compu
+                    .as_ref()
+                    .map(|path| format!(
+                        "<COMPU-METHOD-REF DEST=\"COMPU-METHOD\">{}</COMPU-METHOD-REF>",
+                        escape(path)
+                    ))
+                    .unwrap_or_default()
+            );
+            written.insert(data_type.id, (false, implementation_path));
+            lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-3200",
+                Some(Key::new(Kind::DataType, data_type.id)),
+                format!("Data type {}", data_type.name),
+                format!(
+                    "Written as an implementation type with a {} compu method over base type {base_name}; no data type mapping is needed.",
+                    if enumerated { "TEXTTABLE" } else { "LINEAR" }
+                ),
+            ));
+        } else {
+            written.insert(data_type.id, (false, format!("{platform_impl}/{base_name}")));
+            lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-3200",
+                Some(Key::new(Kind::DataType, data_type.id)),
+                format!("Data type {}", data_type.name),
+                format!(
+                    "Written as the platform implementation type {base_name}; no application type or data type mapping is needed."
+                ),
+            ));
+        }
+        written_types += 1;
+    }
+    if !appl_body.is_empty() {
+        writer.packages.push(Package {
+            path: format!("{}/ApplDataTypes", writer.base()),
+            body: appl_body,
+        });
+    }
+    if !implementation_body.is_empty() {
+        writer.packages.push(Package {
+            path: format!("{}/ImplementationDataTypes", writer.base()),
+            body: implementation_body,
+        });
+    }
+    if !compus.is_empty() {
+        writer.packages.push(Package {
+            path: format!("{}/CompuMethods", writer.base()),
+            body: compus,
+        });
+    }
+    let mut unit_body = String::new();
+    for (short, display) in &units {
+        let _ = write!(
+            unit_body,
+            "      <UNIT>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <DISPLAY-NAME>{}</DISPLAY-NAME>\n        <FACTOR-SI-TO-UNIT>1</FACTOR-SI-TO-UNIT>\n        <OFFSET-SI-TO-UNIT>0</OFFSET-SI-TO-UNIT>\n      </UNIT>",
+            escape(short),
+            escape(display)
+        );
+    }
+    if !unit_body.is_empty() {
+        writer.packages.push(Package {
+            path: format!("{}/Units", writer.base()),
+            body: unit_body,
+        });
+    }
+    if !data_constrs.is_empty() {
+        writer.packages.push(Package {
+            path: format!("{}/DataConstrs", writer.base()),
+            body: data_constrs,
+        });
+    }
+    if !maps.is_empty() {
+        writer.packages.push(Package {
+            path: format!("{}/DataTypeMappings", writer.base()),
+            body: format!(
+                "      <DATA-TYPE-MAPPING-SET>\n        <SHORT-NAME>RoxyDataTypeMappings</SHORT-NAME>\n        <DATA-TYPE-MAPS>\n{}\n        </DATA-TYPE-MAPS>\n      </DATA-TYPE-MAPPING-SET>",
+                maps
+            ),
+        });
+    }
+
+    // Interfaces with their data elements.
+    let mut interfaces = String::new();
+    for item in &plan.interfaces {
+        let Some(interface) = project.model.interface(item.key.id) else {
+            continue;
+        };
+        let mut elements = String::new();
+        let mut element_names = Names::default();
+        for element_id in &interface.elements {
+            let Some(element) = project.model.element(*element_id) else {
+                continue;
+            };
+            if !plan
+                .elements
+                .iter()
+                .any(|element| element.key.id == *element_id)
+            {
+                continue;
+            }
+            let data_type = element.data_type.and_then(|id| project.model.data_type(id));
+            let Some(data_type) = data_type else {
+                lines.push(ReportLine::new(
+                    ReportKind::Blocked,
+                    "RXA-3201",
+                    Some(Key::new(Kind::DataElement, element.id)),
+                    format!("Data element {}", element.name),
+                    "It has no data type, so the interface cannot be written without inventing one.",
+                )
+                .action("Confirm a data type in Properties, then export again."));
+                continue;
+            };
+            let Some((application, type_ref)) = written.get(&data_type.id) else {
+                lines.push(ReportLine::new(
+                    ReportKind::Blocked,
+                    "RXA-3203",
+                    Some(Key::new(Kind::DataElement, element.id)),
+                    format!("Data element {}", element.name),
+                    "Its data type was not among the types this export wrote, so the reference would be open.",
+                )
+                .action("Regenerate the interface model, then export again."));
+                continue;
+            };
+            let dest = if *application {
+                "APPLICATION-PRIMITIVE-DATA-TYPE"
+            } else {
+                "IMPLEMENTATION-DATA-TYPE"
+            };
+            let element_name = element_names.unique(&element.name);
+            name_note(
+                &mut lines,
+                Key::new(Kind::DataElement, element.id),
+                "Data element",
+                &element.name,
+                &element_name,
+            );
+            let _ = write!(
+                elements,
+                "        <VARIABLE-DATA-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n          <CATEGORY>VALUE</CATEGORY>\n          <SW-DATA-DEF-PROPS>\n            <SW-DATA-DEF-PROPS-VARIANTS>\n              <SW-DATA-DEF-PROPS-CONDITIONAL>\n                <SW-ADDR-METHOD-REF DEST=\"SW-ADDR-METHOD\">{}/VAR</SW-ADDR-METHOD-REF>\n                <SW-CALIBRATION-ACCESS>READ-ONLY</SW-CALIBRATION-ACCESS>\n                <SW-IMPL-POLICY>STANDARD</SW-IMPL-POLICY>\n              </SW-DATA-DEF-PROPS-CONDITIONAL>\n            </SW-DATA-DEF-PROPS-VARIANTS>\n          </SW-DATA-DEF-PROPS>\n          <TYPE-TREF DEST=\"{dest}\">{}</TYPE-TREF>\n        </VARIABLE-DATA-PROTOTYPE>",
+                escape(&element_name),
+                escape(&addr),
+                escape(type_ref)
+            );
+            written_elements += 1;
+        }
+        if elements.is_empty() {
+            lines.push(
+                ReportLine::new(
+                    ReportKind::Skipped,
+                    "RXA-3202",
+                    Some(Key::new(Kind::Interface, interface.id)),
+                    format!("Interface {}", interface.name),
+                    "None of its data elements are reachable from the selected ECUs.",
+                )
+                .action("Select the ECUs that use it on the Export Preview page."),
+            );
+            continue;
+        }
+        let interface_name = interface_names.unique(&interface.name);
+        name_note(
+            &mut lines,
+            Key::new(Kind::Interface, interface.id),
+            "Interface",
+            &interface.name,
+            &interface_name,
+        );
+        let _ = write!(
+            interfaces,
+            "      <SENDER-RECEIVER-INTERFACE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <IS-SERVICE>false</IS-SERVICE>\n        <DATA-ELEMENTS>\n{}\n        </DATA-ELEMENTS>\n      </SENDER-RECEIVER-INTERFACE>",
+            escape(&interface_name),
+            elements.trim_end()
+        );
+        written_interfaces += 1;
+        lines.push(ReportLine::new(
+            ReportKind::Created,
+            "RXA-3200",
+            Some(Key::new(Kind::Interface, interface.id)),
+            format!("Interface {}", interface.name),
+            format!(
+                "{} data element(s) written into {}.",
+                interface.elements.len(),
+                project.rules.package
+            ),
+        ));
+    }
+    writer.packages.push(Package {
+        path: writer.base(),
+        body: interfaces,
+    });
+
+    let text = writer.render();
+    for line in excluded_lines(project, plan) {
+        lines.push(line);
+    }
+    // The target ECUs cannot narrow a PDU that names no sender and no receiver, so its
+    // signals are always written. Say so, or the file looks wider than the scope.
+    let unowned = project
+        .comm
+        .pdus
+        .iter()
+        .filter(|pdu| pdu.sender == u32::MAX && pdu.receivers.is_empty())
+        .count();
+    if unowned > 0 {
+        lines.push(ReportLine::new(
+            ReportKind::Note,
+            "RXA-3207",
+            None,
+            format!("{unowned} PDU(s) with no sender or receiver"),
+            format!(
+                "{unowned} PDU(s) name no sender and no receiver, so no ECU can reach them; \
+                 their signals are exported whatever ECUs are ticked."
+            ),
+        ));
+    }
+    let unresolved = check_references(&text);
+    for problem in &unresolved {
+        lines.push(ReportLine::new(
+            ReportKind::Blocked,
+            "RXA-3203",
+            None,
+            "Written ARXML",
+            problem.clone(),
+        )
+        .action("Fix the names or types involved; the file is not written while a reference is open."));
+    }
+    // An empty document is still a document: writing one would look like success
+    // while exporting nothing, so the case has to stop the write and say why.
+    if written_interfaces == 0 && written_elements == 0 {
+        lines.push(
+            ReportLine::new(
+                ReportKind::Blocked,
+                "RXA-3205",
+                None,
+                "Written ARXML",
+                "No object is reachable from the ECUs that are ticked, so there is nothing to write.",
+            )
+            .action("Tick a target ECU that uses these interfaces, or widen the ECU selection."),
+        );
+    }
+    let blocked = lines.iter().any(|line| line.kind == ReportKind::Blocked);
+    // A file with an open reference is never offered: the caller gets empty text
+    // and the report says which reference is open.
+    let text = if blocked { String::new() } else { text };
+    (
+        text,
+        ExportReport {
+            stamp: crate::stamp(),
+            path: None,
+            interfaces: written_interfaces,
+            elements: written_elements,
+            types: written_types,
+            lines,
+        },
+    )
+}
+
+/// The file name the export dialog offers.
+pub fn default_name(project: &str) -> String {
+    format!("{}_If.arxml", identifier(project))
+}

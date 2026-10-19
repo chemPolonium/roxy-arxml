@@ -6,9 +6,44 @@ use crate::model::ReportKind;
 use crate::{arxml, mock, model};
 
 fn generated() -> model::Project {
-    let mut project = mock::sample(Some("VehiclePlatform_Comm.arxml".into()));
+    let mut project = mock::sample(Some("VehiclePlatform_Communication.arxml".into()));
     model::apply_generation(&mut project);
     project
+}
+
+/// A matrix that never wrote sender/receiver must still export: the target-ECU filter
+/// cannot reach those PDUs, and interfaces are grouped by frame anyway. This is the
+/// real <redacted-network> matrix's shape — 52 PDUs, no OUT group, no I-SIGNAL-PORT.
+#[test]
+fn a_pdu_with_no_sender_or_receiver_is_exported_whatever_ecus_are_ticked() {
+    let mut project = generated();
+    for pdu in &mut project.comm.pdus {
+        pdu.sender = u32::MAX;
+        pdu.receivers.clear();
+    }
+    let ecu = project.comm.ecus[0].id;
+    project.export_ecus = vec![ecu];
+
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(
+        !text.is_empty(),
+        "a matrix without senders must still write: {}",
+        report.headline()
+    );
+    assert!(!report.blocked(), "{}", report.headline());
+    assert_eq!(
+        plan.elements.len(),
+        project.model.elements.len(),
+        "every element must be written when no PDU belongs to an ECU"
+    );
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-3207" && line.severity() == model::Severity::Info),
+        "the report must say why the file is wider than the ECU selection"
+    );
 }
 
 #[test]
@@ -31,11 +66,41 @@ fn the_written_file_resolves_every_reference() {
     assert!(text.contains("DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\""));
     assert!(text.contains("<SW-BASE-TYPE>"));
     assert!(text.contains("<DATA-TYPE-MAPPING-SET>"));
+    assert!(
+        !text.contains("TEXTTABLE"),
+        "the sample states no text tables, so none may be invented"
+    );
     let maps = text.matches("<DATA-TYPE-MAP>").count();
+    let application_types = project
+        .model
+        .types
+        .iter()
+        .filter(|data_type| {
+            data_type.values.is_empty()
+                && (data_type.factor.is_some() || data_type.offset.is_some())
+        })
+        .count();
     assert_eq!(
-        maps,
-        project.model.types.len(),
-        "every application type needs its own map to an implementation type"
+        maps, application_types,
+        "only a scaled type needs an application type and a map to an implementation type"
+    );
+    let element = |name: &str| {
+        text.split("<VARIABLE-DATA-PROTOTYPE>")
+            .skip(1)
+            .find(|block| block.contains(&format!("<SHORT-NAME>{name}</SHORT-NAME>")))
+            .unwrap_or_else(|| panic!("the data element {name}"))
+    };
+    assert!(
+        element("CoolantLevel").contains("DEST=\"IMPLEMENTATION-DATA-TYPE\""),
+        "an unscaled signal is an implementation type, so Simulink needs no mapping for it"
+    );
+    assert!(
+        element("EngineSpeed").contains("DEST=\"IMPLEMENTATION-DATA-TYPE\""),
+        "a unit alone is carried by an implementation type with a compu method"
+    );
+    assert!(
+        element("EngineTemperature").contains("DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\""),
+        "a scaled signal stays an application type with a mapping"
     );
     let interfaces = text.matches("<SENDER-RECEIVER-INTERFACE>").count();
     assert_eq!(interfaces, report.interfaces);
@@ -75,6 +140,79 @@ fn names_are_written_as_valid_identifiers() {
         !text.contains("km/h 100%"),
         "a unit spelling must not reach a short name"
     );
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-3210" && line.severity() == model::Severity::Info),
+        "a rewritten source name must be reported as Info, not as a warning"
+    );
+    assert_eq!(export::check_references(&text), Vec::<String>::new());
+}
+
+/// A source name with a space, a slash or a leading digit is not an ARXML
+/// identifier. The writer fixes it and says so at Info level; the file must not
+/// carry the unsuitable spelling.
+#[test]
+fn unsuitable_source_names_are_fixed_and_reported_as_info() {
+    let mut project = generated();
+    let interface_id = project.model.interfaces[0].id;
+    project.model.interfaces[0].name = "If A/B".into();
+    let element = project
+        .model
+        .elements
+        .iter_mut()
+        .find(|element| element.interface_id == interface_id)
+        .expect("the first interface has a data element");
+    element.name = "1Speed".into();
+    project.model.types[0].name = "uint8 mph".into();
+
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(
+        report
+            .lines
+            .iter()
+            .filter(|line| line.code == "RXA-3210")
+            .all(|line| line.severity() == model::Severity::Info),
+        "source-name rewrites must be Info, not Warning: {:?}",
+        report
+            .lines
+            .iter()
+            .filter(|line| line.code == "RXA-3210")
+            .map(|line| line.reason.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(text.contains("<SHORT-NAME>IfAPerB</SHORT-NAME>"));
+    assert!(text.contains("<SHORT-NAME>N1Speed</SHORT-NAME>"));
+    assert!(!text.contains("If A/B"));
+    assert!(!text.contains("<SHORT-NAME>1Speed</SHORT-NAME>"));
+    assert_eq!(export::check_references(&text), Vec::<String>::new());
+}
+
+/// AUTOSAR compares SHORT-NAME uniqueness case-insensitively. Two interfaces
+/// named `Status` and `status` must not both reach the same package unchanged.
+#[test]
+fn names_that_differ_only_by_case_are_made_unique() {
+    let mut project = generated();
+    project.model.interfaces[0].name = "Status".into();
+    project.model.interfaces[1].name = "status".into();
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-3210" && line.severity() == model::Severity::Info),
+        "the case-only collision must be reported as Info"
+    );
+    assert!(text.contains("<SHORT-NAME>Status</SHORT-NAME>"));
+    assert!(
+        text.contains("<SHORT-NAME>status2</SHORT-NAME>"),
+        "the second interface must get a case-insensitively unique name"
+    );
     assert_eq!(export::check_references(&text), Vec::<String>::new());
 }
 
@@ -112,4 +250,212 @@ fn a_written_file_is_read_back_by_the_same_path_rules() {
         "the reader must say plainly that this is not a matrix"
     );
     assert!(import.objects > 0, "the packages must still be indexed");
+}
+
+/// The one `COMPU-METHOD` a short name belongs to, so an assertion cannot be
+/// satisfied by some other type's method in the same file.
+fn compu_method<'a>(text: &'a str, short: &str) -> &'a str {
+    text.split("<COMPU-METHOD>")
+        .skip(1)
+        .find(|chunk| chunk.contains(&format!("<SHORT-NAME>{short}</SHORT-NAME>")))
+        .unwrap_or_else(|| panic!("no compu method named {short}"))
+}
+
+fn enumerate(project: &mut model::Project, name: &str, table: &[(i64, &str)]) {
+    let signal = project
+        .comm
+        .signals
+        .iter_mut()
+        .find(|signal| signal.name == name)
+        .unwrap_or_else(|| panic!("signal {name}"));
+    signal.values = table
+        .iter()
+        .map(|(value, text)| (*value, (*text).to_string()))
+        .collect();
+}
+
+/// A text table is a meaning the matrix stated. The exported application type
+/// must carry it as a `TEXTTABLE` compu method, with one closed scale per value.
+#[test]
+fn a_text_table_becomes_an_enumerated_type() {
+    let mut project = generated();
+    enumerate(
+        &mut project,
+        "GearPosition",
+        &[(0, "Park"), (1, "Reverse"), (2, "Neutral"), (3, "Drive")],
+    );
+    model::apply_generation(&mut project);
+
+    let data_type = project
+        .model
+        .types
+        .iter()
+        .find(|data_type| !data_type.values.is_empty())
+        .expect("the enumerated type");
+    assert_eq!(
+        data_type.category,
+        model::TypeCategory::Implementation,
+        "an enum is written as an implementation type with a text table"
+    );
+    assert_eq!(
+        data_type.name, "uint8GearPosition",
+        "an enumerated type needs a name of its own, not the bare base type"
+    );
+    assert_eq!(data_type.values.len(), 4);
+
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(!report.blocked(), "{}", report.headline());
+    assert_eq!(export::check_references(&text), Vec::<String>::new());
+
+    let method = compu_method(&text, "uint8GearPosition");
+    assert!(method.contains("<CATEGORY>TEXTTABLE</CATEGORY>"));
+    assert!(
+        !method.contains("COMPU-RATIONAL-COEFFS"),
+        "a text table is not a scale: {method}"
+    );
+    assert_eq!(method.matches("<COMPU-SCALE>").count(), 4);
+    for (value, word) in [(0, "Park"), (1, "Reverse"), (2, "Neutral"), (3, "Drive")] {
+        assert!(
+            method.contains(&format!("<LOWER-LIMIT>{value}</LOWER-LIMIT>"))
+                && method.contains(&format!("<UPPER-LIMIT>{value}</UPPER-LIMIT>")),
+            "value {value} must cover exactly one raw code"
+        );
+        assert!(method.contains(&format!("<VT>{word}</VT>")));
+        assert!(
+            method.contains(&format!("<SYMBOL>{word}</SYMBOL>")),
+            "a scale needs a symbol MATLAB can read"
+        );
+    }
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-3208" && line.severity() == model::Severity::Info),
+        "the log must say the table was written"
+    );
+    let element = text
+        .split("<VARIABLE-DATA-PROTOTYPE>")
+        .skip(1)
+        .find(|block| block.contains("<SHORT-NAME>GearPosition</SHORT-NAME>"))
+        .expect("the GearPosition element");
+    assert!(
+        element.contains("DEST=\"IMPLEMENTATION-DATA-TYPE\""),
+        "an enum element points directly at an implementation type"
+    );
+    assert!(
+        text.contains("/ImplementationDataTypes/uint8GearPosition"),
+        "the enum implementation type must exist"
+    );
+    assert!(
+        !text.contains("/ApplDataTypes/uint8GearPosition"),
+        "an enum must not create an application type that needs a mapping"
+    );
+    assert!(
+        !report.lines.iter().any(|line| line.code == "RXA-3209"),
+        "a plain text table has no scaling to lose"
+    );
+}
+
+/// A text table already fixes what each raw code means, so a factor or offset on
+/// the same type cannot also be written. The file keeps the table and the log
+/// says what was left out instead of dropping either silently.
+#[test]
+fn a_text_table_wins_over_a_scaling_and_says_so() {
+    let mut project = generated();
+    enumerate(&mut project, "GearPosition", &[(0, "Off"), (1, "On")]);
+    let signal = project
+        .comm
+        .signals
+        .iter_mut()
+        .find(|signal| signal.name == "GearPosition")
+        .expect("the signal");
+    signal.factor = 2.0;
+    signal.offset = 1.0;
+    model::apply_generation(&mut project);
+
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    let method = compu_method(&text, "uint8GearPosition");
+    assert!(method.contains("<CATEGORY>TEXTTABLE</CATEGORY>"));
+
+    let warning = report
+        .lines
+        .iter()
+        .find(|line| line.code == "RXA-3209")
+        .expect("the lost scaling must be reported");
+    assert_eq!(warning.severity(), model::Severity::Warning);
+    assert!(
+        warning.action.is_some() && warning.fix.is_none(),
+        "the operator has to choose which meaning is right"
+    );
+}
+
+/// MATLAB takes a scale's symbol from SYMBOL, else from a VT that is a C
+/// identifier, else SHORT-LABEL — and rejects the whole file when none of them
+/// exists. Chinese matrix texts are not identifiers, so every scale must state
+/// one while VT keeps the original words.
+#[test]
+fn a_text_table_scale_states_a_symbol_even_when_the_text_is_not_an_identifier() {
+    let mut project = generated();
+    enumerate(
+        &mut project,
+        "GearPosition",
+        &[(0, "空挡"), (1, "空挡"), (2, "0 = Drive"), (-1, "倒挡")],
+    );
+    model::apply_generation(&mut project);
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    let method = compu_method(&text, "uint8GearPosition");
+
+    assert!(method.contains("<SYMBOL>Value0</SYMBOL>"));
+    assert!(
+        method.contains("<SYMBOL>Value1</SYMBOL>"),
+        "the same text on a different raw code still needs its own symbol"
+    );
+    assert!(method.contains("<SYMBOL>Valuem1</SYMBOL>"));
+    assert!(method.contains("<SYMBOL>N0Drive</SYMBOL>"));
+    assert!(
+        method.contains("<VT>空挡</VT>") && method.contains("<VT>0 = Drive</VT>"),
+        "the matrix text must survive even when the symbol is derived"
+    );
+    assert_eq!(
+        method.matches("<SYMBOL>").count(),
+        method.matches("<COMPU-SCALE>").count(),
+        "every scale needs exactly one symbol"
+    );
+}
+
+/// Type identity has to include the text table: two signals on the same base
+/// type with different tables are two enumerations, not one type.
+#[test]
+fn signals_with_different_text_tables_get_their_own_types() {
+    let mut project = generated();
+    enumerate(&mut project, "GearPosition", &[(0, "Park"), (1, "Drive")]);
+    enumerate(
+        &mut project,
+        "TransmissionMode",
+        &[(0, "Normal"), (1, "Sport")],
+    );
+    model::apply_generation(&mut project);
+
+    let enums = project
+        .model
+        .types
+        .iter()
+        .filter(|data_type| !data_type.values.is_empty())
+        .count();
+    assert_eq!(enums, 2, "different tables must not collapse onto one type");
+
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert_eq!(
+        text.matches("<CATEGORY>TEXTTABLE</CATEGORY>").count(),
+        2,
+        "each enumeration needs its own compu method"
+    );
 }

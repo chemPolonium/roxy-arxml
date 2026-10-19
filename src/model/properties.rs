@@ -1,0 +1,702 @@
+//! The inspector's grouped rows for one model object.
+
+use super::*;
+
+// ---------------------------------------------------------------------------
+// Properties, for the inspector
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub enum Value {
+    Text(String),
+    Bool(bool),
+    Empty,
+    /// Clickable reference to another object.
+    Ref {
+        label: String,
+        target: Key,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    None,
+    ElementName(u32),
+    ElementComment(u32),
+    ElementType(u32),
+}
+
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub label: String,
+    pub value: Value,
+    pub editable: Field,
+    pub tooltip: Option<String>,
+}
+
+impl Row {
+    pub fn new(label: impl Into<String>, value: Value) -> Self {
+        Self {
+            label: label.into(),
+            value,
+            editable: Field::None,
+            tooltip: None,
+        }
+    }
+
+    pub fn field(mut self, field: Field) -> Self {
+        self.editable = field;
+        self
+    }
+
+    pub fn tip(mut self, text: impl Into<String>) -> Self {
+        self.tooltip = Some(text.into());
+        self
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Group {
+    pub title: &'static str,
+    pub rows: Vec<Row>,
+}
+
+impl Group {
+    pub fn new(title: &'static str, rows: Vec<Row>) -> Self {
+        Self { title, rows }
+    }
+}
+
+pub fn properties(project: &Project, key: Key) -> Vec<Group> {
+    let mut groups = match key.kind {
+        Kind::Signal => signal_properties(project, key.id),
+        Kind::Pdu => pdu_properties(project, key.id),
+        Kind::Frame => frame_properties(project, key.id),
+        Kind::Ecu => ecu_properties(project, key.id),
+        Kind::Network => network_properties(project, key.id),
+        Kind::SignalGroup => group_properties(project, key.id),
+        Kind::Interface => interface_properties(project, key.id),
+        Kind::DataElement => element_properties(project, key.id),
+        Kind::DataType => type_properties(project, key.id),
+        Kind::Rule => rules_properties(project),
+    };
+    if let Some(group) = why_group(project, key) {
+        groups.push(group);
+    }
+    groups
+}
+
+/// Everything the generation report and the diagnostics say about one object.
+fn why_group(project: &Project, key: Key) -> Option<Group> {
+    let notes = notes_for(project, key);
+    if notes.is_empty() {
+        return None;
+    }
+    let rows = notes
+        .iter()
+        .map(|diagnostic| {
+            let mut text = diagnostic
+                .message
+                .trim_start_matches(&format!("{}: ", project.describe(key).unwrap_or_default()))
+                .to_string();
+            if let Some(action) = &diagnostic.suggested_action {
+                text.push_str(&format!("  ->  {action}"));
+            }
+            Row::new(
+                format!("{} {}", diagnostic.severity.label(), diagnostic.code),
+                Value::Text(text),
+            )
+        })
+        .collect();
+    Some(Group::new("Why This Needs Attention", rows))
+}
+
+/// Where this object came from: the file and ARXML path when a real matrix was
+/// read, and an explicit label when it is the built-in sample.
+fn source_path(project: &Project, key: Key, name: &str) -> Value {
+    if let Some((file, path)) = project.provenance.get(&key) {
+        return Value::Text(format!("{file}  {path}"));
+    }
+    match &project.source_file {
+        Some(file) if !project.mock => Value::Text(file.clone()),
+        _ => Value::Text(format!("{name} (mock sample)")),
+    }
+}
+
+/// The `Values` row text: the first three pairs, with the whole table in the tip.
+fn text_table_row(values: &[(i64, String)]) -> (String, String) {
+    let all: Vec<String> = values
+        .iter()
+        .map(|(value, text)| format!("{value} = {text}"))
+        .collect();
+    let shown = if all.len() > 3 {
+        format!(
+            "{} · +{} more",
+            all.iter().take(3).cloned().collect::<Vec<_>>().join(" · "),
+            all.len() - 3
+        )
+    } else {
+        all.join(" · ")
+    };
+    (shown, all.join(" · "))
+}
+
+fn values_row(values: &[(i64, String)]) -> Option<Row> {
+    if values.is_empty() {
+        return None;
+    }
+    let (shown, tip) = text_table_row(values);
+    Some(Row::new("Values", Value::Text(shown)).tip(tip))
+}
+
+fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
+    let Some(signal) = project.comm.signal(id) else {
+        return vec![];
+    };
+    let pdu = project.comm.pdu(signal.pdu);
+    let frame = pdu
+        .and_then(|p| p.frame)
+        .and_then(|f| project.comm.frame(f));
+    let (senders, receivers) = project.comm.peers_of(id);
+
+    let general = Group::new(
+        "General",
+        vec![
+            Row::new("Name", Value::Text(signal.name.clone())),
+            Row::new(
+                "PDU",
+                pdu.map(|p| Value::Ref {
+                    label: p.name.clone(),
+                    target: Key::new(Kind::Pdu, p.id),
+                })
+                .unwrap_or(Value::Empty),
+            ),
+            Row::new(
+                "Frame",
+                frame
+                    .map(|f| Value::Text(format!("{} (0x{:X})", f.name, f.can_id)))
+                    .unwrap_or(Value::Empty),
+            ),
+            Row::new(
+                "Source",
+                source_path(project, Key::new(Kind::Signal, id), &signal.name),
+            ),
+        ],
+    );
+
+    let location = Group::new(
+        "Location / Mapping",
+        vec![
+            Row::new("Start bit", Value::Text(signal.start_bit.to_string())),
+            Row::new("Length", Value::Text(format!("{} bit", signal.length))),
+            Row::new("Senders", Value::Text(join(&senders))),
+            Row::new("Receivers", Value::Text(join(&receivers))),
+            Row::new(
+                "Mapping",
+                Value::Text(signal_map_status(project, id).label().into()),
+            ),
+            Row::new(
+                "Data element",
+                project
+                    .model
+                    .elements
+                    .iter()
+                    .find(|e| e.source_signal == Some(id))
+                    .map(|e| Value::Ref {
+                        label: e.name.clone(),
+                        target: Key::new(Kind::DataElement, e.id),
+                    })
+                    .unwrap_or(Value::Empty),
+            ),
+        ],
+    );
+
+    let mut encoding_rows = vec![
+        Row::new("Byte order", Value::Text(signal.byte_order.label().into())),
+        Row::new("Signed", Value::Bool(signal.signed)),
+        Row::new("Factor", Value::Text(num(signal.factor))),
+        Row::new("Offset", Value::Text(num(signal.offset))),
+        Row::new(
+            "Range",
+            Value::Text(format!("{} … {}", num(signal.min), num(signal.max))),
+        ),
+        Row::new(
+            "Unit",
+            signal.unit.clone().map(Value::Text).unwrap_or(Value::Empty),
+        ),
+    ];
+    if let Some(row) = values_row(&signal.values) {
+        encoding_rows.push(row);
+    }
+    let encoding = Group::new("Physical / Encoding", encoding_rows);
+
+    let mut generated = vec![Row::new(
+        "Status",
+        Value::Text(signal_map_status(project, id).label().into()),
+    )];
+    if signal.duplicate_of.is_some() {
+        generated.push(Row::new(
+            "Duplicate of",
+            Value::Text("same signal name appears twice in the matrix".into()),
+        ));
+    }
+    if let Some(comment) = &signal.comment {
+        generated.push(Row::new("Comment", Value::Text(comment.clone())));
+    }
+
+    vec![
+        general,
+        location,
+        encoding,
+        Group::new("Generated Mapping", generated),
+    ]
+}
+
+fn join(items: &[String]) -> String {
+    if items.is_empty() {
+        "—".into()
+    } else {
+        items.join(", ")
+    }
+}
+
+fn num(value: f64) -> String {
+    if value == value.trunc() && value.abs() < 1e15 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+fn pdu_properties(project: &Project, id: u32) -> Vec<Group> {
+    let Some(pdu) = project.comm.pdu(id) else {
+        return vec![];
+    };
+    let frame = pdu.frame.and_then(|f| project.comm.frame(f));
+    vec![
+        Group::new(
+            "General",
+            vec![
+                Row::new("Name", Value::Text(pdu.name.clone())),
+                Row::new("Length", Value::Text(format!("{} bytes", pdu.length))),
+                Row::new(
+                    "Sender",
+                    project
+                        .comm
+                        .ecu(pdu.sender)
+                        .map(|e| Value::Ref {
+                            label: e.name.clone(),
+                            target: Key::new(Kind::Ecu, e.id),
+                        })
+                        .unwrap_or(Value::Empty),
+                ),
+                Row::new(
+                    "Receivers",
+                    Value::Text(join(
+                        &pdu.receivers
+                            .iter()
+                            .filter_map(|r| project.comm.ecu(*r))
+                            .map(|e| e.name.clone())
+                            .collect::<Vec<_>>(),
+                    )),
+                ),
+            ],
+        ),
+        Group::new(
+            "Mapping",
+            vec![
+                Row::new(
+                    "Frame",
+                    frame
+                        .map(|f| Value::Ref {
+                            label: f.name.clone(),
+                            target: Key::new(Kind::Frame, f.id),
+                        })
+                        .unwrap_or(Value::Empty),
+                ),
+                Row::new("Signals", Value::Text(pdu.signals.len().to_string())),
+                Row::new(
+                    "Source",
+                    source_path(project, Key::new(Kind::Pdu, id), &pdu.name),
+                ),
+            ],
+        ),
+    ]
+}
+
+fn frame_properties(project: &Project, id: u32) -> Vec<Group> {
+    let Some(frame) = project.comm.frame(id) else {
+        return vec![];
+    };
+    vec![Group::new(
+        "General",
+        vec![
+            Row::new("Name", Value::Text(frame.name.clone())),
+            Row::new("CAN-ID", Value::Text(format!("0x{:X}", frame.can_id))),
+            Row::new("Length", Value::Text(format!("{} bytes", frame.length))),
+            Row::new(
+                "Cycle",
+                frame
+                    .cycle_ms
+                    .map(|c| Value::Text(format!("{c} ms")))
+                    .unwrap_or(Value::Empty),
+            ),
+            Row::new(
+                "Network",
+                project
+                    .comm
+                    .network(frame.network)
+                    .map(|n| Value::Ref {
+                        label: n.name.clone(),
+                        target: Key::new(Kind::Network, n.id),
+                    })
+                    .unwrap_or(Value::Empty),
+            ),
+            Row::new(
+                "PDU",
+                project
+                    .comm
+                    .pdu(frame.pdu)
+                    .map(|p| Value::Ref {
+                        label: p.name.clone(),
+                        target: Key::new(Kind::Pdu, p.id),
+                    })
+                    .unwrap_or(Value::Empty),
+            ),
+        ],
+    )]
+}
+
+fn ecu_properties(project: &Project, id: u32) -> Vec<Group> {
+    let Some(ecu) = project.comm.ecu(id) else {
+        return vec![];
+    };
+    let sent = project.comm.pdus.iter().filter(|p| p.sender == id).count();
+    let received = project
+        .comm
+        .pdus
+        .iter()
+        .filter(|p| p.receivers.contains(&id))
+        .count();
+    vec![Group::new(
+        "General",
+        vec![
+            Row::new("Name", Value::Text(ecu.name.clone())),
+            Row::new(
+                "Networks",
+                Value::Text(join(
+                    &ecu.networks
+                        .iter()
+                        .filter_map(|n| project.comm.network(*n))
+                        .map(|n| n.name.clone())
+                        .collect::<Vec<_>>(),
+                )),
+            ),
+            Row::new("Sent PDUs", Value::Text(sent.to_string())),
+            Row::new("Received PDUs", Value::Text(received.to_string())),
+            Row::new("In export", Value::Bool(project.export_ecus.contains(&id))),
+        ],
+    )]
+}
+
+fn network_properties(project: &Project, id: u32) -> Vec<Group> {
+    let Some(network) = project.comm.network(id) else {
+        return vec![];
+    };
+    vec![Group::new(
+        "General",
+        vec![
+            Row::new("Name", Value::Text(network.name.clone())),
+            Row::new("Cluster", Value::Text(network.cluster.clone())),
+            Row::new("Medium", Value::Text(network.medium.clone())),
+            Row::new(
+                "ECUs",
+                Value::Text(join(
+                    &network
+                        .ecus
+                        .iter()
+                        .filter_map(|e| project.comm.ecu(*e))
+                        .map(|e| e.name.clone())
+                        .collect::<Vec<_>>(),
+                )),
+            ),
+        ],
+    )]
+}
+
+fn group_properties(project: &Project, id: u32) -> Vec<Group> {
+    let Some(group) = project.comm.group(id) else {
+        return vec![];
+    };
+    vec![Group::new(
+        "General",
+        vec![
+            Row::new("Name", Value::Text(group.name.clone())),
+            Row::new("Signals", Value::Text(group.signals.len().to_string())),
+            Row::new(
+                "Source",
+                source_path(project, Key::new(Kind::SignalGroup, id), &group.name),
+            ),
+        ],
+    )]
+}
+
+fn interface_properties(project: &Project, id: u32) -> Vec<Group> {
+    let Some(interface) = project.model.interface(id) else {
+        return vec![];
+    };
+    vec![
+        Group::new(
+            "General",
+            vec![
+                Row::new("Name", Value::Text(interface.name.clone())),
+                Row::new("Kind", Value::Text("Sender-Receiver".into())),
+                Row::new(
+                    "Data elements",
+                    Value::Text(interface.elements.len().to_string()),
+                ),
+            ],
+        ),
+        Group::new(
+            "Package",
+            vec![Row::new("Path", Value::Text(interface.package.clone()))],
+        ),
+        Group::new(
+            "Generation",
+            vec![Row::new("Rule", Value::Text(interface.source.clone()))],
+        ),
+        Group::new(
+            "Validation",
+            vec![Row::new(
+                "Status",
+                Value::Text(interface_status(project, interface).label().into()),
+            )],
+        ),
+        Group::new(
+            "Data Elements",
+            interface
+                .elements
+                .iter()
+                .filter_map(|e| project.model.element(*e))
+                .map(|e| {
+                    Row::new(
+                        "",
+                        Value::Ref {
+                            label: e.name.clone(),
+                            target: Key::new(Kind::DataElement, e.id),
+                        },
+                    )
+                })
+                .collect(),
+        ),
+    ]
+}
+
+fn element_properties(project: &Project, id: u32) -> Vec<Group> {
+    let Some(element) = project.model.element(id) else {
+        return vec![];
+    };
+    let (status, issue) = element_status(project, element);
+    let comment = element
+        .note
+        .clone()
+        .unwrap_or_else(|| "Created by the mapping rules.".into());
+
+    vec![
+        Group::new(
+            "General",
+            vec![
+                Row::new("Name", Value::Text(element.name.clone()))
+                    .field(Field::ElementName(id))
+                    .tip("Renaming keeps the link to the source signal."),
+                Row::new("Access mode", Value::Text(element.access.clone())),
+            ],
+        ),
+        Group::new(
+            "Interface",
+            vec![Row::new(
+                "Owner",
+                project
+                    .model
+                    .interface(element.interface_id)
+                    .map(|i| Value::Ref {
+                        label: i.name.clone(),
+                        target: Key::new(Kind::Interface, i.id),
+                    })
+                    .unwrap_or(Value::Empty),
+            )],
+        ),
+        Group::new(
+            "Data Type",
+            vec![
+                Row::new(
+                    "Type",
+                    element
+                        .data_type
+                        .and_then(|t| project.model.data_type(t))
+                        .map(|t| Value::Ref {
+                            label: t.name.clone(),
+                            target: Key::new(Kind::DataType, t.id),
+                        })
+                        .unwrap_or(Value::Empty),
+                )
+                .field(Field::ElementType(id))
+                .tip("Choose among the data types already in the model."),
+                Row::new(
+                    "Needs review",
+                    Value::Bool(
+                        element
+                            .data_type
+                            .and_then(|t| project.model.data_type(t))
+                            .is_some_and(|t| t.needs_review),
+                    ),
+                ),
+            ],
+        ),
+        Group::new(
+            "Source Traceability",
+            vec![Row::new(
+                "Signal",
+                element
+                    .source_signal
+                    .and_then(|s| project.comm.signal(s))
+                    .map(|s| Value::Ref {
+                        label: s.name.clone(),
+                        target: Key::new(Kind::Signal, s.id),
+                    })
+                    .unwrap_or(Value::Empty),
+            )],
+        ),
+        Group::new(
+            "Generation Status",
+            vec![
+                Row::new("Status", Value::Text(status.label().into())),
+                Row::new("Note", Value::Text(comment)).field(Field::ElementComment(id)),
+            ],
+        ),
+        Group::new(
+            "Validation",
+            vec![Row::new("Result", Value::Text(issue.label().into()))],
+        ),
+    ]
+}
+
+fn type_properties(project: &Project, id: u32) -> Vec<Group> {
+    let Some(data_type) = project.model.data_type(id) else {
+        return vec![];
+    };
+    let used_by: Vec<&DataElement> = project
+        .model
+        .elements
+        .iter()
+        .filter(|e| e.data_type == Some(id))
+        .collect();
+    let mut general = vec![
+        Row::new("Name", Value::Text(data_type.name.clone())),
+        Row::new("Category", Value::Text(data_type.category.label().into())),
+        Row::new("Base type", Value::Text(data_type.impl_type.clone())),
+        Row::new("Size", Value::Text(format!("{} bit", data_type.size_bits))),
+        Row::new(
+            "Unit",
+            data_type
+                .unit
+                .clone()
+                .map(Value::Text)
+                .unwrap_or(Value::Empty),
+        ),
+        Row::new(
+            "Scaling",
+            match (data_type.factor, data_type.offset) {
+                (None, None) => Value::Text("raw value, no scaling".into()),
+                (factor, offset) => Value::Text(format!(
+                    "factor {}, offset {}",
+                    trim_number(factor.unwrap_or(1.0)),
+                    trim_number(offset.unwrap_or(0.0))
+                )),
+            },
+        ),
+    ];
+    if let Some(row) = values_row(&data_type.values) {
+        general.push(row);
+    }
+    vec![
+        Group::new("General", general),
+        Group::new("Validation", {
+            let mut rows = vec![
+                Row::new(
+                    "Status",
+                    Value::Text(if data_type.needs_review {
+                        Issue::Warning.label().into()
+                    } else {
+                        Issue::Ok.label().into()
+                    }),
+                ),
+                Row::new("Used by", Value::Text(used_by.len().to_string())),
+            ];
+            if project
+                .confirmed_types
+                .iter()
+                .any(|name| *name == data_type.name)
+            {
+                rows.push(
+                    Row::new("Confirmed by you", Value::Bool(true))
+                        .tip("Generation keeps this flag cleared; clear it from the row menu."),
+                );
+            }
+            rows
+        }),
+    ]
+}
+
+fn rules_properties(project: &Project) -> Vec<Group> {
+    let rules = &project.rules;
+    let excluded: Vec<String> = rules
+        .excluded_pdus
+        .iter()
+        .filter_map(|id| project.comm.pdu(*id).map(|pdu| pdu.name.clone()))
+        .collect();
+    vec![
+        Group::new(
+            "Grouping",
+            vec![
+                Row::new("Strategy", Value::Text(describe_grouping(rules.grouping))),
+                Row::new(
+                    "Interface prefix",
+                    Value::Text(rules.interface_prefix.clone()),
+                ),
+                Row::new("Package", Value::Text(rules.package.clone())),
+            ],
+        ),
+        Group::new(
+            "Naming",
+            vec![Row::new(
+                "Data element name",
+                Value::Text(describe_naming(rules.naming)),
+            )],
+        ),
+        Group::new(
+            "Type mapping",
+            vec![
+                Row::new(
+                    "Strategy",
+                    Value::Text(describe_type_mapping(rules.type_mapping)),
+                ),
+                Row::new(
+                    "Skip duplicate signals",
+                    Value::Bool(rules.skip_duplicate_signals),
+                ),
+            ],
+        ),
+        Group::new(
+            "Signal selection",
+            vec![Row::new(
+                "Excluded PDUs",
+                if excluded.is_empty() {
+                    Value::Text("none — every PDU is used".into())
+                } else {
+                    Value::Text(excluded.join(", "))
+                },
+            )],
+        ),
+    ]
+}

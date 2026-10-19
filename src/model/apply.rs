@@ -1,0 +1,187 @@
+//! Applying a generation, walking the review queue and confirming types.
+
+use super::*;
+
+/// Regenerate the model and write the outcome into the project. Hand-edited and
+/// hand-created objects survive; every decision is reported.
+pub fn apply_generation(project: &mut Project) -> GenerationReport {
+    project.diagnostics.retain(|d| d.phase != Phase::Generation);
+    let blocking = rule_errors(&project.rules);
+    let (model, mut report) = build_generation(project);
+    let Some(model) = model else {
+        project.diagnostics.extend(blocking);
+        project.generation = Some(report.clone());
+        project.log(Phase::Generation, report.headline());
+        project.touch();
+        return report;
+    };
+
+    report.applied = true;
+    project.diagnostics.extend(
+        report
+            .lines
+            .iter()
+            .filter(|line| line.issue() != Issue::Ok)
+            .map(ReportLine::diagnostic),
+    );
+    project.model = model;
+    project.stage = Stage::Generated;
+    project.generation = Some(report.clone());
+    project.log(Phase::Generation, report.headline());
+    project.touch();
+    report
+}
+
+/// The objects still waiting for a decision, in the order the operator should
+/// meet them: errors first, then warnings, each keeping the order the report
+/// listed them in. `ReviewNext` walks this list.
+pub fn review_queue(project: &Project) -> Vec<(Key, String)> {
+    let Some(report) = project.generation.as_ref() else {
+        return vec![];
+    };
+    let mut queue: Vec<(Key, String, Issue)> = vec![];
+    for line in &report.lines {
+        let (Some(key), Some(action)) = (line.object, line.action.clone()) else {
+            continue;
+        };
+        if line.issue() == Issue::Ok {
+            continue;
+        };
+        if let Some(existing) = queue.iter().position(|(at, _, _)| *at == key) {
+            // One object is one stop on the walk; keep the more serious reason.
+            if line.issue().rank() < queue[existing].2.rank() {
+                queue[existing] = (key, action, line.issue());
+            }
+            continue;
+        }
+        queue.push((key, action, line.issue()));
+    }
+    queue.sort_by_key(|(_, _, issue)| issue.rank());
+    queue
+        .into_iter()
+        .map(|(key, action, _)| (key, action))
+        .collect()
+}
+
+/// What the current rules would produce, without writing anything.
+pub fn preview_generation(project: &Project) -> GenerationReport {
+    let mut report = build_generation(project).1;
+    // A preview has written nothing, so nothing on its rows is yours to accept:
+    // the buttons belong to a report of what was actually generated.
+    for line in &mut report.lines {
+        line.fix = None;
+    }
+    report
+}
+
+/// The data types a confirmation would answer, each with how many data elements
+/// it settles. This is what the batch confirm dialog lists: the types the rules
+/// had to choose for themselves, each settling every element that uses it.
+pub fn reviewable_types(project: &Project) -> Vec<(u32, String, usize)> {
+    let mut out: Vec<(u32, String, usize)> = project
+        .model
+        .types
+        .iter()
+        .filter(|data_type| data_type.needs_review)
+        .map(|data_type| {
+            let settled = project
+                .model
+                .elements
+                .iter()
+                .filter(|element| element.data_type == Some(data_type.id))
+                .count();
+            (data_type.id, data_type.name.clone(), settled)
+        })
+        .collect();
+    out.sort_by_key(|(id, _, _)| *id);
+    out
+}
+
+/// Record a hand confirmation for the types in `ids`. Returns the names that
+/// changed; the caller regenerates so the report matches the decision.
+pub fn confirm_data_types(project: &mut Project, ids: &[u32]) -> Vec<String> {
+    let names: Vec<String> = ids
+        .iter()
+        .filter_map(|id| project.model.data_type(*id))
+        .map(|data_type| data_type.name.clone())
+        .collect();
+    for name in &names {
+        if !project.confirmed_types.iter().any(|kept| kept == name) {
+            project.confirmed_types.push(name.clone());
+        }
+    }
+    if !names.is_empty() {
+        project.dirty = true;
+        project.touch();
+    }
+    names
+}
+
+/// Drop one hand confirmation, so the rules flag that type again.
+pub fn clear_type_confirmation(project: &mut Project, name: &str) -> bool {
+    let before = project.confirmed_types.len();
+    project.confirmed_types.retain(|kept| kept != name);
+    if project.confirmed_types.len() != before {
+        project.dirty = true;
+        project.touch();
+        return true;
+    }
+    false
+}
+
+/// Write back what the current rules produce for one hand-edited data element, so
+/// a `Kept` line can be settled instead of accepted on every run. Says what moved
+/// back, e.g. `name and data type`.
+pub fn reset_to_rules(project: &mut Project, element_id: u32) -> Option<String> {
+    let source = project
+        .model
+        .element(element_id)
+        .and_then(|element| element.source_signal)?;
+    let (fresh, _) = plan_generation(project);
+    let twin = fresh
+        .elements
+        .iter()
+        .find(|element| element.source_signal == Some(source))?;
+    // The trial model numbers its types on its own, so its type comes back by name.
+    let wanted_type = twin
+        .data_type
+        .and_then(|id| fresh.data_type(id))
+        .and_then(|data_type| {
+            project
+                .model
+                .types
+                .iter()
+                .find(|candidate| candidate.name == data_type.name)
+                .map(|candidate| candidate.id)
+        });
+    let wanted_name = twin.name.clone();
+    let element = project.model.element_mut(element_id)?;
+    let mut moved: Vec<&'static str> = vec![];
+    if element.name != wanted_name {
+        element.name = wanted_name;
+        moved.push("name");
+    }
+    if let Some(id) = wanted_type
+        && element.data_type != Some(id)
+    {
+        element.data_type = Some(id);
+        moved.push("data type");
+    }
+    let stale_note = element
+        .note
+        .as_deref()
+        .is_some_and(|note| note.starts_with("Kept:"));
+    if moved.is_empty() && element.status != GenStatus::Modified && !stale_note {
+        return None;
+    }
+    if moved.is_empty() {
+        moved.push("hand-edit mark");
+    }
+    if stale_note {
+        element.note = None;
+    }
+    element.status = GenStatus::Generated;
+    project.dirty = true;
+    project.touch();
+    Some(moved.join(" and "))
+}

@@ -1,0 +1,472 @@
+//! Reading ARXML text: objects, references, merging and project files.
+
+use super::*;
+
+#[test]
+fn a_matrix_is_read_into_the_communication_model() {
+    let import = read(MATRIX);
+    let comm = &import.comm;
+    assert_eq!(comm.ecus.len(), 1);
+    assert_eq!(comm.networks.len(), 1);
+    assert_eq!(comm.networks[0].cluster, "CAN, 500000 bit/s");
+    assert_eq!(comm.frames.len(), 1);
+    assert_eq!(comm.frames[0].can_id, 291);
+    assert_eq!(comm.pdus.len(), 1);
+    assert_eq!(
+        comm.pdus[0].frame,
+        Some(0),
+        "the PDU-to-frame mapping is read"
+    );
+    assert_eq!(comm.pdus[0].sender, 0, "the OUT PDU group names the sender");
+    assert_eq!(comm.signals.len(), 1);
+    assert_eq!(
+        comm.signals[0].start_bit, 8,
+        "position comes from the PDU mapping"
+    );
+    assert_eq!(comm.signals[0].length, 12);
+    assert!(comm.signals[0].signed, "sint16 is signed");
+    assert_eq!(
+        comm.ecus[0].networks,
+        vec![0],
+        "the frame port ties the ECU to the cluster"
+    );
+    assert!(
+        !import
+            .diagnostics
+            .iter()
+            .any(|d| d.severity != Severity::Info),
+        "a complete matrix must read without warnings: {:?}",
+        codes(&import)
+    );
+}
+
+#[test]
+fn physical_values_come_from_the_referenced_compu_method() {
+    let signal = &read(MATRIX).comm.signals[0];
+    assert_eq!(signal.factor, 0.5);
+    assert_eq!(signal.offset, -10.0);
+    assert_eq!(signal.unit.as_deref(), Some("degC"));
+    assert_eq!(signal.min, -10.0);
+    assert_eq!(signal.max, 40.0);
+}
+
+#[test]
+fn a_dangling_reference_is_reported_rather_than_guessed() {
+    let broken = MATRIX.replace("/DT/sint16", "/DT/missing");
+    let import = read(&broken);
+    assert!(
+        import
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "RXA-1101" && d.severity == Severity::Error),
+        "the missing base type must be reported: {:?}",
+        codes(&import)
+    );
+    assert!(!import.comm.signals[0].signed, "nothing is invented for it");
+}
+
+#[test]
+fn a_file_without_signals_is_reported_as_not_a_matrix() {
+    let import = read(
+        r#"<?xml version="1.0"?><AUTOSAR xmlns="http://autosar.org/schema/r4.0"><AR-PACKAGES/></AUTOSAR>"#,
+    );
+    assert!(import.comm.signals.is_empty());
+    assert!(
+        import
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "RXA-1100" && d.severity == Severity::Error),
+        "{:?}",
+        codes(&import)
+    );
+}
+
+#[test]
+fn a_non_autosar_file_is_rejected_with_the_reason() {
+    let result = parse_all(&[("other.xml".to_string(), "<NotAutosar/>".to_string())]);
+    match result {
+        Ok(_) => panic!("a file without an AUTOSAR root must not read as a matrix"),
+        Err(error) => assert!(error.contains("not <AUTOSAR>"), "{error}"),
+    }
+}
+
+#[test]
+fn the_same_file_always_reads_to_the_same_ids() {
+    let names = |import: &crate::arxml::Import| {
+        import
+            .comm
+            .signals
+            .iter()
+            .map(|signal| (signal.id, signal.name.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&read(MATRIX)), names(&read(MATRIX)));
+}
+
+/// The acceptance input on this machine: a Vector-exported comfort matrix.
+#[test]
+fn the_real_comfort_matrix_reads_without_errors() {
+    let path =
+        std::path::Path::new("C:/Users/chemp/source/rust/roxy-dbc/can-arxml-sample/Comfort.arxml");
+    if !path.is_file() {
+        return;
+    }
+    let import = parse_files(&[path.to_path_buf()]).expect("read the real matrix");
+    assert_eq!(import.comm.signals.len(), 30);
+    assert_eq!(import.comm.pdus.len(), 9);
+    assert_eq!(import.comm.frames.len(), 18);
+    assert_eq!(import.comm.ecus.len(), 5);
+    assert_eq!(import.comm.networks.len(), 1);
+    assert!(
+        !import
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error),
+        "the comfort matrix must read without errors: {:?}",
+        codes(&import)
+    );
+    let speed = import
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "CarSpeed")
+        .expect("CarSpeed");
+    assert_eq!(speed.factor, 0.5, "its scaling is stated by the file");
+    assert_eq!(speed.unit.as_deref(), Some("mph"));
+}
+
+#[test]
+fn an_untested_autosar_schema_is_reported() {
+    let other = MATRIX.replace("AUTOSAR_4-2-1.xsd", "AUTOSAR_00041.xsd");
+    let import = read(&other);
+    let note = import
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "RXA-1113")
+        .expect("the reader must say which schema it saw");
+    assert_eq!(note.severity, crate::model::Severity::Warning);
+    assert!(note.message.contains("AUTOSAR_00041"), "{}", note.message);
+    assert!(note.suggested_action.is_some());
+
+    let tested = read(MATRIX);
+    let note = tested
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "RXA-1113")
+        .expect("the tested schema is reported too");
+    assert_eq!(note.severity, crate::model::Severity::Info);
+}
+
+/// The same matrix with every package-level name and reference moved to a
+/// disjoint set of paths, so two files can be merged without colliding.
+fn second_matrix() -> String {
+    MATRIX
+        .replace(">C1</", ">C2</")
+        .replace(">P</", ">P2</")
+        .replace("/PDU/P<", "/PDU/P2<")
+        .replace(">S</", ">S2</")
+        .replace("/ISignal/S<", "/ISignal/S2<")
+        .replace(">G_tx</", ">G2_tx</")
+        .replace("/PDU/G_tx<", "/PDU/G2_tx<")
+}
+
+#[test]
+fn two_files_are_read_as_one_matrix_and_each_object_keeps_its_file() {
+    let second = second_matrix();
+    let import = parse_all(&[
+        ("comfort.arxml".to_string(), MATRIX.to_string()),
+        ("powertrain.arxml".to_string(), second),
+    ])
+    .expect("read both files");
+    assert_eq!(import.comm.signals.len(), 2, "one signal from each file");
+    assert_eq!(import.comm.pdus.len(), 2);
+    // The two files share the frame and data-type paths, which must be reported
+    // once each and taken from the first file rather than duplicated.
+    assert!(
+        import
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "RXA-1114" && d.message.contains("/CanFrame/F")),
+        "{:?}",
+        codes(&import)
+    );
+    assert_eq!(import.comm.frames.len(), 1, "a shared path is taken once");
+    assert!(
+        !import
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::model::Severity::Error),
+        "a merge of two readable files must not report an error: {:?}",
+        codes(&import)
+    );
+    assert_eq!(import.files, vec!["comfort.arxml", "powertrain.arxml"]);
+
+    let signal = import
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "S2")
+        .expect("the second file's signal");
+    let (file, path) = import
+        .provenance
+        .get(&crate::model::Key::new(
+            crate::model::Kind::Signal,
+            signal.id,
+        ))
+        .expect("provenance for the imported signal");
+    assert_eq!(file, "powertrain.arxml");
+    assert_eq!(path, "/ISignal/S2");
+
+    let groups = crate::model::properties(
+        &project_with(&import),
+        crate::model::Key::new(crate::model::Kind::Signal, signal.id),
+    );
+    let source = groups
+        .iter()
+        .flat_map(|group| group.rows.iter())
+        .find(|row| row.label == "Source")
+        .expect("a Source row");
+    match &source.value {
+        crate::model::Value::Text(text) => {
+            assert!(text.contains("powertrain.arxml"), "{text}");
+            assert!(text.contains("/ISignal/S2"), "{text}");
+        }
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+fn project_with(import: &crate::arxml::Import) -> crate::model::Project {
+    let mut project = crate::model::Project::default();
+    project.source_file = Some(import.files.join(" + "));
+    project.mock = false;
+    project.comm = import.comm.clone();
+    project.provenance = import.provenance.clone();
+    project
+}
+
+#[test]
+fn a_path_defined_in_two_files_is_reported_and_the_first_wins() {
+    let import = parse_all(&[
+        ("a.arxml".to_string(), MATRIX.to_string()),
+        ("b.arxml".to_string(), MATRIX.to_string()),
+    ])
+    .expect("read both");
+    assert_eq!(
+        import.comm.signals.len(),
+        1,
+        "the duplicate path is not added twice"
+    );
+    let clash = import
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "RXA-1114")
+        .expect("one aggregated duplicate-path line");
+    assert_eq!(
+        clash.severity,
+        Severity::Info,
+        "the reader merged identical copies, so this is a fact and not a warning: {}",
+        clash.message
+    );
+    assert!(
+        clash.message.starts_with("10 path(s)"),
+        "the count must be stated once, not per path: {}",
+        clash.message
+    );
+    assert!(
+        clash.message.contains("/CanFrame/F"),
+        "a few example paths must be named: {}",
+        clash.message
+    );
+    assert_eq!(
+        import
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "RXA-1114")
+            .count(),
+        1,
+        "duplicate paths are reported as one line"
+    );
+    assert!(
+        import
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "RXA-1115" && d.message.contains("b.arxml")),
+        "the reader must say which files were merged"
+    );
+}
+
+/// A project file points at its matrix; reopening re-reads the file rather than
+/// substituting the sample model.
+#[test]
+fn a_saved_project_reads_its_matrix_back_from_the_file() {
+    use crate::model::{self, Project, Stage};
+    use crate::project;
+
+    let dir = std::env::temp_dir().join(format!("roxy-arxml-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let matrix = dir.join("matrix.arxml");
+    std::fs::write(&matrix, MATRIX).expect("write the matrix");
+    let import = parse_files(&[matrix.clone()]).expect("read the matrix");
+
+    let mut source = Project::default();
+    source.name = "Round".into();
+    source.source_file = Some("matrix.arxml".into());
+    source.source_paths = vec![matrix.clone()];
+    source.source_stamps = import.stamps.clone();
+    source.mock = false;
+    source.comm = import.comm;
+    source.diagnostics = import.diagnostics;
+    source.stage = Stage::Imported;
+    model::apply_generation(&mut source);
+
+    let file = dir.join("round.roxyproj");
+    project::save(&file, &source).expect("save the project");
+    let loaded = project::load(&file).expect("load it back");
+
+    assert_eq!(
+        loaded.comm.signals.len(),
+        1,
+        "the matrix came from the file"
+    );
+    assert!(!loaded.mock);
+    assert_eq!(loaded.model.elements.len(), source.model.elements.len());
+    assert!(
+        loaded.generation.is_some(),
+        "the generation report survives the round trip"
+    );
+    assert!(
+        loaded
+            .logs
+            .iter()
+            .any(|line| line.text.contains("re-read from")),
+        "{:?}",
+        loaded.logs.iter().map(|l| &l.text).collect::<Vec<_>>()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The matrix lives in the files until it is edited here. After that the project
+/// carries it: a reopen must show the edit, not re-read the file over the top of it.
+#[test]
+fn a_saved_project_keeps_a_matrix_that_was_edited_here() {
+    use crate::model::{self, Key, Kind, Project, Stage};
+    use crate::{matrix, project};
+
+    let dir = std::env::temp_dir().join(format!("roxy-arxml-edited-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let matrix_path = dir.join("matrix.arxml");
+    std::fs::write(&matrix_path, MATRIX).expect("write the matrix");
+    let import = parse_files(&[matrix_path.clone()]).expect("read the matrix");
+
+    let mut source = Project::default();
+    source.name = "Edited".into();
+    source.source_file = Some("matrix.arxml".into());
+    source.source_paths = vec![matrix_path.clone()];
+    source.source_stamps = import.stamps.clone();
+    source.mock = false;
+    source.comm = import.comm;
+    source.diagnostics = import.diagnostics;
+    source.stage = Stage::Imported;
+    let signal = Key::new(Kind::Signal, source.comm.signals[0].id);
+    assert!(matrix::rename(&mut source, signal, "RenamedByHand"));
+    model::apply_generation(&mut source);
+
+    let file = dir.join("edited.roxyproj");
+    project::save(&file, &source).expect("save the project");
+
+    // The file on disk still says "S"; the project must say RenamedByHand.
+    let loaded = project::load(&file).expect("load it back");
+    assert_eq!(
+        loaded.comm.signal(signal.id).map(|item| item.name.as_str()),
+        Some("RenamedByHand"),
+        "the edited name must come back instead of what the file says"
+    );
+    assert_eq!(
+        loaded.comm.signals.len(),
+        source.comm.signals.len(),
+        "the whole matrix must come back, not just the object that was renamed"
+    );
+    assert_eq!(
+        loaded.origin_name(signal),
+        Some("S"),
+        "the source name has to survive so the edit can still be put back"
+    );
+    assert!(loaded.matrix_edited);
+
+    // Even with the source file gone, the matrix must not be replaced by the sample.
+    std::fs::remove_file(&matrix_path).expect("remove the matrix");
+    let alone = project::load(&file).expect("load without the source");
+    assert_eq!(
+        alone.comm.signal(signal.id).map(|item| item.name.as_str()),
+        Some("RenamedByHand"),
+        "a missing source file must not throw away the edited matrix"
+    );
+    assert!(
+        !alone
+            .logs
+            .iter()
+            .any(|line| line.text.contains("built-in sample")),
+        "the sample must not stand in for a matrix this project carries"
+    );
+
+    // A project whose matrix was never edited stays a pointer at the files.
+    let mut plain = source.clone();
+    plain.matrix_edited = false;
+    let plain_file = dir.join("plain.roxyproj");
+    project::save(&plain_file, &plain).expect("save the plain project");
+    let text = std::fs::read_to_string(&plain_file).expect("read the file");
+    let json: serde_json::Value = serde_json::from_str(&text).expect("it is JSON");
+    assert!(
+        json["comm"].is_null(),
+        "an untouched matrix must not be copied into the project file"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One batch decision has to answer every review row the real matrices produce,
+/// otherwise the report head offers less than it claims.
+#[test]
+fn confirming_the_real_types_answers_every_review_row() {
+    let dir = std::path::Path::new("C:/Users/chemp/source/rust/roxy-dbc/can-arxml-sample");
+    let paths: Vec<std::path::PathBuf> = ["Comfort.arxml", "PowerTrain.arxml"]
+        .iter()
+        .map(|name| dir.join(name))
+        .filter(|path| path.is_file())
+        .collect();
+    if paths.len() < 2 {
+        return;
+    }
+    let import = parse_files(&paths).expect("read both matrices");
+    let mut project = crate::model::Project::default();
+    project.mock = false;
+    project.comm = import.comm;
+    project.diagnostics = import.diagnostics;
+
+    let report = crate::model::apply_generation(&mut project);
+    let asked = count_rows(&report, "RXA-2211");
+    assert!(asked > 0, "the real matrices must produce type questions");
+    let offered = crate::model::reviewable_types(&project);
+    assert!(
+        !offered.is_empty(),
+        "the report must offer a way to answer its own {asked} rows"
+    );
+
+    let ids: Vec<u32> = offered.iter().map(|(id, _, _)| *id).collect();
+    crate::model::confirm_data_types(&mut project, &ids);
+    let after = crate::model::apply_generation(&mut project);
+    let left = count_rows(&after, "RXA-2211");
+    assert_eq!(
+        left,
+        0,
+        "confirming {} data types must answer all {asked} rows, {left} were left",
+        offered.len()
+    );
+    assert!(
+        count_rows(&after, "RXA-2203") == count_rows(&report, "RXA-2203"),
+        "confirming a type must not hide the info rows about signal widths"
+    );
+}
+
+fn count_rows(report: &crate::model::GenerationReport, code: &str) -> usize {
+    report.lines.iter().filter(|line| line.code == code).count()
+}
