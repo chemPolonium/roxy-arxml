@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Every problem the tool raises has to say what to do next: the Problems list
+/// carries a Suggested action column, and an empty one leaves the operator with
+/// a finding and no way forward.
+#[test]
 fn every_problem_offers_a_suggested_action() {
     let mut project = sample();
     project.rules.interface_prefix = "2Bad".into();
@@ -531,5 +535,3 @@ fn the_inspector_can_explain_any_object_on_the_report() {
         "the inspector must show why"
     );
 }
-
-#[test]

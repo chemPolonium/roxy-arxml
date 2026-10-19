@@ -227,3 +227,53 @@ fn the_data_types_page_shows_the_scaling_that_will_be_exported(cx: &mut TestAppC
         );
     }
 }
+
+/// The Data Types page says which elements use a type, and it says so by name:
+/// a bare count cannot tell the engineer which rows will change.
+#[gpui_kit::test]
+fn the_data_types_page_lists_the_elements_using_a_type(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |this, cx| {
+            this.load_sample(None, window, cx);
+            this.regenerate(window, cx);
+            this.show_page(Page::DataTypes, window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .expect("generate and open Data Types");
+
+    let (expected, painted) = view.read_with(cx, |view, app| {
+        let grid = view.grids[&Page::DataTypes].read(app).delegate();
+        let used_column = grid
+            .columns
+            .iter()
+            .position(|column| column.name == *"Used by")
+            .expect("the grid has a Used by column");
+        let row = grid
+            .rows
+            .iter()
+            .enumerate()
+            .find_map(|(index, key)| {
+                let names: Vec<&str> = view
+                    .project
+                    .model
+                    .elements
+                    .iter()
+                    .filter(|element| element.data_type == Some(key.id))
+                    .map(|element| element.name.as_str())
+                    .collect();
+                (names.len() > 1).then(|| (names.join(", "), grid.cells[index][used_column].text()))
+            })
+            .expect("a type shared by more than one element");
+        row
+    });
+    assert_eq!(
+        painted, expected,
+        "the Used by cell must list the element names, not count them"
+    );
+    assert!(
+        !expected.chars().all(|ch| ch.is_ascii_digit()),
+        "the cell must not be a bare count"
+    );
+}

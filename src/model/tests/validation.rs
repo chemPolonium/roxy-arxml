@@ -2,8 +2,11 @@
 
 use super::*;
 
+/// The guard behind the buttons: a row from an older report may not run the
+/// opposite of its label, so a fix only applies while its object waits for it.
+#[test]
 fn a_fix_only_applies_while_its_object_waits_for_it() {
-    let mut project = sample();
+    let mut project = sample_with_guess();
     apply_generation(&mut project);
     let flagged = project
         .model
@@ -34,7 +37,7 @@ fn a_fix_only_applies_while_its_object_waits_for_it() {
 /// something: the operator would be accepting a model that does not exist.
 #[test]
 fn a_preview_report_offers_no_buttons() {
-    let preview = preview_generation(&sample());
+    let preview = preview_generation(&sample_with_guess());
     assert!(!preview.applied, "a preview writes nothing");
     assert!(
         preview.lines.iter().any(|line| line.code == "RXA-2211"),
@@ -54,7 +57,7 @@ fn a_preview_report_offers_no_buttons() {
 /// have to name the same command.
 #[test]
 fn a_report_row_offers_only_a_fix_that_still_applies() {
-    let mut project = sample();
+    let mut project = sample_with_guess();
     apply_generation(&mut project);
     let edited = project
         .model
@@ -172,7 +175,7 @@ fn an_invalid_rule_prices_every_choice_as_blocked() {
 /// validation.
 #[test]
 fn a_flagged_type_appears_in_the_problems_once() {
-    let mut project = sample();
+    let mut project = sample_with_guess();
     apply_generation(&mut project);
     validate(&mut project);
     let mut counts: HashMap<u32, usize> = HashMap::new();
@@ -304,5 +307,4 @@ fn the_same_rules_again_report_no_changes() {
             .map(|line| line.reason.clone())
             .collect::<Vec<_>>()
     );
-}
 }

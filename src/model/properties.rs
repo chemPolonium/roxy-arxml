@@ -631,7 +631,20 @@ fn type_properties(project: &Project, id: u32) -> Vec<Group> {
                         Issue::Ok.label().into()
                     }),
                 ),
-                Row::new("Used by", Value::Text(used_by.len().to_string())),
+                Row::new(
+                    "Used by",
+                    if used_by.is_empty() {
+                        Value::Text("none".into())
+                    } else {
+                        Value::Text(
+                            used_by
+                                .iter()
+                                .map(|element| element.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        )
+                    },
+                ),
             ];
             if project
                 .confirmed_types

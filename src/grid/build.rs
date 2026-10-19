@@ -114,7 +114,7 @@ pub(super) fn columns_for(page: Page) -> Vec<Column> {
             column("scaling", "Scaling", 160.),
             column("unit", "Unit", 80.),
             column("validation", "Validation", 130.),
-            right("used", "Used by", 90.),
+            column("used", "Used by", 280.),
         ],
         Page::Overview | Page::MappingRules | Page::ExportPreview | Page::Help => vec![],
     }
@@ -385,12 +385,13 @@ pub(super) fn build_rows(delegate: &GridDelegate, project: &Project) -> Vec<(Key
         }
         Kind::DataType => {
             for data_type in project.model.types.iter() {
-                let used = project
+                let used_by: Vec<&str> = project
                     .model
                     .elements
                     .iter()
                     .filter(|element| element.data_type == Some(data_type.id))
-                    .count();
+                    .map(|element| element.name.as_str())
+                    .collect();
                 let issue = if data_type.needs_review {
                     Issue::Warning
                 } else {
@@ -410,7 +411,7 @@ pub(super) fn build_rows(delegate: &GridDelegate, project: &Project) -> Vec<(Key
                             .map(Cell::Text)
                             .unwrap_or(Cell::Empty),
                         Cell::Pill(issue.label().into(), Tone::of_issue(issue)),
-                        Cell::Right(used.to_string()),
+                        Cell::Text(used_by.join(", ")),
                     ],
                 ));
             }

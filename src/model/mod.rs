@@ -758,6 +758,8 @@ mod generation;
 mod properties;
 mod report;
 mod rules;
+#[cfg(test)]
+mod tests;
 mod validate;
 
 pub use build::build_generation;

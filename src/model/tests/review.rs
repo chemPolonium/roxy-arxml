@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[test]
 fn validation_does_not_repeat_what_the_report_already_explained() {
     let mut project = sample();
     apply_generation(&mut project);
@@ -131,9 +132,55 @@ fn an_enumerated_type_carries_its_table_into_the_inspector() {
     );
 }
 
+/// The inspector's `Used by` is a list of the data elements, not a count: the
+/// engineer can read which fields will change when the type changes.
+#[test]
+fn the_type_inspector_lists_the_elements_that_use_it() {
+    let mut project = sample();
+    apply_generation(&mut project);
+    let data_type = project
+        .model
+        .types
+        .iter()
+        .find(|data_type| {
+            project
+                .model
+                .elements
+                .iter()
+                .filter(|element| element.data_type == Some(data_type.id))
+                .count()
+                > 1
+        })
+        .expect("a type shared by more than one data element");
+    let expected = project
+        .model
+        .elements
+        .iter()
+        .filter(|element| element.data_type == Some(data_type.id))
+        .map(|element| element.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let groups = properties(&project, Key::new(Kind::DataType, data_type.id));
+    let row = groups
+        .iter()
+        .flat_map(|group| group.rows.iter())
+        .find(|row| row.label == "Used by")
+        .expect("the Used by row");
+    assert!(
+        matches!(&row.value, Value::Text(text) if text == &expected),
+        "the Used by row must list the elements, got {:?}",
+        row.value
+    );
+    assert!(
+        !expected.chars().all(|ch| ch.is_ascii_digit()),
+        "the row must not be a bare count"
+    );
+}
+
 #[test]
 fn confirming_a_data_type_clears_its_flag_and_says_so_next_time() {
-    let mut project = sample();
+    let mut project = sample_with_guess();
     apply_generation(&mut project);
     let flagged = reviewable_types(&project);
     assert!(
@@ -195,7 +242,7 @@ fn confirming_a_data_type_clears_its_flag_and_says_so_next_time() {
 /// warning after the operator decided trains them to ignore the count.
 #[test]
 fn answering_a_warning_leaves_no_warning() {
-    let mut project = sample();
+    let mut project = sample_with_guess();
     apply_generation(&mut project);
     let asked = project
         .generation
@@ -378,8 +425,3 @@ fn the_rules_page_example_names_what_generation_actually_writes() {
         }
     }
 }
-
-/// The guard behind the buttons: a row from an older report may not run the
-/// opposite of its label, so a fix only applies while its object waits for it.
-#[test]
-

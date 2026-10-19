@@ -76,6 +76,13 @@ fn one_signal_in_two_frames_becomes_one_element() {
         .map(|signal| signal.id)
         .collect();
     assert_eq!(twins.len(), 2, "the sample carries the name twice");
+    // This test is about width/sign deciding the type; both declarations are
+    // removed so the guessed type follows the width as the test changes it.
+    for signal in &mut project.comm.signals {
+        if twins.contains(&signal.id) {
+            signal.base_type = None;
+        }
+    }
 
     let (model, report) = plan_generation(&project);
     assert!(
@@ -270,8 +277,3 @@ fn a_hand_set_type_is_reported_as_a_type_not_a_name() {
         "the rules must not overwrite a type set by hand"
     );
 }
-
-/// Every problem the tool raises has to say what to do next: the Problems list
-/// carries a Suggested action column, and an empty one leaves the operator with
-/// a finding and no way forward.
-#[test]

@@ -19,6 +19,22 @@ fn sample() -> Project {
     project
 }
 
+/// The sample is fully specified, so tests about a guessed type take one
+/// storage declaration away first.
+fn sample_with_guess() -> Project {
+    let mut project = sample();
+    for signal in project.comm.signals.iter_mut() {
+        if matches!(
+            signal.name.as_str(),
+            "EngineSpeed" | "OilPressure"
+        ) && signal.duplicate_of.is_none()
+        {
+            signal.base_type = None;
+        }
+    }
+    project
+}
+
 fn line<'a>(
     report: &'a GenerationReport,
     kind: ReportKind,
