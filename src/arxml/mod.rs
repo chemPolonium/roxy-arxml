@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use roxmltree::{Document, Node};
 
 use crate::model::{
-    ByteOrder, Comm, Diagnostic, Ecu, Frame, Key, Kind, Network, Pdu, Phase, Severity, Signal,
-    SignalGroup,
+    ByteOrder, Comm, Diagnostic, Ecu, EthernetFrame, Frame, Key, Kind, Network, Pdu, Phase,
+    Severity, Signal, SignalGroup,
 };
 
 mod reader;

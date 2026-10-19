@@ -22,6 +22,7 @@ export function HelpPage() {
         <tbody>
           <tr><td>ECU</td><td>Role name</td><td>EngineControl, BodyControl</td></tr>
           <tr><td>CAN cluster</td><td>Network name</td><td>CanPt, CanBd</td></tr>
+          <tr><td>Ethernet cluster</td><td>Network name; frames use FRAME-TYPE and length</td><td>EthBackbone, CameraStatus</td></tr>
           <tr><td>Frame / PDU</td><td>Content stem; add an instance when needed</td><td>EngineStatus, Mcu1StatusA</td></tr>
           <tr><td>Signal</td><td>Physical field name; instance prefix only when ambiguous</td><td>EngineSpeed, Mcu1Speed</td></tr>
           <tr><td>Interface</td><td>Content name, no kind prefix or instance</td><td>EngineStatus, WheelSpeed</td></tr>

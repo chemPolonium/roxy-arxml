@@ -129,6 +129,54 @@ async fn undo_and_redo_move_the_whole_project_snapshot() {
 }
 
 #[tokio::test]
+async fn an_ethernet_network_and_frame_can_be_created_through_the_api() {
+    let app = app();
+    call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({
+            "kind": "Network",
+            "edit": {
+                "name": "EthBackbone",
+                "medium": "Ethernet",
+                "cluster": "Ethernet, 100000000 bit/s"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let network_id = created["id"].as_u64().expect("network id");
+
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({
+            "kind": "Frame",
+            "edit": {
+                "name": "CameraStatus",
+                "network": network_id,
+                "length": 64,
+                "cycle_ms": 10
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let frame = created["project"]["comm"]["frames"]
+        .as_array()
+        .expect("frames")
+        .iter()
+        .find(|frame| frame["name"] == "CameraStatus")
+        .expect("the Ethernet frame");
+    assert_eq!(frame["length"], 64);
+    assert_eq!(frame["can_id"], 0);
+    assert_eq!(frame["ethernet"]["frame_type"], "IEEE802.3");
+}
+
+#[tokio::test]
 async fn matrix_objects_can_be_created_and_updated_through_the_api() {
     let app = app();
     let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;

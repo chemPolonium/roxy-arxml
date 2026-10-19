@@ -330,43 +330,66 @@ fn frame_properties(project: &Project, id: u32) -> Vec<Group> {
     let Some(frame) = project.comm.frame(id) else {
         return vec![];
     };
-    vec![Group::new(
-        "General",
-        vec![
-            Row::new("Name", Value::Text(frame.name.clone())),
-            Row::new("CAN-ID", Value::Text(format!("0x{:X}", frame.can_id))),
-            Row::new("Length", Value::Text(format!("{} bytes", frame.length))),
-            Row::new(
-                "Cycle",
-                frame
-                    .cycle_ms
-                    .map(|c| Value::Text(format!("{c} ms")))
-                    .unwrap_or(Value::Empty),
-            ),
-            Row::new(
-                "Network",
-                project
-                    .comm
-                    .network(frame.network)
-                    .map(|n| Value::Ref {
-                        label: n.name.clone(),
-                        target: Key::new(Kind::Network, n.id),
-                    })
-                    .unwrap_or(Value::Empty),
-            ),
-            Row::new(
-                "PDU",
-                project
-                    .comm
-                    .pdu(frame.pdu)
-                    .map(|p| Value::Ref {
-                        label: p.name.clone(),
-                        target: Key::new(Kind::Pdu, p.id),
-                    })
-                    .unwrap_or(Value::Empty),
-            ),
-        ],
-    )]
+    let mut general = vec![Row::new("Name", Value::Text(frame.name.clone()))];
+    let ethernet_type = frame
+        .ethernet
+        .as_ref()
+        .map(|ethernet| ethernet.frame_type.clone())
+        .or_else(|| {
+            project
+                .comm
+                .network(frame.network)
+                .filter(|network| network.medium.eq_ignore_ascii_case("Ethernet"))
+                .map(|_| "IEEE802.3".to_string())
+        });
+    if let Some(frame_type) = ethernet_type {
+        general.push(Row::new(
+            "Frame type",
+            Value::Text(if frame_type.is_empty() {
+                "IEEE802.3".into()
+            } else {
+                frame_type
+            }),
+        ));
+    } else {
+        general.push(Row::new(
+            "CAN-ID",
+            Value::Text(format!("0x{:X}", frame.can_id)),
+        ));
+    }
+    general.extend([
+        Row::new("Length", Value::Text(format!("{} bytes", frame.length))),
+        Row::new(
+            "Cycle",
+            frame
+                .cycle_ms
+                .map(|c| Value::Text(format!("{c} ms")))
+                .unwrap_or(Value::Empty),
+        ),
+        Row::new(
+            "Network",
+            project
+                .comm
+                .network(frame.network)
+                .map(|n| Value::Ref {
+                    label: n.name.clone(),
+                    target: Key::new(Kind::Network, n.id),
+                })
+                .unwrap_or(Value::Empty),
+        ),
+        Row::new(
+            "PDU",
+            project
+                .comm
+                .pdu(frame.pdu)
+                .map(|p| Value::Ref {
+                    label: p.name.clone(),
+                    target: Key::new(Kind::Pdu, p.id),
+                })
+                .unwrap_or(Value::Empty),
+        ),
+    ]);
+    vec![Group::new("General", general)]
 }
 
 fn ecu_properties(project: &Project, id: u32) -> Vec<Group> {

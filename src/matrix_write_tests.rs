@@ -321,6 +321,87 @@ fn a_frame_without_a_pdu_is_written_and_reported() {
     assert_eq!(written.pdu, u32::MAX);
 }
 
+/// An Ethernet matrix is written as an ETHERNET-CLUSTER/ETHERNET-FRAME and
+/// reads back with the same network medium, frame size and PDU.
+#[test]
+fn an_ethernet_matrix_survives_a_write_and_a_read() {
+    use model::{ByteOrder, Ecu, EthernetFrame, Frame, Network, Pdu, Signal};
+
+    let mut project = model::Project::default();
+    project.name = "EthernetDemo".into();
+    project.comm.ecus = vec![
+        Ecu { id: 0, name: "Adas".into(), networks: vec![0] },
+        Ecu { id: 1, name: "Gateway".into(), networks: vec![0] },
+    ];
+    project.comm.networks = vec![Network {
+        id: 0,
+        name: "EthBackbone".into(),
+        cluster: "Ethernet, 100000000 bit/s".into(),
+        medium: "Ethernet".into(),
+        ecus: vec![0, 1],
+    }];
+    project.comm.frames = vec![Frame {
+        id: 0,
+        name: "CameraStatus".into(),
+        can_id: 0,
+        network: 0,
+        pdu: 0,
+        length: 64,
+        cycle_ms: Some(10),
+        ethernet: Some(EthernetFrame {
+            frame_type: "IEEE802.3".into(),
+        }),
+    }];
+    project.comm.pdus = vec![Pdu {
+        id: 0,
+        name: "CameraStatusPdu".into(),
+        length: 64,
+        frame: Some(0),
+        sender: 0,
+        receivers: vec![1],
+        signals: vec![0],
+    }];
+    project.comm.signals = vec![Signal {
+        id: 0,
+        name: "CameraFps".into(),
+        pdu: 0,
+        start_bit: 0,
+        length: 8,
+        signed: false,
+        byte_order: ByteOrder::LeastSignificantFirst,
+        factor: 1.0,
+        offset: 0.0,
+        min: 0.0,
+        max: 255.0,
+        unit: Some("fps".into()),
+        values: vec![],
+        base_type: Some("uint8".into()),
+        comment: None,
+        duplicate_of: None,
+    }];
+
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(text.contains("<ETHERNET-CLUSTER>"), "{text}");
+    assert!(text.contains("<ETHERNET-FRAME>"), "{text}");
+    assert!(text.contains("<ETHERNET-FRAME-TRIGGERING>"), "{text}");
+    assert_eq!(
+        crate::export::check_references(&text),
+        Vec::<String>::new()
+    );
+
+    let back = arxml::parse_all(&[("ethernet_matrix.arxml".into(), text)]).expect("read back");
+    assert_eq!(back.comm.networks[0].medium, "Ethernet");
+    assert_eq!(back.comm.networks[0].cluster, "Ethernet, 100000000 bit/s");
+    assert_eq!(back.comm.frames.len(), 1);
+    assert_eq!(back.comm.frames[0].length, 64);
+    assert!(back.comm.frames[0].ethernet.is_some());
+    assert_eq!(back.comm.frames[0].pdu, 0);
+    assert_eq!(back.comm.pdus[0].sender, 0);
+    assert_eq!(back.comm.pdus[0].receivers, vec![1]);
+}
+
 /// An object the matrix points at but no longer contains must stop the write
 /// instead of producing a file that is short of that object.
 #[test]

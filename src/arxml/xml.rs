@@ -183,7 +183,9 @@ pub(crate) fn ancestor_ecu(node: Node) -> Option<String> {
 /// The cluster a nested triggering sits in.
 pub(crate) fn ancestor_cluster(node: Node) -> Option<String> {
     node.ancestors()
-        .find(|ancestor| ancestor.has_tag_name("CAN-CLUSTER"))
+        .find(|ancestor| {
+            ancestor.has_tag_name("CAN-CLUSTER") || ancestor.has_tag_name("ETHERNET-CLUSTER")
+        })
         .map(short_name)
 }
 

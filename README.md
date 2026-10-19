@@ -90,6 +90,27 @@ Network 的 Cluster 不要求手写字符串：编辑器用 `Medium` 和 `Bit ra
 所有改变工程的操作都进入撤销历史，工具栏的 `Undo` / `Redo` 或 `Ctrl+Z` /
 `Ctrl+Shift+Z`（`Ctrl+Y`）可以前后移动；在输入框里时保留浏览器原生的文本撤销。
 
+## 车载以太网
+
+Network 的 `Medium` 可选 `CAN`、`CAN FD` 或 `Ethernet`。Ethernet 的 Cluster 同样是
+结构化编辑，例如：
+
+```text
+Ethernet, 100000000 bit/s
+```
+
+支持的基本模型：
+
+- 导入 `ETHERNET-CLUSTER`、`ETHERNET-FRAME`、`ETHERNET-FRAME-TRIGGERING`；
+- 帧使用 `FRAME-TYPE`（默认 `IEEE802.3`）和 `FRAME-LENGTH`，不使用 CAN ID；
+- 帧仍然映射一个 `I-SIGNAL-I-PDU`，信号、PDU、信号组和生成/导出流程与 CAN 共用；
+- 写出 `ETHERNET-CLUSTER`、`ETHERNET-FRAME`、Ethernet ECU controller/connector；
+- Ethernet 帧最长 9000 字节，PDU 最长 1500 字节。
+
+当前不包含 SOME/IP、服务发现（SD）、TSN、交换机配置，也不把 MAC/VLAN 写进
+`ETHERNET-FRAME`：这些属于 Ethernet physical channel/connector 配置，不是信号帧本身。
+需要这些能力时应作为独立的服务/网络配置层扩展，而不是塞进帧名称或 PDU 字段。
+
 ## AUTOSAR 命名
 
 生成器按 AUTOSAR Classic 平台和 SW-C 建模指南处理名称：
@@ -228,7 +249,7 @@ Network 的 Cluster 不要求手写字符串：编辑器用 `Medium` 和 `Bit ra
 | RXA-3305 | 单位名改写，原文保留在 DISPLAY-NAME |
 | RXA-3306 | 帧没有 PDU，写出空帧 |
 | RXA-3307 | 没有可用成员的信号组不写 |
-| RXA-3308 | 网络 Cluster 文本不是位率写法，只写 CAN、不写 SPEED |
+| RXA-3308 | 网络 Cluster 文本不是位率写法，只写介质、不写 SPEED |
 | RXA-3309 | 文件不携带 SWC/ECUC、UUID、原路径、初始值、数据约束、传输属性和厂商扩展 |
 
 ## 源码结构

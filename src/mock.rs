@@ -308,6 +308,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             pdu: id,
             length: *length,
             cycle_ms: *cycle,
+            ethernet: None,
         });
         pdu_items.push(Pdu {
             id,

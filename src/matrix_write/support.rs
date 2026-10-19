@@ -79,6 +79,15 @@ pub(super) fn baud_of(cluster: &str) -> Option<u32> {
         .ok()
 }
 
+/// The link speed an Ethernet cluster text carries, in bit/s.
+pub(super) fn ethernet_baud_of(cluster: &str) -> Option<u64> {
+    cluster
+        .strip_prefix("Ethernet, ")?
+        .strip_suffix(" bit/s")?
+        .parse()
+        .ok()
+}
+
 pub(super) fn indent_lines(text: &str, spaces: usize) -> String {
     let pad = " ".repeat(spaces);
     let mut out = String::new();

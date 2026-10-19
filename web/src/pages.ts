@@ -171,21 +171,33 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
           { label: "Name" },
           { label: "Network" },
           { label: "PDU" },
-          { label: "CAN ID" },
+          { label: "Address" },
           { label: "Length" },
           { label: "Cycle" },
         ],
-        rows: comm.frames.map((frame) => ({
-          key: { kind: "Frame", id: frame.id },
-          cells: [
-            { text: frame.name },
-            { text: networkName(frame.network), tone: "muted" },
-            { text: pduName(frame.pdu), tone: "muted" },
-            { text: `0x${frame.can_id.toString(16).toUpperCase()}`, mono: true },
-            { text: `${frame.length} B`, right: true },
-            { text: frame.cycle_ms == null ? "—" : `${frame.cycle_ms} ms`, right: true },
-          ],
-        })),
+        rows: comm.frames.map((frame) => {
+          const frameNetwork = comm.networks.find((network) => network.id === frame.network);
+          const ethernet =
+            frame.ethernet != null ||
+            frameNetwork?.medium.toLowerCase() === "ethernet";
+          return {
+            key: { kind: "Frame", id: frame.id },
+            cells: [
+              { text: frame.name },
+              { text: networkName(frame.network), tone: "muted" },
+              { text: pduName(frame.pdu), tone: "muted" },
+              {
+                text: ethernet
+                  ? `${frame.ethernet?.frame_type || "IEEE802.3"} · Ethernet`
+                  : `0x${frame.can_id.toString(16).toUpperCase()}`,
+                mono: true,
+                tone: ethernet ? "accent" : undefined,
+              },
+              { text: `${frame.length} B`, right: true },
+              { text: frame.cycle_ms == null ? "—" : `${frame.cycle_ms} ms`, right: true },
+            ],
+          };
+        }),
       };
     case "pdus":
       return {

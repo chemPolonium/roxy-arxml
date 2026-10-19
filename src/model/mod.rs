@@ -173,6 +173,12 @@ pub struct Network {
     pub ecus: Vec<u32>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct EthernetFrame {
+    /// AUTOSAR frame type; the default is `IEEE802.3`.
+    pub frame_type: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Frame {
     pub id: u32,
@@ -182,6 +188,10 @@ pub struct Frame {
     pub pdu: u32,
     pub length: u32,
     pub cycle_ms: Option<u32>,
+    /// Present when the frame belongs to an Ethernet network. CAN frames keep
+    /// `None`; `can_id` is ignored for Ethernet frames.
+    #[serde(default)]
+    pub ethernet: Option<EthernetFrame>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

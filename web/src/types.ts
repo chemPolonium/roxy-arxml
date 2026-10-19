@@ -36,6 +36,10 @@ export interface Network {
   ecus: number[];
 }
 
+export interface EthernetFrame {
+  frame_type: string;
+}
+
 export interface Frame {
   id: number;
   name: string;
@@ -44,6 +48,7 @@ export interface Frame {
   pdu: number;
   length: number;
   cycle_ms: number | null;
+  ethernet: EthernetFrame | null;
 }
 
 export interface Pdu {

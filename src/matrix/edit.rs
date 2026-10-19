@@ -224,8 +224,8 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
         return Err("That PDU is no longer in the matrix.".into());
     };
     let length = edit.length.unwrap_or(pdu.length);
-    if length == 0 || length > 64 {
-        return Err("A PDU is 1 to 64 bytes long.".into());
+    if length == 0 || length > 1500 {
+        return Err("A PDU is 1 to 1500 bytes long.".into());
     }
     if let Some(signal) = project
         .comm
@@ -287,25 +287,35 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     let Some(frame) = project.comm.frame(key.id).cloned() else {
         return Err("That frame is no longer in the matrix.".into());
     };
-    let can_id = edit.can_id.unwrap_or(frame.can_id);
-    if can_id > 0x1FFF_FFFF {
-        return Err("A CAN identifier is at most 0x1FFFFFFF.".into());
-    }
-    let length = edit.length.unwrap_or(frame.length);
-    if length == 0 || length > 64 {
-        return Err("A frame is 1 to 64 bytes long.".into());
-    }
     let network = edit.network.unwrap_or(frame.network);
     if network != u32::MAX && project.comm.network(network).is_none() {
         return Err("That network is not in the matrix.".into());
     }
-    if let Some(twin) = project.comm.frames.iter().find(|other| {
-        other.id != key.id && other.network == network && other.can_id == can_id && can_id != 0
-    }) {
-        return Err(format!(
-            "0x{can_id:X} is already used by frame {} on that network.",
-            twin.name
-        ));
+    let ethernet = project
+        .comm
+        .network(network)
+        .is_some_and(|network| network.medium.eq_ignore_ascii_case("ETHERNET"));
+    let length = edit.length.unwrap_or(frame.length);
+    if ethernet {
+        if length == 0 || length > 9000 {
+            return Err("An Ethernet frame is 1 to 9000 bytes long.".into());
+        }
+    } else if length == 0 || length > 64 {
+        return Err("A CAN frame is 1 to 64 bytes long.".into());
+    }
+    let can_id = edit.can_id.unwrap_or(frame.can_id);
+    if !ethernet {
+        if can_id > 0x1FFF_FFFF {
+            return Err("A CAN identifier is at most 0x1FFFFFFF.".into());
+        }
+        if let Some(twin) = project.comm.frames.iter().find(|other| {
+            other.id != key.id && other.network == network && other.can_id == can_id && can_id != 0
+        }) {
+            return Err(format!(
+                "0x{can_id:X} is already used by frame {} on that network.",
+                twin.name
+            ));
+        }
     }
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
@@ -314,16 +324,28 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         Some(cycle) => cycle.filter(|ms| *ms > 0),
         None => frame.cycle_ms,
     };
+    let ethernet_frame = if ethernet {
+        let mut value = frame.ethernet.clone().unwrap_or_default();
+        if value.frame_type.trim().is_empty() {
+            value.frame_type = "IEEE802.3".into();
+        }
+        Some(value)
+    } else {
+        None
+    };
     if let Some(item) = project.comm.frame_mut(key.id) {
-        item.can_id = can_id;
+        item.can_id = if ethernet { 0 } else { can_id };
         item.length = length;
         item.network = network;
         item.cycle_ms = cycle;
+        item.ethernet = ethernet_frame;
     }
     project.matrix_edited = true;
     project.touch();
     Ok(())
 }
+
+
 
 fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {
     if project.comm.network(key.id).is_none() {

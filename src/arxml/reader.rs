@@ -37,15 +37,32 @@ impl<'a> Reader<'a> {
                 ecus: vec![],
             });
         }
-        for (_, node) in self.nodes("CAN-FRAME") {
+        for (_, node) in self.nodes("ETHERNET-CLUSTER") {
+            let speed = number(node, "SPEED").or_else(|| number(node, "BAUDRATE"));
+            comm.networks.push(Network {
+                id: comm.networks.len() as u32,
+                name: short_name(node),
+                cluster: match speed {
+                    Some(speed) => format!("Ethernet, {} bit/s", speed as u64),
+                    None => "Ethernet".into(),
+                },
+                medium: "Ethernet".into(),
+                ecus: vec![],
+            });
+        }
+        let mut frame_nodes = self.nodes("CAN-FRAME");
+        frame_nodes.extend(self.nodes("ETHERNET-FRAME"));
+        for (_, node) in &frame_nodes {
+            let is_ethernet = node.has_tag_name("ETHERNET-FRAME");
             comm.frames.push(Frame {
                 id: comm.frames.len() as u32,
-                name: short_name(node),
+                name: short_name(*node),
                 can_id: 0,
                 network: 0,
                 pdu: u32::MAX,
-                length: number(node, "FRAME-LENGTH").unwrap_or_default() as u32,
+                length: number(*node, "FRAME-LENGTH").unwrap_or_default() as u32,
                 cycle_ms: None,
+                ethernet: is_ethernet.then(|| Self::read_ethernet_frame(*node)),
             });
         }
         for (_, node) in self.nodes("I-SIGNAL-I-PDU") {
@@ -62,11 +79,10 @@ impl<'a> Reader<'a> {
 
         let ecu_ids: HashMap<String, u32> = ids(&comm.ecus);
         let network_ids: HashMap<String, u32> = ids(&comm.networks);
-        let frame_ids: HashMap<String, u32> = self
-            .nodes("CAN-FRAME")
-            .into_iter()
+        let frame_ids: HashMap<String, u32> = frame_nodes
+            .iter()
             .enumerate()
-            .map(|(index, (path, _))| (path, index as u32))
+            .map(|(index, (path, _))| (path.clone(), index as u32))
             .collect();
         let pdu_ids: HashMap<String, u32> = self
             .nodes("I-SIGNAL-I-PDU")
@@ -109,6 +125,18 @@ impl<'a> Reader<'a> {
         comm
     }
 
+    /// Read the optional Ethernet frame type. AUTOSAR puts the type on the
+    /// frame; destination MAC/VLAN belong to the connector/physical channel,
+    /// not to the frame itself.
+    fn read_ethernet_frame(node: Node) -> EthernetFrame {
+        EthernetFrame {
+            frame_type: child_text(node, "FRAME-TYPE")
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| "IEEE802.3".into()),
+        }
+    }
+
     /// Identifier, network and the ECUs on the bus all come from the triggerings.
     fn read_triggerings(
         &mut self,
@@ -118,12 +146,19 @@ impl<'a> Reader<'a> {
         ecu_ids: &HashMap<String, u32>,
     ) {
         let mut triggerings = self.nodes("CAN-FRAME-TRIGGERING");
+        triggerings.extend(self.nodes("ETHERNET-FRAME-TRIGGERING"));
         triggerings.extend(
             self.nested_nodes("CAN-FRAME-TRIGGERING")
                 .into_iter()
                 .map(|node| (String::new(), node)),
         );
+        triggerings.extend(
+            self.nested_nodes("ETHERNET-FRAME-TRIGGERING")
+                .into_iter()
+                .map(|node| (String::new(), node)),
+        );
         for (path, node) in triggerings {
+            let is_ethernet = node.has_tag_name("ETHERNET-FRAME-TRIGGERING");
             let Some(frame_path) = reference(node, "FRAME-REF") else {
                 continue;
             };
@@ -144,9 +179,11 @@ impl<'a> Reader<'a> {
                 continue;
             };
             let frame = &mut comm.frames[frame_id as usize];
-            frame.can_id = number(node, "IDENTIFIER").unwrap_or_default() as u32;
+            if !is_ethernet {
+                frame.can_id = number(node, "IDENTIFIER").unwrap_or_default() as u32;
+            }
             // A top-level triggering names its cluster in its path; a nested one
-            // sits inside the CAN-CLUSTER that owns it.
+            // sits inside the CAN/ETHERNET-CLUSTER that owns it.
             let network = if path.is_empty() {
                 ancestor_cluster(node).and_then(|cluster| network_ids.get(&cluster).copied())
             } else {
@@ -161,7 +198,7 @@ impl<'a> Reader<'a> {
                     Severity::Warning,
                     "RXA-1102",
                     format!(
-                        "Frame {} is not triggered under any CAN-CLUSTER, so it has no network.",
+                        "Frame {} is not triggered under any CAN-CLUSTER or ETHERNET-CLUSTER, so it has no network.",
                         frame.name
                     ),
                     &path,
@@ -238,10 +275,18 @@ impl<'a> Reader<'a> {
         frame_ids: &HashMap<String, u32>,
         pdu_ids: &HashMap<String, u32>,
     ) {
-        let frames = self.nodes("CAN-FRAME");
-        for (path, frame) in frames {
+        let mut frame_nodes = self.nodes("CAN-FRAME");
+        frame_nodes.extend(self.nodes("ETHERNET-FRAME"));
+        for (path, frame) in frame_nodes {
             let pdu_path = below(frame, "PDU-TO-FRAME-MAPPING")
-                .and_then(|mapping| reference(mapping, "PDU-REF"));
+                .and_then(|mapping| reference(mapping, "PDU-REF"))
+                .or_else(|| {
+                    // Some Ethernet descriptions use the generic PDU triggering.
+                    frame
+                        .descendants()
+                        .find(|node| node.has_tag_name("PDU-TRIGGERING"))
+                        .and_then(|trigger| reference(trigger, "I-PDU-REF"))
+                });
             let frame_id = frame_ids.get(&path).copied().unwrap_or_default();
             match pdu_path.as_deref().and_then(|pdu| pdu_ids.get(pdu)) {
                 Some(pdu_id) => {

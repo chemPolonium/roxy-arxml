@@ -10,7 +10,8 @@ interface Props {
 }
 
 const NO_ECU = 0xffffffff;
-const COMMON_RATES = [125000, 250000, 500000, 1000000];
+const CAN_RATES = [125000, 250000, 500000, 1000000];
+const ETHERNET_RATES = [100000000, 1000000000];
 
 type ClusterMode = "baud" | "none" | "custom";
 
@@ -19,9 +20,15 @@ function parseCluster(cluster: string, medium: string): {
   baud: string;
   raw: string;
 } {
-  const match = /^CAN,\s*(\d+)\s*bit\/s$/i.exec(cluster.trim());
+  const match = /^(?:CAN|Ethernet),\s*(\d+)\s*bit\/s$/i.exec(cluster.trim());
   if (match) return { mode: "baud", baud: match[1], raw: cluster };
-  if (cluster.trim() === "" || cluster === medium || cluster === "CAN" || cluster === "CAN FD") {
+  if (
+    cluster.trim() === "" ||
+    cluster === medium ||
+    cluster === "CAN" ||
+    cluster === "CAN FD" ||
+    cluster === "Ethernet"
+  ) {
     return { mode: "none", baud: "", raw: cluster };
   }
   return { mode: "custom", baud: "", raw: cluster };
@@ -110,21 +117,28 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [saving, setSaving] = useState(false);
 
   const label = LABELS[kind] ?? kind;
+  const selectedNetwork = snapshot.comm.networks.find(
+    (item) => item.id === Number(networkId),
+  );
+  const ethernetNetwork = selectedNetwork?.medium.toLowerCase() === "ethernet";
+  const ethernetMedium = medium.trim().toLowerCase() === "ethernet";
+  const rates = ethernetMedium ? ETHERNET_RATES : CAN_RATES;
+  const clusterPrefix = ethernetMedium ? "Ethernet" : "CAN";
   const rateValue =
     clusterMode === "custom"
       ? "raw"
       : clusterMode === "none"
         ? "none"
-        : COMMON_RATES.includes(Number(baud))
+        : rates.includes(Number(baud))
           ? baud
           : "custom-rate";
   const clusterPreview =
     clusterMode === "custom"
       ? rawCluster
       : clusterMode === "none"
-        ? medium.trim() || "CAN"
-        : `CAN, ${baud || "?"} bit/s`;
-  const mediums = ["CAN", "CAN FD"];
+        ? medium.trim() || clusterPrefix
+        : `${clusterPrefix}, ${baud || "?"} bit/s`;
+  const mediums = ["CAN", "CAN FD", "Ethernet"];
   if (!mediums.includes(medium)) mediums.push(medium);
 
   const submit = async (event: Event) => {
@@ -163,20 +177,29 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.frame = frameId === "" ? null : Number(frameId);
     } else if (kind === "Frame") {
       edit.network = num(networkId, "Network");
-      const rawId = canId.trim().toLowerCase();
-      const parsed = rawId.startsWith("0x")
-        ? Number.parseInt(rawId.slice(2), 16)
-        : Number(rawId);
-      if (!Number.isFinite(parsed)) problem = "CAN ID must be a number or 0x… hex value.";
-      edit.can_id = parsed;
-      edit.length = num(length, "Length");
-      edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "Cycle time");
+      const selectedNetwork = snapshot.comm.networks.find(
+        (item) => item.id === Number(networkId),
+      );
+      const ethernet = selectedNetwork?.medium.toLowerCase() === "ethernet";
+      if (ethernet) {
+        edit.length = num(length, "Length");
+        edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "Cycle time");
+      } else {
+        const rawId = canId.trim().toLowerCase();
+        const parsed = rawId.startsWith("0x")
+          ? Number.parseInt(rawId.slice(2), 16)
+          : Number(rawId);
+        if (!Number.isFinite(parsed)) problem = "CAN ID must be a number or 0x… hex value.";
+        edit.can_id = parsed;
+        edit.length = num(length, "Length");
+        edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "Cycle time");
+      }
     } else if (kind === "Network") {
       if (clusterMode === "baud") {
         const rate = num(baud, "Bit rate");
         if (rate != null) {
           if (rate <= 0) problem = "Bit rate must be greater than zero.";
-          else edit.cluster = `CAN, ${Math.trunc(rate)} bit/s`;
+          else edit.cluster = `${clusterPrefix}, ${Math.trunc(rate)} bit/s`;
         }
       } else if (clusterMode === "none") {
         edit.cluster = medium.trim() || "CAN";
@@ -359,7 +382,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 <input
                   type="number"
                   min="1"
-                  max="64"
+                  max="1500"
                   value={length}
                   onInput={(event) =>
                     setLength((event.currentTarget as HTMLInputElement).value)
@@ -440,22 +463,24 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   ))}
                 </select>
               </label>
-              <label className="field">
-                <span>CAN ID</span>
-                <input
-                  value={canId}
-                  placeholder="0x100"
-                  onInput={(event) =>
-                    setCanId((event.currentTarget as HTMLInputElement).value)
-                  }
-                />
-              </label>
+              {!ethernetNetwork && (
+                <label className="field">
+                  <span>CAN ID</span>
+                  <input
+                    value={canId}
+                    placeholder="0x100"
+                    onInput={(event) =>
+                      setCanId((event.currentTarget as HTMLInputElement).value)
+                    }
+                  />
+                </label>
+              )}
               <label className="field">
                 <span>Length (byte)</span>
                 <input
                   type="number"
                   min="1"
-                  max="64"
+                  max={ethernetNetwork ? 9000 : 64}
                   value={length}
                   onInput={(event) =>
                     setLength((event.currentTarget as HTMLInputElement).value)
@@ -474,6 +499,15 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }
                 />
               </label>
+              {ethernetNetwork && (
+                <div className="field span-2">
+                  <span className="inline-note">
+                    Ethernet frames carry one I-SIGNAL-I-PDU and use a frame type
+                    (IEEE802.3) instead of a CAN ID. Destination MAC/VLAN are part of
+                    the physical channel configuration, not the frame.
+                  </span>
+                </div>
+              )}
             </>
           )}
 
@@ -483,9 +517,16 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 <span>Medium</span>
                 <select
                   value={medium}
-                  onChange={(event) =>
-                    setMedium((event.currentTarget as HTMLSelectElement).value)
-                  }
+                  onChange={(event) => {
+                    const next = (event.currentTarget as HTMLSelectElement).value;
+                    setMedium(next);
+                    const nextRates =
+                      next.trim().toLowerCase() === "ethernet" ? ETHERNET_RATES : CAN_RATES;
+                    if (!nextRates.includes(Number(baud))) {
+                      setBaud(String(nextRates[0]));
+                      setClusterMode("baud");
+                    }
+                  }}
                 >
                   {mediums.map((item) => (
                     <option value={item} key={item}>
@@ -504,10 +545,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       setClusterMode("none");
                     } else if (value === "raw") {
                       setClusterMode("custom");
-                      if (rawCluster === "") setRawCluster("CAN, 500000 bit/s");
+                      if (rawCluster === "") setRawCluster(clusterPreview || `${clusterPrefix}, 500000 bit/s`);
                     } else if (value === "custom-rate") {
                       setClusterMode("baud");
-                      if (COMMON_RATES.includes(Number(baud))) setBaud("");
+                      if (rates.includes(Number(baud))) setBaud("");
                     } else {
                       setClusterMode("baud");
                       setBaud(value);
@@ -515,7 +556,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }}
                 >
                   <option value="none">Not specified</option>
-                  {COMMON_RATES.map((rate) => (
+                  {rates.map((rate) => (
                     <option value={rate} key={rate}>
                       {rate >= 1000000 ? `${rate / 1000000} Mbit/s` : `${rate / 1000} kbit/s`}
                     </option>
@@ -524,13 +565,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   <option value="raw">Advanced: raw cluster text</option>
                 </select>
               </label>
-              {clusterMode === "baud" && !COMMON_RATES.includes(Number(baud)) && (
+              {clusterMode === "baud" && !rates.includes(Number(baud)) && (
                 <label className="field span-2">
                   <span>Custom bit rate (bit/s)</span>
                   <input
                     type="number"
                     min="1"
-                    placeholder="500000"
+                    placeholder={ethernetMedium ? "100000000" : "500000"}
                     value={baud}
                     onInput={(event) =>
                       setBaud((event.currentTarget as HTMLInputElement).value)
@@ -543,7 +584,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   <span>Raw cluster text</span>
                   <input
                     value={rawCluster}
-                    placeholder="CAN, 500000 bit/s"
+                    placeholder={ethernetMedium ? "Ethernet, 100000000 bit/s" : "CAN, 500000 bit/s"}
                     onInput={(event) =>
                       setRawCluster((event.currentTarget as HTMLInputElement).value)
                     }
@@ -554,8 +595,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 <span>Cluster</span>
                 <div className="preview-line mono">{clusterPreview || "—"}</div>
                 <span className="inline-note">
-                  The writer expects <code>CAN, &lt;bit rate&gt; bit/s</code>. Choose a
-                  rate here instead of typing the string.
+                  The writer expects{" "}
+                  <code>{clusterPrefix}, &lt;bit rate&gt; bit/s</code>. Choose a rate here
+                  instead of typing the string.
                 </span>
               </div>
             </>
