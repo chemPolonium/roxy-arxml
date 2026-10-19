@@ -2,6 +2,31 @@
 
 use super::*;
 
+fn add_door_twins(project: &mut Project) -> [u32; 2] {
+    let template = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "DriverDoorOpen")
+        .expect("the door template")
+        .clone();
+    let mut ids = [0, 0];
+    for (at, length) in [1, 2].into_iter().enumerate() {
+        let id = project.comm.signals.len() as u32;
+        let mut twin = template.clone();
+        twin.id = id;
+        twin.name = "DoorLockStatus".into();
+        twin.pdu = 3;
+        twin.length = length;
+        twin.base_type = Some("uint8".into());
+        twin.duplicate_of = None;
+        project.comm.signals.push(twin);
+        project.comm.pdus[3].signals.push(id);
+        ids[at] = id;
+    }
+    ids
+}
+
 #[test]
 fn the_sample_generates_without_warnings() {
     let mut project = mock::sample(None);
@@ -31,7 +56,20 @@ fn the_sample_generates_without_warnings() {
 
 #[test]
 fn a_skipped_signal_is_reported_with_its_reason() {
-    let report = preview_generation(&sample());
+    let mut project = sample();
+    let mut duplicate = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "EngineSpeed")
+        .expect("the engine speed")
+        .clone();
+    duplicate.id = project.comm.signals.len() as u32;
+    duplicate.pdu = 7;
+    duplicate.duplicate_of = Some(0);
+    project.comm.pdus[7].signals.push(duplicate.id);
+    project.comm.signals.push(duplicate);
+    let report = preview_generation(&project);
     let line = line(&report, ReportKind::Note, "EngineSpeed")
         .expect("the duplicate EngineSpeed signal is skipped by the default rules");
     assert!(
@@ -46,12 +84,10 @@ fn a_skipped_signal_is_reported_with_its_reason() {
 #[test]
 fn a_name_conflict_names_both_source_signals() {
     let mut project = sample();
-    // The two DoorLockStatus signals sit in two frames, so only a grouping that
-    // puts one ECU's signals into one interface brings them into collision.
-    project.rules.grouping = Grouping::PerSendingEcu;
+    add_door_twins(&mut project);
     let report = preview_generation(&project);
     let line = line(&report, ReportKind::Conflict, "DoorLockStatus")
-        .expect("two DoorLockStatus signals collide");
+        .expect("the twin DoorLockStatus signals collide");
     assert_eq!(line.code, "RXA-2202");
     assert!(
         line.reason.contains("naming rule") && line.reason.contains("data element #"),
@@ -68,14 +104,7 @@ fn a_name_conflict_names_both_source_signals() {
 #[test]
 fn one_signal_in_two_frames_becomes_one_element() {
     let mut project = sample();
-    let twins: Vec<u32> = project
-        .comm
-        .signals
-        .iter()
-        .filter(|signal| signal.name == "DoorLockStatus")
-        .map(|signal| signal.id)
-        .collect();
-    assert_eq!(twins.len(), 2, "the sample carries the name twice");
+    let twins = add_door_twins(&mut project);
     // This test is about width/sign deciding the type; both declarations are
     // removed so the guessed type follows the width as the test changes it.
     for signal in &mut project.comm.signals {

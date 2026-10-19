@@ -227,7 +227,7 @@ fn a_text_table_a_unit_and_a_scaling_come_back() {
     assert!(text.contains("<CATEGORY>TEXTTABLE</CATEGORY>"));
     assert!(text.contains("<VT>Park</VT>"));
     assert!(
-        text.contains("<UNIT-REF DEST=\"UNIT\">/Matrix/Units/rpm</UNIT-REF>"),
+        text.contains("<UNIT-REF DEST=\"UNIT\">/Matrix/Units/Rpm</UNIT-REF>"),
         "a unit has to be written and referenced"
     );
     let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");

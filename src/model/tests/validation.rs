@@ -210,9 +210,18 @@ fn the_review_queue_leads_with_the_serious_stops() {
     );
 
     let mut project = sample();
+    for signal in &mut project.comm.signals {
+        if signal.name == "CentralLockState" {
+            signal.name = "DoorLockStatus".into();
+        }
+        if signal.name == "DoorLockState" {
+            signal.name = "DoorLockStatus".into();
+            signal.length = 1;
+        }
+    }
     apply_generation(&mut project);
     let queue = review_queue(&project);
-    assert!(!queue.is_empty(), "the sample leaves decisions open");
+    assert!(!queue.is_empty(), "the fixture leaves decisions open");
 
     let keys: std::collections::HashSet<Key> = queue.iter().map(|(key, _)| *key).collect();
     assert_eq!(

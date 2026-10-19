@@ -294,8 +294,8 @@ fn each_kind_can_be_added_renamed_and_generated_from() {
     );
     assert_eq!(
         project.comm.groups.len(),
-        3,
-        "the sample's two groups plus the new one"
+        5,
+        "the sample's four groups plus the new one"
     );
 }
 
@@ -766,10 +766,16 @@ fn the_sample_uses_the_documented_naming_conventions() {
             ecu.name
         );
     }
+    let mut signal_names = std::collections::HashSet::new();
     for signal in &project.comm.signals {
         assert!(
             !signal.name.contains('_'),
             "the signal {} must not use underscores",
+            signal.name
+        );
+        assert!(
+            signal_names.insert(signal.name.as_str()),
+            "the sample signal name {} must be unique",
             signal.name
         );
         assert!(
@@ -778,15 +784,49 @@ fn the_sample_uses_the_documented_naming_conventions() {
             signal.name
         );
     }
+    assert!(
+        project.comm.networks.iter().any(|network| network.medium == "CAN FD")
+            && project
+                .comm
+                .networks
+                .iter()
+                .any(|network| network.medium == "Ethernet"),
+        "the sample must exercise CAN FD and Ethernet networks"
+    );
+    assert!(
+        project
+            .comm
+            .frames
+            .iter()
+            .any(|frame| frame.ethernet.is_some() && frame.length > 8),
+        "the sample must carry an Ethernet frame"
+    );
+    assert!(
+        project.comm.frames.iter().any(|frame| frame.extended && frame.length > 8),
+        "the sample must carry an extended CAN FD frame"
+    );
+    assert!(
+        project.comm.signals.iter().any(|signal| !signal.values.is_empty()),
+        "the sample must carry text-table encodings"
+    );
+    assert!(
+        project.comm.units.len() >= 8 && !project.comm.compu_methods.is_empty(),
+        "the sample must exercise the Unit and CompuMethod catalogs"
+    );
     for network in &project.comm.networks {
         assert!(
-            network.name.starts_with("Can") && !network.name.contains('_'),
-            "the sample network {} must use a descriptive CamelCase CAN name",
+            !network.name.contains('_'),
+            "the sample network {} must use a descriptive CamelCase name",
             network.name
         );
+        let expected = match network.medium.as_str() {
+            "Ethernet" => "Ethernet, ",
+            "CAN FD" => "CAN FD, ",
+            _ => "CAN, ",
+        };
         assert!(
-            network.cluster.starts_with("CAN, ") && network.cluster.ends_with(" bit/s"),
-            "the sample cluster text {} must state the CAN speed",
+            network.cluster.starts_with(expected) && network.cluster.ends_with(" bit/s"),
+            "the sample cluster text {} must state the link speed",
             network.cluster
         );
     }

@@ -5,19 +5,17 @@
 //! are English CamelCase without underscores or kind prefixes, and signals keep
 //! the physical field name (`EngineSpeed`) so the generated data elements do not
 //! inherit an instance prefix. Every signal also declares its storage type, as a
-//! real matrix does, so generation has no type guess to review.
+//! real matrix does, so generation has no type guess to review. Signal names are
+//! unique across the whole sample; that is what AUTOSAR's flat signal namespace
+//! expects and what the compliant matrix must demonstrate.
 //!
-//! It is not a real import: every screen that can reach this data marks it as
-//! sample data, and the counts come from the file below, not from anything on
-//! disk. It keeps one rough edge a real matrix has — a signal name used twice in
-//! different PDUs — so the duplicate handling is reachable without inventing it
-//! later. The two same-named signals live in different PDU subpackages, so the
-//! duplicate is a valid ARXML layout; the duplicate marker only asks the skip
-//! rule to leave the second one out, and that decision is Information.
+//! The sample deliberately covers the whole feature surface: standard, extended
+//! and CAN FD frames, an Ethernet frame, linear and text-table encodings, signal
+//! groups, reusable Units and computation methods, several networks and ECUs.
 
 use crate::model::{
-    ByteOrder, Comm, Diagnostic, Ecu, Frame, Network, Pdu, Phase, Project, Rules, Severity, Signal,
-    SignalGroup,
+    ByteOrder, Comm, Diagnostic, Ecu, EthernetFrame, Frame, Network, Pdu, Phase, Project, Rules,
+    Severity, Signal, SignalGroup, Unit,
 };
 
 /// Signals of the sample matrix: `(name, pdu, start, length, signed, intel,
@@ -35,6 +33,7 @@ struct Raw<'a> {
     min: f64,
     max: f64,
     unit: Option<&'a str>,
+    values: &'a [(i64, &'a str)],
     comment: Option<&'a str>,
 }
 
@@ -52,6 +51,7 @@ const fn sig(name: &str, pdu: u32, start: u32, length: u32) -> Raw<'_> {
         min: 0.0,
         max: 0.0,
         unit: None,
+        values: &[],
         comment: None,
     }
 }
@@ -89,6 +89,11 @@ impl<'a> Raw<'a> {
         self
     }
 
+    const fn values(mut self, values: &'a [(i64, &'a str)]) -> Self {
+        self.values = values;
+        self
+    }
+
     const fn comment(mut self, comment: &'a str) -> Self {
         self.comment = Some(comment);
         self
@@ -106,9 +111,15 @@ const SIGNALS: &[Raw<'_>] = &[
         .scale(0.5, -40.0)
         .unit("degC")
         .comment("Scaled 0.5, offset -40 as in the OEM matrix."),
-    sig("CoolantLevel", 0, 24, 3).base("uint8"),
-    sig("EngineRunning", 0, 27, 1).base("boolean"),
-    sig("TorqueRequestActual", 0, 32, 13)
+    sig("CoolantLevel", 0, 24, 8)
+        .base("uint8")
+        .scale(0.4, 0.0)
+        .unit("%")
+        .range(0.0, 100.0),
+    sig("EngineRunning", 0, 32, 1)
+        .base("boolean")
+        .values(&[(0, "Stopped"), (1, "Running")]),
+    sig("TorqueRequestActual", 0, 33, 13)
         .base("sint16")
         .signed()
         .scale(0.1, 0.0)
@@ -119,7 +130,9 @@ const SIGNALS: &[Raw<'_>] = &[
         .scale(0.2, 0.0)
         .unit("bar"),
     // GearboxStatus, sent by TransmissionControl
-    sig("GearPosition", 1, 0, 4).base("uint8"),
+    sig("GearPosition", 1, 0, 4)
+        .base("uint8")
+        .values(&[(0, "Park"), (1, "Reverse"), (2, "Neutral"), (3, "Drive")]),
     sig("GearRatio", 1, 4, 16)
         .base("uint16")
         .intel()
@@ -129,7 +142,9 @@ const SIGNALS: &[Raw<'_>] = &[
         .signed()
         .scale(0.1, 0.0)
         .unit("rpm"),
-    sig("TransmissionMode", 1, 36, 2).base("uint8"),
+    sig("TransmissionMode", 1, 36, 2)
+        .base("uint8")
+        .values(&[(0, "Comfort"), (1, "Sport"), (2, "Eco"), (3, "Manual")]),
     sig("TransmissionOverTemp", 1, 38, 1).base("boolean"),
     // TorqueDriverRequest, sent by ClusterDisplay (driver input)
     sig("AcceleratorPedal", 2, 0, 8)
@@ -138,22 +153,34 @@ const SIGNALS: &[Raw<'_>] = &[
         .unit("%"),
     sig("BrakeSwitch", 2, 8, 1).base("boolean"),
     // DoorLayout, sent by BodyControl
-    sig("DoorLockStatus", 3, 0, 1).base("boolean"),
-    sig("DriverDoorOpen", 3, 1, 1).base("boolean"),
-    sig("PassengerDoorOpen", 3, 2, 1).base("boolean"),
-    sig("RearDoorOpen", 3, 3, 2).base("uint8"),
-    sig("BonnetOpen", 3, 5, 1).base("boolean"),
+    sig("DriverDoorOpen", 3, 0, 1).base("boolean"),
+    sig("PassengerDoorOpen", 3, 1, 1).base("boolean"),
+    sig("RearDoorOpen", 3, 2, 2).base("uint8"),
+    sig("BonnetOpen", 3, 4, 1).base("boolean"),
+    sig("TrunkOpen", 3, 5, 1).base("boolean"),
     // LockStatus, also sent by BodyControl on the body CAN
-    sig("CentralLockState", 4, 0, 2).base("uint8"),
-    // Same name as the door layout signal but a different width, so the naming
-    // rule really does produce two elements wanting one name inside one interface.
-    sig("DoorLockStatus", 4, 2, 2)
+    sig("CentralLockState", 4, 0, 2)
         .base("uint8")
-        .comment("Same name as the door layout signal; different PDU."),
+        .values(&[(0, "Unlocked"), (1, "Locked"), (2, "DoubleLocked")]),
+    sig("DoorLockState", 4, 2, 2)
+        .base("uint8")
+        .values(&[(0, "Unlocked"), (1, "Locked"), (2, "ChildLock")]),
     // TelltaleAggregate, sent by ClusterDisplay
-    sig("TelltaleEngine", 5, 0, 2).base("uint8"),
-    sig("TelltaleAbs", 5, 2, 2).base("uint8"),
-    sig("TelltaleAirbag", 5, 4, 2).base("uint8"),
+    sig("TelltaleEngine", 5, 0, 2)
+        .base("uint8")
+        .values(&[(0, "Off"), (1, "On"), (2, "Fault")]),
+    sig("TelltaleAbs", 5, 2, 2)
+        .base("uint8")
+        .values(&[(0, "Off"), (1, "On"), (2, "Fault")]),
+    sig("TelltaleAirbag", 5, 4, 2)
+        .base("uint8")
+        .values(&[(0, "Off"), (1, "On"), (2, "Fault")]),
+    sig("TelltaleBrake", 5, 6, 2)
+        .base("uint8")
+        .values(&[(0, "Off"), (1, "On"), (2, "Fault")]),
+    sig("TelltaleEsp", 5, 8, 2)
+        .base("uint8")
+        .values(&[(0, "Off"), (1, "On"), (2, "Fault")]),
     // WheelSpeed, sent by TransmissionControl
     sig("WheelSpeedFrontLeft", 6, 0, 13)
         .base("uint16")
@@ -167,22 +194,81 @@ const SIGNALS: &[Raw<'_>] = &[
         .base("uint16")
         .scale(0.056, 0.0)
         .unit("km/h"),
-    // Duplicated definition of EngineSpeed inside DiagResponse. The same short
-    // name in a different PDU subpackage is valid ARXML; the duplicate marker
-    // asks the skip rule to leave this copy out, and that is Information.
-    sig("EngineSpeed", 7, 0, 8)
+    sig("WheelSpeedRearRight", 6, 39, 13)
+        .base("uint16")
+        .scale(0.056, 0.0)
+        .unit("km/h"),
+    // DiagResponse, extended identifier
+    sig("DiagEngineSpeed", 7, 0, 8)
         .base("uint8")
         .scale(4.0, 0.0)
-        .unit("rpm")
-        .comment("Coarse copy used by the diagnostic responder."),
+        .unit("rpm"),
+    sig("DiagFuelLevel", 7, 8, 8)
+        .base("uint8")
+        .scale(0.4, 0.0)
+        .unit("%"),
+    sig("DiagBatteryVoltage", 7, 16, 8)
+        .base("uint8")
+        .scale(0.1, 0.0)
+        .unit("V"),
+    sig("DiagCoolantTemperature", 7, 24, 8)
+        .base("uint8")
+        .scale(0.5, -40.0)
+        .unit("degC"),
+    // HighVoltageStatus, a CAN FD frame with a 24-byte payload
+    sig("BatteryVoltage", 8, 0, 16)
+        .base("uint16")
+        .scale(0.01, 0.0)
+        .unit("V"),
+    sig("BatteryCurrent", 8, 16, 16)
+        .base("sint16")
+        .signed()
+        .scale(0.1, 0.0)
+        .unit("A"),
+    sig("BatteryTemperature", 8, 32, 8)
+        .base("uint8")
+        .scale(0.5, -40.0)
+        .unit("degC"),
+    sig("StateOfCharge", 8, 40, 8)
+        .base("uint8")
+        .scale(0.4, 0.0)
+        .unit("%"),
+    sig("HighVoltageActive", 8, 48, 1).base("boolean"),
+    // CameraStatus, an Ethernet signal frame
+    sig("ObjectDistance", 9, 0, 16)
+        .base("uint16")
+        .scale(0.01, 0.0)
+        .unit("m"),
+    sig("ObjectRelativeSpeed", 9, 16, 16)
+        .base("sint16")
+        .signed()
+        .scale(0.01, 0.0)
+        .unit("m/s"),
+    sig("ObjectConfidence", 9, 32, 8)
+        .base("uint8")
+        .scale(0.4, 0.0)
+        .unit("%"),
+    sig("ObjectId", 9, 40, 8).base("uint8"),
+    sig("ObjectClass", 9, 48, 3)
+        .base("uint8")
+        .values(&[
+            (0, "Unknown"),
+            (1, "Car"),
+            (2, "Truck"),
+            (3, "Pedestrian"),
+            (4, "Cyclist"),
+        ]),
+    sig("CameraFrameValid", 9, 51, 1).base("boolean"),
 ];
 
 pub fn sample(source_file: Option<String>) -> Project {
     let ecus = [
-        ("EngineControl", vec![0]),
-        ("TransmissionControl", vec![0]),
+        ("EngineControl", vec![0, 2]),
+        ("TransmissionControl", vec![0, 2]),
         ("BodyControl", vec![1]),
-        ("ClusterDisplay", vec![0, 1]),
+        ("ClusterDisplay", vec![0, 1, 3]),
+        ("SafetyController", vec![2, 3]),
+        ("CameraSensor", vec![3]),
     ]
     .iter()
     .enumerate()
@@ -193,9 +279,21 @@ pub fn sample(source_file: Option<String>) -> Project {
     })
     .collect();
 
-    let networks = [
+    let networks: Vec<Network> = [
         ("CanPt", "CAN, 500000 bit/s", "CAN", vec![0, 1, 3]),
         ("CanBd", "CAN, 125000 bit/s", "CAN", vec![2, 3]),
+        (
+            "CanFd",
+            "CAN FD, 2000000 bit/s",
+            "CAN FD",
+            vec![0, 1, 4],
+        ),
+        (
+            "EthBackbone",
+            "Ethernet, 100000000 bit/s",
+            "Ethernet",
+            vec![3, 4, 5],
+        ),
     ]
     .iter()
     .enumerate()
@@ -284,13 +382,33 @@ pub fn sample(source_file: Option<String>) -> Project {
         ),
         (
             "DiagResponse",
-            0x7E8,
+            0x18DAF110,
             1,
             "DiagResponse",
             8,
             None,
             0,
             &[2, 3],
+        ),
+        (
+            "HighVoltageStatus",
+            0x18FF50E5,
+            2,
+            "HighVoltageStatus",
+            24,
+            Some(20),
+            4,
+            &[0, 3],
+        ),
+        (
+            "CameraStatus",
+            0,
+            3,
+            "CameraStatus",
+            64,
+            Some(10),
+            5,
+            &[3],
         ),
     ];
 
@@ -300,6 +418,7 @@ pub fn sample(source_file: Option<String>) -> Project {
         pdus.iter().enumerate()
     {
         let id = index as u32;
+        let ethernet = networks[*network as usize].medium == "Ethernet";
         frames.push(Frame {
             id,
             name: (*frame).into(),
@@ -308,8 +427,10 @@ pub fn sample(source_file: Option<String>) -> Project {
             pdu: id,
             length: *length,
             cycle_ms: *cycle,
-            extended: *can_id > 0x7FF,
-            ethernet: None,
+            extended: !ethernet && *can_id > 0x7FF,
+            ethernet: ethernet.then(|| EthernetFrame {
+                frame_type: "IEEE802.3".into(),
+            }),
         });
         pdu_items.push(Pdu {
             id,
@@ -322,8 +443,6 @@ pub fn sample(source_file: Option<String>) -> Project {
         });
     }
 
-    // The last signal duplicates EngineSpeed; the generator skips it by rule.
-    let duplicate_of = vec![SIGNALS.len() as u32 - 1];
     let mut signals = vec![];
     for (id, raw) in SIGNALS.iter().enumerate() {
         let id = id as u32;
@@ -345,12 +464,16 @@ pub fn sample(source_file: Option<String>) -> Project {
             max: raw.max,
             unit: raw.unit.map(Into::into),
             compu_method: None,
-            values: vec![],
+            values: raw
+                .values
+                .iter()
+                .map(|(value, label)| (*value, (*label).into()))
+                .collect(),
             // A real matrix declares the storage type; the sample does too, so
             // generation has no bit-length guess to flag for review.
             base_type: Some(raw.base_type.into()),
             comment: raw.comment.map(Into::into),
-            duplicate_of: duplicate_of.contains(&id).then_some(0),
+            duplicate_of: None,
         });
     }
     for signal in &signals {
@@ -359,18 +482,83 @@ pub fn sample(source_file: Option<String>) -> Project {
         }
     }
 
+    let id_of = |name: &str| {
+        signals
+            .iter()
+            .find(|signal| signal.name == name)
+            .map(|signal| signal.id)
+            .expect("the sample group member exists")
+    };
     let groups = vec![
         SignalGroup {
             id: 0,
             name: "WheelSpeeds".into(),
-            signals: vec![23, 24, 25],
+            signals: vec![
+                id_of("WheelSpeedFrontLeft"),
+                id_of("WheelSpeedFrontRight"),
+                id_of("WheelSpeedRearLeft"),
+                id_of("WheelSpeedRearRight"),
+            ],
         },
         SignalGroup {
             id: 1,
             name: "ClosureStates".into(),
-            signals: vec![13, 14, 15, 16, 17],
+            signals: vec![
+                id_of("DriverDoorOpen"),
+                id_of("PassengerDoorOpen"),
+                id_of("RearDoorOpen"),
+                id_of("BonnetOpen"),
+                id_of("TrunkOpen"),
+                id_of("CentralLockState"),
+                id_of("DoorLockState"),
+            ],
+        },
+        SignalGroup {
+            id: 2,
+            name: "PowertrainSignals".into(),
+            signals: vec![
+                id_of("EngineSpeed"),
+                id_of("TorqueRequestActual"),
+                id_of("GearRatio"),
+                id_of("ClutchSlip"),
+            ],
+        },
+        SignalGroup {
+            id: 3,
+            name: "CameraObjects".into(),
+            signals: vec![
+                id_of("ObjectDistance"),
+                id_of("ObjectRelativeSpeed"),
+                id_of("ObjectConfidence"),
+                id_of("ObjectId"),
+                id_of("ObjectClass"),
+            ],
         },
     ];
+
+    let units = [
+        ("Rpm", "Revolutions per minute", "rpm", 1.0, 0.0),
+        ("DegC", "Degree Celsius", "degC", 1.0, 0.0),
+        ("Pct", "Percent", "%", 1.0, 0.0),
+        ("Nm", "Newton metre", "Nm", 1.0, 0.0),
+        ("Bar", "Bar", "bar", 1.0, 0.0),
+        ("Kph", "Kilometres per hour", "km/h", 3.6, 0.0),
+        ("Volt", "Volt", "V", 1.0, 0.0),
+        ("Amp", "Ampere", "A", 1.0, 0.0),
+        ("Meter", "Metre", "m", 1.0, 0.0),
+        ("Mps", "Metre per second", "m/s", 1.0, 0.0),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(id, (short_name, long_name, display_name, factor, offset))| Unit {
+        id: id as u32,
+        short_name: (*short_name).into(),
+        long_name: (*long_name).into(),
+        display_name: (*display_name).into(),
+        factor_si_to_unit: *factor,
+        offset_si_to_unit: *offset,
+    })
+    .collect();
 
     let mut project = Project {
         name: "VehiclePlatform".into(),
@@ -390,7 +578,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             pdus: pdu_items,
             signals,
             groups,
-            units: vec![],
+            units,
             compu_methods: vec![],
         },
         model: Default::default(),
@@ -407,9 +595,17 @@ pub fn sample(source_file: Option<String>) -> Project {
         layout: vec![],
         revision: 0,
     };
+    crate::model::sync_encoding_catalog(&mut project);
     project.log(
         Phase::Import,
-        "Sample model loaded: 27 signals, 8 PDUs, 8 frames, 4 ECUs, 2 networks.",
+        format!(
+            "Sample model loaded: {} signals, {} PDUs, {} frames, {} ECUs, {} networks.",
+            project.comm.signals.len(),
+            project.comm.pdus.len(),
+            project.comm.frames.len(),
+            project.comm.ecus.len(),
+            project.comm.networks.len()
+        ),
     );
     project.log(
         Phase::Import,

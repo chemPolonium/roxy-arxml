@@ -67,8 +67,8 @@ fn the_written_file_resolves_every_reference() {
     assert!(text.contains("<SW-BASE-TYPE>"));
     assert!(text.contains("<DATA-TYPE-MAPPING-SET>"));
     assert!(
-        !text.contains("TEXTTABLE"),
-        "the sample states no text tables, so none may be invented"
+        text.contains("TEXTTABLE"),
+        "the sample states text tables, so the exported file must carry them"
     );
     let maps = text.matches("<DATA-TYPE-MAP>").count();
     let application_types = project
@@ -91,7 +91,7 @@ fn the_written_file_resolves_every_reference() {
             .unwrap_or_else(|| panic!("the data element {name}"))
     };
     assert!(
-        element("CoolantLevel").contains("DEST=\"IMPLEMENTATION-DATA-TYPE\""),
+        element("BrakeSwitch").contains("DEST=\"IMPLEMENTATION-DATA-TYPE\""),
         "an unscaled signal is an implementation type, so Simulink needs no mapping for it"
     );
     assert!(
@@ -218,7 +218,8 @@ fn names_that_differ_only_by_case_are_made_unique() {
 
 #[test]
 fn the_export_says_what_was_left_out() {
-    let project = generated();
+    let mut project = generated();
+    project.export_ecus = vec![project.comm.ecus[0].id];
     let plan = model::plan_export(&project);
     let (_text, report) = export::arxml(&project, &plan);
     let skipped: Vec<&String> = report
@@ -229,7 +230,7 @@ fn the_export_says_what_was_left_out() {
         .collect();
     assert!(
         !skipped.is_empty(),
-        "the sample has a signal with no data element, so the export must say so"
+        "a narrower ECU scope leaves matrix objects out, so the export must say so"
     );
 }
 
@@ -279,6 +280,9 @@ fn enumerate(project: &mut model::Project, name: &str, table: &[(i64, &str)]) {
 #[test]
 fn a_text_table_becomes_an_enumerated_type() {
     let mut project = generated();
+    for signal in &mut project.comm.signals {
+        signal.values.clear();
+    }
     enumerate(
         &mut project,
         "GearPosition",
@@ -434,6 +438,9 @@ fn a_text_table_scale_states_a_symbol_even_when_the_text_is_not_an_identifier() 
 #[test]
 fn signals_with_different_text_tables_get_their_own_types() {
     let mut project = generated();
+    for signal in &mut project.comm.signals {
+        signal.values.clear();
+    }
     enumerate(&mut project, "GearPosition", &[(0, "Park"), (1, "Drive")]);
     enumerate(
         &mut project,

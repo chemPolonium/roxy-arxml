@@ -111,8 +111,13 @@ fn an_enumerated_type_carries_its_table_into_the_inspector() {
         .model
         .types
         .iter()
-        .find(|data_type| !data_type.values.is_empty())
-        .expect("an enumerated type");
+        .find(|data_type| {
+            data_type
+                .values
+                .iter()
+                .any(|(_, label)| label == "Park")
+        })
+        .expect("the GearPosition enumerated type");
     assert_eq!(data_type.category, TypeCategory::Implementation);
     assert_eq!(scaling_of(data_type), "text table, 2 values");
 
@@ -376,17 +381,17 @@ fn the_default_groups_one_interface_per_frame() {
             "the interface must be named after the frame it carries"
         );
     }
-    // And the door name still has to be reachable: it exists twice, once per frame.
+    // The lock state is unique in the sample and must stay reachable exactly once.
     project.rules.naming = Naming::KeepSignalName;
     let (model, _) = plan_generation(&project);
     assert_eq!(
         model
             .elements
             .iter()
-            .filter(|element| element.name == "DoorLockStatus")
+            .filter(|element| element.name == "DoorLockState")
             .count(),
-        2,
-        "each frame's interface carries its own DoorLockStatus"
+        1,
+        "the unique DoorLockState signal gets one data element"
     );
 }
 

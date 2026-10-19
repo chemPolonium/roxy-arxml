@@ -45,13 +45,13 @@ async fn the_sample_can_be_loaded_and_generated_from_the_api() {
     let app = app();
     let (status, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(sample["counts"]["signals"], 27);
+    assert_eq!(sample["counts"]["signals"], 44);
     assert_eq!(sample["mock"], true);
 
     let (status, generated) = call(&app, Method::POST, "/api/generate", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(generated["counts"]["interfaces"], 7);
-    assert_eq!(generated["counts"]["elements"], 26);
+    assert_eq!(generated["counts"]["interfaces"], 10);
+    assert_eq!(generated["counts"]["elements"], 44);
     assert!(
         generated["generation"]["lines"]
             .as_array()
@@ -314,7 +314,7 @@ async fn an_ethernet_network_and_frame_can_be_created_through_the_api() {
         json!({
             "kind": "Network",
             "edit": {
-                "name": "EthBackbone",
+                "name": "EthTest",
                 "medium": "Ethernet",
                 "cluster": "Ethernet, 100000000 bit/s"
             }
@@ -331,7 +331,7 @@ async fn an_ethernet_network_and_frame_can_be_created_through_the_api() {
         json!({
             "kind": "Frame",
             "edit": {
-                "name": "CameraStatus",
+                "name": "CameraTest",
                 "network": network_id,
                 "length": 64,
                 "cycle_ms": 10
@@ -344,7 +344,7 @@ async fn an_ethernet_network_and_frame_can_be_created_through_the_api() {
         .as_array()
         .expect("frames")
         .iter()
-        .find(|frame| frame["name"] == "CameraStatus")
+        .find(|frame| frame["name"] == "CameraTest")
         .expect("the Ethernet frame");
     assert_eq!(frame["length"], 64);
     assert_eq!(frame["can_id"], 0);

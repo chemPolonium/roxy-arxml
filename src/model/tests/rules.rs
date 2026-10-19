@@ -517,6 +517,15 @@ fn every_reported_object_still_resolves() {
 #[test]
 fn the_inspector_can_explain_any_object_on_the_report() {
     let mut project = sample();
+    for signal in &mut project.comm.signals {
+        if signal.name == "CentralLockState" {
+            signal.name = "DoorLockStatus".into();
+        }
+        if signal.name == "DoorLockState" {
+            signal.name = "DoorLockStatus".into();
+            signal.length = 1;
+        }
+    }
     apply_generation(&mut project);
     let conflict = project
         .model

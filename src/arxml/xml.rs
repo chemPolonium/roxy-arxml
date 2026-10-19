@@ -46,6 +46,7 @@ pub(crate) fn index<'a>(
             && matches!(
                 child.tag_name().name(),
                 "I-SIGNAL-PORT" | "I-SIGNAL-TRIGGERING" | "PDU-TRIGGERING" | "CAN-FRAME-TRIGGERING"
+                    | "ETHERNET-FRAME-TRIGGERING"
             )
         {
             nested.push(child);
