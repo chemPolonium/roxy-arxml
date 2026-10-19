@@ -22,10 +22,10 @@ interface Props {
   snapshot: Snapshot;
   options: RuleOptionsResponse | null;
   busy: boolean;
-  onApply: (rules: Rules) => void;
+  onSave: (rules: Rules) => void;
 }
 
-export function RulesPage({ snapshot, options, busy, onApply }: Props) {
+export function RulesPage({ snapshot, options, busy, onSave }: Props) {
   const [rules, setRules] = useState<Rules>(snapshot.rules);
 
   useEffect(() => {
@@ -37,7 +37,7 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
 
   const commit = (next: Rules) => {
     setRules(next);
-    onApply(next);
+    onSave(next);
   };
 
   const chooseOption = (section: number, index: number) => {
@@ -66,7 +66,7 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
             onInput={(event) =>
               change("interface_prefix", (event.currentTarget as HTMLInputElement).value)
             }
-            onBlur={() => onApply(rules)}
+            onBlur={() => onSave(rules)}
           />
         </label>
         <label className="field">
@@ -76,7 +76,7 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
             onInput={(event) =>
               change("package", (event.currentTarget as HTMLInputElement).value)
             }
-            onBlur={() => onApply(rules)}
+            onBlur={() => onSave(rules)}
           />
         </label>
         <label className="check">
@@ -112,8 +112,11 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
           standard 8/16/32/64-bit platform type. Intended for Simulink numerictype
           workflows; verify the target importer accepts non-standard base types.
         </p>
+      </div>
 
+      <div className="rules-signals">
         <h3>Signal selection</h3>
+        <p className="hint">Choose the PDUs that Generate Interfaces should include.</p>
         <div className="pdu-list">
           {snapshot.comm.pdus.map((pdu) => {
             const included = !rules.excluded_pdus.includes(pdu.id);
@@ -137,10 +140,6 @@ export function RulesPage({ snapshot, options, busy, onApply }: Props) {
             );
           })}
         </div>
-
-        <button className="primary" disabled={busy} onClick={() => onApply(rules)}>
-          Apply and Regenerate
-        </button>
       </div>
 
       <div className="rules-options">

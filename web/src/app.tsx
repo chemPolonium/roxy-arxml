@@ -313,15 +313,10 @@ export function App() {
     }
   };
 
-  const applyRules = (rules: Rules) =>
+  const saveRules = (rules: Rules) =>
     run(
-      async () => {
-        await api.updateRules(rules);
-        return api.generate();
-      },
-      (next) => {
-        generate(next);
-        setOptions(null);
+      () => api.updateRules(rules),
+      () => {
         void api.ruleOptions().then(setOptions);
       },
     );
@@ -585,7 +580,7 @@ export function App() {
                 snapshot={snapshot}
                 options={options}
                 busy={busy}
-                onApply={(rules) => void applyRules(rules)}
+                onSave={(rules) => void saveRules(rules)}
               />
             ) : page === "help" ? (
               <HelpPage />
