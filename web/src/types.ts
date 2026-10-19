@@ -264,6 +264,8 @@ export interface Snapshot {
   mock: boolean;
   dirty: boolean;
   stage: Stage;
+  can_undo: boolean;
+  can_redo: boolean;
   counts: Counts;
   rules: Rules;
   comm: Comm;

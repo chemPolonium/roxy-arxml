@@ -85,6 +85,9 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 `Used by` 列表均可点击跳转。矩阵对象（ECU、Network、Frame、PDU、Signal、Signal Group）
 可以直接 `New` 新建，或从属性面板 `Edit` 修改字段、`Rename` 改名、`Delete` 删除。
 
+所有改变工程的操作都进入撤销历史，工具栏的 `Undo` / `Redo` 或 `Ctrl+Z` /
+`Ctrl+Shift+Z`（`Ctrl+Y`）可以前后移动；在输入框里时保留浏览器原生的文本撤销。
+
 ## AUTOSAR 命名
 
 生成器按 AUTOSAR Classic 平台和 SW-C 建模指南处理名称：
@@ -103,6 +106,8 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 | 方法 | 路径 | 作用 |
 |---|---|---|
 | GET | `/api/state` | 当前工程快照 |
+| POST | `/api/undo` | 撤销上一步编辑 |
+| POST | `/api/redo` | 重做被撤销的编辑 |
 | POST | `/api/sample` | 载入内置示例矩阵 |
 | POST | `/api/import` | 上传文件（JSON 中为 Base64 字节） |
 | POST | `/api/generate` | 生成接口模型 |

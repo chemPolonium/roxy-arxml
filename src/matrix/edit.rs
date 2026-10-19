@@ -208,7 +208,10 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
         item.min = min;
         item.max = max;
         if let Some(unit) = &edit.unit {
-            item.unit = unit.clone().map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+            item.unit = unit
+                .clone()
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty());
         }
     }
     project.matrix_edited = true;
@@ -229,7 +232,9 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
         .signals
         .iter()
         .filter(|signal| signal.pdu == key.id)
-        .find(|signal| u64::from(signal.start_bit) + u64::from(signal.length) > u64::from(length) * 8)
+        .find(|signal| {
+            u64::from(signal.start_bit) + u64::from(signal.length) > u64::from(length) * 8
+        })
     {
         return Err(format!(
             "Signal {} ends at bit {}, so the PDU needs at least {} byte(s).",
@@ -247,7 +252,10 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
     if sender != u32::MAX && project.comm.ecu(sender).is_none() {
         return Err("That ECU is not in the matrix.".into());
     }
-    let mut receivers = edit.receivers.clone().unwrap_or_else(|| pdu.receivers.clone());
+    let mut receivers = edit
+        .receivers
+        .clone()
+        .unwrap_or_else(|| pdu.receivers.clone());
     if receivers.iter().any(|id| project.comm.ecu(*id).is_none()) {
         return Err("A receiving ECU is not in the matrix.".into());
     }
@@ -292,10 +300,7 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         return Err("That network is not in the matrix.".into());
     }
     if let Some(twin) = project.comm.frames.iter().find(|other| {
-        other.id != key.id
-            && other.network == network
-            && other.can_id == can_id
-            && can_id != 0
+        other.id != key.id && other.network == network && other.can_id == can_id && can_id != 0
     }) {
         return Err(format!(
             "0x{can_id:X} is already used by frame {} on that network.",

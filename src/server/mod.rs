@@ -12,7 +12,7 @@ use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use rust_embed::RustEmbed;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
@@ -36,13 +36,48 @@ struct Assets;
 #[derive(Clone)]
 pub struct AppState {
     project: Arc<RwLock<Project>>,
+    history: Arc<Mutex<History>>,
 }
+
+/// Before/after snapshots for the workbench. A local single-user session keeps
+/// a bounded history; a new edit clears the redo branch.
+#[derive(Default)]
+struct History {
+    past: Vec<Project>,
+    future: Vec<Project>,
+}
+
+const HISTORY_LIMIT: usize = 50;
 
 impl AppState {
     pub fn new() -> Self {
         Self {
             project: Arc::new(RwLock::new(Project::default())),
+            history: Arc::new(Mutex::new(History::default())),
         }
+    }
+
+    /// Record the state before a successful edit. Failed edits never reach this.
+    async fn remember(&self, before: Project) {
+        let mut history = self.history.lock().await;
+        history.past.push(before);
+        if history.past.len() > HISTORY_LIMIT {
+            history.past.remove(0);
+        }
+        history.future.clear();
+    }
+
+    async fn history_flags(&self) -> (bool, bool) {
+        let history = self.history.lock().await;
+        (!history.past.is_empty(), !history.future.is_empty())
+    }
+
+    async fn snapshot(&self, project: &Project) -> Snapshot {
+        let (can_undo, can_redo) = self.history_flags().await;
+        let mut snapshot = Snapshot::of(project);
+        snapshot.can_undo = can_undo;
+        snapshot.can_redo = can_redo;
+        snapshot
     }
 }
 
@@ -55,6 +90,8 @@ impl Default for AppState {
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/state", get(handlers::state))
+        .route("/undo", post(handlers::undo))
+        .route("/redo", post(handlers::redo))
         .route("/sample", post(handlers::sample))
         .route("/import", post(handlers::import_matrix))
         .route("/generate", post(handlers::generate))

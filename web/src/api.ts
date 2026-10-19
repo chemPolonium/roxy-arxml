@@ -32,6 +32,8 @@ function post<T>(url: string, body?: unknown): Promise<T> {
 
 export const api = {
   state: () => request<Snapshot>("/api/state"),
+  undo: () => post<Snapshot>("/api/undo"),
+  redo: () => post<Snapshot>("/api/redo"),
   sample: () => post<Snapshot>("/api/sample"),
   importFiles: (files: { name: string; data: string }[]) =>
     post<Snapshot>("/api/import", { files }),

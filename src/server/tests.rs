@@ -79,6 +79,56 @@ async fn the_export_endpoint_returns_a_checked_document() {
 }
 
 #[tokio::test]
+async fn undo_and_redo_move_the_whole_project_snapshot() {
+    let app = app();
+    call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Ecu", "edit": {"name": "UndoEcu"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(created["project"]["can_undo"], true);
+
+    let (status, undone) = call(&app, Method::POST, "/api/undo", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        undone["comm"]["ecus"]
+            .as_array()
+            .expect("ECUs")
+            .iter()
+            .all(|ecu| ecu["name"] != "UndoEcu")
+    );
+    assert_eq!(undone["can_redo"], true);
+
+    let (status, redone) = call(&app, Method::POST, "/api/redo", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        redone["comm"]["ecus"]
+            .as_array()
+            .expect("ECUs")
+            .iter()
+            .any(|ecu| ecu["name"] == "UndoEcu")
+    );
+
+    let (_, undone) = call(&app, Method::POST, "/api/undo", Value::Null).await;
+    assert_eq!(undone["can_redo"], true);
+    let (_, after_edit) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Ecu", "edit": {"name": "FreshEcu"}}),
+    )
+    .await;
+    assert_eq!(
+        after_edit["project"]["can_redo"], false,
+        "a new edit must drop the redo branch"
+    );
+}
+
+#[tokio::test]
 async fn matrix_objects_can_be_created_and_updated_through_the_api() {
     let app = app();
     let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
@@ -93,11 +143,13 @@ async fn matrix_objects_can_be_created_and_updated_through_the_api() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let ecu_id = created["id"].as_u64().expect("the new ECU id");
-    assert!(created["project"]["comm"]["ecus"]
-        .as_array()
-        .expect("ECUs")
-        .iter()
-        .any(|ecu| ecu["id"] == ecu_id && ecu["name"] == "AuxEcu"));
+    assert!(
+        created["project"]["comm"]["ecus"]
+            .as_array()
+            .expect("ECUs")
+            .iter()
+            .any(|ecu| ecu["id"] == ecu_id && ecu["name"] == "AuxEcu")
+    );
 
     let (status, created) = call(
         &app,
@@ -159,7 +211,10 @@ async fn matrix_objects_can_be_created_and_updated_through_the_api() {
         .iter()
         .find(|signal| signal["id"] == signal_id)
         .expect("the edited signal");
-    assert!(signal["unit"].is_null(), "an explicit null must clear the unit");
+    assert!(
+        signal["unit"].is_null(),
+        "an explicit null must clear the unit"
+    );
 }
 
 #[tokio::test]

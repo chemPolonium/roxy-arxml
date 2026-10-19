@@ -93,6 +93,40 @@ export function App() {
     }
   };
 
+  const undo = () =>
+    run(api.undo, () => {
+      setSelected(null);
+      setInspect(null);
+      setEditor(null);
+    });
+
+  const redo = () =>
+    run(api.redo, () => {
+      setSelected(null);
+      setInspect(null);
+      setEditor(null);
+    });
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (editor != null || busy || !snapshot) return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+      const key = event.key.toLowerCase();
+      if (key === "z") {
+        event.preventDefault();
+        if (event.shiftKey) void redo();
+        else void undo();
+      } else if (key === "y") {
+        event.preventDefault();
+        void redo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, editor, snapshot]);
+
   const generate = (next: Snapshot) => {
     const ask = next.generation?.lines.find(
       (line) =>
@@ -264,6 +298,20 @@ export function App() {
           </div>
         </div>
         <div className="actions">
+          <button
+            disabled={busy || !snapshot.can_undo}
+            title="Undo (Ctrl+Z)"
+            onClick={() => void undo()}
+          >
+            Undo
+          </button>
+          <button
+            disabled={busy || !snapshot.can_redo}
+            title="Redo (Ctrl+Shift+Z / Ctrl+Y)"
+            onClick={() => void redo()}
+          >
+            Redo
+          </button>
           <input
             ref={fileInput}
             type="file"

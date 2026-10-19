@@ -46,14 +46,40 @@ pub async fn api_not_found() -> (StatusCode, &'static str) {
 
 pub async fn state(State(state): State<AppState>) -> Json<Snapshot> {
     let project = state.project.read().await;
-    Json(Snapshot::of(&project))
+    Json(state.snapshot(&project).await)
+}
+
+pub async fn undo(State(state): State<AppState>) -> Json<Snapshot> {
+    let mut project = state.project.write().await;
+    {
+        let mut history = state.history.lock().await;
+        if let Some(before) = history.past.pop() {
+            history.future.push(project.clone());
+            *project = before;
+        }
+    }
+    Json(state.snapshot(&project).await)
+}
+
+pub async fn redo(State(state): State<AppState>) -> Json<Snapshot> {
+    let mut project = state.project.write().await;
+    {
+        let mut history = state.history.lock().await;
+        if let Some(after) = history.future.pop() {
+            history.past.push(project.clone());
+            *project = after;
+        }
+    }
+    Json(state.snapshot(&project).await)
 }
 
 pub async fn sample(State(state): State<AppState>) -> Json<Snapshot> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     *project = mock::sample(None);
     project.stage = Stage::Imported;
-    Json(Snapshot::of(&project))
+    state.remember(before).await;
+    Json(state.snapshot(&project).await)
 }
 
 pub async fn import_matrix(
@@ -74,6 +100,7 @@ pub async fn import_matrix(
     let imported = import::parse_entries(&entries).map_err(ApiError::bad)?;
 
     let mut project = state.project.write().await;
+    let before = project.clone();
     let rules = project.rules.clone();
     let files = imported.files.join(" + ");
     let counts = imported.comm.counts();
@@ -116,13 +143,16 @@ pub async fn import_matrix(
         ),
     );
     *project = next;
-    Ok(Json(Snapshot::of(&project)))
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
 }
 
 pub async fn generate(State(state): State<AppState>) -> Json<Snapshot> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     model::apply_generation(&mut project);
-    Json(Snapshot::of(&project))
+    state.remember(before).await;
+    Json(state.snapshot(&project).await)
 }
 
 /// Confirm guessed data types, then regenerate so the report and the type
@@ -132,6 +162,7 @@ pub async fn confirm_types(
     Json(request): Json<TypeIdsRequest>,
 ) -> Json<Snapshot> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     let ids = if request.ids.is_empty() {
         model::reviewable_types(&project)
             .into_iter()
@@ -147,8 +178,9 @@ pub async fn confirm_types(
             format!("Confirmed data types: {}", names.join(", ")),
         );
         model::apply_generation(&mut project);
+        state.remember(before).await;
     }
-    Json(Snapshot::of(&project))
+    Json(state.snapshot(&project).await)
 }
 
 pub async fn clear_type(
@@ -156,23 +188,27 @@ pub async fn clear_type(
     Json(request): Json<TypeNameRequest>,
 ) -> Json<Snapshot> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     if model::clear_type_confirmation(&mut project, &request.name) {
         project.log(
             Phase::Generation,
             format!("{} is flagged for review again.", request.name),
         );
         model::apply_generation(&mut project);
+        state.remember(before).await;
     }
-    Json(Snapshot::of(&project))
+    Json(state.snapshot(&project).await)
 }
 
 pub async fn validate(State(state): State<AppState>) -> Json<Snapshot> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     model::validate(&mut project);
     if project.counts().elements > 0 {
         project.stage = Stage::Validated;
     }
-    Json(Snapshot::of(&project))
+    state.remember(before).await;
+    Json(state.snapshot(&project).await)
 }
 
 pub async fn update_rules(
@@ -180,11 +216,13 @@ pub async fn update_rules(
     Json(request): Json<RulesRequest>,
 ) -> Json<Snapshot> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     project.rules = request.rules;
     project.touch();
     project.dirty = true;
     project.log(Phase::Generation, "Mapping rules changed.");
-    Json(Snapshot::of(&project))
+    state.remember(before).await;
+    Json(state.snapshot(&project).await)
 }
 
 pub async fn rule_options(State(state): State<AppState>) -> Json<RuleOptionsResponse> {
@@ -231,6 +269,7 @@ pub async fn export_plan(State(state): State<AppState>) -> Json<PlanResponse> {
 
 pub async fn export(State(state): State<AppState>) -> Json<FileResponse<export::ExportReport>> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     let plan = model::plan_export(&project);
     let (content, mut report) = export::arxml(&project, &plan);
     let filename = export::default_name(&project.name);
@@ -241,6 +280,7 @@ pub async fn export(State(state): State<AppState>) -> Json<FileResponse<export::
         project.touch();
     }
     project.export_report = Some(report.clone());
+    state.remember(before).await;
     Json(FileResponse {
         filename,
         content,
@@ -252,6 +292,7 @@ pub async fn save_matrix(
     State(state): State<AppState>,
 ) -> Json<FileResponse<matrix_write::MatrixReport>> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     let (content, mut report) = matrix_write::arxml(&project);
     let filename = matrix_write::default_name(&project.name);
     if !content.is_empty() {
@@ -259,6 +300,7 @@ pub async fn save_matrix(
         project.touch();
     }
     project.matrix_report = Some(report.clone());
+    state.remember(before).await;
     Json(FileResponse {
         filename,
         content,
@@ -271,9 +313,11 @@ pub async fn export_ecus(
     Json(request): Json<ExportEcusRequest>,
 ) -> Json<Snapshot> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     project.export_ecus = request.ecus;
     project.touch();
-    Json(Snapshot::of(&project))
+    state.remember(before).await;
+    Json(state.snapshot(&project).await)
 }
 
 pub async fn rename_object(
@@ -281,13 +325,15 @@ pub async fn rename_object(
     Json(request): Json<RenameRequest>,
 ) -> ApiResult<Json<Snapshot>> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     let key = model::Key::new(request.kind, request.id);
     if !matrix::rename(&mut project, key, &request.name) {
         return Err(ApiError::bad(
             "That name is empty or already used by another object of the same kind.",
         ));
     }
-    Ok(Json(Snapshot::of(&project)))
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
 }
 
 pub async fn create_object(
@@ -295,9 +341,11 @@ pub async fn create_object(
     Json(request): Json<CreateRequest>,
 ) -> ApiResult<Json<CreateResponse>> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     let id = matrix::create(&mut project, request.kind, &request.edit).map_err(ApiError::bad)?;
+    state.remember(before).await;
     Ok(Json(CreateResponse {
-        project: Snapshot::of(&project),
+        project: state.snapshot(&project).await,
         id,
     }))
 }
@@ -307,9 +355,11 @@ pub async fn update_object(
     Json(request): Json<UpdateRequest>,
 ) -> ApiResult<Json<Snapshot>> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     let key = model::Key::new(request.kind, request.id);
     matrix::apply_edit(&mut project, key, &request.edit).map_err(ApiError::bad)?;
-    Ok(Json(Snapshot::of(&project)))
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
 }
 
 pub async fn delete_object(
@@ -317,8 +367,10 @@ pub async fn delete_object(
     Json(request): Json<ObjectRequest>,
 ) -> Json<Snapshot> {
     let mut project = state.project.write().await;
+    let before = project.clone();
     matrix::delete(&mut project, model::Key::new(request.kind, request.id));
-    Json(Snapshot::of(&project))
+    state.remember(before).await;
+    Json(state.snapshot(&project).await)
 }
 
 fn decode_file(name: &str, bytes: &[u8]) -> ApiResult<String> {
