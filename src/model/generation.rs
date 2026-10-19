@@ -472,10 +472,10 @@ fn grouping_note(
 }
 
 
-/// `km/h` -> `KmPerH`, so a unit can sit inside a CamelCase ARXML identifier.
 /// The name a type carries: its base type, plus what sets it apart from the other
-/// types built on that base - the unit, the scaling when no unit says it, or the
-/// signal whose text table the type carries.
+/// types built on that base - the unit, or the signal whose text table or
+/// unstated scaling gives the type its meaning. A raw `X0001` scaling suffix is
+/// not a name: AUTOSAR asks a short name to document its meaning.
 fn type_display(name: &str, signal: &Signal) -> String {
     if !signal.values.is_empty() {
         return format!("{name}{}", upper_camel(&signal.name));
@@ -484,23 +484,8 @@ fn type_display(name: &str, signal: &Signal) -> String {
         upper_camel(&crate::export::identifier(unit))
     }) {
         Some(unit) if !unit.is_empty() => format!("{name}{unit}"),
-        _ => {
-            let mut tag = String::new();
-            if signal.factor != 1.0 {
-                tag.push_str(&format!("X{}", scaling_tag(signal.factor)));
-            }
-            if signal.offset != 0.0 {
-                tag.push_str(&format!("O{}", scaling_tag(signal.offset)));
-            }
-            format!("{name}{tag}")
-        }
+        _ => format!("{name}{}", upper_camel(&signal.name)),
     }
-}
-
-/// A number made safe for a CamelCase ARXML short name: `0.5` becomes `05`,
-/// `-40` becomes `m40`.
-fn scaling_tag(value: f64) -> String {
-    trim_number(value).replace('.', "").replace('-', "m")
 }
 
 /// Two encodings can collapse onto one type name; the second gets a numeric

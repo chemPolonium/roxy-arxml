@@ -61,7 +61,9 @@ fn every_written_name_and_path_is_a_valid_autosar_identifier() {
         }
         if tag == "SHORT-NAME" {
             checked += 1;
-            if !identifier_ok(&value) {
+            if !identifier_ok(&value)
+                || (value.contains('_') && value != "AUTOSAR_Platform")
+            {
                 bad.push(format!("SHORT-NAME {value:?}"));
             }
             continue;
@@ -69,7 +71,9 @@ fn every_written_name_and_path_is_a_valid_autosar_identifier() {
         if tag.ends_with("-REF") {
             checked += 1;
             for segment in value.trim_start_matches('/').split('/') {
-                if !identifier_ok(segment) {
+                if !identifier_ok(segment)
+                    || (segment.contains('_') && segment != "AUTOSAR_Platform")
+                {
                     bad.push(format!("{tag} {value:?} segment {segment:?}"));
                 }
             }

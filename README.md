@@ -239,7 +239,7 @@ DBC 工程随工程文件保存源路径，重新打开会重新读这份 DBC；
   不会挤进同一个类型里，每个类型带着自己的 factor/offset/单位写进导出的 `COMPU-METHOD`（MATLAB 侧就是
   `numerictype` 的 Slope/Offset，不会被丢掉）。两者只差在要不要把"按位长猜出来的类型"标成待确认：
   `Flag the guessed type` 标，`Accept the guessed type` 不标。类型名带上单位（`uint16Mph`、`uint16Rpm`），
-  没有单位时带上缩放（`uint8X05`）；带文本表的信号用信号名（`uint8GearPosition`），因为这张表只属于它。
+  没有单位时用信号名（`uint16GearRatio`）；带文本表的信号也用信号名（`uint8GearPosition`），因为这张表只属于它。
   `Data Types` 页的 `Scaling` 列写出每个类型带的缩放，有文本表时写出 `text table, N values`。
   `Category` 是导出形状的预告：**只有带 factor/offset 的类型是 Application**（写出应用类型 + 映射）；
   枚举和"只有单位、没有缩放"的类型是 Implementation（写出带 compu 的实现类型，不需要映射）。
