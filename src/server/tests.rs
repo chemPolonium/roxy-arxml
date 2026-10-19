@@ -40,6 +40,18 @@ fn app() -> Router {
     router(AppState::new())
 }
 
+#[test]
+fn a_wildcard_listener_opens_the_loopback_workbench() {
+    assert_eq!(
+        super::browser_url("0.0.0.0:3000".parse().expect("address")),
+        "http://127.0.0.1:3000/"
+    );
+    assert_eq!(
+        super::browser_url("127.0.0.1:3010".parse().expect("address")),
+        "http://127.0.0.1:3010/"
+    );
+}
+
 #[tokio::test]
 async fn the_sample_can_be_loaded_and_generated_from_the_api() {
     let app = app();

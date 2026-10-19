@@ -159,17 +159,82 @@ async fn static_file(uri: Uri) -> Response {
         .into_response()
 }
 
-/// Run the HTTP server. `ROXY_ADDR` overrides the default local address.
+/// Run the HTTP server. `ROXY_ADDR` overrides the default local address; the
+/// local workbench is opened in the default browser unless `ROXY_NO_OPEN=1`.
 pub async fn run() -> Result<(), String> {
     let address = std::env::var("ROXY_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = tokio::net::TcpListener::bind(&address)
         .await
         .map_err(|error| format!("Could not listen on {address}: {error}"))?;
-    println!("Roxy ARXML is serving on http://{address}");
+    let local = listener
+        .local_addr()
+        .map_err(|error| format!("Could not read the bound address: {error}"))?;
+    let url = browser_url(local);
+    println!("Roxy ARXML is serving on {url}");
+    if open_disabled() {
+        println!("Open {url} in your browser. Press Ctrl+C to stop.");
+    } else {
+        println!("Opening the Roxy ARXML workbench in your default browser…");
+        open_browser(&url);
+        println!("If it did not open, visit {url}. Press Ctrl+C to stop.");
+    }
     axum::serve(listener, router(AppState::new()))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await
         .map_err(|error| format!("HTTP server stopped: {error}"))
+}
+
+fn open_disabled() -> bool {
+    std::env::var("ROXY_NO_OPEN").is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
+/// A loopback URL even when the listener is bound to every interface.
+fn browser_url(address: std::net::SocketAddr) -> String {
+    let host = if address.ip().is_unspecified() {
+        "127.0.0.1".to_string()
+    } else {
+        address.ip().to_string()
+    };
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host
+    };
+    format!("http://{host}:{}/", address.port())
+}
+
+fn open_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", "", url]);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos", unix)))]
+    {
+        println!("Automatic browser launch is not supported on this platform.");
+        return;
+    }
+    if let Err(error) = command.spawn() {
+        println!("Could not open the browser automatically: {error}");
+    }
 }
