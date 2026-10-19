@@ -1,0 +1,137 @@
+//! JSON shapes exchanged with the Preact client.
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{
+    Comm, Counts, Diagnostic, ExportPlan, GenerationReport, IfModel, Kind, LogLine, Project,
+    RuleOption, Rules, Stage,
+};
+
+/// Everything the workbench needs to paint one revision of the project.
+#[derive(Serialize)]
+pub struct Snapshot {
+    pub name: String,
+    pub source_file: Option<String>,
+    pub mock: bool,
+    pub dirty: bool,
+    pub stage: Stage,
+    pub counts: Counts,
+    pub rules: Rules,
+    pub comm: Comm,
+    pub model: IfModel,
+    pub diagnostics: Vec<Diagnostic>,
+    pub generation: Option<GenerationReport>,
+    pub export_report: Option<crate::export::ExportReport>,
+    pub matrix_report: Option<crate::matrix_write::MatrixReport>,
+    pub export_ecus: Vec<u32>,
+    pub confirmed_types: Vec<String>,
+    pub logs: Vec<LogLine>,
+}
+
+impl Snapshot {
+    pub fn of(project: &Project) -> Self {
+        Self {
+            name: project.name.clone(),
+            source_file: project.source_file.clone(),
+            mock: project.mock,
+            dirty: project.dirty,
+            stage: project.stage,
+            counts: project.counts(),
+            rules: project.rules.clone(),
+            comm: project.comm.clone(),
+            model: project.model.clone(),
+            diagnostics: project.diagnostics.clone(),
+            generation: project.generation.clone(),
+            export_report: project.export_report.clone(),
+            matrix_report: project.matrix_report.clone(),
+            export_ecus: project.export_ecus.clone(),
+            confirmed_types: project.confirmed_types.clone(),
+            logs: project.logs.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct UploadedFile {
+    pub name: String,
+    /// Base64 of the file bytes. The backend does the DBC/UTF-8 decoding so a
+    /// browser does not need to know the source encoding.
+    pub data: String,
+}
+
+#[derive(Deserialize)]
+pub struct ImportRequest {
+    pub files: Vec<UploadedFile>,
+}
+
+#[derive(Deserialize)]
+pub struct RulesRequest {
+    pub rules: Rules,
+}
+
+#[derive(Deserialize)]
+pub struct InspectRequest {
+    pub kind: Kind,
+    pub id: u32,
+}
+
+#[derive(Serialize)]
+pub struct InspectResponse {
+    pub description: String,
+    pub groups: Vec<crate::model::Group>,
+    pub notes: Vec<Diagnostic>,
+}
+
+#[derive(Serialize)]
+pub struct RuleSection {
+    pub title: &'static str,
+    pub options: Vec<RuleOption>,
+}
+
+#[derive(Serialize)]
+pub struct RuleOptionsResponse {
+    pub sections: Vec<RuleSection>,
+    pub example: String,
+}
+
+#[derive(Serialize)]
+pub struct FileResponse<T> {
+    pub filename: String,
+    pub content: String,
+    pub report: T,
+}
+
+#[derive(Deserialize)]
+pub struct ExportEcusRequest {
+    pub ecus: Vec<u32>,
+}
+
+#[derive(Deserialize)]
+pub struct ObjectRequest {
+    pub kind: Kind,
+    pub id: u32,
+}
+
+#[derive(Deserialize)]
+pub struct RenameRequest {
+    pub kind: Kind,
+    pub id: u32,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+pub struct TypeIdsRequest {
+    #[serde(default)]
+    pub ids: Vec<u32>,
+}
+
+#[derive(Deserialize)]
+pub struct TypeNameRequest {
+    pub name: String,
+}
+
+#[derive(Serialize)]
+pub struct PlanResponse {
+    pub plan: ExportPlan,
+    pub summary: String,
+}

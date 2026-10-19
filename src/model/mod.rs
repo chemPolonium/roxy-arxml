@@ -497,7 +497,7 @@ impl Diagnostic {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct LogLine {
     pub text: String,
     pub phase: Phase,
@@ -507,7 +507,7 @@ pub struct LogLine {
 // Project
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Counts {
     pub ecus: usize,
     pub networks: usize,
@@ -520,7 +520,7 @@ pub struct Counts {
     pub types: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize)]
 pub enum Stage {
     #[default]
     Empty,
@@ -764,15 +764,17 @@ mod validate;
 
 pub use build::build_generation;
 pub use export::{ExportPlan, plan_export};
-pub use properties::{Field, Group, Row, Value, properties};
+pub use properties::{Group, properties};
+#[cfg(test)]
+pub use properties::Value;
 pub(crate) use build::known_base;
 pub use apply::{
-    apply_generation, clear_type_confirmation, confirm_data_types, preview_generation,
-    reset_to_rules, review_queue, reviewable_types,
+    apply_generation, clear_type_confirmation, confirm_data_types, reviewable_types,
 };
+#[cfg(test)]
+pub use apply::{preview_generation, reset_to_rules, review_queue};
 pub use generation::plan_generation;
 pub use report::{Fix, GenerationReport, ReportKind, ReportLine};
-#[cfg(test)]
 pub use rules::RuleOption;
 pub use rules::{
     Grouping, Naming, Rules, TypeMapping, describe_grouping, describe_naming,

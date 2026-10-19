@@ -1,0 +1,492 @@
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { Key, PlanResponse, RuleOptionsResponse, Rules, Snapshot } from "./types";
+import { api, download, readBase64 } from "./api";
+import { DataTable } from "./components/Table";
+import { Inspector } from "./components/Inspector";
+import { RulesPage } from "./components/RulesPage";
+import { HelpPage } from "./components/HelpPage";
+import { ExportPreview } from "./components/ExportPreview";
+import { Reports, reportHeadline, type BottomTab } from "./components/Reports";
+import { PAGES, countFor, nameOf, tableFor, type PageId } from "./pages";
+
+const STAGE_LABEL: Record<Snapshot["stage"], string> = {
+  Empty: "Nothing imported",
+  Imported: "Matrix imported",
+  Generated: "Interfaces generated",
+  Validated: "Validated",
+  Exported: "Exported",
+};
+
+export function App() {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [page, setPage] = useState<PageId>("overview");
+  const [selected, setSelected] = useState<Key | null>(null);
+  const [inspect, setInspect] = useState<Awaited<ReturnType<typeof api.inspect>> | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [options, setOptions] = useState<RuleOptionsResponse | null>(null);
+  const [plan, setPlan] = useState<PlanResponse | null>(null);
+  const [bottom, setBottom] = useState<BottomTab>("problems");
+  const [filter, setFilter] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    api
+      .state()
+      .then(setSnapshot)
+      .catch((reason: unknown) => setError(String(reason)));
+  }, []);
+
+  useEffect(() => {
+    if (!selected || !snapshot) {
+      setInspect(null);
+      return;
+    }
+    let live = true;
+    setInspectLoading(true);
+    api
+      .inspect(selected.kind, selected.id)
+      .then((value) => {
+        if (live) setInspect(value);
+      })
+      .catch((reason: unknown) => {
+        if (live) setError(String(reason));
+      })
+      .finally(() => {
+        if (live) setInspectLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [selected, snapshot]);
+
+  useEffect(() => {
+    if (page !== "rules" || !snapshot || snapshot.comm.signals.length === 0) return;
+    api
+      .ruleOptions()
+      .then(setOptions)
+      .catch((reason: unknown) => setError(String(reason)));
+  }, [page, snapshot]);
+
+  useEffect(() => {
+    if (page !== "export" || !snapshot) return;
+    api
+      .exportPlan()
+      .then(setPlan)
+      .catch((reason: unknown) => setError(String(reason)));
+  }, [page, snapshot]);
+
+  const run = async (work: () => Promise<Snapshot>, after?: (next: Snapshot) => void) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await work();
+      setSnapshot(next);
+      after?.(next);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const generate = (next: Snapshot) => {
+    const ask = next.generation?.lines.find(
+      (line) =>
+        line.object != null &&
+        (line.kind === "Conflict" ||
+          line.kind === "NeedsReview" ||
+          line.kind === "Skipped" ||
+          line.kind === "Blocked"),
+    );
+    if (ask?.object) setSelected(ask.object);
+    setBottom("generation");
+  };
+
+  const loadSample = () =>
+    run(async () => {
+      const next = await api.sample();
+      setPage("signals");
+      setSelected(null);
+      return next;
+    });
+
+  const importFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const uploaded = await Promise.all(
+        Array.from(files).map(async (file) => ({
+          name: file.name,
+          data: await readBase64(file),
+        })),
+      );
+      const next = await api.importFiles(uploaded);
+      setSnapshot(next);
+      setPage("signals");
+      setSelected(null);
+      setBottom("problems");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const generateNow = () =>
+    run(api.generate, generate);
+
+  const validate = () =>
+    run(api.validate, () => setBottom("problems"));
+
+  const confirmTypes = () =>
+    run(api.confirmTypes, (next) => {
+      generate(next);
+      setBottom("generation");
+    });
+
+  const exportArxml = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const file = await api.exportArxml();
+      if (file.content) download(file.filename, file.content);
+      const next = await api.state();
+      setSnapshot(next);
+      setBottom("export");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveMatrix = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const file = await api.saveMatrix();
+      if (file.content) download(file.filename, file.content);
+      const next = await api.state();
+      setSnapshot(next);
+      setBottom("matrix");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyRules = (rules: Rules) =>
+    run(
+      async () => {
+        await api.updateRules(rules);
+        return api.generate();
+      },
+      (next) => {
+        generate(next);
+        setOptions(null);
+        void api.ruleOptions().then(setOptions);
+      },
+    );
+
+  const setExportEcus = (ecus: number[]) =>
+    run(() => api.exportEcus(ecus));
+
+  const renameSelected = (key: Key) => {
+    if (!snapshot) return;
+    const current = nameOf(snapshot, key);
+    const name = window.prompt(`New name for ${current || key.kind}`, current);
+    if (name == null || name.trim() === "" || name.trim() === current) return;
+    void run(() => api.rename(key.kind, key.id, name.trim()));
+  };
+
+  const deleteSelected = (key: Key) => {
+    if (!snapshot) return;
+    const name = nameOf(snapshot, key);
+    if (!window.confirm(`Delete ${name || key.kind}? This removes its dependent objects too.`)) {
+      return;
+    }
+    void run(
+      () => api.deleteObject(key.kind, key.id),
+      () => {
+        setSelected(null);
+        setInspect(null);
+      },
+    );
+  };
+
+  if (!snapshot) {
+    return <div className="boot">Connecting to the Roxy backend…</div>;
+  }
+
+  const table = tableFor(snapshot, page);
+  const pageInfo = PAGES.find((item) => item.id === page);
+  const reviewCount = snapshot.model.types.filter((type) => type.needs_review).length;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="logo">R</span>
+          <div>
+            <h1>{snapshot.name || "Untitled project"}</h1>
+            <div className="subtle">
+              {STAGE_LABEL[snapshot.stage]}
+              {snapshot.source_file ? ` · ${snapshot.source_file}` : ""}
+              {snapshot.mock ? " · sample model" : ""}
+            </div>
+          </div>
+        </div>
+        <div className="actions">
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".arxml,.xml,.dbc"
+            multiple
+            hidden
+            onChange={(event) => {
+              void importFiles((event.currentTarget as HTMLInputElement).files);
+              (event.currentTarget as HTMLInputElement).value = "";
+            }}
+          />
+          <button disabled={busy} onClick={() => fileInput.current?.click()}>
+            Import Matrix
+          </button>
+          <button disabled={busy} onClick={() => void loadSample()}>
+            Load Sample
+          </button>
+          <button className="primary" disabled={busy} onClick={() => void generateNow()}>
+            Generate Interfaces
+          </button>
+          <button disabled={busy} onClick={() => void validate()}>
+            Validate
+          </button>
+          <button disabled={busy} onClick={() => setPage("rules")}>
+            Rules
+          </button>
+          <button disabled={busy || snapshot.counts.elements === 0} onClick={() => void exportArxml()}>
+            Export ARXML
+          </button>
+          <button disabled={busy || snapshot.counts.signals === 0} onClick={() => void saveMatrix()}>
+            Save Matrix
+          </button>
+        </div>
+      </header>
+
+      {error && (
+        <div className="error-bar">
+          <span>{error}</span>
+          <button className="link" onClick={() => setError(null)}>
+            dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="workspace">
+        <nav className="sidebar">
+          <div className="sidebar-title">PAGES</div>
+          {PAGES.map((item) => (
+            <button
+              key={item.id}
+              className={page === item.id ? "page-row active" : "page-row"}
+              onClick={() => setPage(item.id)}
+            >
+              <span>{item.label}</span>
+              {countFor(snapshot, item.id) > 0 && (
+                <span className="page-count">{countFor(snapshot, item.id)}</span>
+              )}
+            </button>
+          ))}
+          <div className="sidebar-summary">
+            <div>{snapshot.counts.signals} signals</div>
+            <div>{snapshot.counts.interfaces} interfaces</div>
+            <div>{snapshot.counts.elements} data elements</div>
+            <div>{snapshot.counts.types} data types</div>
+          </div>
+        </nav>
+
+        <main className="main">
+          <div className="main-head">
+            <div>
+              <h2>{pageInfo?.label ?? "Workbench"}</h2>
+              <span className="subtle">{reportHeadline(snapshot)}</span>
+            </div>
+            {page !== "overview" && page !== "rules" && page !== "help" && page !== "export" && (
+              <input
+                className="filter"
+                placeholder="Filter rows…"
+                value={filter}
+                onInput={(event) => setFilter((event.currentTarget as HTMLInputElement).value)}
+              />
+            )}
+            {page === "types" && reviewCount > 0 && (
+              <button className="primary" disabled={busy} onClick={() => void confirmTypes()}>
+                Confirm {reviewCount} data types
+              </button>
+            )}
+          </div>
+
+          <div className="main-body">
+            {page === "overview" ? (
+              <Overview
+                snapshot={snapshot}
+                onGenerate={() => void generateNow()}
+                onExportEcus={(ecus) => void setExportEcus(ecus)}
+              />
+            ) : page === "rules" ? (
+              <RulesPage
+                snapshot={snapshot}
+                options={options}
+                busy={busy}
+                onApply={(rules) => void applyRules(rules)}
+              />
+            ) : page === "help" ? (
+              <HelpPage />
+            ) : page === "export" ? (
+              <ExportPreview
+                plan={plan?.plan ?? null}
+                summary={plan?.summary ?? "No export plan yet."}
+                busy={busy}
+                onExport={() => void exportArxml()}
+                onSelect={(key) => {
+                  setSelected(key);
+                  const target = PAGES.find((item) => item.kind === key.kind);
+                  if (target) setPage(target.id);
+                }}
+              />
+            ) : (
+              <DataTable
+                model={table}
+                selected={selected}
+                filter={filter}
+                onSelect={(key) => setSelected(key)}
+              />
+            )}
+          </div>
+        </main>
+
+        <Inspector
+          inspect={inspect}
+          selected={selected}
+          loading={inspectLoading}
+          onSelect={(key) => {
+            setSelected(key);
+            const target = PAGES.find((item) => item.kind === key.kind);
+            if (target) setPage(target.id);
+          }}
+          onRename={renameSelected}
+          onDelete={deleteSelected}
+        />
+      </div>
+
+      <Reports
+        snapshot={snapshot}
+        tab={bottom}
+        onTab={setBottom}
+        onSelect={(key) => {
+          setSelected(key);
+          const target = PAGES.find((item) => item.kind === key.kind);
+          if (target) setPage(target.id);
+        }}
+      />
+      {busy && <div className="busy">Working…</div>}
+    </div>
+  );
+}
+
+function Overview({
+  snapshot,
+  onGenerate,
+  onExportEcus,
+}: {
+  snapshot: Snapshot;
+  onGenerate: () => void;
+  onExportEcus: (ecus: number[]) => void;
+}) {
+  const warnings = snapshot.diagnostics.filter((item) => item.severity === "Warning").length;
+  const errors = snapshot.diagnostics.filter((item) => item.severity === "Error").length;
+  const allEcus = snapshot.comm.ecus.map((ecu) => ecu.id);
+  const selectedEcus =
+    snapshot.export_ecus.length === 0 ? new Set(allEcus) : new Set(snapshot.export_ecus);
+  const cards = [
+    ["Signals", snapshot.counts.signals],
+    ["PDUs", snapshot.counts.pdus],
+    ["Frames", snapshot.counts.frames],
+    ["ECUs", snapshot.counts.ecus],
+    ["Interfaces", snapshot.counts.interfaces],
+    ["Data elements", snapshot.counts.elements],
+    ["Data types", snapshot.counts.types],
+  ] as const;
+
+  return (
+    <div className="overview">
+      <div className="cards">
+        {cards.map(([label, value]) => (
+          <div className="card" key={label}>
+            <span>{label}</span>
+            <strong>{value}</strong>
+          </div>
+        ))}
+      </div>
+      <div className="overview-row">
+        <section className="panel">
+          <h3>Current model</h3>
+          <p>{reportHeadline(snapshot)}</p>
+          <p className="hint">
+            {errors} error(s), {warnings} warning(s). Generate after changing the matrix
+            or the mapping rules.
+          </p>
+          <button className="primary" onClick={onGenerate} disabled={snapshot.counts.signals === 0}>
+            Generate Interfaces
+          </button>
+        </section>
+        <section className="panel">
+          <h3>Workflow</h3>
+          <ol>
+            <li>Import an ARXML or DBC matrix, or load the sample.</li>
+            <li>Review the pages and the Problems panel.</li>
+            <li>Adjust Mapping Rules, then Generate Interfaces.</li>
+            <li>Validate, then export the ARXML for System Composer.</li>
+          </ol>
+        </section>
+      </div>
+      <section className="panel">
+        <h3>Export scope</h3>
+        {snapshot.comm.ecus.length === 0 ? (
+          <p className="hint">No ECUs loaded.</p>
+        ) : (
+          <>
+            <p className="hint">
+              The dependency closure of the ticked ECUs is written. All ECUs are in
+              scope when none is selected explicitly.
+            </p>
+            <div className="ecu-list">
+              {snapshot.comm.ecus.map((ecu) => {
+                const checked = selectedEcus.has(ecu.id);
+                return (
+                  <label className="check" key={ecu.id}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {
+                        const next = new Set(selectedEcus);
+                        if (checked) next.delete(ecu.id);
+                        else next.add(ecu.id);
+                        const ids = allEcus.filter((id) => next.has(id));
+                        onExportEcus(ids.length === allEcus.length ? [] : ids);
+                      }}
+                    />
+                    {ecu.name}
+                  </label>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

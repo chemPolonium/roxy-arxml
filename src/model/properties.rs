@@ -6,7 +6,7 @@ use super::*;
 // Properties, for the inspector
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub enum Value {
     Text(String),
     Bool(bool),
@@ -20,7 +20,7 @@ pub enum Value {
     Refs(Vec<(String, Key)>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Field {
     None,
     ElementName(u32),
@@ -28,7 +28,7 @@ pub enum Field {
     ElementType(u32),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Row {
     pub label: String,
     pub value: Value,
@@ -57,7 +57,7 @@ impl Row {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Group {
     pub title: &'static str,
     pub rows: Vec<Row>,

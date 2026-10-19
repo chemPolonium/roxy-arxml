@@ -6,14 +6,14 @@ use super::*;
 // Export planning
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ExportItem {
     pub key: Key,
     pub name: String,
     pub detail: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct ExportPlan {
     pub interfaces: Vec<ExportItem>,
     pub elements: Vec<ExportItem>,

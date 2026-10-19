@@ -1,0 +1,129 @@
+//! HTTP API and static-file host for the web UI.
+//!
+//! The Rust side owns the matrix, the generator and the writers. The frontend
+//! fetches a `Snapshot`, sends commands, and renders the result; it never parses
+//! or writes ARXML itself.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use rust_embed::RustEmbed;
+use tokio::sync::RwLock;
+use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
+
+use crate::model::Project;
+
+mod dto;
+mod handlers;
+#[cfg(test)]
+mod tests;
+
+pub use dto::*;
+
+/// The Vite build is embedded so one executable can serve the whole UI on its
+/// local port. `web/dist` is built by `pnpm run build` before `cargo build`.
+#[derive(RustEmbed)]
+#[folder = "web/dist"]
+struct Assets;
+
+/// The single-user application state. A local Roxy instance serves one project;
+/// commands are serialized by the async `RwLock`.
+#[derive(Clone)]
+pub struct AppState {
+    project: Arc<RwLock<Project>>,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        Self {
+            project: Arc::new(RwLock::new(Project::default())),
+        }
+    }
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    let api = Router::new()
+        .route("/state", get(handlers::state))
+        .route("/sample", post(handlers::sample))
+        .route("/import", post(handlers::import_matrix))
+        .route("/generate", post(handlers::generate))
+        .route("/validate", post(handlers::validate))
+        .route("/types/confirm", post(handlers::confirm_types))
+        .route("/types/clear", post(handlers::clear_type))
+        .route("/rules", post(handlers::update_rules))
+        .route("/rules/options", get(handlers::rule_options))
+        .route("/inspect", post(handlers::inspect))
+        .route("/export-plan", get(handlers::export_plan))
+        .route("/export", post(handlers::export))
+        .route("/matrix/save", post(handlers::save_matrix))
+        .route("/export-ecus", post(handlers::export_ecus))
+        .route("/matrix/rename", post(handlers::rename_object))
+        .route("/matrix/delete", post(handlers::delete_object))
+        .fallback(handlers::api_not_found)
+        .with_state(state);
+
+    Router::new()
+        .nest("/api", api)
+        .fallback(static_file)
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http())
+}
+
+/// Serve the embedded Vite build. Unknown paths fall back to `index.html` so a
+/// browser refresh on the workbench keeps working.
+async fn static_file(uri: Uri) -> Response {
+    let requested = uri.path().trim_start_matches('/');
+    let fallback = requested.is_empty() || !requested.contains('.');
+    let path = if requested.is_empty() {
+        "index.html"
+    } else {
+        requested
+    };
+    let Some(file) = Assets::get(path).or_else(|| {
+        if fallback {
+            Assets::get("index.html")
+        } else {
+            None
+        }
+    }) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let served_path = if Assets::get(path).is_some() {
+        path
+    } else {
+        "index.html"
+    };
+    let mime = mime_guess::from_path(served_path).first_or_octet_stream();
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, mime.as_ref())],
+        Body::from(file.data.into_owned()),
+    )
+        .into_response()
+}
+
+/// Run the HTTP server. `ROXY_ADDR` overrides the default local address.
+pub async fn run() -> Result<(), String> {
+    let address = std::env::var("ROXY_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
+    let listener = tokio::net::TcpListener::bind(&address)
+        .await
+        .map_err(|error| format!("Could not listen on {address}: {error}"))?;
+    println!("Roxy ARXML is serving on http://{address}");
+    axum::serve(listener, router(AppState::new()))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+        .map_err(|error| format!("HTTP server stopped: {error}"))
+}

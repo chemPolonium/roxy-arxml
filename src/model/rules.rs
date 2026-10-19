@@ -181,6 +181,7 @@ pub fn describe_type_mapping(value: TypeMapping) -> String {
 }
 
 /// One choice of a rule, with what it would produce on the matrix that is loaded.
+#[derive(Clone, Debug, Serialize)]
 pub struct RuleOption {
     pub name: String,
     pub result: String,

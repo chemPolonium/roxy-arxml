@@ -1,0 +1,320 @@
+export type Kind =
+  | "Ecu"
+  | "Network"
+  | "Frame"
+  | "Pdu"
+  | "Signal"
+  | "SignalGroup"
+  | "Interface"
+  | "DataElement"
+  | "DataType"
+  | "Rule";
+
+export type Severity = "Error" | "Warning" | "Info";
+export type GenStatus = "Generated" | "Modified" | "Conflict" | "Orphaned";
+export type Issue = "Ok" | "Warning" | "Error";
+export type Stage = "Empty" | "Imported" | "Generated" | "Validated" | "Exported";
+export type ByteOrder = "MostSignificantFirst" | "LeastSignificantFirst";
+export type TypeCategory = "Implementation" | "Application" | "Candidate";
+
+export interface Key {
+  kind: Kind;
+  id: number;
+}
+
+export interface Ecu {
+  id: number;
+  name: string;
+  networks: number[];
+}
+
+export interface Network {
+  id: number;
+  name: string;
+  cluster: string;
+  medium: string;
+  ecus: number[];
+}
+
+export interface Frame {
+  id: number;
+  name: string;
+  can_id: number;
+  network: number;
+  pdu: number;
+  length: number;
+  cycle_ms: number | null;
+}
+
+export interface Pdu {
+  id: number;
+  name: string;
+  length: number;
+  frame: number | null;
+  sender: number;
+  receivers: number[];
+  signals: number[];
+}
+
+export interface Signal {
+  id: number;
+  name: string;
+  pdu: number;
+  start_bit: number;
+  length: number;
+  signed: boolean;
+  byte_order: ByteOrder;
+  factor: number;
+  offset: number;
+  min: number;
+  max: number;
+  unit: string | null;
+  values: [number, string][];
+  base_type: string | null;
+  comment: string | null;
+  duplicate_of: number | null;
+}
+
+export interface SignalGroup {
+  id: number;
+  name: string;
+  signals: number[];
+}
+
+export interface Comm {
+  ecus: Ecu[];
+  networks: Network[];
+  frames: Frame[];
+  pdus: Pdu[];
+  signals: Signal[];
+  groups: SignalGroup[];
+}
+
+export interface DataType {
+  id: number;
+  name: string;
+  category: TypeCategory;
+  impl_type: string;
+  size_bits: number;
+  unit: string | null;
+  values: [number, string][];
+  factor: number | null;
+  offset: number | null;
+  needs_review: boolean;
+}
+
+export interface DataElement {
+  id: number;
+  name: string;
+  interface_id: number;
+  data_type: number | null;
+  source_signal: number | null;
+  access: string;
+  status: GenStatus;
+  note: string | null;
+}
+
+export interface Interface {
+  id: number;
+  name: string;
+  package: string;
+  elements: number[];
+  source: string;
+}
+
+export interface IfModel {
+  interfaces: Interface[];
+  elements: DataElement[];
+  types: DataType[];
+}
+
+export type Grouping = "PerFrame" | "PerSendingEcu" | "PerNetwork" | "PerSignalGroup" | "SingleInterface";
+export type Naming = "KeepSignalName" | "UpperCamel" | "PrefixEcu";
+export type TypeMapping = "Conservative" | "WithApplicationTypes";
+
+export interface Rules {
+  grouping: Grouping;
+  naming: Naming;
+  type_mapping: TypeMapping;
+  package: string;
+  interface_prefix: string;
+  skip_duplicate_signals: boolean;
+  excluded_pdus: number[];
+}
+
+export interface Fix {
+  ConfirmType?: number;
+  ResetElement?: number;
+}
+
+export interface Diagnostic {
+  severity: Severity;
+  code: string;
+  message: string;
+  object: Key | null;
+  arxml_path: string | null;
+  source_file: string | null;
+  suggested_action: string | null;
+  phase: string;
+  fix: Fix | null;
+}
+
+export type ReportKind =
+  | "Created"
+  | "Kept"
+  | "Changed"
+  | "Skipped"
+  | "Conflict"
+  | "NeedsReview"
+  | "Note"
+  | "Removed"
+  | "Blocked";
+
+export interface ReportLine {
+  kind: ReportKind;
+  code: string;
+  object: Key | null;
+  subject: string;
+  reason: string;
+  action: string | null;
+  fix: Fix | null;
+}
+
+export interface GenerationReport {
+  stamp: string;
+  applied: boolean;
+  rules: Rules;
+  created: number;
+  interfaces: number;
+  types: number;
+  lines: ReportLine[];
+}
+
+export interface ExportReport {
+  stamp: string;
+  path: string | null;
+  interfaces: number;
+  elements: number;
+  types: number;
+  lines: ReportLine[];
+}
+
+export interface MatrixReport {
+  stamp: string;
+  path: string | null;
+  ecus: number;
+  networks: number;
+  frames: number;
+  pdus: number;
+  signals: number;
+  groups: number;
+  lines: ReportLine[];
+}
+
+export interface Counts {
+  ecus: number;
+  networks: number;
+  frames: number;
+  pdus: number;
+  signals: number;
+  groups: number;
+  interfaces: number;
+  elements: number;
+  types: number;
+}
+
+export interface LogLine {
+  text: string;
+  phase: string;
+}
+
+export interface Snapshot {
+  name: string;
+  source_file: string | null;
+  mock: boolean;
+  dirty: boolean;
+  stage: Stage;
+  counts: Counts;
+  rules: Rules;
+  comm: Comm;
+  model: IfModel;
+  diagnostics: Diagnostic[];
+  generation: GenerationReport | null;
+  export_report: ExportReport | null;
+  matrix_report: MatrixReport | null;
+  export_ecus: number[];
+  confirmed_types: string[];
+  logs: LogLine[];
+}
+
+export type Value =
+  | { Text: string }
+  | { Bool: boolean }
+  | "Empty"
+  | { Ref: { label: string; target: Key } }
+  | { Refs: [string, Key][] };
+
+export type Field =
+  | "None"
+  | { ElementName: number }
+  | { ElementComment: number }
+  | { ElementType: number };
+
+export interface Row {
+  label: string;
+  value: Value;
+  editable: Field;
+  tooltip: string | null;
+}
+
+export interface Group {
+  title: string;
+  rows: Row[];
+}
+
+export interface InspectResponse {
+  description: string;
+  groups: Group[];
+  notes: Diagnostic[];
+}
+
+export interface RuleOption {
+  name: string;
+  result: string;
+  current: boolean;
+}
+
+export interface RuleSection {
+  title: string;
+  options: RuleOption[];
+}
+
+export interface RuleOptionsResponse {
+  sections: RuleSection[];
+  example: string;
+}
+
+export interface ExportItem {
+  key: Key;
+  name: string;
+  detail: string;
+}
+
+export interface ExportPlan {
+  interfaces: ExportItem[];
+  elements: ExportItem[];
+  types: ExportItem[];
+  excluded: [Key, string, string, string][];
+  blockers: Diagnostic[];
+}
+
+export interface PlanResponse {
+  plan: ExportPlan;
+  summary: string;
+}
+
+export interface FileResponse<T> {
+  filename: string;
+  content: string;
+  report: T;
+}

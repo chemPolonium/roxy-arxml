@@ -1,0 +1,149 @@
+//! API-level tests: the frontend contract must be exercised without a browser.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use super::{AppState, router};
+
+async fn call(app: &Router, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        }))
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    let status = response.status();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    (status, value)
+}
+
+fn app() -> Router {
+    router(AppState::new())
+}
+
+#[tokio::test]
+async fn the_sample_can_be_loaded_and_generated_from_the_api() {
+    let app = app();
+    let (status, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sample["counts"]["signals"], 27);
+    assert_eq!(sample["mock"], true);
+
+    let (status, generated) = call(&app, Method::POST, "/api/generate", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(generated["counts"]["interfaces"], 7);
+    assert_eq!(generated["counts"]["elements"], 26);
+    assert!(
+        generated["generation"]["lines"]
+            .as_array()
+            .expect("report lines")
+            .iter()
+            .all(|line| line["kind"] != "Conflict" && line["kind"] != "Blocked"),
+        "the sample must generate without errors"
+    );
+}
+
+#[tokio::test]
+async fn the_export_endpoint_returns_a_checked_document() {
+    let app = app();
+    call(&app, Method::POST, "/api/sample", Value::Null).await;
+    call(&app, Method::POST, "/api/generate", Value::Null).await;
+    let (status, body) = call(&app, Method::POST, "/api/export", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let content = body["content"].as_str().expect("ARXML body");
+    assert!(content.contains("<SENDER-RECEIVER-INTERFACE>"));
+    assert!(content.contains("<SHORT-NAME>EngineStatus</SHORT-NAME>"));
+    assert_eq!(
+        crate::export::check_references(content),
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_api_route_is_a_404_not_the_index_page() {
+    let (status, _) = call(&app(), Method::GET, "/api/nope", Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_inspector_returns_clickable_used_by_references() {
+    let app = app();
+    call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let (_, generated) = call(&app, Method::POST, "/api/generate", Value::Null).await;
+    let type_id = generated["model"]["types"][0]["id"]
+        .as_u64()
+        .expect("a type id");
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/inspect",
+        json!({"kind": "DataType", "id": type_id}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = body["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .flat_map(|group| group["rows"].as_array().into_iter().flatten())
+        .collect::<Vec<_>>();
+    let used_by = rows
+        .iter()
+        .find(|row| row["label"] == "Used by")
+        .expect("Used by row");
+    assert!(
+        used_by["value"]["Refs"].is_array(),
+        "Used by must be a list of references: {used_by}"
+    );
+}
+
+#[tokio::test]
+async fn rules_are_updated_and_priced_on_the_current_matrix() {
+    let app = app();
+    call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/rules",
+        json!({
+            "rules": {
+                "grouping": "PerFrame",
+                "naming": "KeepSignalName",
+                "type_mapping": "Conservative",
+                "package": "/ApplicationDataTypes",
+                "interface_prefix": "",
+                "skip_duplicate_signals": true,
+                "excluded_pdus": []
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["rules"]["interface_prefix"], "");
+
+    let (status, options) = call(&app, Method::GET, "/api/rules/options", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !options["sections"].as_array().expect("sections").is_empty(),
+        "the sample must price the rule choices"
+    );
+}

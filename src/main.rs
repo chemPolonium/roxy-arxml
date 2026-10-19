@@ -1,11 +1,14 @@
 //! Roxy ARXML — browse a communication matrix, generate the software interface
 //! model, validate it, and export ARXML for System Composer.
 //!
-//! Phase 0 is the UI prototype: the workbench is real, the communication model
-//! is the labelled sample in `mock`, and ARXML reading/writing is reported as
-//! not implemented rather than faked.
+//! The Rust side is the application backend: it owns the matrix, the generator
+//! and the writers. The Preact frontend talks to it over the JSON API in
+//! `server`; the CLI modes below stay available for CI and regression checks.
 
-mod app;
+// The core is exercised by the CLI and the test suite; some of its editor and
+// project-file operations are not exposed by the first web release yet.
+#![allow(dead_code)]
+
 mod arxml;
 mod dbc_import;
 #[cfg(test)]
@@ -13,9 +16,6 @@ mod dbc_import_tests;
 mod export;
 #[cfg(test)]
 mod export_tests;
-mod grid;
-mod help;
-mod history;
 mod import;
 #[cfg(test)]
 mod import_tests;
@@ -25,13 +25,13 @@ mod matrix_write_tests;
 mod matrix_write;
 mod mock;
 mod model;
-mod panels;
 mod project;
-mod style;
+mod server;
 
 use std::io::Write as _;
 
-fn main() {
+#[tokio::main]
+async fn main() {
     // Windows has no SIGPIPE; a closed pipe must not print a backtrace.
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -93,7 +93,10 @@ fn main() {
         };
         std::process::exit(sample_export(std::path::Path::new(out)));
     }
-    app::run();
+    if let Err(error) = server::run().await {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
 }
 
 /// Read the given files into (name, text) pairs; `-` reads stdin.
