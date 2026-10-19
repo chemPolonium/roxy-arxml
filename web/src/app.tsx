@@ -377,6 +377,11 @@ export function App() {
   const table = tableFor(snapshot, page);
   const pageInfo = PAGES.find((item) => item.id === page);
   const tablePage = !["overview", "rules", "help", "export"].includes(page);
+  const focusObject = (key: Key) => {
+    setSelected(key);
+    const target = PAGES.find((item) => item.kind === key.kind);
+    if (target) setPage(target.id);
+  };
   const matrixKind =
     pageInfo?.kind != null && isMatrixKind(pageInfo.kind) ? pageInfo.kind : null;
   const reviewCount = snapshot.model.types.filter((type) => type.needs_review).length;
@@ -543,18 +548,14 @@ export function App() {
                 summary={plan?.summary ?? "No export plan yet."}
                 busy={busy}
                 onExport={() => void exportArxml()}
-                onSelect={(key) => {
-                  setSelected(key);
-                  const target = PAGES.find((item) => item.kind === key.kind);
-                  if (target) setPage(target.id);
-                }}
+                onSelect={focusObject}
               />
             ) : (
               <DataTable
                 model={table}
                 selected={selected}
                 filter={filter}
-                onSelect={(key) => setSelected(key)}
+                onSelect={focusObject}
               />
             )}
           </div>
@@ -573,11 +574,7 @@ export function App() {
           inspect={inspect}
           selected={selected}
           loading={inspectLoading}
-          onSelect={(key) => {
-            setSelected(key);
-            const target = PAGES.find((item) => item.kind === key.kind);
-            if (target) setPage(target.id);
-          }}
+          onSelect={focusObject}
           onEdit={(key) => setEditor({ kind: key.kind, editKey: key })}
           onRename={renameSelected}
           onDelete={deleteSelected}
@@ -591,11 +588,7 @@ export function App() {
         onResizeStart={(event) => startResize("bottom", event)}
         onResetLayout={resetLayout}
         onTab={setBottom}
-        onSelect={(key) => {
-          setSelected(key);
-          const target = PAGES.find((item) => item.kind === key.kind);
-          if (target) setPage(target.id);
-        }}
+        onSelect={focusObject}
       />
       {editor && (
         <MatrixEditor
