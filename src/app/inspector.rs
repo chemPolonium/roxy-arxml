@@ -638,6 +638,25 @@ impl Workbench {
                         ))
                         .into_any_element()
                 }
+                model::Value::Refs(items) => v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_1()
+                    .children(items.into_iter().enumerate().map(|(index, (label, target))| {
+                        let page = page_for(target.kind);
+                        h_flex().w_full().min_w_0().child(style::reference(
+                            format!("{tag}-ref-{index}"),
+                            page.icon(),
+                            label,
+                            page.title(),
+                            tap(
+                                view.clone(),
+                                OpenObject { key: target },
+                                Workbench::action_open_object,
+                            ),
+                        ))
+                    }))
+                    .into_any_element(),
                 model::Value::Text(text) => {
                     let label = Label::new(text).text_sm();
                     match row.tooltip {

@@ -152,14 +152,18 @@ fn the_type_inspector_lists_the_elements_that_use_it() {
                 > 1
         })
         .expect("a type shared by more than one data element");
-    let expected = project
+    let expected: Vec<(String, Key)> = project
         .model
         .elements
         .iter()
         .filter(|element| element.data_type == Some(data_type.id))
-        .map(|element| element.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+        .map(|element| {
+            (
+                element.name.clone(),
+                Key::new(Kind::DataElement, element.id),
+            )
+        })
+        .collect();
 
     let groups = properties(&project, Key::new(Kind::DataType, data_type.id));
     let row = groups
@@ -168,12 +172,12 @@ fn the_type_inspector_lists_the_elements_that_use_it() {
         .find(|row| row.label == "Used by")
         .expect("the Used by row");
     assert!(
-        matches!(&row.value, Value::Text(text) if text == &expected),
-        "the Used by row must list the elements, got {:?}",
+        matches!(&row.value, Value::Refs(items) if items == &expected),
+        "the Used by row must be a list of clickable element references, got {:?}",
         row.value
     );
     assert!(
-        !expected.chars().all(|ch| ch.is_ascii_digit()),
+        expected.len() > 1,
         "the row must not be a bare count"
     );
 }

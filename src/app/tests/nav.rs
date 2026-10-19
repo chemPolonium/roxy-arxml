@@ -273,3 +273,79 @@ fn the_data_types_page_shows_the_used_by_count(cx: &mut TestAppContext) {
         "the table's Used by cell must show the count, not the names"
     );
 }
+
+/// The count button opens the type; every name in the inspector list is a
+/// button that opens that data element.
+#[gpui_kit::test]
+fn the_used_by_list_items_are_clickable(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |this, cx| {
+            this.load_sample(None, window, cx);
+            this.regenerate(window, cx);
+            this.show_page(Page::DataTypes, window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .expect("generate and open Data Types");
+
+    let key = view.read_with(cx, |view, app| {
+        let grid = view.grids[&Page::DataTypes].read(app).delegate();
+        *grid
+            .rows
+            .iter()
+            .find(|key| {
+                view.project
+                    .model
+                    .elements
+                    .iter()
+                    .filter(|element| element.data_type == Some(key.id))
+                    .count()
+                    > 1
+            })
+            .expect("a type shared by more than one element")
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(OpenObject { key }), cx);
+        window.render_frame(cx);
+    })
+    .expect("open the type");
+
+    let (target, group, row_index) = view.read_with(cx, |view, _| {
+        let (_, selected, groups) = view
+            .inspector_rows
+            .as_ref()
+            .expect("the inspector has the type");
+        assert_eq!(*selected, key, "the type must be the selected object");
+        let (group, groups) = groups
+            .iter()
+            .enumerate()
+            .find(|(_, group)| group.title == "Validation")
+            .expect("the Validation group");
+        let (row_index, row) = groups
+            .rows
+            .iter()
+            .enumerate()
+            .find(|(_, row)| row.label == "Used by")
+            .expect("the Used by row");
+        let target = match &row.value {
+            crate::model::Value::Refs(items) => items[0].1,
+            other => panic!("Used by must be a list of buttons, got {other:?}"),
+        };
+        (target, group, row_index)
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click(format!("prop-{group}-{row_index}-ref-0"), cx);
+        window.render_frame(cx);
+    })
+    .expect("click the first Used by item");
+
+    let selected = view.read_with(cx, |view, _| view.selected);
+    assert_eq!(
+        selected,
+        Some(target),
+        "a Used by list item must open its data element"
+    );
+}

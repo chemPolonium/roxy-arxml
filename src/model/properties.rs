@@ -16,6 +16,8 @@ pub enum Value {
         label: String,
         target: Key,
     },
+    /// A list of clickable references, one button per object.
+    Refs(Vec<(String, Key)>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -636,12 +638,16 @@ fn type_properties(project: &Project, id: u32) -> Vec<Group> {
                     if used_by.is_empty() {
                         Value::Text("none".into())
                     } else {
-                        Value::Text(
+                        Value::Refs(
                             used_by
                                 .iter()
-                                .map(|element| element.name.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", "),
+                                .map(|element| {
+                                    (
+                                        element.name.clone(),
+                                        Key::new(Kind::DataElement, element.id),
+                                    )
+                                })
+                                .collect(),
                         )
                     },
                 ),
