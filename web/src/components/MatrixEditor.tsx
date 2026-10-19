@@ -348,7 +348,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       }}
     >
       <form
-        className={kind === "Frame" ? "modal frame-modal" : "modal"}
+        className={
+          kind === "Frame"
+            ? "modal frame-modal"
+            : kind === "Pdu"
+              ? "modal frame-modal pdu-modal"
+              : "modal"
+        }
         onSubmit={(event) => void submit(event)}
       >
         <div className="modal-head">
@@ -633,70 +639,137 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
 
           {kind === "Pdu" && (
             <>
-              <label className="field">
-                <span>Length (byte)</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="1500"
-                  value={length}
-                  onInput={(event) =>
-                    setLength((event.currentTarget as HTMLInputElement).value)
-                  }
-                />
-              </label>
-              <label className="field">
-                <span>Frame</span>
-                <select
-                  value={frameId}
-                  onChange={(event) =>
-                    setFrameId((event.currentTarget as HTMLSelectElement).value)
-                  }
-                >
-                  <option value="">(none)</option>
-                  {snapshot.comm.frames.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Sender</span>
-                <select
-                  value={sender}
-                  onChange={(event) =>
-                    setSender((event.currentTarget as HTMLSelectElement).value)
-                  }
-                >
-                  <option value="">(none)</option>
-                  {snapshot.comm.ecus.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="field span-2">
-                <span>Receivers</span>
-                <div className="checks">
-                  {snapshot.comm.ecus.map((item) => (
-                    <label className="check" key={item.id}>
-                      <input
-                        type="checkbox"
-                        checked={receivers.includes(item.id)}
-                        onChange={(event) => {
-                          const checked = (event.currentTarget as HTMLInputElement).checked;
+              <div className="frame-columns span-2">
+                <div className="frame-column">
+                  <label className="field">
+                    <span>Length (byte)</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="1500"
+                      value={length}
+                      onInput={(event) =>
+                        setLength((event.currentTarget as HTMLInputElement).value)
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Frame</span>
+                    <select
+                      value={frameId}
+                      onChange={(event) =>
+                        setFrameId((event.currentTarget as HTMLSelectElement).value)
+                      }
+                    >
+                      <option value="">(none)</option>
+                      {snapshot.comm.frames.map((item) => (
+                        <option value={item.id} key={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className="frame-column frame-relations">
+                  <h3 className="frame-section-title">Sender / Receiver</h3>
+                  <label className="field">
+                    <span>Sender</span>
+                    <select
+                      value={sender}
+                      onChange={(event) => {
+                        const value = (event.currentTarget as HTMLSelectElement).value;
+                        setSender(value);
+                        if (value !== "") {
                           setReceivers((current) =>
-                            checked
-                              ? [...current, item.id]
-                              : current.filter((id) => id !== item.id),
+                            current.filter((id) => id !== Number(value)),
                           );
-                        }}
-                      />
-                      {item.name}
-                    </label>
-                  ))}
+                        }
+                      }}
+                    >
+                      <option value="">(none)</option>
+                      {snapshot.comm.ecus.map((item) => (
+                        <option value={item.id} key={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="field span-2 sender-relations">
+                    <span>Sender / Receiver Relations</span>
+                    <div className="relation-grid">
+                      <div className="relation-list">
+                        <span className="relation-label">ECUs</span>
+                        <select
+                          multiple
+                          size={4}
+                          value={leftPick}
+                          onChange={(event) =>
+                            setLeftPick(
+                              (event.currentTarget as HTMLSelectElement).value,
+                            )
+                          }
+                        >
+                          {availableEcus.map((item) => (
+                            <option value={item.id} key={item.id}>
+                              {item.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="relation-arrows">
+                        <button
+                          type="button"
+                          disabled={leftPick === ""}
+                          title="Add receiver"
+                          onClick={() => {
+                            if (leftPick === "") return;
+                            const id = Number(leftPick);
+                            setReceivers((current) =>
+                              current.includes(id) ? current : [...current, id],
+                            );
+                            setLeftPick("");
+                          }}
+                        >
+                          →
+                        </button>
+                        <button
+                          type="button"
+                          disabled={rightPick === ""}
+                          title="Remove receiver"
+                          onClick={() => {
+                            if (rightPick === "") return;
+                            const id = Number(rightPick);
+                            setReceivers((current) =>
+                              current.filter((value) => value !== id),
+                            );
+                            setRightPick("");
+                          }}
+                        >
+                          ←
+                        </button>
+                      </div>
+                      <div className="relation-list">
+                        <span className="relation-label">Receiver(s)</span>
+                        <select
+                          multiple
+                          size={4}
+                          value={rightPick}
+                          onChange={(event) =>
+                            setRightPick(
+                              (event.currentTarget as HTMLSelectElement).value,
+                            )
+                          }
+                        >
+                          {receivers.map((id) => (
+                            <option value={id} key={id}>
+                              {snapshot.comm.ecus.find((ecu) => ecu.id === id)?.name ??
+                                `ECU ${id}`}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </>
