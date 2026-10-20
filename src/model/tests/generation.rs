@@ -16,11 +16,18 @@ fn add_door_twins(project: &mut Project) -> [u32; 2] {
         let mut twin = template.clone();
         twin.id = id;
         twin.name = "DoorLockStatus".into();
-        twin.pdu = 3;
         twin.length = length;
         twin.base_type = Some("uint8".into());
         twin.duplicate_of = None;
         project.comm.signals.push(twin);
+        project.comm.isignal_pdu_mappings.push(IsignalPduMapping {
+            id: project.comm.isignal_pdu_mappings.len() as u32,
+            isignal: id,
+            pdu: 3,
+            start_bit: 0,
+            byte_order: ByteOrder::LeastSignificantFirst,
+            update_bit: None,
+        });
         project.comm.pdus[3].signals.push(id);
         ids[at] = id;
     }
@@ -65,8 +72,15 @@ fn a_skipped_signal_is_reported_with_its_reason() {
         .expect("the engine speed")
         .clone();
     duplicate.id = project.comm.signals.len() as u32;
-    duplicate.pdu = 7;
     duplicate.duplicate_of = Some(0);
+    project.comm.isignal_pdu_mappings.push(IsignalPduMapping {
+        id: project.comm.isignal_pdu_mappings.len() as u32,
+        isignal: duplicate.id,
+        pdu: 7,
+        start_bit: 0,
+        byte_order: ByteOrder::LeastSignificantFirst,
+        update_bit: None,
+    });
     project.comm.pdus[7].signals.push(duplicate.id);
     project.comm.signals.push(duplicate);
     let report = preview_generation(&project);
@@ -163,9 +177,9 @@ fn one_signal_in_two_frames_becomes_one_element() {
 
     // The same two signals in two different interfaces do not collide: a data
     // element name only has to be unique inside its own interface.
-    for signal in &mut project.comm.signals {
-        if signal.id == twins[1] {
-            signal.pdu = 2;
+    for mapping in &mut project.comm.isignal_pdu_mappings {
+        if mapping.isignal == twins[1] {
+            mapping.pdu = 2;
         }
     }
     let (model, report) = plan_generation(&project);

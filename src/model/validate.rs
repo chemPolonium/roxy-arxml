@@ -32,11 +32,15 @@ pub fn validate(project: &mut Project) {
             .iter()
             .any(|e| e.source_signal == Some(signal.id));
         if !mapped && !reported.contains(&signal.id) {
-            let pdu = project
-                .comm
-                .pdu(signal.pdu)
+            let pdu_id = project.comm.pdu_of(signal.id);
+            let pdu = pdu_id
+                .and_then(|id| project.comm.pdu(id))
                 .map(|pdu| pdu.name.clone())
-                .unwrap_or_else(|| format!("PDU #{}", signal.pdu));
+                .unwrap_or_else(|| {
+                    pdu_id
+                        .map(|id| format!("PDU #{id}"))
+                        .unwrap_or_else(|| "no PDU".into())
+                });
             project.diagnostics.push(
                 Diagnostic::new(
                     Severity::Warning,
@@ -100,11 +104,44 @@ pub fn validate(project: &mut Project) {
         }
     }
 
+    for system in &project.comm.system_signals {
+        let instances = project.comm.system_signal_instances(system.id);
+        let Some(first) = instances.first().copied() else {
+            continue;
+        };
+        if instances.len() < 2 {
+            continue;
+        }
+        let differs = instances.iter().skip(1).any(|signal| {
+            signal.length != first.length
+                || signal.signed != first.signed
+                || signal.factor != first.factor
+                || signal.offset != first.offset
+                || signal.unit != first.unit
+                || signal.values != first.values
+        });
+        if differs {
+            project.diagnostics.push(
+                Diagnostic::new(
+                    Severity::Warning,
+                    "RXA-2105",
+                    format!(
+                        "System signal {} has {} I-Signal instances with different lengths or encodings; fan-out should describe one logical signal.",
+                        system.name,
+                        instances.len()
+                    ),
+                    Phase::Validation,
+                )
+                .object(Key::new(Kind::Signal, first.id))
+                .action("Align the instances, or give the differing I-Signals separate System signals."),
+            );
+        }
+    }
+
     for data_type in &project.model.types {
         if !data_type.needs_review {
             continue;
-        }
-        // The generation report already named this type (RXA-2211), so repeating
+        }        // The generation report already named this type (RXA-2211), so repeating
         // it here would give the same object two problem rows.
         let named = project.diagnostics.iter().any(|d| {
             d.phase == Phase::Generation

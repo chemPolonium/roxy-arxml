@@ -173,6 +173,12 @@ export function tableFor(
     comm.networks.find((network) => network.id === id)?.name ?? "—";
   const signalName = (id: number | null) =>
     id == null ? "—" : comm.signals.find((signal) => signal.id === id)?.name ?? "—";
+  const systemSignalName = (id: number | null) =>
+    id == null
+      ? null
+      : comm.system_signals.find((system) => system.id === id)?.name ?? null;
+  const clip = (text: string | null, max = 12) =>
+    text == null || text.length <= max ? text : `${text.slice(0, max - 1)}…`;
   const elementForSignal = (id: number) =>
     model.elements.find((element) => element.source_signal === id);
   const typeName = (id: number | null) =>
@@ -350,6 +356,7 @@ export function tableFor(
           { label: "Name" },
           { label: "Network" },
           { label: "PDU" },
+          { label: "PDU mapping" },
           { label: "Senders" },
           { label: "Address" },
           { label: "Length" },
@@ -375,6 +382,18 @@ export function tableFor(
               { text: frame.name },
               { text: networkName(frame.network), tone: "muted" },
               { text: pduName(frame.pdu), tone: "muted" },
+              {
+                text:
+                  frame.pdu !== 0xffffffff
+                    ? `${frame.pdu_start_position} bit · ${
+                        frame.pdu_byte_order === "MostSignificantFirst"
+                          ? "Motorola"
+                          : "Intel"
+                      }`
+                    : "—",
+                tone: "muted",
+                title: "PDU-TO-FRAME-MAPPING start position and packing byte order",
+              },
               senderCell(senderIds),
               {
                 text: ethernet
@@ -452,11 +471,12 @@ export function tableFor(
       return {
         columns: [
           { label: "Name" },
+          { label: "System signal" },
           { label: "PDU" },
-          { label: "Start", width: 68 },
-          { label: "Length", width: 72 },
+          { label: "Start", width: 56 },
+          { label: "Length", width: 60 },
           { label: "Encoding" },
-          { label: "Factor / Offset" },
+          { label: "Factor/Offset" },
           { label: "Unit" },
           { label: "Storage" },
           { label: "Data element" },
@@ -478,6 +498,11 @@ export function tableFor(
             key: { kind: "Signal", id: signal.id },
             cells: [
               { text: signal.name },
+              {
+                text: clip(systemSignalName(signal.system_signal), 9) ?? "—",
+                tone: "muted",
+                title: systemSignalName(signal.system_signal) ?? undefined,
+              },
               { text: pduName(signal.pdu), tone: "muted" },
               { text: `${signal.start_bit}`, right: true },
               { text: `${signal.length}`, right: true },

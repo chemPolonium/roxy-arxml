@@ -20,7 +20,8 @@ fn a_matrix_is_read_into_the_communication_model() {
     assert_eq!(comm.pdus[0].sender, 0, "the OUT PDU group names the sender");
     assert_eq!(comm.signals.len(), 1);
     assert_eq!(
-        comm.signals[0].start_bit, 8,
+        comm.signal_start_bit(comm.signals[0].id),
+        Some(8),
         "position comes from the PDU mapping"
     );
     assert_eq!(comm.signals[0].length, 12);
@@ -469,4 +470,137 @@ fn confirming_the_real_types_answers_every_review_row() {
 
 fn count_rows(report: &crate::model::GenerationReport, code: &str) -> usize {
     report.lines.iter().filter(|line| line.code == code).count()
+}
+
+/// Fan-out is one SYSTEM-SIGNAL with one I-SIGNAL per PDU. The mapping fields
+/// (init value, update bit, PDU start and packing order) belong to their ARXML
+/// objects, not to the logical signal.
+#[test]
+fn system_signal_fanout_and_mapping_properties_are_read() {
+    let xml = r#"<AUTOSAR>
+      <AR-PACKAGES><AR-PACKAGE><SHORT-NAME>P</SHORT-NAME><ELEMENTS>
+        <SYSTEM-SIGNAL><SHORT-NAME>Shared</SHORT-NAME></SYSTEM-SIGNAL>
+        <I-SIGNAL><SHORT-NAME>S1</SHORT-NAME>
+          <INIT-VALUE><NUMERICAL-VALUE-SPECIFICATION><VALUE>3</VALUE></NUMERICAL-VALUE-SPECIFICATION></INIT-VALUE>
+          <LENGTH>8</LENGTH>
+          <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/P/Shared</SYSTEM-SIGNAL-REF>
+        </I-SIGNAL>
+        <I-SIGNAL><SHORT-NAME>S2</SHORT-NAME><LENGTH>8</LENGTH>
+          <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/P/Shared</SYSTEM-SIGNAL-REF>
+        </I-SIGNAL>
+        <I-SIGNAL-I-PDU><SHORT-NAME>P1</SHORT-NAME><LENGTH>2</LENGTH>
+          <I-SIGNAL-TO-PDU-MAPPINGS><I-SIGNAL-TO-I-PDU-MAPPING><SHORT-NAME>M1</SHORT-NAME>
+            <I-SIGNAL-REF DEST="I-SIGNAL">/P/S1</I-SIGNAL-REF>
+            <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-FIRST</PACKING-BYTE-ORDER>
+            <START-POSITION>0</START-POSITION>
+            <UPDATE-INDICATION-BIT-POSITION>15</UPDATE-INDICATION-BIT-POSITION>
+          </I-SIGNAL-TO-I-PDU-MAPPING></I-SIGNAL-TO-PDU-MAPPINGS>
+        </I-SIGNAL-I-PDU>
+        <I-SIGNAL-I-PDU><SHORT-NAME>P2</SHORT-NAME><LENGTH>2</LENGTH>
+          <I-SIGNAL-TO-PDU-MAPPINGS><I-SIGNAL-TO-I-PDU-MAPPING><SHORT-NAME>M2</SHORT-NAME>
+            <I-SIGNAL-REF DEST="I-SIGNAL">/P/S2</I-SIGNAL-REF>
+            <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
+            <START-POSITION>8</START-POSITION>
+          </I-SIGNAL-TO-I-PDU-MAPPING></I-SIGNAL-TO-PDU-MAPPINGS>
+        </I-SIGNAL-I-PDU>
+        <CAN-FRAME><SHORT-NAME>F1</SHORT-NAME><FRAME-LENGTH>8</FRAME-LENGTH>
+          <PDU-TO-FRAME-MAPPINGS><PDU-TO-FRAME-MAPPING><SHORT-NAME>PF1</SHORT-NAME>
+            <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-FIRST</PACKING-BYTE-ORDER>
+            <PDU-REF DEST="I-SIGNAL-I-PDU">/P/P1</PDU-REF>
+            <START-POSITION>0</START-POSITION>
+          </PDU-TO-FRAME-MAPPING></PDU-TO-FRAME-MAPPINGS>
+        </CAN-FRAME>
+        <CAN-FRAME><SHORT-NAME>F2</SHORT-NAME><FRAME-LENGTH>8</FRAME-LENGTH>
+          <PDU-TO-FRAME-MAPPINGS><PDU-TO-FRAME-MAPPING><SHORT-NAME>PF2</SHORT-NAME>
+            <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
+            <PDU-REF DEST="I-SIGNAL-I-PDU">/P/P2</PDU-REF>
+            <START-POSITION>8</START-POSITION>
+          </PDU-TO-FRAME-MAPPING></PDU-TO-FRAME-MAPPINGS>
+        </CAN-FRAME>
+      </ELEMENTS></AR-PACKAGE></AR-PACKAGES>
+    </AUTOSAR>"#;
+    let import = read(xml);
+    let comm = &import.comm;
+    assert_eq!(comm.system_signals.len(), 1);
+    assert_eq!(comm.signals[0].system_signal, Some(0));
+    assert_eq!(comm.signals[1].system_signal, Some(0));
+    assert_eq!(comm.fanout_of(0).len(), 2, "one SystemSignal, two instances");
+    assert_eq!(comm.signals[0].init_value, Some(3.0));
+    assert_eq!(comm.signal_update_bit(comm.signals[0].id), Some(15));
+    assert_eq!(comm.signal_start_bit(comm.signals[1].id), Some(8));
+    assert_eq!(
+        comm.signal_byte_order(comm.signals[0].id),
+        Some(crate::model::ByteOrder::MostSignificantFirst)
+    );
+    assert_eq!(
+        comm.signal_byte_order(comm.signals[1].id),
+        Some(crate::model::ByteOrder::LeastSignificantFirst)
+    );
+    let first = comm.frames.iter().find(|frame| frame.name == "F1").unwrap();
+    let second = comm.frames.iter().find(|frame| frame.name == "F2").unwrap();
+    let first_mapping = comm.frame_pdu_mapping(first.id).unwrap();
+    let second_mapping = comm.frame_pdu_mapping(second.id).unwrap();
+    assert_eq!(first_mapping.start_position, 0);
+    assert_eq!(
+        first_mapping.byte_order,
+        crate::model::ByteOrder::MostSignificantFirst
+    );
+    assert_eq!(second_mapping.start_position, 8);
+    assert_eq!(
+        second_mapping.byte_order,
+        crate::model::ByteOrder::LeastSignificantFirst
+    );
+    assert!(
+        !import.diagnostics.iter().any(|line| line.severity == Severity::Error),
+        "a valid fan-out matrix must read: {:?}",
+        codes(&import)
+    );
+}
+
+/// Saved projects keep the flattened API shape while the live model keeps the
+/// mapping tables: loading rebuilds them, and new fields survive the trip.
+#[test]
+fn a_saved_project_rebuilds_mapping_tables_and_keeps_signal_state() {
+    let mut project = crate::mock::sample(None);
+    project.matrix_edited = true;
+    let signal = project.comm.signals[0].id;
+    let frame = project.comm.frames[0].id;
+    project.comm.signals[0].init_value = Some(7.0);
+    project.comm.system_signals.push(crate::model::SystemSignal {
+        id: 0,
+        name: "Shared".into(),
+    });
+    project.comm.signals[0].system_signal = Some(0);
+    if let Some(mapping) = project.comm.isignal_pdu_mapping_mut(signal) {
+        mapping.update_bit = Some(63);
+        mapping.start_bit = 0;
+    }
+    if let Some(mapping) = project.comm.frame_pdu_mapping_mut(frame) {
+        mapping.start_position = 0;
+        mapping.byte_order = crate::model::ByteOrder::MostSignificantFirst;
+    }
+
+    let json = serde_json::to_value(&project.comm).expect("serialize the matrix");
+    assert!(json["signals"][0].get("pdu").is_some(), "flat signal PDU");
+    assert!(json["signals"][0].get("start_bit").is_some(), "flat start bit");
+    assert!(json.get("isignal_pdu_mappings").is_none(), "mapping tables are internal");
+    assert!(json["frames"][0].get("pdu_start_position").is_some());
+
+    let dir = std::env::temp_dir().join(format!("roxy-arxml-state-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join("state.roxyproj");
+    crate::project::save(&file, &project).expect("save the project");
+    let loaded = crate::project::load(&file).expect("load it back");
+    assert_eq!(loaded.comm.signals[0].init_value, Some(7.0));
+    assert_eq!(loaded.comm.signal_update_bit(signal), Some(63));
+    assert_eq!(loaded.comm.signals[0].system_signal, Some(0));
+    assert_eq!(
+        loaded
+            .comm
+            .frame_pdu_mapping(frame)
+            .map(|mapping| mapping.byte_order),
+        Some(crate::model::ByteOrder::MostSignificantFirst)
+    );
+    assert_eq!(loaded.comm.isignal_pdu_mappings.len(), project.comm.isignal_pdu_mappings.len());
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -61,6 +61,8 @@ export interface Frame {
   can_id: number;
   network: number;
   pdu: number;
+  pdu_start_position: number;
+  pdu_byte_order: ByteOrder;
   length: number;
   cycle_ms: number | null;
   extended: boolean;
@@ -112,6 +114,14 @@ export interface Signal {
   comment: string | null;
   duplicate_of: number | null;
   senders: number[];
+  system_signal: number | null;
+  init_value: number | null;
+  update_bit: number | null;
+}
+
+export interface SystemSignal {
+  id: number;
+  name: string;
 }
 
 export interface SignalGroup {
@@ -127,6 +137,7 @@ export interface Comm {
   frames: Frame[];
   pdus: Pdu[];
   signals: Signal[];
+  system_signals: SystemSignal[];
   groups: SignalGroup[];
   units: Unit[];
   compu_methods: CompuMethod[];
@@ -241,6 +252,11 @@ export interface MatrixEdit {  name?: string;
   length?: number;
   signed?: boolean;
   byte_order?: ByteOrder;
+  init_value?: number | null;
+  update_bit?: number | null;
+  system_signal?: string | null;
+  pdu_start_position?: number;
+  pdu_byte_order?: ByteOrder;
   factor?: number;
   offset?: number;
   min?: number;

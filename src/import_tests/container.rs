@@ -133,7 +133,7 @@ fn a_container_pdu_survives_a_matrix_write_and_read() {
         .find(|frame| frame.name == "F")
         .expect("the written frame");
     assert!(frame.can_fd);
-    assert_eq!(frame.pdu, container.id);
+    assert_eq!(back.comm.frame_pdu_id(frame.id), Some(container.id));
     let senders: Vec<&str> = back
         .comm
         .frame_senders(frame.id)
@@ -224,7 +224,7 @@ fn a_container_can_be_created_from_unframed_signal_pdus() {
         .expect("PduB")
         .id;
     matrix::delete(&mut project, Key::new(Kind::Pdu, old));
-    assert_eq!(project.comm.frame(frame).unwrap().pdu, u32::MAX);
+    assert!(project.comm.frame_pdu_id(frame).is_none());
     assert!(project.comm.pdu(a).unwrap().container.is_none());
 
     let id = matrix::create(
@@ -256,7 +256,7 @@ fn a_container_can_be_created_from_unframed_signal_pdus() {
     assert_eq!(container.kind, PduKind::Container);
     assert_eq!(container.header_type, ContainerHeaderType::Short);
     assert_eq!(container.frame, Some(frame));
-    assert_eq!(project.comm.frame(frame).unwrap().pdu, id);
+    assert_eq!(project.comm.frame_pdu_id(frame), Some(id));
     assert_eq!(project.comm.pdu(a).unwrap().container, Some(id));
     assert_eq!(project.comm.pdu(b).unwrap().container, Some(id));
     assert_eq!(project.comm.pdu(a).unwrap().frame, None);
@@ -316,7 +316,7 @@ fn a_container_pdu_carries_its_contained_signal_pdus() {
         .find(|frame| frame.name == "F")
         .expect("the frame");
     assert!(frame.can_fd);
-    assert_eq!(frame.pdu, container.id);
+    assert_eq!(import.comm.frame_pdu_id(frame.id), Some(container.id));
     assert_eq!(import.comm.pdu_signal_ids(container.id).len(), 2);
     let senders: Vec<&str> = import
         .comm

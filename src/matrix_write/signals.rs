@@ -6,15 +6,18 @@ impl<'a> MatrixWriter<'a> {
     pub(super) fn write_signals(&mut self) {
         let signals = self.comm.signals.clone();
         let mut undeclared = 0usize;
+        let mut written_systems = std::collections::HashSet::new();
         for signal in &signals {
             let Some(short) = self.signal_short.get(&signal.id).cloned() else {
                 continue;
             };
-            let Some(pdu_short) = self.pdu_short.get(&signal.pdu).cloned() else {
+            let Some(pdu_id) = self.signal_pdu.get(&signal.id).copied() else {
+                continue;
+            };
+            let Some(pdu_short) = self.pdu_short.get(&pdu_id).cloned() else {
                 continue;
             };
             let system_path = self.system_paths[&signal.id].clone();
-            let compu = self.write_compu(signal, &pdu_short, &short);
 
             let mut xml = format!("<I-SIGNAL>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
             if let Some(comment) = &signal.comment {
@@ -22,6 +25,13 @@ impl<'a> MatrixWriter<'a> {
                     xml,
                     "  <DESC>\n    <L-2 L=\"FOR-ALL\">{}</L-2>\n  </DESC>\n",
                     escape(comment)
+                );
+            }
+            if let Some(value) = signal.init_value {
+                let _ = write!(
+                    xml,
+                    "  <INIT-VALUE>\n    <NUMERICAL-VALUE-SPECIFICATION>\n      <VALUE>{}</VALUE>\n    </NUMERICAL-VALUE-SPECIFICATION>\n  </INIT-VALUE>\n",
+                    number(value)
                 );
             }
             let _ = writeln!(xml, "  <LENGTH>{}</LENGTH>", signal.length);
@@ -41,7 +51,18 @@ impl<'a> MatrixWriter<'a> {
             );
             self.tree.push(&["Matrix", "Signals", &pdu_short], xml);
 
-            let mut system = format!("<SYSTEM-SIGNAL>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
+            // One SYSTEM-SIGNAL may be referenced by several I-SIGNALs. Write it
+            // once, from the first instance, so fan-out survives the round trip.
+            if !written_systems.insert(system_path.clone()) {
+                continue;
+            }
+            let compu = self.write_compu(signal, &pdu_short, &short);
+            let system_short = signal
+                .system_signal
+                .and_then(|id| self.system_short.get(&id).cloned())
+                .unwrap_or_else(|| short.clone());
+            let mut system =
+                format!("<SYSTEM-SIGNAL>\n  <SHORT-NAME>{system_short}</SHORT-NAME>\n");
             if let Some(path) = compu {
                 let _ = write!(
                     system,
@@ -49,8 +70,12 @@ impl<'a> MatrixWriter<'a> {
                 );
             }
             system.push_str("</SYSTEM-SIGNAL>");
-            self.tree
-                .push(&["Matrix", "SystemSignals", &pdu_short], system);
+            if signal.system_signal.is_some() {
+                self.tree.push(&["Matrix", "SystemSignals"], system);
+            } else {
+                self.tree
+                    .push(&["Matrix", "SystemSignals", &pdu_short], system);
+            }
         }
         if undeclared > 0 {
             self.lines.push(ReportLine::new(
@@ -230,7 +255,7 @@ impl<'a> MatrixWriter<'a> {
             "RXA-3309",
             None,
             "Written matrix",
-            "Only the communication matrix is written: SWCs, ECUC configuration, UUIDs, original package paths, initial values, data constraints, transfer properties and vendor extensions are not carried over.",
+            "Only the communication matrix is written: SWCs, ECUC configuration, UUIDs, original package paths, DATA-CONSTR transfer properties and vendor extensions are not carried over.",
         ));
         if self
             .comm
@@ -257,7 +282,7 @@ impl<'a> MatrixWriter<'a> {
             .comm
             .frames
             .iter()
-            .any(|frame| frame.ethernet.is_some() && frame.pdu != u32::MAX)
+            .any(|frame| frame.ethernet.is_some() && self.comm.frame_pdu_id(frame.id).is_some())
         {
             self.lines.push(ReportLine::new(
                 ReportKind::NeedsReview,

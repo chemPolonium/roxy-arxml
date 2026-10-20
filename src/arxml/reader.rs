@@ -88,7 +88,6 @@ impl<'a> Reader<'a> {
                 name: short_name(*node),
                 can_id: 0,
                 network: 0,
-                pdu: u32::MAX,
                 length: number(*node, "FRAME-LENGTH").unwrap_or_default() as u32,
                 cycle_ms: None,
                 extended: false,
@@ -112,6 +111,17 @@ impl<'a> Reader<'a> {
                 contained: vec![],
                 container: None,
             });
+        }
+        // The system description separates the logical signal from the network
+        // signal. Several I-SIGNALs may name one SYSTEM-SIGNAL, which is fan-out;
+        // they still belong to exactly one PDU each.
+        for (path, node) in self.nodes("SYSTEM-SIGNAL") {
+            let id = comm.system_signals.len() as u32;
+            comm.system_signals.push(SystemSignal {
+                id,
+                name: short_name(node),
+            });
+            self.system_signal_ids.insert(path, id);
         }
         let containers = self.nodes("CONTAINER-I-PDU");
         for (_, node) in &containers {
@@ -203,9 +213,17 @@ impl<'a> Reader<'a> {
             .iter()
             .flat_map(|group| group.signals.iter().copied())
             .collect();
+        let pdu_of_signal: HashMap<u32, u32> = comm
+            .isignal_pdu_mappings
+            .iter()
+            .map(|mapping| (mapping.isignal, mapping.pdu))
+            .collect();
         for signal in &mut comm.signals {
             if !grouped.contains(&signal.id) && signal.senders.is_empty() {
-                if let Some(pdu) = comm.pdus.iter().find(|pdu| pdu.id == signal.pdu) {
+                if let Some(pdu) = pdu_of_signal
+                    .get(&signal.id)
+                    .and_then(|id| comm.pdus.iter().find(|pdu| pdu.id == *id))
+                {
                     signal.senders = pdu.senders.clone();
                 }
             }
@@ -214,11 +232,10 @@ impl<'a> Reader<'a> {
             if group.senders.is_empty() {
                 let mut senders = vec![];
                 for signal_id in &group.signals {
-                    let Some(signal) = comm.signals.iter().find(|signal| signal.id == *signal_id)
-                    else {
+                    let Some(pdu_id) = pdu_of_signal.get(signal_id) else {
                         continue;
                     };
-                    let Some(pdu) = comm.pdus.iter().find(|pdu| pdu.id == signal.pdu) else {
+                    let Some(pdu) = comm.pdus.iter().find(|pdu| pdu.id == *pdu_id) else {
                         continue;
                     };
                     for sender in &pdu.senders {
@@ -230,8 +247,20 @@ impl<'a> Reader<'a> {
                 group.senders = senders;
             }
         }
+        let pdus_by_frame: HashMap<u32, Vec<u32>> = comm
+            .frame_pdu_mappings
+            .iter()
+            .fold(HashMap::new(), |mut map, mapping| {
+                map.entry(mapping.frame)
+                    .or_insert_with(Vec::new)
+                    .push(mapping.pdu);
+                map
+            });
         for frame in comm.frames.iter_mut() {
-            for pdu in comm.pdus.iter().filter(|pdu| pdu.frame == Some(frame.id)) {
+            for pdu_id in pdus_by_frame.get(&frame.id).into_iter().flatten() {
+                let Some(pdu) = comm.pdus.iter().find(|pdu| pdu.id == *pdu_id) else {
+                    continue;
+                };
                 for sender in &pdu.senders {
                     if !frame.senders.contains(sender) {
                         frame.senders.push(*sender);
@@ -712,8 +741,13 @@ impl<'a> Reader<'a> {
                 continue;
             };
             if let Some(cycle) = number(pdu, "TIME-PERIOD").or_else(|| cycles.get(&path).copied()) {
-                if let Some(frame) = comm.frames.iter().position(|frame| frame.pdu == id) {
-                    comm.frames[frame].cycle_ms = Some((cycle * 1000.0).round() as u32);
+                if let Some(frame) = comm
+                    .frame_pdu_mappings
+                    .iter()
+                    .find(|mapping| mapping.pdu == id)
+                    .map(|mapping| mapping.frame)
+                {
+                    comm.frames[frame as usize].cycle_ms = Some((cycle * 1000.0).round() as u32);
                 }
             }
             for mapping in pdu
@@ -742,6 +776,8 @@ impl<'a> Reader<'a> {
                         start_bit: number(mapping, "START-POSITION").unwrap_or_default() as u32,
                         big_endian: child_text(mapping, "PACKING-BYTE-ORDER").as_deref()
                             == Some("MOST-SIGNIFICANT-BYTE-FIRST"),
+                        update_bit: number(mapping, "UPDATE-INDICATION-BIT-POSITION")
+                            .map(|position| position as u32),
                     },
                 );
             }
@@ -761,7 +797,8 @@ impl<'a> Reader<'a> {
         frame_nodes.extend(self.nodes("IEEE-1722-TP-ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("IEEE1722-TP-ETHERNET-FRAME"));
         for (path, frame) in frame_nodes {
-            let pdu_path = below(frame, "PDU-TO-FRAME-MAPPING")
+            let mapping_node = below(frame, "PDU-TO-FRAME-MAPPING");
+            let pdu_path = mapping_node
                 .and_then(|mapping| reference(mapping, "PDU-REF"))
                 .or_else(|| {
                     // Some Ethernet descriptions use the generic PDU triggering.
@@ -770,6 +807,19 @@ impl<'a> Reader<'a> {
                         .find(|node| node.has_tag_name("PDU-TRIGGERING"))
                         .and_then(|trigger| reference(trigger, "I-PDU-REF"))
                 });
+            let mut start_position = mapping_node
+                .and_then(|mapping| number(mapping, "START-POSITION"))
+                .unwrap_or_default() as u32;
+            let byte_order = mapping_node
+                .and_then(|mapping| child_text(mapping, "PACKING-BYTE-ORDER"))
+                .map(|order| {
+                    if order == "MOST-SIGNIFICANT-BYTE-FIRST" {
+                        ByteOrder::MostSignificantFirst
+                    } else {
+                        ByteOrder::LeastSignificantFirst
+                    }
+                })
+                .unwrap_or(ByteOrder::LeastSignificantFirst);
             let frame_id = frame_ids.get(&path).copied().unwrap_or_default();
             match pdu_path.as_deref().and_then(|pdu| pdu_ids.get(pdu)) {
                 Some(pdu_id) => {
@@ -802,7 +852,44 @@ impl<'a> Reader<'a> {
                         );
                     }
                     comm.pdus[*pdu_id as usize].frame = Some(frame_id);
-                    comm.frames[frame_id as usize].pdu = *pdu_id;
+                    if start_position % 8 != 0 {
+                        self.report(
+                            Severity::Warning,
+                            "RXA-1145",
+                            format!(
+                                "Frame {} places its PDU at bit {start_position}, which is not byte aligned; the mapping is read at bit 0.",
+                                short_name(frame)
+                            ),
+                            &path,
+                        );
+                        start_position = 0;
+                    }
+                    if let Some(pdu) = pdu.as_ref()
+                        && u64::from(start_position / 8) + u64::from(pdu.length)
+                            > u64::from(comm.frames[frame_id as usize].length)
+                    {
+                        self.report(
+                            Severity::Warning,
+                            "RXA-1145",
+                            format!(
+                                "PDU {} at bit {} does not fit the {} byte(s) of frame {}; the mapping is read at bit 0.",
+                                pdu.name,
+                                start_position,
+                                comm.frames[frame_id as usize].length,
+                                short_name(frame)
+                            ),
+                            &path,
+                        );
+                        start_position = 0;
+                    }
+                    let mapping_id = comm.frame_pdu_mappings.len() as u32;
+                    comm.frame_pdu_mappings.push(FramePduMapping {
+                        id: mapping_id,
+                        frame: frame_id,
+                        pdu: *pdu_id,
+                        start_position,
+                        byte_order,
+                    });
                 }
                 None if comm.frames[frame_id as usize].ethernet.is_some() => self.report_action(
                     Severity::Info,

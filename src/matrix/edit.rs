@@ -35,6 +35,20 @@ pub struct MatrixEdit {
     /// `Some(None)` clears the unit; `None` leaves it alone.
     #[serde(default, deserialize_with = "double_option")]
     pub unit: Option<Option<String>>,
+    /// The raw `I-SIGNAL/INIT-VALUE`; `Some(None)` clears it.
+    #[serde(default, deserialize_with = "double_option")]
+    pub init_value: Option<Option<f64>>,
+    /// `I-SIGNAL-TO-I-PDU-MAPPING/UPDATE-INDICATION-BIT-POSITION`;
+    /// `Some(None)` clears it.
+    #[serde(default, deserialize_with = "double_option")]
+    pub update_bit: Option<Option<u32>>,
+    /// The SYSTEM-SIGNAL this I-Signal instantiates; shared names are fan-out.
+    #[serde(default, deserialize_with = "double_option")]
+    pub system_signal: Option<Option<String>>,
+    /// `PDU-TO-FRAME-MAPPING/START-POSITION`, in bits.
+    pub pdu_start_position: Option<u32>,
+    /// `PDU-TO-FRAME-MAPPING/PACKING-BYTE-ORDER`.
+    pub pdu_byte_order: Option<ByteOrder>,
     /// `Some(None)` detaches the PDU from its frame.
     #[serde(default, deserialize_with = "double_option")]
     pub frame: Option<Option<u32>>,
@@ -229,8 +243,8 @@ pub fn apply_edit(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<
             let effective_members = members.as_deref().unwrap_or(&current_members);
             let allowed: Vec<u32> = effective_members
                 .iter()
-                .filter_map(|id| project.comm.signal(*id))
-                .filter_map(|signal| project.comm.pdu(signal.pdu))
+                .filter_map(|id| project.comm.pdu_of(*id))
+                .filter_map(|pdu| project.comm.pdu(pdu))
                 .flat_map(pdu_sender_ids)
                 .collect();
             let group_senders = edit
@@ -357,18 +371,27 @@ fn signal_layout_error(
             start_bit, end, pdu.name, pdu.length
         ));
     }
-    for other in project
+    for mapping in project
         .comm
-        .signals
+        .isignal_pdu_mappings
         .iter()
-        .filter(|other| other.pdu == pdu_id && Some(other.id) != signal_id)
+        .filter(|mapping| mapping.pdu == pdu_id && Some(mapping.isignal) != signal_id)
     {
-        let other_start = u64::from(other.start_bit);
+        let Some(other) = project.comm.signal(mapping.isignal) else {
+            continue;
+        };
+        let other_start = u64::from(mapping.start_bit);
         let other_end = other_start + u64::from(other.length);
         if u64::from(start_bit) < other_end && other_start < end {
             return Some(format!(
                 "Bits {}..{} of {} overlap {} at bits {}..{} in PDU {}.",
-                start_bit, end, signal_name, other.name, other.start_bit, other_end, pdu.name
+                start_bit,
+                end,
+                signal_name,
+                other.name,
+                mapping.start_bit,
+                other_end,
+                pdu.name
             ));
         }
     }
@@ -406,17 +429,20 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
     let Some(signal) = project.comm.signal(key.id).cloned() else {
         return Err("That signal is no longer in the matrix.".into());
     };
+    let Some(mapping) = project.comm.isignal_pdu_mapping(key.id).cloned() else {
+        return Err("That signal is not mapped into a PDU.".into());
+    };
     let length = edit.length.unwrap_or(signal.length);
     if length == 0 || length > 64 {
         return Err("A signal is 1 to 64 bits long.".into());
     }
-    let start_bit = edit.start_bit.unwrap_or(signal.start_bit);
+    let start_bit = edit.start_bit.unwrap_or(mapping.start_bit);
     if let Some(pdu) = edit.pdu
         && project.comm.pdu(pdu).is_none()
     {
         return Err("That PDU is not in the matrix.".into());
     }
-    let target = edit.pdu.unwrap_or(signal.pdu);
+    let target = edit.pdu.unwrap_or(mapping.pdu);
     if project
         .comm
         .pdu(target)
@@ -478,6 +504,32 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
                 .map(|unit| unit.display_name.clone())
         })
     });
+    let update_bit = match &edit.update_bit {
+        Some(value) => *value,
+        None => mapping.update_bit,
+    };
+    if let Some(bit) = update_bit {
+        validate_update_bit(project, target, key.id, start_bit, length, bit)?;
+    }
+    let init_value = match &edit.init_value {
+        Some(value) => *value,
+        None => signal.init_value,
+    };
+    if let Some(value) = init_value {
+        validate_init_value(
+            &signal,
+            edit.signed.unwrap_or(signal.signed),
+            length,
+            value,
+        )?;
+    }
+    let system_signal_name = match &edit.system_signal {
+        Some(value) => value.clone(),
+        None => signal
+            .system_signal
+            .and_then(|id| project.comm.system_signal(id))
+            .map(|system| system.name.clone()),
+    };
     let in_group = project
         .comm
         .groups
@@ -501,18 +553,15 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
         rename_or_refuse(project, key, name)?;
     }
     if let Some(pdu) = edit.pdu
-        && pdu != signal.pdu
+        && pdu != mapping.pdu
     {
         move_signal(project, key.id, pdu);
     }
     if let Some(item) = project.comm.signal_mut(key.id) {
-        item.start_bit = start_bit;
         item.length = length;
+        item.init_value = init_value;
         if let Some(signed) = edit.signed {
             item.signed = signed;
-        }
-        if let Some(order) = edit.byte_order {
-            item.byte_order = order;
         }
         item.factor = factor;
         item.offset = edit.offset.unwrap_or(signal.offset);
@@ -536,9 +585,145 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
             item.senders = senders;
         }
     }
+    if let Some(mapping) = project.comm.isignal_pdu_mapping_mut(key.id) {
+        mapping.pdu = target;
+        mapping.start_bit = start_bit;
+        if let Some(order) = edit.byte_order {
+            mapping.byte_order = order;
+        }
+        mapping.update_bit = update_bit;
+    }
+    if edit.system_signal.is_some() {
+        set_system_signal(project, key.id, system_signal_name.as_deref());
+    }
     project.matrix_edited = true;
     project.touch();
     Ok(())
+}
+
+/// The raw values a stated bit width can represent. An integer I-Signal's initial
+/// value is a raw code, so it has to fit the same width as the signal.
+fn validate_init_value(
+    signal: &Signal,
+    signed: bool,
+    length: u32,
+    value: f64,
+) -> Result<(), String> {
+    if !value.is_finite() {
+        return Err("The initial value must be a finite number.".into());
+    }
+    if signal
+        .base_type
+        .as_deref()
+        .is_some_and(|base| base.starts_with("float"))
+    {
+        return Ok(());
+    }
+    let (lower, upper) = if signed {
+        (-(2f64.powi(length as i32 - 1)), 2f64.powi(length as i32 - 1) - 1.0)
+    } else {
+        (0.0, 2f64.powi(length as i32) - 1.0)
+    };
+    if value < lower || value > upper {
+        return Err(format!(
+            "The initial value {value} is outside the raw range {lower}..={upper} of a {length}-bit signal."
+        ));
+    }
+    Ok(())
+}
+
+/// An update indication bit lives in the same PDU as its signal and may not
+/// overlap any signal or another update bit.
+fn validate_update_bit(
+    project: &Project,
+    pdu_id: u32,
+    signal_id: u32,
+    start_bit: u32,
+    length: u32,
+    bit: u32,
+) -> Result<(), String> {
+    let Some(pdu) = project.comm.pdu(pdu_id) else {
+        return Err("That PDU is not in the matrix.".into());
+    };
+    if u64::from(bit) >= u64::from(pdu.length) * 8 {
+        return Err(format!(
+            "Update bit {bit} is outside PDU {}, which is {} byte(s) long.",
+            pdu.name, pdu.length
+        ));
+    }
+    let own = u64::from(start_bit)..u64::from(start_bit) + u64::from(length);
+    if own.contains(&u64::from(bit)) {
+        return Err("The update bit may not sit inside its own signal.".into());
+    }
+    for mapping in project
+        .comm
+        .isignal_pdu_mappings
+        .iter()
+        .filter(|mapping| mapping.pdu == pdu_id && mapping.isignal != signal_id)
+    {
+        if let Some(other) = project.comm.signal(mapping.isignal) {
+            let range = u64::from(mapping.start_bit)..u64::from(mapping.start_bit) + u64::from(other.length);
+            if range.contains(&u64::from(bit)) {
+                return Err(format!(
+                    "Update bit {bit} overlaps signal {} at bits {}..{}.",
+                    other.name,
+                    mapping.start_bit,
+                    range.end
+                ));
+            }
+        }
+        if mapping.update_bit == Some(bit) {
+            return Err(format!(
+                "Update bit {bit} is already used by signal {}.",
+                project
+                    .comm
+                    .signal(mapping.isignal)
+                    .map(|signal| signal.name.as_str())
+                    .unwrap_or("another signal")
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Point an I-Signal at a SYSTEM-SIGNAL, creating the logical signal when the
+/// name is new. Clearing the name detaches it and removes a now-unused entry.
+fn set_system_signal(project: &mut Project, signal_id: u32, name: Option<&str>) {
+    let name = name.map(str::trim).filter(|name| !name.is_empty());
+    let id = name.and_then(|name| {
+        project
+            .comm
+            .system_signal_by_name(name)
+            .map(|system| system.id)
+            .or_else(|| {
+                let id = project
+                    .comm
+                    .system_signals
+                    .iter()
+                    .map(|system| system.id)
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0);
+                project.comm.system_signals.push(crate::model::SystemSignal {
+                    id,
+                    name: name.to_string(),
+                });
+                Some(id)
+            })
+    });
+    if let Some(signal) = project.comm.signal_mut(signal_id) {
+        signal.system_signal = id;
+    }
+    let used: BTreeSet<u32> = project
+        .comm
+        .signals
+        .iter()
+        .filter_map(|signal| signal.system_signal)
+        .collect();
+    project
+        .comm
+        .system_signals
+        .retain(|system| used.contains(&system.id));
 }
 
 fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {
@@ -581,23 +766,31 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
     if length == 0 || length > 1500 {
         return Err("A PDU is 1 to 1500 bytes long.".into());
     }
-    if let Some(signal) = project
+    if let Some((mapping, signal)) = project
         .comm
-        .signals
+        .isignal_pdu_mappings
         .iter()
-        .filter(|signal| signal.pdu == key.id)
-        .find(|signal| {
-            u64::from(signal.start_bit) + u64::from(signal.length) > u64::from(length) * 8
+        .filter(|mapping| mapping.pdu == key.id)
+        .find_map(|mapping| {
+            project
+                .comm
+                .signal(mapping.isignal)
+                .map(|signal| (mapping, signal))
+                .filter(|(mapping, signal)| {
+                    u64::from(mapping.start_bit) + u64::from(signal.length)
+                        > u64::from(length) * 8
+                })
         })
     {
         return Err(format!(
             "Signal {} ends at bit {}, so the PDU needs at least {} byte(s).",
             signal.name,
-            signal.start_bit + signal.length,
-            (u64::from(signal.start_bit) + u64::from(signal.length)).div_ceil(8)
+            mapping.start_bit + signal.length,
+            (u64::from(mapping.start_bit) + u64::from(signal.length)).div_ceil(8)
         ));
     }
-    let frame_id = edit.frame.unwrap_or(pdu.frame);
+    let current_pdu = project.comm.frame_pdu_id(key.id);
+    let frame_id = edit.frame.unwrap_or(current_pdu);
     if let Some(frame) = frame_id
         && project.comm.frame(frame).is_none()
     {
@@ -764,6 +957,10 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
         }
     }
     for mapping in &contained {
+        project
+            .comm
+            .frame_pdu_mappings
+            .retain(|frame_mapping| frame_mapping.pdu != mapping.pdu);
         if let Some(child) = project.comm.pdu_mut(mapping.pdu) {
             child.container = Some(key.id);
             child.frame = None;
@@ -776,9 +973,17 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
         item.header_type = header_type;
         item.contained = contained;
     }
+    let senders_for_pdu = senders.clone();
+    let mapped: HashSet<u32> = project
+        .comm
+        .isignal_pdu_mappings
+        .iter()
+        .filter(|mapping| mapping.pdu == key.id)
+        .map(|mapping| mapping.isignal)
+        .collect();
     for signal in &mut project.comm.signals {
-        if signal.pdu == key.id {
-            signal.senders.retain(|id| senders.contains(id));
+        if mapped.contains(&signal.id) {
+            signal.senders.retain(|id| senders_for_pdu.contains(id));
         }
     }
     project.matrix_edited = true;
@@ -790,6 +995,7 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     let Some(frame) = project.comm.frame(key.id).cloned() else {
         return Err("That frame is no longer in the matrix.".into());
     };
+    let current_pdu = project.comm.frame_pdu_id(key.id);
     let network = edit.network.unwrap_or(frame.network);
     if network != u32::MAX && project.comm.network(network).is_none() {
         return Err("That network is not in the matrix.".into());
@@ -849,7 +1055,8 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         } else {
             project
                 .comm
-                .pdu(frame.pdu)
+                .frame_pdu_id(key.id)
+                .and_then(|id| project.comm.pdu(id))
                 .map(pdu_sender_ids)
                 .unwrap_or_default()
         }
@@ -857,9 +1064,8 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     let selected_senders = validate_senders(project, &selected_senders, None)?;
     if let Some(pdu) = project
         .comm
-        .pdus
-        .iter()
-        .find(|pdu| pdu.frame == Some(key.id))
+        .frame_pdu_id(key.id)
+        .and_then(|id| project.comm.pdu(id))
     {
         let outside: Vec<u32> = pdu_sender_ids(pdu)
             .into_iter()
@@ -875,17 +1081,28 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
     }
-    let target_pdu = match edit.frame_pdu {
-        Some(pdu) => pdu,
-        None => (frame.pdu != u32::MAX).then_some(frame.pdu),
-    };
+    let target_pdu = edit.frame_pdu.unwrap_or(current_pdu);
     if let Some(pdu) = target_pdu
         && project.comm.pdu(pdu).is_none()
     {
         return Err("That PDU is not in the matrix.".into());
     }
+    let current_mapping = project.comm.frame_pdu_mapping(key.id);
+    let start_position = edit
+        .pdu_start_position
+        .unwrap_or_else(|| current_mapping.map(|m| m.start_position).unwrap_or(0));
+    let byte_order = edit
+        .pdu_byte_order
+        .unwrap_or_else(|| {
+            current_mapping
+                .map(|m| m.byte_order)
+                .unwrap_or(ByteOrder::LeastSignificantFirst)
+        });
+    if start_position % 8 != 0 {
+        return Err("A PDU must be placed at a byte-aligned bit position.".into());
+    }
     if let Some(pdu) = target_pdu.and_then(|id| project.comm.pdu(id))
-        && pdu.length > length
+        && u64::from(start_position / 8) + u64::from(pdu.length) > u64::from(length)
     {
         return Err(format!(
             "PDU {} is {} byte(s) long, but the frame is only {} byte(s).",
@@ -903,17 +1120,19 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
             return Err("A ContainerIPdu must be carried by a CAN FD frame.".into());
         }
     }
-    let current_pdu = (frame.pdu != u32::MAX).then_some(frame.pdu);
     if target_pdu != current_pdu {
         if let Some(old) = current_pdu {
             link_pdu_frame(project, old, None);
-            if let Some(item) = project.comm.frame_mut(key.id) {
-                item.pdu = u32::MAX;
-            }
         }
         if let Some(pdu) = target_pdu {
             link_pdu_frame(project, pdu, Some(key.id));
         }
+    }
+    if target_pdu.is_some()
+        && let Some(mapping) = project.comm.frame_pdu_mapping_mut(key.id)
+    {
+        mapping.start_position = start_position;
+        mapping.byte_order = byte_order;
     }
     if edit.sender.is_some() || edit.receivers.is_some() {
         let Some(pdu_id) = target_pdu else {

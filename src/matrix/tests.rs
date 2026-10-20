@@ -67,7 +67,7 @@ fn deleting_a_pdu_takes_its_signals_and_leaves_no_reference_behind() {
             .comm
             .signals
             .iter()
-            .all(|signal| project.comm.pdu(signal.pdu).is_some()),
+            .all(|signal| project.comm.pdu_of(signal.id).is_some()),
         "a signal was left pointing at the deleted PDU"
     );
     assert!(
@@ -198,15 +198,16 @@ fn a_relation_is_only_moved_when_both_ends_exist() {
         !move_signal(&mut project, signal, u32::MAX - 7),
         "moving a signal into a PDU that is not in the matrix must be refused"
     );
+    let current = project.comm.signal_pdu_id(signal).expect("the signal mapping");
     let target = project
         .comm
         .pdus
         .iter()
-        .find(|carried| carried.id != project.comm.signal(signal).unwrap().pdu)
+        .find(|carried| carried.id != current)
         .map(|carried| carried.id)
         .expect("the sample has more than one PDU");
     assert!(move_signal(&mut project, signal, target));
-    assert_eq!(project.comm.signal(signal).unwrap().pdu, target);
+    assert_eq!(project.comm.signal_pdu_id(signal), Some(target));
     assert!(
         project
             .comm
@@ -435,17 +436,23 @@ fn a_frame_and_its_pdu_agree_in_both_directions() {
     let frame = project.comm.frames[0].id;
     assert!(link_pdu_frame(&mut project, pdu, Some(frame)));
     assert_eq!(project.comm.pdu(pdu).unwrap().frame, Some(frame));
-    assert_eq!(project.comm.frame(frame).unwrap().pdu, pdu);
+    assert_eq!(project.comm.frame_pdu_id(frame), Some(pdu));
     // Moving the PDU to another frame must release the first one.
     let other = project.comm.frames[1].id;
     assert!(link_pdu_frame(&mut project, pdu, Some(other)));
     assert_eq!(
-        project.comm.frame(frame).unwrap().pdu,
-        u32::MAX,
+        project.comm.frame_pdu_id(frame),
+        None,
         "the frame the PDU left still points at it"
     );
     assert!(link_pdu_frame(&mut project, pdu, None));
-    assert!(project.comm.frames.iter().all(|f| f.pdu != pdu));
+    assert!(
+        project
+            .comm
+            .frames
+            .iter()
+            .all(|f| project.comm.frame_pdu_id(f.id) != Some(pdu))
+    );
 }
 
 /// A new object is only worth having if generation sees it, so the form's create
@@ -493,6 +500,7 @@ fn a_new_signal_lands_in_its_pdu_and_generates() {
 fn an_edit_that_does_not_fit_is_refused_and_writes_nothing() {
     let mut project = project();
     let signal = project.comm.signals[0].clone();
+    let before = project.comm.signal_start_bit(signal.id);
     let error = apply_edit(
         &mut project,
         Key::new(Kind::Signal, signal.id),
@@ -504,10 +512,10 @@ fn an_edit_that_does_not_fit_is_refused_and_writes_nothing() {
     )
     .expect_err("8 bits at bit 60 cannot fit an 8-byte PDU");
     assert!(error.contains("do not fit"), "{error}");
-    let after = project.comm.signal(signal.id).unwrap();
+    let after = project.comm.signal_start_bit(signal.id);
     assert_eq!(
-        (after.start_bit, after.length),
-        (signal.start_bit, signal.length),
+        (after, signal.length),
+        (before, signal.length),
         "the refused edit must leave the signal as it was"
     );
     assert!(!project.matrix_edited, "a refused edit is not an edit");
@@ -525,7 +533,9 @@ fn a_pdu_cannot_shrink_over_the_signals_it_carries() {
                 project
                     .comm
                     .signal(*id)
-                    .is_some_and(|signal| signal.start_bit + signal.length > 8)
+                    .is_some_and(|signal| {
+                        project.comm.signal_start_bit(*id).unwrap_or(0) + signal.length > 8
+                    })
             })
         })
         .cloned()
@@ -733,7 +743,8 @@ fn the_sample_uses_the_documented_naming_conventions() {
     for frame in &project.comm.frames {
         let pdu = project
             .comm
-            .pdu(frame.pdu)
+            .frame_pdu_id(frame.id)
+            .and_then(|id| project.comm.pdu(id))
             .expect("every sample frame carries its PDU");
         assert_eq!(
             frame.name, pdu.name,

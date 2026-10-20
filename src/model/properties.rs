@@ -1,6 +1,7 @@
 //! The inspector's grouped rows for one model object.
 
 use super::*;
+use super::query::{AutosarModel, EcuId, NetworkId};
 
 // ---------------------------------------------------------------------------
 // Properties, for the inspector
@@ -193,10 +194,10 @@ fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
     let Some(signal) = project.comm.signal(id) else {
         return vec![];
     };
-    let pdu = project.comm.pdu(signal.pdu);
-    let frame = project
-        .comm
-        .carrying_frame(signal.pdu)
+    let mapping = project.comm.isignal_pdu_mapping(id);
+    let pdu = mapping.and_then(|mapping| project.comm.pdu(mapping.pdu));
+    let frame = mapping
+        .and_then(|mapping| project.comm.carrying_frame(mapping.pdu))
         .and_then(|f| project.comm.frame(f));
 
     let general = Group::new(
@@ -224,13 +225,42 @@ fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
                 "Source",
                 source_path(project, Key::new(Kind::Signal, id), &signal.name),
             ),
+            Row::new(
+                "System signal",
+                project
+                    .comm
+                    .system_signal_of(id)
+                    .map(|system| Value::Text(system.name.clone()))
+                    .unwrap_or(Value::Empty),
+            ),
         ],
     );
 
     let location = Group::new(
         "Location / Mapping",
         vec![
-            Row::new("Start bit", Value::Text(signal.start_bit.to_string())),
+            Row::new(
+                "Start bit",
+                Value::Text(
+                    mapping
+                        .map(|mapping| mapping.start_bit.to_string())
+                        .unwrap_or_default(),
+                ),
+            ),
+            Row::new(
+                "Initial value (raw)",
+                signal
+                    .init_value
+                    .map(|value| Value::Text(num(value)))
+                    .unwrap_or(Value::Empty),
+            ),
+            Row::new(
+                "Update bit",
+                mapping
+                    .and_then(|mapping| mapping.update_bit)
+                    .map(|bit| Value::Text(bit.to_string()))
+                    .unwrap_or(Value::Empty),
+            ),
             Row::new("Length", Value::Text(format!("{} bit", signal.length))),
             Row::new(
                 "Senders",
@@ -262,7 +292,14 @@ fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
     );
 
     let mut encoding_rows = vec![
-        Row::new("Byte order", Value::Text(signal.byte_order.label().into())),
+        Row::new(
+            "Byte order",
+            Value::Text(
+                mapping
+                    .map(|mapping| mapping.byte_order.label().into())
+                    .unwrap_or_default(),
+            ),
+        ),
         Row::new("Signed", Value::Bool(signal.signed)),
         Row::new("Factor", Value::Text(num(signal.factor))),
         Row::new("Offset", Value::Text(num(signal.offset))),
@@ -543,11 +580,28 @@ fn frame_properties(project: &Project, id: u32) -> Vec<Group> {
             "PDU",
             project
                 .comm
-                .pdu(frame.pdu)
+                .frame_pdu_id(id)
+                .and_then(|pdu| project.comm.pdu(pdu))
                 .map(|p| Value::Ref {
                     label: p.name.clone(),
                     target: Key::new(Kind::Pdu, p.id),
                 })
+                .unwrap_or(Value::Empty),
+        ),
+        Row::new(
+            "PDU start",
+            project
+                .comm
+                .frame_pdu_mapping(id)
+                .map(|mapping| Value::Text(format!("{} bit", mapping.start_position)))
+                .unwrap_or(Value::Empty),
+        ),
+        Row::new(
+            "PDU byte order",
+            project
+                .comm
+                .frame_pdu_mapping(id)
+                .map(|mapping| Value::Text(mapping.byte_order.label().into()))
                 .unwrap_or(Value::Empty),
         ),
     ]);
@@ -595,6 +649,31 @@ fn ecu_properties(project: &Project, id: u32) -> Vec<Group> {
                 .tip("Set a unicast MAC address in the ECU editor."),
         );
     }
+    let query = AutosarModel::build(&project.comm, &project.model);
+    let signals = query.get_signals_by_ecu(EcuId(id));
+    let sent = signals
+        .iter()
+        .filter(|signal| {
+            matches!(
+                signal.direction,
+                super::query::SignalDirection::Sender | super::query::SignalDirection::Both
+            )
+        })
+        .count();
+    let received = signals
+        .iter()
+        .filter(|signal| {
+            matches!(
+                signal.direction,
+                super::query::SignalDirection::Receiver | super::query::SignalDirection::Both
+            )
+        })
+        .count();
+    rows.push(Row::new("Signals sent", Value::Text(sent.to_string())));
+    rows.push(Row::new(
+        "Signals received",
+        Value::Text(received.to_string()),
+    ));
     vec![Group::new("General", rows)]
 }
 
@@ -640,6 +719,17 @@ fn network_properties(project: &Project, id: u32) -> Vec<Group> {
         ));
     }
     rows.push(Row::new("ECUs", ecu_refs(project, &network.ecus)));
+    let query = AutosarModel::build(&project.comm, &project.model);
+    let signals = query.get_physical_signals_by_network(NetworkId(id));
+    let typed = signals
+        .iter()
+        .filter(|signal| signal.application_type.is_some())
+        .count();
+    rows.push(Row::new("Signals", Value::Text(signals.len().to_string())));
+    rows.push(Row::new(
+        "Signals with a data type",
+        Value::Text(typed.to_string()),
+    ));
     vec![Group::new("General", rows)]
 }
 

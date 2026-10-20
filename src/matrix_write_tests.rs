@@ -35,12 +35,13 @@ fn signal_shape(signal: &model::Signal, comm: &model::Comm) -> String {
     format!(
         "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}",
         signal.name,
-        comm.pdu(signal.pdu)
+        comm.pdu_of(signal.id)
+            .and_then(|id| comm.pdu(id))
             .map(|pdu| pdu.name.as_str())
             .unwrap_or("?"),
-        signal.start_bit,
+        comm.signal_start_bit(signal.id).unwrap_or(0),
         signal.length,
-        signal.byte_order,
+        comm.signal_byte_order(signal.id),
         signal.signed,
         signal.factor,
         signal.offset,
@@ -194,8 +195,16 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
             frame.name
         );
         assert_eq!(
-            project.comm.pdu(frame.pdu).map(|pdu| &pdu.name),
-            back.comm.pdu(written.pdu).map(|pdu| &pdu.name),
+            project
+                .comm
+                .frame_pdu_id(frame.id)
+                .and_then(|id| project.comm.pdu(id))
+                .map(|pdu| &pdu.name),
+            back
+                .comm
+                .frame_pdu_id(written.id)
+                .and_then(|id| back.comm.pdu(id))
+                .map(|pdu| &pdu.name),
             "PDU of {}",
             frame.name
         );
@@ -253,7 +262,8 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
                 .map(|signal| {
                     format!(
                         "{}.{}",
-                        comm.pdu(signal.pdu)
+                        comm.pdu_of(signal.id)
+                            .and_then(|id| comm.pdu(id))
                             .map(|pdu| pdu.name.as_str())
                             .unwrap_or("?"),
                         signal.name
@@ -361,14 +371,8 @@ fn a_text_table_and_a_scaling_are_written_together() {
 fn a_frame_without_a_pdu_is_written_and_reported() {
     let mut project = sample();
     let frame = project.comm.frames[0].id;
-    project.comm.frames[0].pdu = u32::MAX;
-    let pdu = project
-        .comm
-        .pdus
-        .iter_mut()
-        .find(|pdu| pdu.frame == Some(frame))
-        .expect("the PDU that was on the frame");
-    pdu.frame = None;
+    let carried = project.comm.frame_pdu_id(frame).expect("the frame mapping");
+    crate::matrix::link_pdu_frame(&mut project, carried, None);
 
     let (text, report) = matrix_write::arxml(&project);
     assert!(!text.is_empty(), "{}", report.headline());
@@ -386,7 +390,7 @@ fn a_frame_without_a_pdu_is_written_and_reported() {
         .iter()
         .find(|other| other.name == project.comm.frames[0].name)
         .expect("the frame");
-    assert_eq!(written.pdu, u32::MAX);
+    assert!(back.comm.frame_pdu_id(written.id).is_none());
 }
 
 /// An Ethernet matrix is written as an ETHERNET-CLUSTER/ETHERNET-FRAME and
@@ -427,7 +431,6 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         name: "CameraStatus".into(),
         can_id: 0,
         network: 0,
-        pdu: 0,
         length: 64,
         cycle_ms: Some(10),
         extended: false,
@@ -455,11 +458,10 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     project.comm.signals = vec![Signal {
         id: 0,
         name: "CameraFps".into(),
-        pdu: 0,
-        start_bit: 0,
+        system_signal: None,
         length: 8,
+        init_value: None,
         signed: false,
-        byte_order: ByteOrder::LeastSignificantFirst,
         factor: 1.0,
         offset: 0.0,
         min: 0.0,
@@ -471,6 +473,21 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         comment: None,
         duplicate_of: None,
         senders: vec![0],
+    }];
+    project.comm.frame_pdu_mappings = vec![model::FramePduMapping {
+        id: 0,
+        frame: 0,
+        pdu: 0,
+        start_position: 0,
+        byte_order: ByteOrder::LeastSignificantFirst,
+    }];
+    project.comm.isignal_pdu_mappings = vec![model::IsignalPduMapping {
+        id: 0,
+        isignal: 0,
+        pdu: 0,
+        start_bit: 0,
+        byte_order: ByteOrder::LeastSignificantFirst,
+        update_bit: None,
     }];
 
     let (text, report) = matrix_write::arxml(&project);
@@ -509,7 +526,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     assert_eq!(back.comm.frames.len(), 1);
     assert_eq!(back.comm.frames[0].length, 64);
     assert!(back.comm.frames[0].ethernet.is_some());
-    assert_eq!(back.comm.frames[0].pdu, 0);
+    assert_eq!(back.comm.frame_pdu_id(back.comm.frames[0].id), Some(0));
     assert_eq!(back.comm.pdus[0].sender, 0);
     assert_eq!(back.comm.pdus[0].receivers, vec![1]);
 }
@@ -538,19 +555,22 @@ fn a_dangling_reference_stops_the_write() {
 fn a_name_taken_inside_one_pdu_is_made_unique_and_reported() {
     let mut project = sample();
     let first = project.comm.signals[0].id;
-    let pdu = project.comm.signals[0].pdu;
+    let pdu = project.comm.signal_pdu_id(first).expect("the signal mapping");
     let first_name = project
         .comm
         .signal(first)
         .expect("the first signal")
         .name
         .clone();
-    let second = project
+    let second_index = project
         .comm
         .signals
-        .iter_mut()
-        .find(|signal| signal.pdu == pdu && signal.id != first)
+        .iter()
+        .position(|signal| {
+            project.comm.pdu_of(signal.id) == Some(pdu) && signal.id != first
+        })
         .expect("a second signal in the same PDU");
+    let second = &mut project.comm.signals[second_index];
     let id = second.id;
     second.name = first_name.clone();
 
@@ -569,7 +589,8 @@ fn a_name_taken_inside_one_pdu_is_made_unique_and_reported() {
     for signal in &back.comm.signals {
         let pdu = back
             .comm
-            .pdu(signal.pdu)
+            .pdu_of(signal.id)
+            .and_then(|id| back.comm.pdu(id))
             .map(|pdu| pdu.name.clone())
             .unwrap_or_default();
         assert!(
@@ -765,5 +786,219 @@ fn a_negative_factor_keeps_raw_limits_ordered_and_reads_back() {
         "the physical range must come back in order: {}..{}",
         written.min,
         written.max
+    );
+}
+
+/// A fan-out SystemSignal is written once and referenced by both I-Signals;
+/// INIT-VALUE, the update bit and the PDU mapping fields survive the round trip.
+#[test]
+fn system_signal_fanout_and_mapping_properties_survive_a_write() {
+    use model::ByteOrder;
+    let mut project = model::Project::default();
+    project.comm = model::Comm {
+        ecus: vec![model::Ecu {
+            id: 0,
+            name: "Sender".into(),
+            networks: vec![0],
+            ethernet_mac: None,
+        }],
+        networks: vec![model::Network {
+            id: 0,
+            name: "Bus".into(),
+            cluster: "CAN, 500000 bit/s".into(),
+            medium: "CAN".into(),
+            can_fd: false,
+            data_rate: None,
+            vlan_id: None,
+            physical_layer: None,
+            ecus: vec![0],
+        }],
+        frames: vec![
+            model::Frame {
+                id: 0,
+                name: "F1".into(),
+                can_id: 0x100,
+                network: 0,
+                length: 8,
+                cycle_ms: Some(10),
+                extended: false,
+                can_fd: false,
+                ethernet: None,
+                senders: vec![0],
+            },
+            model::Frame {
+                id: 1,
+                name: "F2".into(),
+                can_id: 0x101,
+                network: 0,
+                length: 8,
+                cycle_ms: Some(10),
+                extended: false,
+                can_fd: false,
+                ethernet: None,
+                senders: vec![0],
+            },
+        ],
+        pdus: vec![
+            model::Pdu {
+                id: 0,
+                name: "P1".into(),
+                length: 2,
+                frame: Some(0),
+                sender: 0,
+                senders: vec![0],
+                receivers: vec![],
+                signals: vec![0],
+                kind: Default::default(),
+                header_type: Default::default(),
+                contained: vec![],
+                container: None,
+            },
+            model::Pdu {
+                id: 1,
+                name: "P2".into(),
+                length: 2,
+                frame: Some(1),
+                sender: 0,
+                senders: vec![0],
+                receivers: vec![],
+                signals: vec![1],
+                kind: Default::default(),
+                header_type: Default::default(),
+                contained: vec![],
+                container: None,
+            },
+        ],
+        signals: vec![
+            model::Signal {
+                id: 0,
+                name: "Speed".into(),
+                system_signal: Some(0),
+                length: 8,
+                init_value: Some(3.0),
+                signed: false,
+                factor: 1.0,
+                offset: 0.0,
+                min: 0.0,
+                max: 255.0,
+                unit: None,
+                compu_method: None,
+                values: vec![],
+                base_type: Some("uint8".into()),
+                comment: None,
+                duplicate_of: None,
+                senders: vec![0],
+            },
+            model::Signal {
+                id: 1,
+                name: "SpeedCopy".into(),
+                system_signal: Some(0),
+                length: 8,
+                init_value: None,
+                signed: false,
+                factor: 1.0,
+                offset: 0.0,
+                min: 0.0,
+                max: 255.0,
+                unit: None,
+                compu_method: None,
+                values: vec![],
+                base_type: Some("uint8".into()),
+                comment: None,
+                duplicate_of: None,
+                senders: vec![0],
+            },
+        ],
+        frame_pdu_mappings: vec![
+            model::FramePduMapping {
+                id: 0,
+                frame: 0,
+                pdu: 0,
+                start_position: 0,
+                byte_order: ByteOrder::MostSignificantFirst,
+            },
+            model::FramePduMapping {
+                id: 1,
+                frame: 1,
+                pdu: 1,
+                start_position: 8,
+                byte_order: ByteOrder::LeastSignificantFirst,
+            },
+        ],
+        isignal_pdu_mappings: vec![
+            model::IsignalPduMapping {
+                id: 0,
+                isignal: 0,
+                pdu: 0,
+                start_bit: 0,
+                byte_order: ByteOrder::MostSignificantFirst,
+                update_bit: Some(15),
+            },
+            model::IsignalPduMapping {
+                id: 1,
+                isignal: 1,
+                pdu: 1,
+                start_bit: 8,
+                byte_order: ByteOrder::LeastSignificantFirst,
+                update_bit: None,
+            },
+        ],
+        system_signals: vec![model::SystemSignal {
+            id: 0,
+            name: "SharedSpeed".into(),
+        }],
+        groups: vec![],
+        units: vec![],
+        compu_methods: vec![],
+    };
+
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert_eq!(text.matches("<SYSTEM-SIGNAL>").count(), 1, "{text}");
+    assert_eq!(text.matches("<I-SIGNAL>").count(), 2, "{text}");
+    assert!(text.contains("<INIT-VALUE>"), "{text}");
+    assert!(text.contains("<VALUE>3</VALUE>"), "{text}");
+    assert!(
+        text.contains("<UPDATE-INDICATION-BIT-POSITION>15</UPDATE-INDICATION-BIT-POSITION>"),
+        "{text}"
+    );
+    assert!(text.contains("<START-POSITION>8</START-POSITION>"), "{text}");
+    assert!(
+        text.contains("<PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-FIRST</PACKING-BYTE-ORDER>"),
+        "{text}"
+    );
+
+    let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");
+    assert_eq!(back.comm.system_signals.len(), 1);
+    let speed = back
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "Speed")
+        .expect("the first instance");
+    let copy = back
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "SpeedCopy")
+        .expect("the second instance");
+    assert_eq!(speed.system_signal, Some(0));
+    assert_eq!(copy.system_signal, Some(0));
+    assert_eq!(speed.init_value, Some(3.0));
+    assert_eq!(back.comm.signal_update_bit(speed.id), Some(15));
+    assert_eq!(back.comm.signal_start_bit(copy.id), Some(8));
+    assert_eq!(
+        back.comm.signal_byte_order(speed.id),
+        Some(ByteOrder::MostSignificantFirst)
+    );
+    let second = back
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.name == "F2")
+        .expect("the second frame");
+    assert_eq!(
+        back.comm.frame_pdu_mapping(second.id).unwrap().start_position,
+        8
     );
 }

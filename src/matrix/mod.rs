@@ -149,8 +149,8 @@ fn doomed_signals(comm: &Comm, key: Key) -> Vec<u32> {
         Kind::Pdu => ids.extend(
             comm.signals
                 .iter()
-                .filter(|s| s.pdu == key.id)
-                .map(|s| s.id),
+                .filter(|signal| comm.pdu_of(signal.id) == Some(key.id))
+                .map(|signal| signal.id),
         ),
         _ => {}
     }
@@ -231,7 +231,7 @@ pub fn repair(project: &mut Project) -> Vec<String> {
         .comm
         .signals
         .iter()
-        .filter(|signal| !pdu_ids.contains(&signal.pdu))
+        .filter(|signal| project.comm.pdu_of(signal.id).is_none_or(|pdu| !pdu_ids.contains(&pdu)))
         .map(|signal| signal.id)
         .collect();
     for id in &dangling {
@@ -284,9 +284,6 @@ pub fn repair(project: &mut Project) -> Vec<String> {
             ));
             frame.network = u32::MAX;
         }
-        if !pdu_ids.contains(&frame.pdu) || contained_ids.contains(&frame.pdu) {
-            frame.pdu = u32::MAX;
-        }
     }
     for pdu in &mut comm.pdus {
         if pdu.frame.is_some_and(|id| !frame_ids.contains(&id)) {
@@ -317,6 +314,22 @@ pub fn repair(project: &mut Project) -> Vec<String> {
         pdu.receivers.retain(|id| ecu_ids.contains(id));
         pdu.signals.retain(|id| signal_ids.contains(id));
     }
+    comm.frame_pdu_mappings.retain(|mapping| {
+        frame_ids.contains(&mapping.frame)
+            && pdu_ids.contains(&mapping.pdu)
+            && !contained_ids.contains(&mapping.pdu)
+    });
+    for pdu in &mut comm.pdus {
+        pdu.frame = None;
+    }
+    for mapping in &comm.frame_pdu_mappings {
+        if let Some(pdu) = comm.pdus.iter_mut().find(|pdu| pdu.id == mapping.pdu) {
+            pdu.frame = Some(mapping.frame);
+        }
+    }
+    comm.isignal_pdu_mappings.retain(|mapping| {
+        signal_ids.contains(&mapping.isignal) && pdu_ids.contains(&mapping.pdu)
+    });
     let listed: BTreeSet<(u32, u32)> = comm
         .pdus
         .iter()
@@ -359,6 +372,22 @@ pub fn repair(project: &mut Project) -> Vec<String> {
             signal.duplicate_of = None;
         }
     }
+    let system_ids: BTreeSet<u32> = comm.system_signals.iter().map(|system| system.id).collect();
+    for signal in &mut comm.signals {
+        if signal
+            .system_signal
+            .is_some_and(|id| !system_ids.contains(&id))
+        {
+            signal.system_signal = None;
+        }
+    }
+    let used_systems: BTreeSet<u32> = comm
+        .signals
+        .iter()
+        .filter_map(|signal| signal.system_signal)
+        .collect();
+    comm.system_signals
+        .retain(|system| used_systems.contains(&system.id));
 
     project
         .rules
@@ -433,7 +462,6 @@ pub fn add_frame(project: &mut Project, name: &str, network: u32) -> Option<u32>
         name: name.trim().to_string(),
         can_id: 0,
         network,
-        pdu: u32::MAX,
         length: 8,
         cycle_ms: None,
         extended: false,
@@ -486,11 +514,10 @@ pub fn add_signal(
     project.comm.signals.push(Signal {
         id,
         name: name.trim().to_string(),
-        pdu,
-        start_bit,
+        system_signal: None,
         length,
+        init_value: None,
         signed: false,
-        byte_order: ByteOrder::default(),
         factor: 1.0,
         offset: 0.0,
         min: 0.0,
@@ -502,6 +529,14 @@ pub fn add_signal(
         comment: None,
         duplicate_of: None,
         senders: vec![],
+    });
+    project.comm.isignal_pdu_mappings.push(crate::model::IsignalPduMapping {
+        id: project.comm.isignal_pdu_mappings.len() as u32,
+        isignal: id,
+        pdu,
+        start_bit,
+        byte_order: ByteOrder::default(),
+        update_bit: None,
     });
     project.comm.pdus.iter_mut().for_each(|carried| {
         if carried.id == pdu && !carried.signals.contains(&id) {
@@ -563,7 +598,7 @@ pub fn move_signal(project: &mut Project, signal: u32, pdu: u32) -> bool {
     if project.comm.pdu(pdu).is_none() || project.comm.signal(signal).is_none() {
         return false;
     }
-    let old = project.comm.signal(signal).map(|item| item.pdu);
+    let old = project.comm.pdu_of(signal);
     for carried in &mut project.comm.pdus {
         if Some(carried.id) == old {
             carried.signals.retain(|id| *id != signal);
@@ -572,8 +607,8 @@ pub fn move_signal(project: &mut Project, signal: u32, pdu: u32) -> bool {
             carried.signals.push(signal);
         }
     }
-    if let Some(item) = project.comm.signal_mut(signal) {
-        item.pdu = pdu;
+    if let Some(mapping) = project.comm.isignal_pdu_mapping_mut(signal) {
+        mapping.pdu = pdu;
     }
     project.matrix_edited = true;
     project.touch();
@@ -590,19 +625,22 @@ pub fn link_pdu_frame(project: &mut Project, pdu: u32, frame: Option<u32>) -> bo
     {
         return false;
     }
-    let old = project.comm.pdu(pdu).and_then(|item| item.frame);
-    if let Some(id) = old.filter(|id| Some(*id) != frame) {
-        if let Some(carried) = project.comm.frame_mut(id) {
-            carried.pdu = u32::MAX;
-        }
-    }
+    project
+        .comm
+        .frame_pdu_mappings
+        .retain(|mapping| mapping.pdu != pdu);
     if let Some(item) = project.comm.pdu_mut(pdu) {
         item.frame = frame;
     }
-    if let Some(id) = frame {
-        if let Some(carried) = project.comm.frame_mut(id) {
-            carried.pdu = pdu;
-        }
+    if let Some(frame_id) = frame {
+        let mapping_id = project.comm.frame_pdu_mappings.len() as u32;
+        project.comm.frame_pdu_mappings.push(crate::model::FramePduMapping {
+            id: mapping_id,
+            frame: frame_id,
+            pdu,
+            start_position: 0,
+            byte_order: crate::model::ByteOrder::LeastSignificantFirst,
+        });
     }
     project.matrix_edited = true;
     project.touch();

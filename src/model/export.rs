@@ -61,8 +61,10 @@ pub fn plan_export(project: &Project) -> ExportPlan {
     // write the relation, and dropping its signals would make the file depend on a
     // field the source never had. Interfaces are grouped by frame, not by ECU.
     for signal in &project.comm.signals {
-        let unowned = project.comm.pdu(signal.pdu).is_some_and(|pdu| {
-            pdu.sender == u32::MAX && pdu.senders.is_empty() && pdu.receivers.is_empty()
+        let unowned = project.comm.pdu_of(signal.id).is_some_and(|id| {
+            project.comm.pdu(id).is_some_and(|pdu| {
+                pdu.sender == u32::MAX && pdu.senders.is_empty() && pdu.receivers.is_empty()
+            })
         });
         if unowned && !wanted_signals.contains(&signal.id) {
             wanted_signals.push(signal.id);
@@ -70,7 +72,11 @@ pub fn plan_export(project: &Project) -> ExportPlan {
     }
     for ecu in &selected {
         for signal in &project.comm.signals {
-            let Some(pdu) = project.comm.pdu(signal.pdu) else {
+            let Some(pdu) = project
+                .comm
+                .pdu_of(signal.id)
+                .and_then(|id| project.comm.pdu(id))
+            else {
                 continue;
             };
             let touches =

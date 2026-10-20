@@ -524,15 +524,15 @@ fn selfcheck() -> i32 {
     }
 
     let expected = model::Counts {
-        ecus: 4,
-        networks: 2,
-        frames: 8,
-        pdus: 8,
-        signals: 27,
-        groups: 2,
-        interfaces: 7,
-        elements: 26,
-        types: 10,
+        ecus: 6,
+        networks: 4,
+        frames: 10,
+        pdus: 10,
+        signals: 44,
+        groups: 4,
+        interfaces: 10,
+        elements: 44,
+        types: 23,
     };
     if counts != expected {
         let _ = writeln!(out, "MISMATCH: expected {expected:?}");
@@ -547,10 +547,10 @@ fn selfcheck() -> i32 {
         level(model::Severity::Warning),
         level(model::Severity::Info),
     );
-    if levels != (0, 0, 25) || report.lines.len() != 25 {
+    if levels != (0, 0, 31) || report.lines.len() != 31 {
         let _ = writeln!(
             out,
-            "MISMATCH: levels {levels:?} of {} rows, expected (0, 0, 25) of 25",
+            "MISMATCH: levels {levels:?} of {} rows, expected (0, 0, 31) of 31",
             report.lines.len()
         );
         return 1;

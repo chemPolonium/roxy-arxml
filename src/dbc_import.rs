@@ -16,8 +16,8 @@ use can_dbc::{
 
 use crate::arxml::{Import, SourceFormat, fingerprint};
 use crate::model::{
-    ByteOrder, Comm, Diagnostic, Ecu, Frame, Key, Kind, Network, Pdu, Phase, Severity, Signal,
-    SignalGroup,
+    ByteOrder, Comm, Diagnostic, Ecu, Frame, FramePduMapping, IsignalPduMapping, Key, Kind, Network,
+    Pdu, Phase, Severity, Signal, SignalGroup,
 };
 
 /// Read one DBC file. A DBC is one CAN network; the file stem names it.
@@ -130,13 +130,19 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             name: message.name.clone(),
             can_id,
             network: 0,
-            pdu: pdu_id,
             length,
             cycle_ms: cycle,
             extended: matches!(message.id, MessageId::Extended(_)),
             can_fd: can_fd && length > 8,
             ethernet: None,
             senders: vec![],
+        });
+        comm.frame_pdu_mappings.push(FramePduMapping {
+            id: comm.frame_pdu_mappings.len() as u32,
+            frame: frame_id,
+            pdu: pdu_id,
+            start_position: 0,
+            byte_order: ByteOrder::LeastSignificantFirst,
         });
         comm.pdus.push(Pdu {
             id: pdu_id,
@@ -247,17 +253,25 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                 _ => None,
             };
             let unit = signal.unit.trim();
+            let byte_order = match signal.byte_order {
+                can_dbc::ByteOrder::LittleEndian => ByteOrder::LeastSignificantFirst,
+                can_dbc::ByteOrder::BigEndian => ByteOrder::MostSignificantFirst,
+            };
+            let init_value = dbc
+                .signal_attribute(message.id, &signal.name, "GenSigStartValue")
+                .and_then(|value| match value {
+                    AttributeValue::Uint(value) => Some(*value as f64),
+                    AttributeValue::Int(value) => Some(*value as f64),
+                    AttributeValue::Double(value) => Some(*value),
+                    AttributeValue::String(_) => None,
+                });
             comm.signals.push(Signal {
                 id,
                 name: signal.name.clone(),
-                pdu: pdu_id,
-                start_bit: signal.start_bit as u32,
+                system_signal: None,
                 length: signal.size as u32,
+                init_value,
                 signed: signal.value_type == ValueType::Signed,
-                byte_order: match signal.byte_order {
-                    can_dbc::ByteOrder::LittleEndian => ByteOrder::LeastSignificantFirst,
-                    can_dbc::ByteOrder::BigEndian => ByteOrder::MostSignificantFirst,
-                },
                 factor: signal.factor,
                 offset: signal.offset,
                 min: numeric_to_f64(&signal.min),
@@ -273,6 +287,14 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                     .map(str::to_string),
                 duplicate_of: None,
                 senders: vec![],
+            });
+            comm.isignal_pdu_mappings.push(IsignalPduMapping {
+                id: comm.isignal_pdu_mappings.len() as u32,
+                isignal: id,
+                pdu: pdu_id,
+                start_bit: signal.start_bit as u32,
+                byte_order,
+                update_bit: None,
             });
             provenance.insert(
                 Key::new(Kind::Signal, id),
@@ -553,7 +575,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             Severity::Info,
             "RXA-1138",
             None,
-            "DBC attributes other than GenMsgCycleTime/CycleTime are not imported; initial values, environment variables and signal types are outside the communication matrix model."
+            "DBC attributes other than GenMsgCycleTime/CycleTime and GenSigStartValue are not imported; environment variables and signal types are outside the communication matrix model."
                 .to_string(),
             Some(file),
             None,

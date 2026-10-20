@@ -17,8 +17,9 @@ impl<'a> Reader<'a> {
             .collect();
         // A repeated short name is only a duplicate definition when the encoding
         // matches too: two different signals that happen to share a name (the
-        // same switch in two frames) are not one signal defined twice.
-        let mut first_of: HashMap<String, (u32, (u32, bool, bool, f64, f64, Option<String>))> =
+        // same switch in two frames) are not one signal defined twice. Signals
+        // that name the same SYSTEM-SIGNAL are fan-out instances, not duplicates.
+        let mut first_of: HashMap<String, (u32, (u32, bool, bool, f64, f64, Option<String>), Option<u32>)> =
             HashMap::new();
         for (path, node) in signals {
             let name = short_name(node);
@@ -94,9 +95,24 @@ impl<'a> Reader<'a> {
                         .as_deref()
                         .is_some_and(|base| base.starts_with("sint") || base.starts_with("sfloat"))
                 });
+            let system_ref = reference(node, "SYSTEM-SIGNAL-REF");
+            let system_signal = system_ref
+                .as_deref()
+                .and_then(|path| self.system_signal_ids.get(path).copied());
+            if system_ref.is_some() && system_signal.is_none() {
+                self.report(
+                    Severity::Warning,
+                    "RXA-1123",
+                    format!(
+                        "Signal {name} names a SYSTEM-SIGNAL that is not defined by the files read; its logical identity is kept as its own."
+                    ),
+                    &path,
+                );
+            }
             let compu = reference(node, "COMPU-METHOD-REF").or_else(|| {
-                reference(node, "SYSTEM-SIGNAL-REF")
-                    .and_then(|signal| system_compu.get(&signal).cloned())
+                system_ref
+                    .as_deref()
+                    .and_then(|signal| system_compu.get(signal).cloned())
             });
             let compu_node = compu
                 .as_deref()
@@ -142,7 +158,13 @@ impl<'a> Reader<'a> {
                 scaling.2.clone(),
             );
             let duplicate_of = match first_of.get(&name) {
-                Some((first, kept)) if kept == &encoding => Some(*first),
+                Some((first, kept, first_system))
+                    if kept == &encoding
+                        && first_system.is_none()
+                        && system_signal.is_none() =>
+                {
+                    Some(*first)
+                }
                 _ => None,
             };
             match duplicate_of {
@@ -156,27 +178,44 @@ impl<'a> Reader<'a> {
                 ),
                 None => {
                     if !first_of.contains_key(&name) {
-                        first_of
-                            .insert(name.clone(), (comm.signals.len() as u32, encoding.clone()));
+                        first_of.insert(
+                            name.clone(),
+                            (
+                                comm.signals.len() as u32,
+                                encoding.clone(),
+                                system_signal,
+                            ),
+                        );
                     }
                 }
             }
 
             let id = comm.signals.len() as u32;
             self.signal_ids.insert(path, id);
+            let byte_order = if mapping.big_endian {
+                ByteOrder::MostSignificantFirst
+            } else {
+                ByteOrder::LeastSignificantFirst
+            };
             comm.pdus[mapping.pdu as usize].signals.push(id);
+            comm.isignal_pdu_mappings.push(IsignalPduMapping {
+                id: comm.isignal_pdu_mappings.len() as u32,
+                isignal: id,
+                pdu: mapping.pdu,
+                start_bit: mapping.start_bit,
+                byte_order,
+                update_bit: mapping.update_bit,
+            });
+            let init_value = below(node, "INIT-VALUE")
+                .and_then(|value| below(value, "VALUE"))
+                .and_then(|value| value.text()?.trim().parse::<f64>().ok());
             comm.signals.push(Signal {
                 id,
                 name,
-                pdu: mapping.pdu,
-                start_bit: mapping.start_bit,
+                system_signal,
                 length,
+                init_value,
                 signed,
-                byte_order: if mapping.big_endian {
-                    ByteOrder::MostSignificantFirst
-                } else {
-                    ByteOrder::LeastSignificantFirst
-                },
                 factor: scaling.0,
                 offset: scaling.1,
                 min: scaling.3,
@@ -414,14 +453,17 @@ impl<'a> Reader<'a> {
             let Some((out, input)) = usage.get(&signal.name) else {
                 continue;
             };
+            let Some(pdu_id) = comm.pdu_of(signal.id) else {
+                continue;
+            };
             for ecu in out {
-                let list = out_by_pdu.entry(signal.pdu).or_default();
+                let list = out_by_pdu.entry(pdu_id).or_default();
                 if !list.contains(ecu) {
                     list.push(*ecu);
                 }
             }
             for ecu in input {
-                let list = in_by_pdu.entry(signal.pdu).or_default();
+                let list = in_by_pdu.entry(pdu_id).or_default();
                 if !list.contains(ecu) {
                     list.push(*ecu);
                 }

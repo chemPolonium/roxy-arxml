@@ -1460,3 +1460,119 @@ async fn rules_are_updated_and_priced_on_the_current_matrix() {
         "the sample must price the rule choices"
     );
 }
+
+#[tokio::test]
+async fn system_signal_fanout_and_signal_state_are_editable_through_the_api() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let comm = &sample["comm"];
+    let signals = comm["signals"].as_array().expect("signals");
+    let first = &signals[0];
+    let first_id = first["id"].as_u64().expect("first signal id");
+    let first_pdu = first["pdu"].as_u64().expect("first PDU");
+    let first_length = first["length"].as_u64().expect("first length");
+    let pdu_length = comm["pdus"]
+        .as_array()
+        .expect("PDUs")
+        .iter()
+        .find(|pdu| pdu["id"] == first_pdu)
+        .and_then(|pdu| pdu["length"].as_u64())
+        .expect("first PDU length")
+        * 8;
+    let occupied: Vec<(u64, u64)> = signals
+        .iter()
+        .filter(|signal| signal["pdu"] == first_pdu)
+        .map(|signal| {
+            let start = signal["start_bit"].as_u64().unwrap();
+            (start, start + signal["length"].as_u64().unwrap())
+        })
+        .collect();
+    let update_bit = (0..pdu_length)
+        .find(|bit| !occupied.iter().any(|(start, end)| start <= bit && bit < end))
+        .expect("a free bit in the PDU");
+    let second = signals
+        .iter()
+        .find(|signal| signal["pdu"] != first_pdu)
+        .expect("a signal in another PDU");
+    let second_id = second["id"].as_u64().expect("second signal id");
+
+    let (status, updated) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({
+            "kind": "Signal",
+            "id": first_id,
+            "edit": {
+                "init_value": 5,
+                "update_bit": update_bit,
+                "system_signal": "SharedLogical"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let first_system = updated["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["id"] == first_id)
+        .and_then(|signal| signal["system_signal"].as_u64())
+        .expect("the explicit SystemSignal");
+    assert_eq!(first_length, first["length"].as_u64().unwrap());
+    assert_eq!(
+        updated["comm"]["system_signals"]
+            .as_array()
+            .expect("system signals")
+            .iter()
+            .find(|system| system["id"] == first_system)
+            .map(|system| system["name"].clone()),
+        Some(json!("SharedLogical"))
+    );
+
+    let (status, updated) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({
+            "kind": "Signal",
+            "id": second_id,
+            "edit": {"system_signal": "SharedLogical"}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let instances = updated["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .filter(|signal| signal["system_signal"] == first_system)
+        .count();
+    assert_eq!(instances, 2, "two I-Signals share one SystemSignal");
+
+    let frame = &sample["comm"]["frames"][0];
+    let frame_id = frame["id"].as_u64().expect("frame id");
+    let (status, updated) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({
+            "kind": "Frame",
+            "id": frame_id,
+            "edit": {
+                "pdu_start_position": 0,
+                "pdu_byte_order": "MostSignificantFirst"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let written = updated["comm"]["frames"]
+        .as_array()
+        .expect("frames")
+        .iter()
+        .find(|frame| frame["id"] == frame_id)
+        .expect("the edited frame");
+    assert_eq!(written["pdu_start_position"], 0);
+    assert_eq!(written["pdu_byte_order"], "MostSignificantFirst");
+}

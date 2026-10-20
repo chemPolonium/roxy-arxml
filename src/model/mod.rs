@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
+pub mod query;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Kind {
     Ecu,
@@ -322,30 +324,51 @@ impl EthernetFrame {
     }
 }
 
+/// A logical signal, independent of the PDU instances that carry it. Several
+/// I-Signals may reference one SystemSignal to fan the same meaning out over
+/// different PDUs; each I-Signal still belongs to exactly one PDU.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SystemSignal {
+    pub id: u32,
+    pub name: String,
+}
+
+fn default_pdu_byte_order() -> ByteOrder {
+    ByteOrder::LeastSignificantFirst
+}
+
+/// `PDU-TO-FRAME-MAPPING`: the one place a frame states which PDU it carries
+/// and where. CAN and LIN keep this one-to-one; the mapping is its own object,
+/// exactly as it is in ARXML.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FramePduMapping {
+    pub id: u32,
+    pub frame: u32,
+    pub pdu: u32,
+    /// `START-POSITION`, in bits; PDU mappings must be byte aligned.
+    #[serde(default)]
+    pub start_position: u32,
+    #[serde(default = "default_pdu_byte_order")]
+    pub byte_order: ByteOrder,
+}
+
+#[derive(Clone, Debug)]
 pub struct Frame {
     pub id: u32,
     pub name: String,
     pub can_id: u32,
     pub network: u32,
-    /// The one PDU this CAN/Ethernet frame carries. AUTOSAR constr_3036 and
-    /// constr_3516 allow only one PDU per CAN frame; ContainerIPdu is not modeled.
-    pub pdu: u32,
     pub length: u32,
     pub cycle_ms: Option<u32>,
     /// True for a 29-bit extended CAN identifier.
-    #[serde(default)]
     pub extended: bool,
     /// True when this CAN frame uses the CAN FD data phase. Only valid on a
     /// network with `can_fd`; written as `CAN-FD-FRAME-SUPPORT`.
-    #[serde(default)]
     pub can_fd: bool,
     /// Present when the frame belongs to an Ethernet network. CAN frames keep
     /// `None`; `can_id` is ignored for Ethernet frames.
-    #[serde(default)]
     pub ethernet: Option<EthernetFrame>,
     /// ECUs that transmit this frame. A PDU's senders are a subset of these.
-    #[serde(default)]
     pub senders: Vec<u32>,
 }
 
@@ -414,38 +437,51 @@ pub struct Pdu {
     pub container: Option<u32>,
 }
 
+/// `I-SIGNAL-TO-I-PDU-MAPPING`: an I-Signal belongs to exactly one PDU, and
+/// this object states where it sits in that PDU. The mapping is separate from
+/// the I-Signal, as it is in ARXML.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IsignalPduMapping {
+    pub id: u32,
+    pub isignal: u32,
+    pub pdu: u32,
+    pub start_bit: u32,
+    #[serde(default)]
+    pub byte_order: ByteOrder,
+    #[serde(default)]
+    pub update_bit: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Signal {
     pub id: u32,
     pub name: String,
-    pub pdu: u32,
-    pub start_bit: u32,
+    /// The logical signal this I-Signal instantiates. Sharing one SystemSignal
+    /// between several I-Signals is fan-out, not a duplicate definition.
+    pub system_signal: Option<u32>,
     pub length: u32,
+    /// Raw initial value as stated by `I-SIGNAL/INIT-VALUE`.
+    pub init_value: Option<f64>,
     pub signed: bool,
-    pub byte_order: ByteOrder,
     pub factor: f64,
     pub offset: f64,
     pub min: f64,
     pub max: f64,
     pub unit: Option<String>,
     /// The encoding catalog entry this signal uses.
-    #[serde(default)]
     pub compu_method: Option<u32>,
     /// The text table the matrix stated for this signal (`0 = Off`, `1 = On`), when
     /// its compu method is a TEXTTABLE. Generation still uses the raw integer; the
     /// table is carried so the meaning is not lost on the way to the interface.
-    #[serde(default)]
     pub values: Vec<(i64, String)>,
     /// The `SW-BASE-TYPE` the matrix named for this signal, when it named one.
     /// A type taken from here is not a guess, so nothing has to be confirmed.
-    #[serde(default)]
     pub base_type: Option<String>,
     pub comment: Option<String>,
     /// Set when the matrix names the same signal twice with different encoding.
     pub duplicate_of: Option<u32>,
     /// Sender ECUs for a signal that is not part of a signal group. A grouped
     /// signal inherits its group's senders instead.
-    #[serde(default)]
     pub senders: Vec<u32>,
 }
 
@@ -487,18 +523,279 @@ pub struct CommunicationMatrix {
     pub without_receiver: Vec<u32>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub struct Comm {
     pub ecus: Vec<Ecu>,
     pub networks: Vec<Network>,
     pub frames: Vec<Frame>,
     pub pdus: Vec<Pdu>,
     pub signals: Vec<Signal>,
+    /// `FRAME/PDU-TO-FRAME-MAPPINGS`.
+    pub frame_pdu_mappings: Vec<FramePduMapping>,
+    /// `I-SIGNAL-I-PDU/I-SIGNAL-TO-I-PDU-MAPPINGS`.
+    pub isignal_pdu_mappings: Vec<IsignalPduMapping>,
+    pub system_signals: Vec<SystemSignal>,
     pub groups: Vec<SignalGroup>,
-    #[serde(default)]
     pub units: Vec<Unit>,
-    #[serde(default)]
     pub compu_methods: Vec<CompuMethod>,
+}
+
+// The JSON/project wire shape flattens the mapping tables back onto the signal
+// and frame they belong to. That keeps clients and saved projects compatible
+// while the in-memory model keeps `FRAME/PDU-TO-FRAME-MAPPINGS` and
+// `I-SIGNAL-TO-I-PDU-MAPPINGS` as the ARXML objects they are.
+
+fn missing_pdu() -> u32 {
+    u32::MAX
+}
+
+#[derive(Serialize, Deserialize)]
+struct SignalWire {
+    id: u32,
+    name: String,
+    #[serde(default)]
+    system_signal: Option<u32>,
+    /// Flattened `I-SIGNAL-TO-I-PDU-MAPPING`.
+    #[serde(default = "missing_pdu")]
+    pdu: u32,
+    #[serde(default)]
+    start_bit: u32,
+    #[serde(default = "default_pdu_byte_order")]
+    byte_order: ByteOrder,
+    #[serde(default)]
+    update_bit: Option<u32>,
+    length: u32,
+    #[serde(default)]
+    init_value: Option<f64>,
+    signed: bool,
+    factor: f64,
+    offset: f64,
+    min: f64,
+    max: f64,
+    unit: Option<String>,
+    #[serde(default)]
+    compu_method: Option<u32>,
+    #[serde(default)]
+    values: Vec<(i64, String)>,
+    #[serde(default)]
+    base_type: Option<String>,
+    comment: Option<String>,
+    duplicate_of: Option<u32>,
+    #[serde(default)]
+    senders: Vec<u32>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FrameWire {
+    id: u32,
+    name: String,
+    can_id: u32,
+    network: u32,
+    /// Flattened `PDU-TO-FRAME-MAPPING`.
+    #[serde(default = "missing_pdu")]
+    pdu: u32,
+    #[serde(default)]
+    pdu_start_position: u32,
+    #[serde(default = "default_pdu_byte_order")]
+    pdu_byte_order: ByteOrder,
+    length: u32,
+    cycle_ms: Option<u32>,
+    #[serde(default)]
+    extended: bool,
+    #[serde(default)]
+    can_fd: bool,
+    #[serde(default)]
+    ethernet: Option<EthernetFrame>,
+    #[serde(default)]
+    senders: Vec<u32>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CommWire {
+    ecus: Vec<Ecu>,
+    networks: Vec<Network>,
+    frames: Vec<FrameWire>,
+    pdus: Vec<Pdu>,
+    signals: Vec<SignalWire>,
+    #[serde(default)]
+    system_signals: Vec<SystemSignal>,
+    groups: Vec<SignalGroup>,
+    #[serde(default)]
+    units: Vec<Unit>,
+    #[serde(default)]
+    compu_methods: Vec<CompuMethod>,
+}
+
+impl From<&Comm> for CommWire {
+    fn from(comm: &Comm) -> Self {
+        let signals = comm
+            .signals
+            .iter()
+            .map(|signal| {
+                let mapping = comm.isignal_pdu_mapping(signal.id);
+                SignalWire {
+                    id: signal.id,
+                    name: signal.name.clone(),
+                    system_signal: signal.system_signal,
+                    pdu: mapping.map(|mapping| mapping.pdu).unwrap_or_else(missing_pdu),
+                    start_bit: mapping.map(|mapping| mapping.start_bit).unwrap_or(0),
+                    byte_order: mapping
+                        .map(|mapping| mapping.byte_order)
+                        .unwrap_or(ByteOrder::LeastSignificantFirst),
+                    update_bit: mapping.and_then(|mapping| mapping.update_bit),
+                    length: signal.length,
+                    init_value: signal.init_value,
+                    signed: signal.signed,
+                    factor: signal.factor,
+                    offset: signal.offset,
+                    min: signal.min,
+                    max: signal.max,
+                    unit: signal.unit.clone(),
+                    compu_method: signal.compu_method,
+                    values: signal.values.clone(),
+                    base_type: signal.base_type.clone(),
+                    comment: signal.comment.clone(),
+                    duplicate_of: signal.duplicate_of,
+                    senders: signal.senders.clone(),
+                }
+            })
+            .collect();
+        let frames = comm
+            .frames
+            .iter()
+            .map(|frame| {
+                let mapping = comm.frame_pdu_mapping(frame.id);
+                FrameWire {
+                    id: frame.id,
+                    name: frame.name.clone(),
+                    can_id: frame.can_id,
+                    network: frame.network,
+                    pdu: mapping.map(|mapping| mapping.pdu).unwrap_or_else(missing_pdu),
+                    pdu_start_position: mapping.map(|mapping| mapping.start_position).unwrap_or(0),
+                    pdu_byte_order: mapping
+                        .map(|mapping| mapping.byte_order)
+                        .unwrap_or(ByteOrder::LeastSignificantFirst),
+                    length: frame.length,
+                    cycle_ms: frame.cycle_ms,
+                    extended: frame.extended,
+                    can_fd: frame.can_fd,
+                    ethernet: frame.ethernet.clone(),
+                    senders: frame.senders.clone(),
+                }
+            })
+            .collect();
+        Self {
+            ecus: comm.ecus.clone(),
+            networks: comm.networks.clone(),
+            frames,
+            pdus: comm.pdus.clone(),
+            signals,
+            system_signals: comm.system_signals.clone(),
+            groups: comm.groups.clone(),
+            units: comm.units.clone(),
+            compu_methods: comm.compu_methods.clone(),
+        }
+    }
+}
+
+impl From<CommWire> for Comm {
+    fn from(wire: CommWire) -> Self {
+        let mut isignal_pdu_mappings = vec![];
+        let signals = wire
+            .signals
+            .into_iter()
+            .map(|signal| {
+                if signal.pdu != u32::MAX {
+                    isignal_pdu_mappings.push(IsignalPduMapping {
+                        id: isignal_pdu_mappings.len() as u32,
+                        isignal: signal.id,
+                        pdu: signal.pdu,
+                        start_bit: signal.start_bit,
+                        byte_order: signal.byte_order,
+                        update_bit: signal.update_bit,
+                    });
+                }
+                Signal {
+                    id: signal.id,
+                    name: signal.name,
+                    system_signal: signal.system_signal,
+                    length: signal.length,
+                    init_value: signal.init_value,
+                    signed: signal.signed,
+                    factor: signal.factor,
+                    offset: signal.offset,
+                    min: signal.min,
+                    max: signal.max,
+                    unit: signal.unit,
+                    compu_method: signal.compu_method,
+                    values: signal.values,
+                    base_type: signal.base_type,
+                    comment: signal.comment,
+                    duplicate_of: signal.duplicate_of,
+                    senders: signal.senders,
+                }
+            })
+            .collect();
+        let mut frame_pdu_mappings = vec![];
+        let frames = wire
+            .frames
+            .into_iter()
+            .map(|frame| {
+                if frame.pdu != u32::MAX {
+                    frame_pdu_mappings.push(FramePduMapping {
+                        id: frame_pdu_mappings.len() as u32,
+                        frame: frame.id,
+                        pdu: frame.pdu,
+                        start_position: frame.pdu_start_position,
+                        byte_order: frame.pdu_byte_order,
+                    });
+                }
+                Frame {
+                    id: frame.id,
+                    name: frame.name,
+                    can_id: frame.can_id,
+                    network: frame.network,
+                    length: frame.length,
+                    cycle_ms: frame.cycle_ms,
+                    extended: frame.extended,
+                    can_fd: frame.can_fd,
+                    ethernet: frame.ethernet,
+                    senders: frame.senders,
+                }
+            })
+            .collect();
+        Comm {
+            ecus: wire.ecus,
+            networks: wire.networks,
+            frames,
+            pdus: wire.pdus,
+            signals,
+            frame_pdu_mappings,
+            isignal_pdu_mappings,
+            system_signals: wire.system_signals,
+            groups: wire.groups,
+            units: wire.units,
+            compu_methods: wire.compu_methods,
+        }
+    }
+}
+
+impl Serialize for Comm {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        CommWire::from(self).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Comm {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        CommWire::deserialize(deserializer).map(Comm::from)
+    }
 }
 
 impl Comm {
@@ -544,6 +841,105 @@ impl Comm {
     pub fn group(&self, id: u32) -> Option<&SignalGroup> {
         Self::find(&self.groups, id, |g| g.id)
     }
+    pub fn system_signal(&self, id: u32) -> Option<&SystemSignal> {
+        Self::find(&self.system_signals, id, |s| s.id)
+    }
+    pub fn frame_pdu_mapping(&self, frame_id: u32) -> Option<&FramePduMapping> {
+        self.frame_pdu_mappings
+            .iter()
+            .find(|mapping| mapping.frame == frame_id)
+    }
+    pub fn frame_pdu_mapping_mut(&mut self, frame_id: u32) -> Option<&mut FramePduMapping> {
+        self.frame_pdu_mappings
+            .iter_mut()
+            .find(|mapping| mapping.frame == frame_id)
+    }
+    pub fn isignal_pdu_mapping(&self, signal_id: u32) -> Option<&IsignalPduMapping> {
+        self.isignal_pdu_mappings
+            .iter()
+            .find(|mapping| mapping.isignal == signal_id)
+    }
+    pub fn isignal_pdu_mapping_mut(&mut self, signal_id: u32) -> Option<&mut IsignalPduMapping> {
+        self.isignal_pdu_mappings
+            .iter_mut()
+            .find(|mapping| mapping.isignal == signal_id)
+    }
+    pub fn frame_pdu_id(&self, frame_id: u32) -> Option<u32> {
+        self.frame_pdu_mapping(frame_id)
+            .map(|mapping| mapping.pdu)
+            .filter(|id| self.pdu(*id).is_some())
+    }
+    pub fn signal_pdu_id(&self, signal_id: u32) -> Option<u32> {
+        self.isignal_pdu_mapping(signal_id)
+            .map(|mapping| mapping.pdu)
+            .filter(|id| self.pdu(*id).is_some())
+    }
+    pub fn signal_start_bit(&self, signal_id: u32) -> Option<u32> {
+        self.isignal_pdu_mapping(signal_id)
+            .map(|mapping| mapping.start_bit)
+    }
+    pub fn signal_byte_order(&self, signal_id: u32) -> Option<ByteOrder> {
+        self.isignal_pdu_mapping(signal_id)
+            .map(|mapping| mapping.byte_order)
+    }
+    pub fn signal_update_bit(&self, signal_id: u32) -> Option<u32> {
+        self.isignal_pdu_mapping(signal_id)
+            .and_then(|mapping| mapping.update_bit)
+    }
+    pub fn system_signal_by_name(&self, name: &str) -> Option<&SystemSignal> {
+        self.system_signals
+            .iter()
+            .find(|system| system.name.eq_ignore_ascii_case(name.trim()))
+    }
+    /// Every I-Signal that instantiates this logical signal. More than one is
+    /// fan-out: the same meaning carried in several PDUs.
+    pub fn system_signal_instances(&self, system_signal: u32) -> Vec<&Signal> {
+        self.signals
+            .iter()
+            .filter(|signal| signal.system_signal == Some(system_signal))
+            .collect()
+    }
+    /// The logical signal an I-Signal belongs to. An I-Signal without a stated
+    /// SystemSignal is its own logical signal.
+    pub fn system_signal_of(&self, signal_id: u32) -> Option<&SystemSignal> {
+        let signal = self.signal(signal_id)?;
+        signal
+            .system_signal
+            .and_then(|id| self.system_signal(id))
+            .or_else(|| self.system_signal_by_name(&signal.name))
+    }
+    /// All I-Signal instances that share this I-Signal's logical signal.
+    pub fn fanout_of(&self, signal_id: u32) -> Vec<&Signal> {
+        let Some(signal) = self.signal(signal_id) else {
+            return vec![];
+        };
+        match signal.system_signal {
+            Some(id) => self.system_signal_instances(id),
+            None => vec![signal],
+        }
+    }
+    /// Sender ECUs of the logical signal: the union over every PDU instance.
+    pub fn system_signal_senders(&self, signal_id: u32) -> Vec<u32> {
+        let mut senders: Vec<u32> = self
+            .fanout_of(signal_id)
+            .into_iter()
+            .flat_map(|signal| self.signal_senders(signal.id))
+            .collect();
+        senders.sort_unstable();
+        senders.dedup();
+        senders
+    }
+    /// Receivers of the logical signal: the union over every PDU instance.
+    pub fn system_signal_receivers(&self, signal_id: u32) -> Vec<u32> {
+        let mut receivers: Vec<u32> = self
+            .fanout_of(signal_id)
+            .into_iter()
+            .flat_map(|signal| self.signal_receivers(signal.id))
+            .collect();
+        receivers.sort_unstable();
+        receivers.dedup();
+        receivers
+    }
 
     pub fn ecu_mut(&mut self, id: u32) -> Option<&mut Ecu> {
         self.ecus.iter_mut().find(|ecu| ecu.id == id)
@@ -565,18 +961,22 @@ impl Comm {
     }
 
     pub fn pdu_of(&self, signal_id: u32) -> Option<u32> {
-        self.signal(signal_id).map(|s| s.pdu)
+        self.signal_pdu_id(signal_id)
     }
 
-    /// The frame a PDU travels in: its own frame, or the frame its container is
-    /// mapped to. A contained PDU has no frame of its own.
+    /// The frame a PDU travels in: the frame stated by its frame mapping, or the
+    /// frame mapping of the container it is nested in. A contained PDU has no
+    /// frame of its own.
     pub fn carrying_frame(&self, pdu_id: u32) -> Option<u32> {
-        let pdu = self.pdu(pdu_id)?;
-        pdu.frame.or_else(|| {
-            pdu.container
-                .and_then(|id| self.pdu(id))
-                .and_then(|container| container.frame)
-        })
+        self.frame_pdu_mappings
+            .iter()
+            .find(|mapping| mapping.pdu == pdu_id)
+            .map(|mapping| mapping.frame)
+            .or_else(|| {
+                self.pdu(pdu_id)
+                    .and_then(|pdu| pdu.container)
+                    .and_then(|container| self.carrying_frame(container))
+            })
     }
 
     /// The signal PDUs a container carries, in its declared order.
@@ -606,21 +1006,21 @@ impl Comm {
         signals
     }
 
-    /// The PDUs a frame carries. `Frame::pdu` is the canonical link in this
-    /// one-to-one model; the back-reference covers imports that set one side.
+    /// The PDUs a frame carries, from its `PDU-TO-FRAME-MAPPING` objects. The
+    /// back-reference on the PDU covers imported files that only set one side.
     pub fn frame_pdus(&self, frame_id: u32) -> Vec<&Pdu> {
         let mut ids: Vec<u32> = self
-            .pdus
+            .frame_pdu_mappings
             .iter()
-            .filter(|pdu| pdu.frame == Some(frame_id))
-            .map(|pdu| pdu.id)
+            .filter(|mapping| mapping.frame == frame_id)
+            .map(|mapping| mapping.pdu)
             .collect();
-        if let Some(frame) = self.frame(frame_id)
-            && frame.pdu != u32::MAX
-            && !ids.contains(&frame.pdu)
-        {
-            ids.push(frame.pdu);
-        }
+        ids.extend(
+            self.pdus
+                .iter()
+                .filter(|pdu| pdu.frame == Some(frame_id))
+                .map(|pdu| pdu.id),
+        );
         ids.sort_unstable();
         ids.dedup();
         ids.into_iter().filter_map(|id| self.pdu(id)).collect()
@@ -793,7 +1193,8 @@ impl Comm {
     }
 
     /// ECUs that receive this ISignal: its PDU decides them. A contained PDU
-    /// falls back to its container; SystemSignal fan-out is not modeled here.
+    /// falls back to its container. `system_signal_receivers` unions every
+    /// I-Signal instance of the same logical signal.
     pub fn signal_receivers(&self, signal_id: u32) -> Vec<u32> {
         self.pdu_of(signal_id)
             .map(|pdu| self.pdu_receivers(pdu))

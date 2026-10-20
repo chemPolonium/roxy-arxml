@@ -4,6 +4,7 @@ use super::*;
 use crate::mock;
 
 mod generation;
+mod query;
 mod review;
 mod rules;
 mod validation;

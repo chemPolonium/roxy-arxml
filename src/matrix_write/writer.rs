@@ -64,6 +64,8 @@ impl<'a> MatrixWriter<'a> {
             network_names: Names::default(),
             group_names: Names::default(),
             compu_names: Names::default(),
+            system_names: Names::default(),
+            system_short: HashMap::new(),
             pdu_group_names: Names::default(),
             signal_names: HashMap::new(),
             trigger_names: HashMap::new(),
@@ -75,6 +77,13 @@ impl<'a> MatrixWriter<'a> {
             signal_short: HashMap::new(),
             signal_paths: HashMap::new(),
             system_paths: HashMap::new(),
+            signal_pdu: HashMap::new(),
+            signal_start: HashMap::new(),
+            signal_order: HashMap::new(),
+            signal_update: HashMap::new(),
+            frame_pdu: HashMap::new(),
+            frame_start: HashMap::new(),
+            frame_order: HashMap::new(),
             frame_short: HashMap::new(),
             frame_paths: HashMap::new(),
             trigger_short: HashMap::new(),
@@ -117,16 +126,80 @@ impl<'a> MatrixWriter<'a> {
             );
             return;
         }
+        let mut mapped_signals = HashSet::new();
+        for mapping in &self.comm.isignal_pdu_mappings {
+            if !mapped_signals.insert(mapping.isignal) {
+                self.block(
+                    Some(Key::new(Kind::Signal, mapping.isignal)),
+                    "Written signals",
+                    "An I-Signal has more than one ISignalToIPduMapping.",
+                );
+            }
+        }
+        let mut mapped_frames = HashSet::new();
+        for mapping in &self.comm.frame_pdu_mappings {
+            if !mapped_frames.insert(mapping.frame) {
+                self.block(
+                    Some(Key::new(Kind::Frame, mapping.frame)),
+                    "Written frames",
+                    "A frame has more than one PDU-to-frame mapping; CAN and LIN allow one PDU per frame.",
+                );
+            }
+        }
         for signal in &self.comm.signals {
-            if self.comm.pdu(signal.pdu).is_none() {
+            if signal
+                .system_signal
+                .is_some_and(|id| self.comm.system_signal(id).is_none())
+            {
+                self.block(
+                    Some(Key::new(Kind::Signal, signal.id)),
+                    &format!("Signal {}", signal.name),
+                    "It references a SYSTEM-SIGNAL that is not in the matrix.",
+                );
+            }
+            let Some(mapping) = self.comm.isignal_pdu_mapping(signal.id) else {
+                self.block(
+                    Some(Key::new(Kind::Signal, signal.id)),
+                    &format!("Signal {}", signal.name),
+                    "It is not mapped into a PDU, so its position has nowhere to go.",
+                );
+                continue;
+            };
+            if self.comm.pdu(mapping.pdu).is_none() {
                 self.block(
                     Some(Key::new(Kind::Signal, signal.id)),
                     &format!("Signal {}", signal.name),
                     format!(
                         "It names PDU #{}, which the matrix does not contain; its position has nowhere to go.",
-                        signal.pdu
+                        mapping.pdu
                     ),
                 );
+            }
+            if let Some(bit) = mapping.update_bit {
+                if let Some(pdu) = self.comm.pdu(mapping.pdu) {
+                    let overlapping = self
+                        .comm
+                        .isignal_pdu_mappings
+                        .iter()
+                        .filter(|other| other.pdu == mapping.pdu)
+                        .any(|other| {
+                            self.comm.signal(other.isignal).is_some_and(|signal| {
+                                u64::from(bit) >= u64::from(other.start_bit)
+                                    && u64::from(bit)
+                                        < u64::from(other.start_bit) + u64::from(signal.length)
+                            })
+                        });
+                    if u64::from(bit) >= u64::from(pdu.length) * 8 || overlapping {
+                        self.block(
+                            Some(Key::new(Kind::Signal, signal.id)),
+                            &format!("Signal {}", signal.name),
+                            format!(
+                                "Its update bit {bit} is outside PDU {} or overlaps a signal.",
+                                pdu.name
+                            ),
+                        );
+                    }
+                }
             }
             if let Some(base) = &signal.base_type
                 && !crate::model::known_base(base)
@@ -254,24 +327,36 @@ impl<'a> MatrixWriter<'a> {
             }
         }
         for frame in &self.comm.frames {
-            if frame.pdu != u32::MAX && self.comm.pdu(frame.pdu).is_none() {
-                self.block(
-                    Some(Key::new(Kind::Frame, frame.id)),
-                    &format!("Frame {}", frame.name),
-                    "It carries a PDU that is no longer in the matrix.",
-                );
-            }
-            if let Some(pdu) = self.comm.pdu(frame.pdu)
-                && pdu.length > frame.length
-            {
-                self.block(
-                    Some(Key::new(Kind::Frame, frame.id)),
-                    &format!("Frame {}", frame.name),
-                    format!(
-                        "Its PDU {} is {} byte(s) long, which does not fit the {} byte(s) frame.",
-                        pdu.name, pdu.length, frame.length
-                    ),
-                );
+            if let Some(mapping) = self.comm.frame_pdu_mapping(frame.id) {
+                if self.comm.pdu(mapping.pdu).is_none() {
+                    self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        "It carries a PDU that is no longer in the matrix.",
+                    );
+                }
+                if mapping.start_position % 8 != 0 {
+                    self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        "Its PDU mapping is not byte aligned.",
+                    );
+                }
+                if let Some(pdu) = self.comm.pdu(mapping.pdu)
+                    && u64::from(mapping.start_position / 8) + u64::from(pdu.length)
+                        > u64::from(frame.length)
+                {
+                    self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        format!(
+                            "Its PDU {} at byte {} does not fit the {} byte(s) frame.",
+                            pdu.name,
+                            mapping.start_position / 8,
+                            frame.length
+                        ),
+                    );
+                }
             }
             if self.comm.network(frame.network).is_none() {
                 self.block(
@@ -289,7 +374,7 @@ impl<'a> MatrixWriter<'a> {
                 }
                 let kind = ethernet.frame_type.trim();
                 if matches!(kind, "Generic" | "User defined" | "IEEE1722")
-                    && frame.pdu != u32::MAX
+                    && self.comm.frame_pdu_id(frame.id).is_some()
                 {
                     self.block(
                         Some(Key::new(Kind::Frame, frame.id)),
@@ -479,6 +564,23 @@ impl<'a> MatrixWriter<'a> {
     }
 
     fn prepare_names(&mut self) {
+        for mapping in self.comm.isignal_pdu_mappings.clone() {
+            self.signal_pdu.insert(mapping.isignal, mapping.pdu);
+            self.signal_start.insert(mapping.isignal, mapping.start_bit);
+            self.signal_order.insert(mapping.isignal, mapping.byte_order);
+            self.signal_update.insert(mapping.isignal, mapping.update_bit);
+        }
+        for mapping in self.comm.frame_pdu_mappings.clone() {
+            self.frame_pdu.insert(mapping.frame, mapping.pdu);
+            self.frame_start.insert(mapping.frame, mapping.start_position);
+            self.frame_order.insert(mapping.frame, mapping.byte_order);
+        }
+        for system in self.comm.system_signals.clone() {
+            let short = self
+                .system_names
+                .unique(&system.name, &system.id.to_string());
+            self.system_short.insert(system.id, short);
+        }
         for pdu in self.comm.pdus.clone() {
             let key = Key::new(Kind::Pdu, pdu.id);
             let short = self.pdu_names.unique(&pdu.name, &pdu.id.to_string());
@@ -530,15 +632,22 @@ impl<'a> MatrixWriter<'a> {
             self.network_short.insert(network.id, short);
         }
         for signal in self.comm.signals.clone() {
-            let Some(pdu_short) = self.pdu_short.get(&signal.pdu).cloned() else {
+            let Some(pdu_id) = self.signal_pdu.get(&signal.id).copied() else {
+                continue;
+            };
+            let Some(pdu_short) = self.pdu_short.get(&pdu_id).cloned() else {
                 continue;
             };
             let key = Key::new(Kind::Signal, signal.id);
-            let names = self.signal_names.entry(signal.pdu).or_default();
+            let names = self.signal_names.entry(pdu_id).or_default();
             let short = names.unique(&signal.name, &signal.id.to_string());
             self.note_rename(key, "Signal", &signal.name, &short);
             let signal_path = format!("/Matrix/Signals/{pdu_short}/{short}");
-            let system_path = format!("/Matrix/SystemSignals/{pdu_short}/{short}");
+            let system_path = signal
+                .system_signal
+                .and_then(|id| self.system_short.get(&id))
+                .map(|short| format!("/Matrix/SystemSignals/{short}"))
+                .unwrap_or_else(|| format!("/Matrix/SystemSignals/{pdu_short}/{short}"));
             self.signal_paths.insert(signal.id, signal_path);
             self.system_paths.insert(signal.id, system_path);
             self.signal_short.insert(signal.id, short);
@@ -876,7 +985,7 @@ impl<'a> MatrixWriter<'a> {
                 .comm
                 .frames
                 .iter()
-                .find(|frame| frame.pdu == pdu.id)
+                .find(|frame| self.frame_pdu.get(&frame.id) == Some(&pdu.id))
                 .and_then(|frame| frame.cycle_ms)
             {
                 let seconds = number(cycle as f64 / 1000.0);
@@ -888,19 +997,35 @@ impl<'a> MatrixWriter<'a> {
             if !pdu.signals.is_empty() {
                 xml.push_str("  <I-SIGNAL-TO-PDU-MAPPINGS>\n");
                 for id in &pdu.signals {
-                    let Some(signal) = self.comm.signal(*id) else {
+                    if self.comm.signal(*id).is_none() {
                         continue;
-                    };
+                    }
                     let signal_short = &self.signal_short[id];
                     let signal_path = &self.signal_paths[id];
+                    let byte_order = self
+                        .signal_order
+                        .get(id)
+                        .copied()
+                        .unwrap_or(ByteOrder::LeastSignificantFirst);
+                    let start_bit = self.signal_start.get(id).copied().unwrap_or(0);
+                    let update = self
+                        .signal_update
+                        .get(id)
+                        .copied()
+                        .flatten()
+                        .map(|bit| {
+                            format!(
+                                "      <UPDATE-INDICATION-BIT-POSITION>{bit}</UPDATE-INDICATION-BIT-POSITION>\n"
+                            )
+                        })
+                        .unwrap_or_default();
                     let _ = write!(
                         xml,
-                        "    <I-SIGNAL-TO-I-PDU-MAPPING>\n      <SHORT-NAME>{signal_short}</SHORT-NAME>\n      <I-SIGNAL-REF DEST=\"I-SIGNAL\">{signal_path}</I-SIGNAL-REF>\n      <PACKING-BYTE-ORDER>{}</PACKING-BYTE-ORDER>\n      <START-POSITION>{}</START-POSITION>\n    </I-SIGNAL-TO-I-PDU-MAPPING>\n",
-                        match signal.byte_order {
+                        "    <I-SIGNAL-TO-I-PDU-MAPPING>\n      <SHORT-NAME>{signal_short}</SHORT-NAME>\n      <I-SIGNAL-REF DEST=\"I-SIGNAL\">{signal_path}</I-SIGNAL-REF>\n      <PACKING-BYTE-ORDER>{}</PACKING-BYTE-ORDER>\n      <START-POSITION>{start_bit}</START-POSITION>\n{update}    </I-SIGNAL-TO-I-PDU-MAPPING>\n",
+                        match byte_order {
                             ByteOrder::MostSignificantFirst => "MOST-SIGNIFICANT-BYTE-FIRST",
                             ByteOrder::LeastSignificantFirst => "MOST-SIGNIFICANT-BYTE-LAST",
                         },
-                        signal.start_bit
                     );
                 }
                 xml.push_str("  </I-SIGNAL-TO-PDU-MAPPINGS>\n");
@@ -955,23 +1080,33 @@ impl<'a> MatrixWriter<'a> {
                 "<{tag}>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <FRAME-LENGTH>{}</FRAME-LENGTH>\n",
                 frame.length
             );
-            if frame.pdu != u32::MAX
+            if let Some(pdu_id) = self.frame_pdu.get(&frame.id).copied()
                 && (tag == "CAN-FRAME" || tag == "ETHERNET-FRAME")
-                && let Some(pdu_path) = self.pdu_paths.get(&frame.pdu)
+                && let Some(pdu_path) = self.pdu_paths.get(&pdu_id)
             {
-                let pdu_short = &self.pdu_short[&frame.pdu];
+                let pdu_short = &self.pdu_short[&pdu_id];
                 let dest = if self
                     .comm
-                    .pdu(frame.pdu)
+                    .pdu(pdu_id)
                     .is_some_and(|pdu| pdu.kind == PduKind::Container)
                 {
                     "CONTAINER-I-PDU"
                 } else {
                     "I-SIGNAL-I-PDU"
                 };
+                let byte_order = self
+                    .frame_order
+                    .get(&frame.id)
+                    .copied()
+                    .unwrap_or(ByteOrder::LeastSignificantFirst);
+                let start = self.frame_start.get(&frame.id).copied().unwrap_or(0);
                 let _ = write!(
                     xml,
-                    "  <PDU-TO-FRAME-MAPPINGS>\n    <PDU-TO-FRAME-MAPPING>\n      <SHORT-NAME>{pdu_short}</SHORT-NAME>\n      <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>\n      <PDU-REF DEST=\"{dest}\">{pdu_path}</PDU-REF>\n      <START-POSITION>0</START-POSITION>\n    </PDU-TO-FRAME-MAPPING>\n  </PDU-TO-FRAME-MAPPINGS>\n"
+                    "  <PDU-TO-FRAME-MAPPINGS>\n    <PDU-TO-FRAME-MAPPING>\n      <SHORT-NAME>{pdu_short}</SHORT-NAME>\n      <PACKING-BYTE-ORDER>{}</PACKING-BYTE-ORDER>\n      <PDU-REF DEST=\"{dest}\">{pdu_path}</PDU-REF>\n      <START-POSITION>{start}</START-POSITION>\n    </PDU-TO-FRAME-MAPPING>\n  </PDU-TO-FRAME-MAPPINGS>\n",
+                    match byte_order {
+                        ByteOrder::MostSignificantFirst => "MOST-SIGNIFICANT-BYTE-FIRST",
+                        ByteOrder::LeastSignificantFirst => "MOST-SIGNIFICANT-BYTE-LAST",
+                    }
                 );
             } else if tag == "CAN-FRAME" || tag == "ETHERNET-FRAME" {
                 self.lines.push(
@@ -1141,10 +1276,9 @@ impl<'a> MatrixWriter<'a> {
         xml.push_str("      <ECU-COMM-PORT-INSTANCES>\n");
         for (frame_id, port) in ports {
             let direction = self
-                .comm
-                .frame(*frame_id)
-                .map(|frame| self.comm.pdu_senders(frame.pdu).contains(&ecu.id))
-                .unwrap_or(false);
+                .frame_pdu
+                .get(frame_id)
+                .is_some_and(|pdu| self.comm.pdu_senders(*pdu).contains(&ecu.id));
             let _ = write!(
                 xml,
                 "        <FRAME-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n        </FRAME-PORT>\n",

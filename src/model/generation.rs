@@ -85,12 +85,16 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
     }
 
     for signal in &project.comm.signals {
-        if !rules.includes(signal.pdu) {
-            let pdu = project
-                .comm
-                .pdu(signal.pdu)
+        let pdu_id = project.comm.pdu_of(signal.id);
+        if pdu_id.is_none_or(|id| !rules.includes(id)) {
+            let pdu = pdu_id
+                .and_then(|id| project.comm.pdu(id))
                 .map(|pdu| pdu.name.clone())
-                .unwrap_or_else(|| format!("PDU #{}", signal.pdu));
+                .unwrap_or_else(|| {
+                    pdu_id
+                        .map(|id| format!("PDU #{id}"))
+                        .unwrap_or_else(|| "no PDU".into())
+                });
             lines.push(
                 ReportLine::new(
                     ReportKind::Skipped,
@@ -128,7 +132,7 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
                 continue;
             }
         }
-        let Some(pdu) = project.comm.pdu(signal.pdu) else {
+        let Some(pdu) = pdu_id.and_then(|id| project.comm.pdu(id)) else {
             lines.push(
                 ReportLine::new(
                     ReportKind::Skipped,
@@ -137,7 +141,7 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
                     format!("Signal {}", signal.name),
                     format!(
                         "It maps to PDU #{}, which the imported matrix does not contain.",
-                        signal.pdu
+                        pdu_id.map(|id| id.to_string()).unwrap_or_else(|| "?".into())
                     ),
                 )
                 .action("Check the import diagnostics for the broken PDU reference."),

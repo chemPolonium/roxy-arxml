@@ -424,6 +424,7 @@ pub fn sample(source_file: Option<String>) -> Project {
 
     let mut frames = vec![];
     let mut pdu_items = vec![];
+    let mut frame_mappings = vec![];
     for (index, (frame, can_id, network, pdu_name, length, cycle, sender, receivers)) in
         pdus.iter().enumerate()
     {
@@ -434,7 +435,6 @@ pub fn sample(source_file: Option<String>) -> Project {
             name: (*frame).into(),
             can_id: *can_id,
             network: *network,
-            pdu: id,
             length: *length,
             cycle_ms: *cycle,
             extended: !ethernet && *can_id > 0x7FF,
@@ -444,6 +444,13 @@ pub fn sample(source_file: Option<String>) -> Project {
                 ..Default::default()
             }),
             senders: vec![*sender],
+        });
+        frame_mappings.push(crate::model::FramePduMapping {
+            id: index as u32,
+            frame: id,
+            pdu: id,
+            start_position: 0,
+            byte_order: ByteOrder::LeastSignificantFirst,
         });
         pdu_items.push(Pdu {
             id,
@@ -464,27 +471,23 @@ pub fn sample(source_file: Option<String>) -> Project {
     // the frame's senders. These two frames demonstrate that hierarchy.
     pdu_items[5].senders.push(2); // TelltaleAggregate: ClusterDisplay + BodyControl
     pdu_items[6].senders.push(4); // WheelSpeed: TransmissionControl + SafetyController
-    for frame in &mut frames {
-        if let Some(pdu) = pdu_items.get(frame.pdu as usize) {
+    for (index, frame) in frames.iter_mut().enumerate() {
+        if let Some(pdu) = pdu_items.get(index) {
             frame.senders = pdu.senders.clone();
         }
     }
 
     let mut signals = vec![];
+    let mut signal_mappings = vec![];
     for (id, raw) in SIGNALS.iter().enumerate() {
         let id = id as u32;
         signals.push(Signal {
             id,
             name: raw.name.into(),
-            pdu: raw.pdu,
-            start_bit: raw.start,
+            system_signal: None,
             length: raw.length,
+            init_value: None,
             signed: raw.signed,
-            byte_order: if raw.intel {
-                ByteOrder::LeastSignificantFirst
-            } else {
-                ByteOrder::MostSignificantFirst
-            },
             factor: raw.factor,
             offset: raw.offset,
             min: raw.min,
@@ -503,10 +506,22 @@ pub fn sample(source_file: Option<String>) -> Project {
             duplicate_of: None,
             senders: vec![],
         });
+        signal_mappings.push(crate::model::IsignalPduMapping {
+            id,
+            isignal: id,
+            pdu: raw.pdu,
+            start_bit: raw.start,
+            byte_order: if raw.intel {
+                ByteOrder::LeastSignificantFirst
+            } else {
+                ByteOrder::MostSignificantFirst
+            },
+            update_bit: None,
+        });
     }
-    for signal in &signals {
-        if let Some(pdu) = pdu_items.get_mut(signal.pdu as usize) {
-            pdu.signals.push(signal.id);
+    for mapping in &signal_mappings {
+        if let Some(pdu) = pdu_items.get_mut(mapping.pdu as usize) {
+            pdu.signals.push(mapping.isignal);
         }
     }
 
@@ -571,9 +586,15 @@ pub fn sample(source_file: Option<String>) -> Project {
         .iter()
         .flat_map(|group| group.signals.iter().copied())
         .collect();
+    let pdu_of_signal: std::collections::HashMap<u32, u32> = signal_mappings
+        .iter()
+        .map(|mapping| (mapping.isignal, mapping.pdu))
+        .collect();
     for signal in &mut signals {
         if !grouped.contains(&signal.id)
-            && let Some(pdu) = pdu_items.get(signal.pdu as usize)
+            && let Some(pdu) = pdu_of_signal
+                .get(&signal.id)
+                .and_then(|id| pdu_items.get(*id as usize))
         {
             signal.senders = pdu.senders.clone();
         }
@@ -622,6 +643,9 @@ pub fn sample(source_file: Option<String>) -> Project {
             frames,
             pdus: pdu_items,
             signals,
+            frame_pdu_mappings: frame_mappings,
+            isignal_pdu_mappings: signal_mappings,
+            system_signals: vec![],
             groups,
             units,
             compu_methods: vec![],

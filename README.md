@@ -145,6 +145,9 @@ Network 的 Cluster 不要求手写字符串：编辑器用 `Medium`（CAN / Eth
 
 Frame 编辑器按 `Placement` / `Content` / `Sender / Receiver` 排列：名称、网络、CAN ID、
 Addressing mode（Standard/Extended）、长度、周期、PDU 映射和 Sender / Receiver 双侧列表。
+PDU 映射还可以填写 `PDU start (bit)` 和 `PDU byte order`，它们写到
+`FRAME/PDU-TO-FRAME-MAPPINGS/PDU-TO-FRAME-MAPPING` 的 `START-POSITION` 和
+`PACKING-BYTE-ORDER`；起点必须字节对齐，PDU 必须放得进 Frame。
 CAN 网络的 `Supports CAN FD` 和 data-phase bit rate 表示总线能力；CAN 帧自己的
 `CAN FD frame` 开关表示该帧使用 FD 数据段。FD 帧 1–64 字节，经典 CAN 帧 1–8 字节；
 Frame 表在 CAN ID 后标 `· FD`，写回时带 `CAN-FD-FRAME-SUPPORT`。
@@ -179,7 +182,10 @@ Frame.senders
 属于 Signal Group 的 Signal 不单独选择 Sender，而是继承该组的 Sender。
 本工具里的 Signal 就是 I-Signal：它的接收者严格等于所属 PDU 的接收者，不能单独添加 PDU 之外的
 接收者。要改接收者，在 PDU 编辑页修改；Signal 编辑页只读显示这一列表。DBC 的每信号接收者在导入
-时按 PDU 取并集，差异由 `RXA-1132` 说明；SystemSignal 跨多个 I-Signal/PDU 的扇出不在本模型中。
+时按 PDU 取并集，差异由 `RXA-1132` 说明。多个 I-Signal 可以引用同一个 SystemSignal（`SYSTEM-SIGNAL-REF`），
+这就是 AUTOSAR 的扇出：一个逻辑信号、每个 PDU 一个实例；它们不是重复定义，生成时也不会按重复信号跳过。
+每个 I-Signal 仍然只能映射到一个 PDU。Signal 编辑页的 `System signal` 字段可以创建或复用这个逻辑信号；
+留空表示该 I-Signal 以自身名字作为独立逻辑信号。
 Signal 只引用一个 `Compu Method`，编码（Factor/Offset/Unit/文本表）在 `Compu Methods`
 页编辑；Signal 页显示所选方法的只读摘要，不再提供独立的编码编辑。物理量程仍属于
 Signal，作为 `DATA-CONSTR` 与 Compu Method 分开维护。CAN 按 AUTOSAR constr_3036 /
@@ -192,6 +198,10 @@ factor/offset 换算成原始码值，负 factor 仍按小到大写出上下限�
 15 位有效数字写出，不带二进制浮点尾巴（例如 102.3 不会写成 102.30000000000001）。导出接口时，
 只有使用同一数据类型的每个信号都声明了量程，才把该类型的物理范围连同单位写进
 `DATA-CONSTR`；任一信号没有量程就保持开区间，不把未声明的边界当成事实。
+
+Signal 的 `Initial value (raw)` 是原始码值，写到 `I-SIGNAL/INIT-VALUE`，导入时也读回；
+`Update bit` 写到该信号 `I-SIGNAL-TO-I-PDU-MAPPING` 的 `UPDATE-INDICATION-BIT-POSITION`，
+必须落在 PDU 内、不能压住任何信号或另一个更新位。两者都在 Signal 编辑页修改。
 
 Signal 的布局在新建和编辑时按 AUTOSAR 约束校验：一个 Signal 只映射到一个 PDU；同一 PDU 内
 任意两个信号的比特区间不得重叠（constr_3009）；信号结束位不能越过 PDU 长度（constr_3010）。
@@ -214,6 +224,31 @@ Units 和 Compu Methods 是与 Signal 同级的独立目录页：
 
 左侧页面栏、右侧属性面板和底部日志栏之间的分隔线可以拖动调整大小，双击分隔线恢复默认布局；
 布局保存在浏览器本地。
+
+## 内部模型与查询
+
+通信模型按 ARXML 对象保存，而不是把映射字段塞进信号或帧：
+
+- `FRAME/PDU-TO-FRAME-MAPPINGS/PDU-TO-FRAME-MAPPING` 由 `FramePduMapping` 表示，含
+  `START-POSITION` 与 `PACKING-BYTE-ORDER`；
+- `I-SIGNAL-I-PDU/I-SIGNAL-TO-I-PDU-MAPPINGS/I-SIGNAL-TO-I-PDU-MAPPING` 由
+  `IsignalPduMapping` 表示，含 `START-POSITION`、`PACKING-BYTE-ORDER` 和可选的
+  `UPDATE-INDICATION-BIT-POSITION`；
+- `SYSTEM-SIGNAL` 是独立对象，I-Signal 通过 `SystemSignalId` 引用它；多个 I-Signal 共享一个
+  SystemSignal 就是扇出；
+- `I-SIGNAL/INIT-VALUE` 属于 I-Signal，不属于 PDU 映射。
+
+`src/model/query.rs` 从编辑器模型构建只读的 `AutosarModel`：所有实体和关联都使用 Newtype ID，
+包含 `EcuNetworkRelation`、`FrameEcuRelation`、Frame/PDU 与 I-Signal/PDU 映射、信号组成员和
+`DataTypeMap`，并在构建时一次性生成反向索引（如 `frames_by_network`、`isignals_by_pdu`、
+`isignals_by_ecu`）。查询只读这些索引，提供：
+
+- `get_signals_by_ecu`：一个 ECU 发送/接收的 I-Signal，解析出 PDU、网络、SystemSignal 和数据元素；
+- `get_physical_signals_by_network`：一个网络上的信号，JOIN 到应用数据类型、实现数据类型和单位。
+
+编辑器为 UI 保留的扁平字段（信号上的 `pdu`、`start_bit` 等）只是保存/接口投影；项目 JSON 和
+前端仍按旧形状读写，后端在序列化时从映射对象展开，在加载时重建映射对象。这样既保持 ARXML
+结构，也不要求 UI 自己拼关联表。
 
 ## 车载以太网
 
@@ -328,6 +363,7 @@ MAC/VLAN 已支持，但它们分别属于 Ethernet controller 和 physical chan
 | RXA-1120 | 有多少信号带文本表；生成仍使用原始整数 |
 | RXA-1121 | 读到了多少个信号组 |
 | RXA-1122 | 信号组成员指向不存在的信号，该成员被丢弃 |
+| RXA-1123 | I-Signal 引用的 SYSTEM-SIGNAL 不在读取的文件中；该信号按独立逻辑信号保留 |
 | RXA-1130 | DBC 信号位宽或报文长度超出可写范围，对象不导入 |
 | RXA-1131 | DBC 多路复用信号按普通信号导入 |
 | RXA-1132 | DBC 的每信号接收者按 PDU 取并集 |
@@ -336,13 +372,14 @@ MAC/VLAN 已支持，但它们分别属于 Ethernet controller 和 physical chan
 | RXA-1135 | DBC 说明 CAN FD 但没写 data-phase bit rate；>8 字节帧标为 CAN FD，需在 Network 设置速率 |
 | RXA-1136 | 同名信号或信号组被改名或取第一个 |
 | RXA-1137 | 扩展帧 ID 写回会变成标准帧 |
-| RXA-1138 | DBC 属性、初始值、环境变量和信号类型不导入 |
+| RXA-1138 | DBC 属性除 `GenMsgCycleTime`/`CycleTime` 与 `GenSigStartValue` 外不导入；环境变量和信号类型不在通信矩阵模型内 |
 | RXA-1139 | 非 UTF-8 的 DBC 按 GBK/ANSI 或 Windows-1252 读取 |
 | RXA-1140 | ContainerIPdu 结构无效：引用、Header ID、长度、offset 或非 CAN FD 帧 |
 | RXA-1141 | 标准 Ethernet 帧类型（Generic/User defined/IEEE1722）或未映射 PDU 的以太网帧，只保留显示、不产生信号 |
 | RXA-1142 | Ethernet VLAN ID 超出 0..4095、PHY 未知，或 ECU MAC 不是合法 unicast EUI-48；导入时忽略 |
 | RXA-1143 | 一个 Ethernet cluster 有多个 VLAN；当前模型只取第一个 |
 | RXA-1144 | 一个 COMPU-METHOD 有多个 linear scale；接口类型只能携带一个，取第一个 |
+| RXA-1145 | Frame 的 `PDU-TO-FRAME-MAPPING` 起点不是字节对齐或 PDU 放不进 Frame；按 bit 0 读取 |
 
 ### 生成报告
 
@@ -373,6 +410,7 @@ MAC/VLAN 已支持，但它们分别属于 Ethernet controller 和 physical chan
 | RXA-2102 | 数据元素没有类型 |
 | RXA-2103 | 接口为空 |
 | RXA-2104 | 类型仅由位长推导 |
+| RXA-2105 | 同一 SystemSignal 的多个 I-Signal 实例在长度、符号或编码上不一致；扇出应表示同一逻辑信号 |
 | RXA-3100 | 同名数据元素冲突，导出被阻断 |
 | RXA-3101 | 用到的类型还没确认 |
 | RXA-3102 | 数据元素没有类型 |

@@ -309,7 +309,7 @@ pub fn rule_preview_example(project: &Project) -> String {
     let Some(signal) = project.comm.signals.first() else {
         return "Import a communication matrix to see an example.".into();
     };
-    let Some(pdu) = project.comm.pdu(signal.pdu) else {
+    let Some(pdu) = project.comm.pdu_of(signal.id).and_then(|id| project.comm.pdu(id)) else {
         return format!(
             "Signal: {}  →  its PDU is not in the matrix, so nothing can be shown yet.",
             signal.name

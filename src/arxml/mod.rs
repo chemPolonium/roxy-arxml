@@ -20,8 +20,9 @@ use std::path::{Path, PathBuf};
 use roxmltree::{Document, Node};
 
 use crate::model::{
-    ByteOrder, Comm, ContainedPdu, ContainerHeaderType, Diagnostic, Ecu, EthernetFrame, Frame, Key,
-    Kind, Network, Pdu, PduKind, Phase, Severity, Signal, SignalGroup,
+    ByteOrder, Comm, ContainedPdu, ContainerHeaderType, Diagnostic, Ecu, EthernetFrame, Frame,
+    FramePduMapping, IsignalPduMapping, Key, Kind, Network, Pdu, PduKind, Phase, Severity, Signal,
+    SignalGroup, SystemSignal,
 };
 
 mod reader;
@@ -195,6 +196,7 @@ pub fn parse_all(entries: &[(String, String)]) -> Result<Import, String> {
         ecu_networks: HashMap::new(),
         ecu_physical_layers: HashMap::new(),
         signal_ids: HashMap::new(),
+        system_signal_ids: HashMap::new(),
         provenance: BTreeMap::new(),
     };
     if !clashes.is_empty() {
@@ -267,6 +269,7 @@ struct Mapping {
     pdu: u32,
     start_bit: u32,
     big_endian: bool,
+    update_bit: Option<u32>,
 }
 
 struct Reader<'a> {
@@ -283,6 +286,9 @@ struct Reader<'a> {
     ecu_physical_layers: HashMap<u32, crate::model::EthernetPhysicalLayer>,
     /// The id each I-SIGNAL path got, so I-SIGNAL-GROUP members can be resolved.
     signal_ids: HashMap<String, u32>,
+    /// The id each SYSTEM-SIGNAL path got, so I-SIGNAL instances can share one
+    /// logical signal (fan-out).
+    system_signal_ids: HashMap<String, u32>,
     provenance: BTreeMap<Key, (String, String)>,
 }
 

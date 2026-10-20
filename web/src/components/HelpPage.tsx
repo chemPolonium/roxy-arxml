@@ -45,11 +45,14 @@ export function HelpPage() {
       </table>
       <p className="hint">
         A Signal is an I-Signal: its receivers are exactly the ECUs its PDU reaches.
-        Edit receivers on the PDU page; SystemSignal fan-out across several PDUs is not
-        modeled here. Signals in one PDU cannot overlap and must fit the PDU length.
-        A CAN FD ContainerIPdu appears on the PDUs page with Kind = Container; Properties
-        lists the contained signal PDUs and all of their signals. The PDU editor creates a
-        container from unframed signal PDUs and edits their header IDs or offsets.
+        Edit receivers on the PDU page. Several I-Signals may reference one
+        System signal; that is AUTOSAR fan-out, and every instance still belongs to
+        one PDU. Edit the System signal on the Signal page. Signals in one PDU cannot
+        overlap and must fit the PDU length; an update bit must stay outside every
+        signal and inside the PDU. A CAN FD ContainerIPdu appears on the PDUs page
+        with Kind = Container; Properties lists the contained signal PDUs and all of
+        their signals. The PDU editor creates a container from unframed signal PDUs
+        and edits their header IDs or offsets.
       </p>
       <p className="hint">
         A Compu Method can be Linear, Text Table, or Linear + Text Table. The

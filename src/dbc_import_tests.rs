@@ -68,7 +68,10 @@ fn a_dbc_becomes_frames_pdus_and_signals() {
     assert_eq!(frame.can_id, 256);
     assert_eq!(frame.length, 8);
     assert_eq!(frame.cycle_ms, Some(100));
-    let pdu = comm.pdu(frame.pdu).expect("the PDU of the frame");
+    let pdu = comm
+        .frame_pdu_id(frame.id)
+        .and_then(|id| comm.pdu(id))
+        .expect("the PDU of the frame");
     assert_eq!(pdu.name, "EngineStatus");
     assert_eq!(
         comm.ecu(pdu.sender).map(|ecu| ecu.name.as_str()),
@@ -86,7 +89,10 @@ fn a_dbc_becomes_frames_pdus_and_signals() {
         .filter(|signal| signal.name == "EngineSpeed")
         .expect("EngineSpeed is the first signal");
     assert_eq!(speed.length, 16);
-    assert_eq!(speed.byte_order, ByteOrder::LeastSignificantFirst);
+    assert_eq!(
+        comm.signal_byte_order(speed.id),
+        Some(ByteOrder::LeastSignificantFirst)
+    );
     assert_eq!(speed.factor, 1.0);
     assert_eq!(speed.unit.as_deref(), Some("rpm"));
     assert_eq!(speed.comment.as_deref(), Some("Crank speed."));
@@ -101,8 +107,11 @@ fn a_dbc_becomes_frames_pdus_and_signals() {
         .find(|signal| signal.name == "EngineTemperature")
         .expect("the scaled signal");
     assert!(temperature.signed);
-    assert_eq!(temperature.start_bit, 23);
-    assert_eq!(temperature.byte_order, ByteOrder::MostSignificantFirst);
+    assert_eq!(comm.signal_start_bit(temperature.id), Some(23));
+    assert_eq!(
+        comm.signal_byte_order(temperature.id),
+        Some(ByteOrder::MostSignificantFirst)
+    );
     assert_eq!(temperature.factor, 0.5);
     assert_eq!(temperature.offset, -40.0);
     assert_eq!(temperature.unit.as_deref(), Some("degC"));
@@ -304,7 +313,7 @@ fn a_dbc_feeds_both_exports() {
         .iter()
         .find(|signal| signal.name == "EngineTemperature")
         .expect("the scaled signal");
-    assert_eq!(temperature.start_bit, 23);
+    assert_eq!(back.comm.signal_start_bit(temperature.id), Some(23));
     assert_eq!(temperature.factor, 0.5);
     assert_eq!(temperature.offset, -40.0);
     let gear = back
@@ -358,3 +367,20 @@ fn a_gbk_dbc_is_read_with_its_comments() {
 }
 
 
+
+/// GenSigStartValue is the DBC raw initial value, so it maps directly to
+/// I-SIGNAL/INIT-VALUE instead of being reported as an unsupported attribute.
+#[test]
+fn a_dbc_initial_value_becomes_the_i_signal_init_value() {
+    let source = "VERSION \"\"\nBU_: A B\nBO_ 100 Msg: 8 A\n SG_ Speed : 0|8@1+ (1,0) [0|255] \"\" B\nBA_DEF_ SG_ \"GenSigStartValue\" INT 0 255;\nBA_ \"GenSigStartValue\" SG_ 100 Speed 7;\n";
+    let import = crate::dbc_import::parse_text("init.dbc", source).expect("read the DBC");
+    assert_eq!(import.comm.signals.len(), 1);
+    assert_eq!(import.comm.signals[0].init_value, Some(7.0));
+    assert!(
+        !import
+            .diagnostics
+            .iter()
+            .any(|line| line.code == "RXA-1138" && line.message.contains("initial")),
+        "an imported initial value must not be reported as dropped"
+    );
+}

@@ -117,6 +117,20 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     signal?.pdu != null ? String(signal.pdu) : snapshot.comm.pdus[0]?.id?.toString() ?? "",
   );
   const [startBit, setStartBit] = useState(String(signal?.start_bit ?? 0));
+  const [initValue, setInitValue] = useState(
+    signal?.init_value != null ? String(signal.init_value) : "",
+  );
+  const [updateBit, setUpdateBit] = useState(
+    signal?.update_bit != null ? String(signal.update_bit) : "",
+  );
+  const [systemSignal, setSystemSignal] = useState(() => {
+    if (signal?.system_signal == null) return "";
+    return (
+      snapshot.comm.system_signals.find(
+        (system) => system.id === signal.system_signal,
+      )?.name ?? ""
+    );
+  });
   const [length, setLength] = useState(
     String(signal?.length ?? pdu?.length ?? frame?.length ?? 8),
   );
@@ -148,6 +162,12 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     frame?.pdu != null && frame.pdu !== NO_ECU ? String(frame.pdu) : "",
   );
   const [cycle, setCycle] = useState(frame?.cycle_ms?.toString() ?? "");
+  const [pduStart, setPduStart] = useState(
+    String(frame?.pdu_start_position ?? 0),
+  );
+  const [pduByteOrder, setPduByteOrder] = useState<ByteOrder>(
+    frame?.pdu_byte_order ?? "LeastSignificantFirst",
+  );
   const initialCluster = parseCluster(
     network?.cluster ?? "CAN, 500000 bit/s",
     network?.medium ?? "CAN",
@@ -314,6 +334,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.pdu = num(pduId, "PDU");
       edit.start_bit = num(startBit, "Start bit");
       edit.length = num(length, "Length");
+      edit.init_value = initValue.trim() === "" ? null : num(initValue, "Initial value");
+      edit.update_bit =
+        updateBit.trim() === "" ? null : num(updateBit, "Update bit");
+      edit.system_signal = systemSignal.trim() === "" ? null : systemSignal.trim();
       edit.min = num(min, "Minimum");
       edit.max = num(max, "Maximum");
       edit.signed = signed;
@@ -358,6 +382,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         edit.can_fd = frameCanFd;
       }
       edit.frame_pdu = framePduId === "" ? null : Number(framePduId);
+      edit.pdu_start_position = num(pduStart, "PDU start");
+      edit.pdu_byte_order = pduByteOrder;
       edit.senders = frameSenders;
       if (framePduId !== "") {
         edit.receivers = receivers;
@@ -559,6 +585,30 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }
                 />
               </label>
+              <label className="field">
+                <span>Initial value (raw)</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={initValue}
+                  placeholder="(none)"
+                  onInput={(event) =>
+                    setInitValue((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>Update bit</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={updateBit}
+                  placeholder="(none)"
+                  onInput={(event) =>
+                    setUpdateBit((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </label>
               <h3 className="frame-section-title span-2">Encoding</h3>
               <label className="check">
                 <input
@@ -610,6 +660,28 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   Compu Methods page; the signal only references it.
                 </p>
               </div>
+              <h3 className="frame-section-title span-2">Logical signal</h3>
+              <label className="field span-2">
+                <span>System signal</span>
+                <input
+                  list="system-signal-options"
+                  value={systemSignal}
+                  placeholder="Defaults to this I-Signal's name"
+                  onInput={(event) =>
+                    setSystemSignal((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+                <datalist id="system-signal-options">
+                  {snapshot.comm.system_signals.map((system) => (
+                    <option value={system.name} key={system.id} />
+                  ))}
+                </datalist>
+                <span className="inline-note">
+                  Every I-Signal still belongs to exactly one PDU. Giving several
+                  I-Signals the same System signal creates AUTOSAR fan-out: one
+                  logical signal, one instance per PDU.
+                </span>
+              </label>
               <h3 className="frame-section-title span-2">Data constraint</h3>
               <label className="field">
                 <span>Minimum [physical]</span>
@@ -1178,6 +1250,44 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   </span>
                 )}
               </div>
+              {framePduId !== "" && (
+                <>
+                  <label className="field">
+                    <span>PDU start (bit)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="8"
+                      value={pduStart}
+                      onInput={(event) =>
+                        setPduStart((event.currentTarget as HTMLInputElement).value)
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>PDU byte order</span>
+                    <select
+                      value={pduByteOrder}
+                      onChange={(event) =>
+                        setPduByteOrder(
+                          (event.currentTarget as HTMLSelectElement).value as ByteOrder,
+                        )
+                      }
+                    >
+                      <option value="LeastSignificantFirst">
+                        Intel / little endian
+                      </option>
+                      <option value="MostSignificantFirst">
+                        Motorola / big endian
+                      </option>
+                    </select>
+                  </label>
+                  <p className="hint span-2">
+                    PDU-TO-FRAME-MAPPING places the PDU at a byte-aligned bit
+                    position and states its packing byte order.
+                  </p>
+                </>
+              )}
               </div>
               <div className="frame-column frame-relations">
                 <h3 className="frame-section-title">Sender / Receiver</h3>

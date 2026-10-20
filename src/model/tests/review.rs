@@ -323,8 +323,8 @@ fn the_default_groups_one_interface_per_frame() {
         .iter()
         .filter_map(|element| element.source_signal)
         .filter_map(|id| project.comm.signal(id))
-        .filter_map(|signal| project.comm.pdu(signal.pdu))
-        .filter_map(|pdu| pdu.frame)
+        .filter_map(|signal| project.comm.pdu_of(signal.id))
+        .filter_map(|pdu| project.comm.carrying_frame(pdu))
         .filter_map(|id| project.comm.frame(id))
         .map(|frame| frame.name.as_str())
         .collect();
@@ -345,9 +345,8 @@ fn the_default_groups_one_interface_per_frame() {
         let frame_of = |id: u32| {
             project
                 .comm
-                .signal(id)
-                .and_then(|signal| project.comm.pdu(signal.pdu))
-                .and_then(|pdu| pdu.frame)
+                .pdu_of(id)
+                .and_then(|pdu| project.comm.carrying_frame(pdu))
         };
         assert!(
             signals.len() < 2

@@ -107,8 +107,8 @@ fn standard_ethernet_frame_kinds_are_imported_for_visibility() {
     assert_eq!(ieee_props.stream_identifier, Some(1));
     assert_eq!(ieee_props.sub_type, Some(2));
     assert_eq!(ieee_props.version, Some(1));
-    assert_eq!(generic.pdu, u32::MAX);
-    assert_eq!(ieee.pdu, u32::MAX);
+    assert!(import.comm.frame_pdu_id(generic.id).is_none());
+    assert!(import.comm.frame_pdu_id(ieee.id).is_none());
     assert_eq!(generic.network, import.comm.networks[0].id);
     assert_eq!(ieee.network, import.comm.networks[0].id);
     assert_eq!(import.comm.networks[0].vlan_id, Some(100));
