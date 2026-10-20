@@ -261,12 +261,13 @@ fn a_real_matrix_leaves_no_signal_unexplained() {
             .comm
             .pdus
             .iter()
-            .max_by_key(|pdu| pdu.signals.len())
+            .max_by_key(|pdu| source.comm.pdu_signal_ids(pdu.id).len())
             .expect("a PDU with signals");
-        let dropped: Vec<String> = pdu
-            .signals
-            .iter()
-            .filter_map(|id| source.comm.signal(*id))
+        let dropped: Vec<String> = source
+            .comm
+            .pdu_signal_ids(pdu.id)
+            .into_iter()
+            .filter_map(|id| source.comm.signal(id))
             .map(|signal| signal.name.clone())
             .collect();
         (pdu.id, pdu.name.clone(), dropped)

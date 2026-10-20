@@ -280,10 +280,9 @@ pub fn sample(source_file: Option<String>) -> Project {
     ]
     .iter()
     .enumerate()
-    .map(|(id, (name, networks))| Ecu {
-        id: id as u32,
+    .map(|(id, (name, _networks))| Ecu {
+        id: crate::model::EcuId(id as u32),
         name: (*name).into(),
-        networks: networks.clone(),
         ethernet_mac: match *name {
             "ClusterDisplay" => Some("02:00:00:00:00:03".into()),
             "SafetyController" => Some("02:00:00:00:00:04".into()),
@@ -338,8 +337,8 @@ pub fn sample(source_file: Option<String>) -> Project {
     .iter()
     .enumerate()
     .map(
-        |(id, (name, cluster, medium, can_fd, data_rate, vlan_id, physical_layer, ecus))| Network {
-            id: id as u32,
+        |(id, (name, cluster, medium, can_fd, data_rate, vlan_id, physical_layer, _ecus))| Network {
+            id: crate::model::NetworkId(id as u32),
             name: (*name).into(),
             cluster: (*cluster).into(),
             medium: (*medium).into(),
@@ -347,7 +346,6 @@ pub fn sample(source_file: Option<String>) -> Project {
             data_rate: *data_rate,
             vlan_id: *vlan_id,
             physical_layer: *physical_layer,
-            ecus: ecus.clone(),
         },
     )
     .collect();
@@ -425,16 +423,18 @@ pub fn sample(source_file: Option<String>) -> Project {
     let mut frames = vec![];
     let mut pdu_items = vec![];
     let mut frame_mappings = vec![];
+    let mut pdu_ecu_relations = vec![];
+    let mut frame_ecu_relations = vec![];
     for (index, (frame, can_id, network, pdu_name, length, cycle, sender, receivers)) in
         pdus.iter().enumerate()
     {
         let id = index as u32;
         let ethernet = networks[*network as usize].medium == "Ethernet";
         frames.push(Frame {
-            id,
+            id: crate::model::FrameId(id),
             name: (*frame).into(),
             can_id: *can_id,
-            network: *network,
+            network: crate::model::NetworkId(*network),
             length: *length,
             cycle_ms: *cycle,
             extended: !ethernet && *can_id > 0x7FF,
@@ -443,37 +443,57 @@ pub fn sample(source_file: Option<String>) -> Project {
                 frame_type: "IEEE802.3".into(),
                 ..Default::default()
             }),
-            senders: vec![*sender],
         });
         frame_mappings.push(crate::model::FramePduMapping {
-            id: index as u32,
-            frame: id,
-            pdu: id,
+            id: crate::model::FramePduMappingId(index as u32),
+            frame: crate::model::FrameId(id),
+            pdu: crate::model::PduId(id),
             start_position: 0,
             byte_order: ByteOrder::LeastSignificantFirst,
         });
         pdu_items.push(Pdu {
-            id,
+            id: crate::model::PduId(id),
             name: (*pdu_name).into(),
             length: *length,
-            frame: Some(id),
-            sender: *sender,
-            senders: vec![*sender],
-            receivers: receivers.to_vec(),
-            signals: vec![],
             kind: Default::default(),
             header_type: Default::default(),
-            contained: vec![],
-            container: None,
         });
+        pdu_ecu_relations.push(crate::model::PduEcuRelation {
+            id: crate::model::PduEcuRelationId(pdu_ecu_relations.len() as u32),
+            pdu: crate::model::PduId(id),
+            ecu: crate::model::EcuId(*sender),
+            role: crate::model::RelationRole::Sender,
+        });
+        for receiver in *receivers {
+            pdu_ecu_relations.push(crate::model::PduEcuRelation {
+                id: crate::model::PduEcuRelationId(pdu_ecu_relations.len() as u32),
+                pdu: crate::model::PduId(id),
+                ecu: crate::model::EcuId(*receiver),
+                role: crate::model::RelationRole::Receiver,
+            });
+        }
     }
     // A frame may be sent by more than one ECU, and a PDU may name a subset of
     // the frame's senders. These two frames demonstrate that hierarchy.
-    pdu_items[5].senders.push(2); // TelltaleAggregate: ClusterDisplay + BodyControl
-    pdu_items[6].senders.push(4); // WheelSpeed: TransmissionControl + SafetyController
-    for (index, frame) in frames.iter_mut().enumerate() {
-        if let Some(pdu) = pdu_items.get(index) {
-            frame.senders = pdu.senders.clone();
+    for (pdu, ecu) in [(5, 2), (6, 4)] {
+        pdu_ecu_relations.push(crate::model::PduEcuRelation {
+            id: crate::model::PduEcuRelationId(pdu_ecu_relations.len() as u32),
+            pdu: crate::model::PduId(pdu),
+            ecu: crate::model::EcuId(ecu),
+            role: crate::model::RelationRole::Sender,
+        });
+    }
+    for frame in &frames {
+        for relation in pdu_ecu_relations.iter().filter(|relation| {
+            relation.pdu.get() == frame.id.get()
+                && relation.role == crate::model::RelationRole::Sender
+        }) {
+            frame_ecu_relations.push(crate::model::FrameEcuRelation {
+                id: crate::model::FrameEcuRelationId(frame_ecu_relations.len() as u32),
+                frame: frame.id,
+                ecu: relation.ecu,
+                role: crate::model::RelationRole::Sender,
+            });
         }
     }
 
@@ -482,7 +502,7 @@ pub fn sample(source_file: Option<String>) -> Project {
     for (id, raw) in SIGNALS.iter().enumerate() {
         let id = id as u32;
         signals.push(Signal {
-            id,
+            id: crate::model::IsignalId(id),
             name: raw.name.into(),
             system_signal: None,
             length: raw.length,
@@ -504,12 +524,11 @@ pub fn sample(source_file: Option<String>) -> Project {
             base_type: Some(raw.base_type.into()),
             comment: raw.comment.map(Into::into),
             duplicate_of: None,
-            senders: vec![],
         });
         signal_mappings.push(crate::model::IsignalPduMapping {
-            id,
-            isignal: id,
-            pdu: raw.pdu,
+            id: crate::model::IsignalPduMappingId(id),
+            isignal: crate::model::IsignalId(id),
+            pdu: crate::model::PduId(raw.pdu),
             start_bit: raw.start,
             byte_order: if raw.intel {
                 ByteOrder::LeastSignificantFirst
@@ -519,12 +538,6 @@ pub fn sample(source_file: Option<String>) -> Project {
             update_bit: None,
         });
     }
-    for mapping in &signal_mappings {
-        if let Some(pdu) = pdu_items.get_mut(mapping.pdu as usize) {
-            pdu.signals.push(mapping.isignal);
-        }
-    }
-
     let id_of = |name: &str| {
         signals
             .iter()
@@ -532,71 +545,93 @@ pub fn sample(source_file: Option<String>) -> Project {
             .map(|signal| signal.id)
             .expect("the sample group member exists")
     };
-    let groups = vec![
-        SignalGroup {
-            id: 0,
-            name: "WheelSpeeds".into(),
-            signals: vec![
-                id_of("WheelSpeedFrontLeft"),
-                id_of("WheelSpeedFrontRight"),
-                id_of("WheelSpeedRearLeft"),
-                id_of("WheelSpeedRearRight"),
-            ],
-            senders: vec![1, 4],
-        },
-        SignalGroup {
-            id: 1,
-            name: "ClosureStates".into(),
-            signals: vec![
-                id_of("DriverDoorOpen"),
-                id_of("PassengerDoorOpen"),
-                id_of("RearDoorOpen"),
-                id_of("BonnetOpen"),
-                id_of("TrunkOpen"),
-                id_of("CentralLockState"),
-                id_of("DoorLockState"),
-            ],
-            senders: vec![2],
-        },
-        SignalGroup {
-            id: 2,
-            name: "PowertrainSignals".into(),
-            signals: vec![
-                id_of("EngineSpeed"),
-                id_of("TorqueRequestActual"),
-                id_of("GearRatio"),
-                id_of("ClutchSlip"),
-            ],
-            senders: vec![0, 1],
-        },
-        SignalGroup {
-            id: 3,
-            name: "CameraObjects".into(),
-            signals: vec![
-                id_of("ObjectDistance"),
-                id_of("ObjectRelativeSpeed"),
-                id_of("ObjectConfidence"),
-                id_of("ObjectId"),
-                id_of("ObjectClass"),
-            ],
-            senders: vec![5],
-        },
+    let group_members = [
+        vec![
+            id_of("WheelSpeedFrontLeft"),
+            id_of("WheelSpeedFrontRight"),
+            id_of("WheelSpeedRearLeft"),
+            id_of("WheelSpeedRearRight"),
+        ],
+        vec![
+            id_of("DriverDoorOpen"),
+            id_of("PassengerDoorOpen"),
+            id_of("RearDoorOpen"),
+            id_of("BonnetOpen"),
+            id_of("TrunkOpen"),
+            id_of("CentralLockState"),
+            id_of("DoorLockState"),
+        ],
+        vec![
+            id_of("EngineSpeed"),
+            id_of("TorqueRequestActual"),
+            id_of("GearRatio"),
+            id_of("ClutchSlip"),
+        ],
+        vec![
+            id_of("ObjectDistance"),
+            id_of("ObjectRelativeSpeed"),
+            id_of("ObjectConfidence"),
+            id_of("ObjectId"),
+            id_of("ObjectClass"),
+        ],
     ];
-    let grouped: std::collections::HashSet<u32> = groups
-        .iter()
-        .flat_map(|group| group.signals.iter().copied())
-        .collect();
-    let pdu_of_signal: std::collections::HashMap<u32, u32> = signal_mappings
-        .iter()
-        .map(|mapping| (mapping.isignal, mapping.pdu))
-        .collect();
-    for signal in &mut signals {
-        if !grouped.contains(&signal.id)
-            && let Some(pdu) = pdu_of_signal
-                .get(&signal.id)
-                .and_then(|id| pdu_items.get(*id as usize))
-        {
-            signal.senders = pdu.senders.clone();
+    let groups: Vec<SignalGroup> = [
+        "WheelSpeeds",
+        "ClosureStates",
+        "PowertrainSignals",
+        "CameraObjects",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(id, name)| SignalGroup {
+        id: crate::model::SignalGroupId(id as u32),
+        name: (*name).into(),
+    })
+    .collect();
+    let mut signal_group_members = vec![];
+    for (group, members) in group_members.iter().enumerate() {
+        for signal in members {
+            signal_group_members.push(crate::model::SignalGroupMember {
+                id: crate::model::SignalGroupMemberId(signal_group_members.len() as u32),
+                group: crate::model::SignalGroupId(group as u32),
+                isignal: *signal,
+            });
+        }
+    }
+    let mut signal_group_ecu_relations = vec![];
+    for (index, senders) in [&[1, 4][..], &[2][..], &[0, 1][..], &[5][..]]
+        .into_iter()
+        .enumerate()
+    {
+        for ecu in senders {
+            signal_group_ecu_relations.push(crate::model::SignalGroupEcuRelation {
+                id: crate::model::SignalGroupEcuRelationId(signal_group_ecu_relations.len() as u32),
+                group: crate::model::SignalGroupId(index as u32),
+                ecu: crate::model::EcuId(*ecu),
+            });
+        }
+    }
+    let mut ecu_network_relations = vec![];
+    for (ecu, attached) in [
+        (0, &[0, 2][..]),
+        (1, &[0, 2][..]),
+        (2, &[1][..]),
+        (3, &[0, 1, 3][..]),
+        (4, &[2, 3][..]),
+        (5, &[3][..]),
+    ] {
+        for network in attached {
+            let connector_type = if networks[*network].medium.eq_ignore_ascii_case("Ethernet") {
+                crate::model::EcuConnectorType::Ethernet
+            } else {
+                crate::model::EcuConnectorType::Can
+            };
+            ecu_network_relations.push(crate::model::EcuNetworkRelation {
+                id: crate::model::EcuNetworkRelationId(ecu_network_relations.len() as u32),
+                ecu: crate::model::EcuId(ecu as u32),
+                network: crate::model::NetworkId(*network as u32),
+                connector_type,
+            });
         }
     }
 
@@ -616,7 +651,7 @@ pub fn sample(source_file: Option<String>) -> Project {
     .enumerate()
     .map(
         |(id, (short_name, long_name, display_name, factor, offset))| Unit {
-            id: id as u32,
+            id: crate::model::UnitId(id as u32),
             short_name: (*short_name).into(),
             long_name: (*long_name).into(),
             display_name: (*display_name).into(),
@@ -640,13 +675,20 @@ pub fn sample(source_file: Option<String>) -> Project {
         comm: Comm {
             ecus,
             networks,
+            ecu_network_relations,
             frames,
             pdus: pdu_items,
             signals,
             frame_pdu_mappings: frame_mappings,
             isignal_pdu_mappings: signal_mappings,
+            contained_pdu_mappings: vec![],
             system_signals: vec![],
             groups,
+            signal_group_members,
+            frame_ecu_relations,
+            pdu_ecu_relations,
+            signal_ecu_relations: vec![],
+            signal_group_ecu_relations,
             units,
             compu_methods: vec![],
         },

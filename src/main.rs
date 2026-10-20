@@ -400,13 +400,13 @@ fn import_check(files: &[String]) -> i32 {
             .comm
             .pdus
             .iter()
-            .filter(|pdu| pdu.sender == u32::MAX && pdu.senders.is_empty())
+            .filter(|pdu| import.comm.pdu_relation_senders(pdu.id).is_empty())
             .count(),
         import
             .comm
             .pdus
             .iter()
-            .filter(|pdu| pdu.frame.is_none())
+            .filter(|pdu| import.comm.pdu_frame(pdu.id).is_none())
             .count()
     );
     if std::env::args().any(|arg| arg == "--generate") {

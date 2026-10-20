@@ -49,13 +49,13 @@ pub fn plan_export(project: &Project) -> ExportPlan {
         plan.blockers.push(diagnostic);
     }
 
-    let selected: Vec<u32> = if project.export_ecus.is_empty() {
+    let selected: Vec<EcuId> = if project.export_ecus.is_empty() {
         project.comm.ecus.iter().map(|e| e.id).collect()
     } else {
         project.export_ecus.clone()
     };
 
-    let mut wanted_signals: Vec<u32> = vec![];
+    let mut wanted_signals: Vec<IsignalId> = vec![];
     // A PDU that names no sender and no receiver belongs to no ECU, so the target
     // selection cannot reach it. It is exported anyway: the matrix simply did not
     // write the relation, and dropping its signals would make the file depend on a
@@ -63,7 +63,7 @@ pub fn plan_export(project: &Project) -> ExportPlan {
     for signal in &project.comm.signals {
         let unowned = project.comm.pdu_of(signal.id).is_some_and(|id| {
             project.comm.pdu(id).is_some_and(|pdu| {
-                pdu.sender == u32::MAX && pdu.senders.is_empty() && pdu.receivers.is_empty()
+                project.comm.pdu_relation_senders(pdu.id).is_empty() && project.comm.pdu_relation_receivers(pdu.id).is_empty()
             })
         });
         if unowned && !wanted_signals.contains(&signal.id) {
@@ -80,7 +80,7 @@ pub fn plan_export(project: &Project) -> ExportPlan {
                 continue;
             };
             let touches =
-                pdu.sender == *ecu || pdu.senders.contains(ecu) || pdu.receivers.contains(ecu);
+                project.comm.pdu_relation_senders(pdu.id).contains(ecu) || project.comm.pdu_relation_receivers(pdu.id).contains(ecu);
             if touches && !wanted_signals.contains(&signal.id) {
                 wanted_signals.push(signal.id);
             }

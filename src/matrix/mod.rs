@@ -17,7 +17,11 @@
 use std::collections::BTreeSet;
 
 pub use crate::model::Key;
-use crate::model::{ByteOrder, Comm, Ecu, Frame, Kind, Network, Pdu, Project, Signal, SignalGroup};
+use crate::model::{
+    ByteOrder, Comm, Ecu, EcuId, Frame, FrameId, FramePduMappingId, IsignalId, IsignalPduMappingId,
+    Kind, Network, NetworkId, Pdu, PduId, Project, Signal, SignalGroup, SignalGroupId,
+    SystemSignalId,
+};
 
 /// The matrix object kinds, named the way the operator sees them.
 pub fn label(kind: Kind) -> &'static str {
@@ -43,12 +47,12 @@ pub fn name_taken(comm: &Comm, kind: Kind, name: &str, except: u32) -> bool {
     let name = name.trim();
     let taken = |id: u32, other: &str| id != except && other.trim() == name;
     match kind {
-        Kind::Ecu => comm.ecus.iter().any(|e| taken(e.id, &e.name)),
-        Kind::Network => comm.networks.iter().any(|n| taken(n.id, &n.name)),
-        Kind::Frame => comm.frames.iter().any(|f| taken(f.id, &f.name)),
-        Kind::Pdu => comm.pdus.iter().any(|p| taken(p.id, &p.name)),
-        Kind::Signal => comm.signals.iter().any(|s| taken(s.id, &s.name)),
-        Kind::SignalGroup => comm.groups.iter().any(|g| taken(g.id, &g.name)),
+        Kind::Ecu => comm.ecus.iter().any(|e| taken(e.id.get(), &e.name)),
+        Kind::Network => comm.networks.iter().any(|n| taken(n.id.get(), &n.name)),
+        Kind::Frame => comm.frames.iter().any(|f| taken(f.id.get(), &f.name)),
+        Kind::Pdu => comm.pdus.iter().any(|p| taken(p.id.get(), &p.name)),
+        Kind::Signal => comm.signals.iter().any(|s| taken(s.id.get(), &s.name)),
+        Kind::SignalGroup => comm.groups.iter().any(|g| taken(g.id.get(), &g.name)),
         _ => false,
     }
 }
@@ -149,8 +153,8 @@ fn doomed_signals(comm: &Comm, key: Key) -> Vec<u32> {
         Kind::Pdu => ids.extend(
             comm.signals
                 .iter()
-                .filter(|signal| comm.pdu_of(signal.id) == Some(key.id))
-                .map(|signal| signal.id),
+                .filter(|signal| comm.pdu_of(signal.id) == Some(PduId(key.id)))
+                .map(|signal| signal.id.get()),
         ),
         _ => {}
     }
@@ -159,8 +163,12 @@ fn doomed_signals(comm: &Comm, key: Key) -> Vec<u32> {
     ids.extend(
         comm.signals
             .iter()
-            .filter(|signal| signal.duplicate_of.is_some_and(|dupe| gone.contains(&dupe)))
-            .map(|signal| signal.id),
+            .filter(|signal| {
+                signal
+                    .duplicate_of
+                    .is_some_and(|dupe| gone.contains(&dupe.get()))
+            })
+            .map(|signal| signal.id.get()),
     );
     ids.sort_unstable();
     ids.dedup();
@@ -182,14 +190,18 @@ pub fn delete_impact(project: &Project, key: Key) -> Removal {
             .comm
             .frames
             .iter()
-            .filter(|frame| frame.network == key.id)
+            .filter(|frame| frame.network == NetworkId(key.id))
             .count();
     }
     removal.elements = project
         .model
         .elements
         .iter()
-        .filter(|element| element.source_signal.is_some_and(|id| gone.contains(&id)))
+        .filter(|element| {
+            element
+                .source_signal
+                .is_some_and(|id| gone.contains(&id.get()))
+        })
         .count();
     removal
 }
@@ -204,12 +216,12 @@ pub fn delete(project: &mut Project, key: Key) -> Removal {
     }
     let comm = &mut project.comm;
     match key.kind {
-        Kind::Ecu => comm.ecus.retain(|ecu| ecu.id != key.id),
-        Kind::Network => comm.networks.retain(|network| network.id != key.id),
-        Kind::Frame => comm.frames.retain(|frame| frame.id != key.id),
-        Kind::Pdu => comm.pdus.retain(|pdu| pdu.id != key.id),
-        Kind::Signal => comm.signals.retain(|signal| signal.id != key.id),
-        Kind::SignalGroup => comm.groups.retain(|group| group.id != key.id),
+        Kind::Ecu => comm.ecus.retain(|ecu| ecu.id.get() != key.id),
+        Kind::Network => comm.networks.retain(|network| network.id.get() != key.id),
+        Kind::Frame => comm.frames.retain(|frame| frame.id.get() != key.id),
+        Kind::Pdu => comm.pdus.retain(|pdu| pdu.id.get() != key.id),
+        Kind::Signal => comm.signals.retain(|signal| signal.id.get() != key.id),
+        Kind::SignalGroup => comm.groups.retain(|group| group.id.get() != key.id),
         _ => return Removal::empty(key.kind),
     }
     // The signals that lost their PDU above go with it; `repair` is the single place
@@ -226,8 +238,8 @@ pub fn delete(project: &mut Project, key: Key) -> Removal {
 /// through the PDU that carries it.
 pub fn repair(project: &mut Project) -> Vec<String> {
     let mut notes = vec![];
-    let pdu_ids: BTreeSet<u32> = project.comm.pdus.iter().map(|pdu| pdu.id).collect();
-    let dangling: Vec<u32> = project
+    let pdu_ids: BTreeSet<PduId> = project.comm.pdus.iter().map(|pdu| pdu.id).collect();
+    let dangling: Vec<IsignalId> = project
         .comm
         .signals
         .iter()
@@ -251,118 +263,69 @@ pub fn repair(project: &mut Project) -> Vec<String> {
             .retain(|signal| !dangling.contains(&signal.id));
     }
 
-    let ecu_ids: BTreeSet<u32> = project.comm.ecus.iter().map(|ecu| ecu.id).collect();
-    let network_ids: BTreeSet<u32> = project.comm.networks.iter().map(|n| n.id).collect();
-    let frame_ids: BTreeSet<u32> = project.comm.frames.iter().map(|f| f.id).collect();
-    let group_ids: BTreeSet<u32> = project.comm.groups.iter().map(|g| g.id).collect();
-    let signal_ids: BTreeSet<u32> = project.comm.signals.iter().map(|s| s.id).collect();
+    let ecu_ids: BTreeSet<EcuId> = project.comm.ecus.iter().map(|ecu| ecu.id).collect();
+    let network_ids: BTreeSet<NetworkId> = project.comm.networks.iter().map(|n| n.id).collect();
+    let frame_ids: BTreeSet<FrameId> = project.comm.frames.iter().map(|f| f.id).collect();
+    let group_ids: BTreeSet<SignalGroupId> = project.comm.groups.iter().map(|g| g.id).collect();
+    let signal_ids: BTreeSet<IsignalId> = project.comm.signals.iter().map(|s| s.id).collect();
 
     let comm = &mut project.comm;
-    for ecu in &mut comm.ecus {
-        let before = ecu.networks.len();
-        ecu.networks.retain(|id| network_ids.contains(id));
-        if ecu.networks.len() != before {
-            notes.push(format!(
-                "ECU {} is no longer on each network it listed",
-                ecu.name
-            ));
-        }
+    comm.ecu_network_relations
+        .retain(|relation| ecu_ids.contains(&relation.ecu) && network_ids.contains(&relation.network));
+    let mut contained_children = BTreeSet::new();
+    let contained_before = comm.contained_pdu_mappings.len();
+    comm.contained_pdu_mappings.retain(|mapping| {
+        pdu_ids.contains(&mapping.container)
+            && pdu_ids.contains(&mapping.pdu)
+            && mapping.container != mapping.pdu
+            && contained_children.insert(mapping.pdu)
+    });
+    if comm.contained_pdu_mappings.len() != contained_before {
+        notes.push("a container reference no longer pointed at a PDU, so it was dropped".into());
     }
-    for network in &mut comm.networks {
-        network.ecus.retain(|id| ecu_ids.contains(id));
-    }
-    let contained_ids: BTreeSet<u32> = comm
-        .pdus
+    let contained_ids: BTreeSet<PduId> = comm.contained_pdu_mappings
         .iter()
-        .flat_map(|container| container.contained.iter().map(|mapping| mapping.pdu))
+        .map(|mapping| mapping.pdu)
         .collect();
     for frame in &mut comm.frames {
-        if frame.network != u32::MAX && !network_ids.contains(&frame.network) {
+        if !frame.network.is_none() && !network_ids.contains(&frame.network) {
             notes.push(format!(
                 "frame {} no longer belongs to a network",
                 frame.name
             ));
-            frame.network = u32::MAX;
+            frame.network = NetworkId::NONE;
         }
     }
-    for pdu in &mut comm.pdus {
-        if pdu.frame.is_some_and(|id| !frame_ids.contains(&id)) {
-            notes.push(format!("PDU {} is no longer carried by a frame", pdu.name));
-            pdu.frame = None;
-        }
-        if pdu.sender != u32::MAX && !ecu_ids.contains(&pdu.sender) {
-            notes.push(format!("PDU {} no longer has a sending ECU", pdu.name));
-            pdu.sender = u32::MAX;
-        }
-        let before = pdu.contained.len();
-        pdu.contained
-            .retain(|mapping| mapping.pdu != pdu.id && pdu_ids.contains(&mapping.pdu));
-        if pdu.contained.len() != before {
-            notes.push(format!("container {} dropped a missing PDU", pdu.name));
-        }
-        if pdu.container.is_some_and(|id| !pdu_ids.contains(&id)) {
-            notes.push(format!("PDU {} is no longer contained", pdu.name));
-            pdu.container = None;
-        }
-        if pdu.container.is_some() && pdu.frame.is_some() {
-            notes.push(format!(
-                "contained PDU {} lost its direct frame mapping",
-                pdu.name
-            ));
-            pdu.frame = None;
-        }
-        pdu.receivers.retain(|id| ecu_ids.contains(id));
-        pdu.signals.retain(|id| signal_ids.contains(id));
-    }
+    comm.frame_ecu_relations
+        .retain(|relation| frame_ids.contains(&relation.frame) && ecu_ids.contains(&relation.ecu));
+    comm.pdu_ecu_relations
+        .retain(|relation| pdu_ids.contains(&relation.pdu) && ecu_ids.contains(&relation.ecu));
+    comm.signal_ecu_relations
+        .retain(|relation| signal_ids.contains(&relation.isignal) && ecu_ids.contains(&relation.ecu));
+    comm.signal_group_ecu_relations
+        .retain(|relation| group_ids.contains(&relation.group) && ecu_ids.contains(&relation.ecu));
+    let mut dropped_frame_mappings = vec![];
     comm.frame_pdu_mappings.retain(|mapping| {
-        frame_ids.contains(&mapping.frame)
+        let keep = frame_ids.contains(&mapping.frame)
             && pdu_ids.contains(&mapping.pdu)
-            && !contained_ids.contains(&mapping.pdu)
-    });
-    for pdu in &mut comm.pdus {
-        pdu.frame = None;
-    }
-    for mapping in &comm.frame_pdu_mappings {
-        if let Some(pdu) = comm.pdus.iter_mut().find(|pdu| pdu.id == mapping.pdu) {
-            pdu.frame = Some(mapping.frame);
+            && !contained_ids.contains(&mapping.pdu);
+        if !keep {
+            dropped_frame_mappings.push(mapping.pdu);
         }
+        keep
+    });
+    for pdu_id in dropped_frame_mappings {
+        let name = comm
+            .pdu(pdu_id)
+            .map(|pdu| pdu.name.clone())
+            .unwrap_or_else(|| format!("#{pdu_id}"));
+        notes.push(format!("PDU {name} lost its frame mapping"));
     }
     comm.isignal_pdu_mappings.retain(|mapping| {
         signal_ids.contains(&mapping.isignal) && pdu_ids.contains(&mapping.pdu)
     });
-    let listed: BTreeSet<(u32, u32)> = comm
-        .pdus
-        .iter()
-        .flat_map(|container| {
-            container
-                .contained
-                .iter()
-                .map(move |mapping| (container.id, mapping.pdu))
-        })
-        .collect();
-    for pdu in &mut comm.pdus {
-        if let Some(container) = pdu.container
-            && !listed.contains(&(container, pdu.id))
-        {
-            notes.push(format!(
-                "PDU {} no longer belongs to its container",
-                pdu.name
-            ));
-            pdu.container = None;
-        }
-    }
-    for group in &mut comm.groups {
-        let before = group.signals.len();
-        group.signals.retain(|id| signal_ids.contains(id));
-        if group.signals.len() != before {
-            notes.push(format!(
-                "signal group {} keeps {} of its {} signals",
-                group.name,
-                group.signals.len(),
-                before
-            ));
-        }
-    }
+    comm.signal_group_members
+        .retain(|member| signal_ids.contains(&member.isignal));
     // A signal whose duplicate it deleted is no longer a duplicate of anything.
     for signal in &mut comm.signals {
         if signal
@@ -372,7 +335,7 @@ pub fn repair(project: &mut Project) -> Vec<String> {
             signal.duplicate_of = None;
         }
     }
-    let system_ids: BTreeSet<u32> = comm.system_signals.iter().map(|system| system.id).collect();
+    let system_ids: BTreeSet<SystemSignalId> = comm.system_signals.iter().map(|system| system.id).collect();
     for signal in &mut comm.signals {
         if signal
             .system_signal
@@ -381,7 +344,7 @@ pub fn repair(project: &mut Project) -> Vec<String> {
             signal.system_signal = None;
         }
     }
-    let used_systems: BTreeSet<u32> = comm
+    let used_systems: BTreeSet<SystemSignalId> = comm
         .signals
         .iter()
         .filter_map(|signal| signal.system_signal)
@@ -397,12 +360,12 @@ pub fn repair(project: &mut Project) -> Vec<String> {
     // A recorded source name belongs to the object that held it. Once the object is
     // gone the entry would attach itself to whatever takes its id next.
     project.matrix_origin.retain(|(kind, id, _)| match kind {
-        Kind::Ecu => ecu_ids.contains(id),
-        Kind::Network => network_ids.contains(id),
-        Kind::Frame => frame_ids.contains(id),
-        Kind::Pdu => pdu_ids.contains(id),
-        Kind::Signal => signal_ids.contains(id),
-        Kind::SignalGroup => group_ids.contains(id),
+        Kind::Ecu => ecu_ids.contains(&EcuId(*id)),
+        Kind::Network => network_ids.contains(&NetworkId(*id)),
+        Kind::Frame => frame_ids.contains(&FrameId(*id)),
+        Kind::Pdu => pdu_ids.contains(&PduId(*id)),
+        Kind::Signal => signal_ids.contains(&IsignalId(*id)),
+        Kind::SignalGroup => group_ids.contains(&SignalGroupId(*id)),
         _ => false,
     });
     notes
@@ -415,11 +378,10 @@ pub fn add_ecu(project: &mut Project, name: &str) -> Option<u32> {
     if !usable_name(&project.comm, Kind::Ecu, name) {
         return None;
     }
-    let id = next_id(&project.comm.ecus, |ecu| ecu.id);
+    let id = next_id(&project.comm.ecus, |ecu| ecu.id.get());
     project.comm.ecus.push(Ecu {
-        id,
+        id: EcuId(id),
         name: name.trim().to_string(),
-        networks: vec![],
         ethernet_mac: None,
     });
     project.matrix_edited = true;
@@ -431,9 +393,9 @@ pub fn add_network(project: &mut Project, name: &str) -> Option<u32> {
     if !usable_name(&project.comm, Kind::Network, name) {
         return None;
     }
-    let id = next_id(&project.comm.networks, |network| network.id);
+    let id = next_id(&project.comm.networks, |network| network.id.get());
     project.comm.networks.push(Network {
-        id,
+        id: NetworkId(id),
         name: name.trim().to_string(),
         cluster: name.trim().to_string(),
         medium: "CAN".into(),
@@ -441,7 +403,6 @@ pub fn add_network(project: &mut Project, name: &str) -> Option<u32> {
         data_rate: None,
         vlan_id: None,
         physical_layer: None,
-        ecus: vec![],
     });
     project.matrix_edited = true;
     project.touch();
@@ -456,18 +417,17 @@ pub fn add_frame(project: &mut Project, name: &str, network: u32) -> Option<u32>
     {
         return None;
     }
-    let id = next_id(&project.comm.frames, |frame| frame.id);
+    let id = next_id(&project.comm.frames, |frame| frame.id.get());
     project.comm.frames.push(Frame {
-        id,
+        id: FrameId(id),
         name: name.trim().to_string(),
         can_id: 0,
-        network,
+        network: NetworkId(network),
         length: 8,
         cycle_ms: None,
         extended: false,
         can_fd: false,
         ethernet: None,
-        senders: vec![],
     });
     project.matrix_edited = true;
     project.touch();
@@ -478,20 +438,13 @@ pub fn add_pdu(project: &mut Project, name: &str) -> Option<u32> {
     if !usable_name(&project.comm, Kind::Pdu, name) {
         return None;
     }
-    let id = next_id(&project.comm.pdus, |pdu| pdu.id);
+    let id = next_id(&project.comm.pdus, |pdu| pdu.id.get());
     project.comm.pdus.push(Pdu {
-        id,
+        id: PduId(id),
         name: name.trim().to_string(),
         length: 8,
-        frame: None,
-        sender: u32::MAX,
-        senders: vec![],
-        receivers: vec![],
-        signals: vec![],
         kind: Default::default(),
         header_type: Default::default(),
-        contained: vec![],
-        container: None,
     });
     project.matrix_edited = true;
     project.touch();
@@ -510,9 +463,9 @@ pub fn add_signal(
     if !usable_name(&project.comm, Kind::Signal, name) || project.comm.pdu(pdu).is_none() {
         return None;
     }
-    let id = next_id(&project.comm.signals, |signal| signal.id);
+    let id = next_id(&project.comm.signals, |signal| signal.id.get());
     project.comm.signals.push(Signal {
-        id,
+        id: IsignalId(id),
         name: name.trim().to_string(),
         system_signal: None,
         length,
@@ -528,20 +481,14 @@ pub fn add_signal(
         base_type: None,
         comment: None,
         duplicate_of: None,
-        senders: vec![],
     });
     project.comm.isignal_pdu_mappings.push(crate::model::IsignalPduMapping {
-        id: project.comm.isignal_pdu_mappings.len() as u32,
-        isignal: id,
-        pdu,
+        id: IsignalPduMappingId(project.comm.isignal_pdu_mappings.len() as u32),
+        isignal: IsignalId(id),
+        pdu: PduId(pdu),
         start_bit,
         byte_order: ByteOrder::default(),
         update_bit: None,
-    });
-    project.comm.pdus.iter_mut().for_each(|carried| {
-        if carried.id == pdu && !carried.signals.contains(&id) {
-            carried.signals.push(id);
-        }
     });
     project.matrix_edited = true;
     project.touch();
@@ -552,12 +499,10 @@ pub fn add_group(project: &mut Project, name: &str) -> Option<u32> {
     if !usable_name(&project.comm, Kind::SignalGroup, name) {
         return None;
     }
-    let id = next_id(&project.comm.groups, |group| group.id);
+    let id = next_id(&project.comm.groups, |group| group.id.get());
     project.comm.groups.push(SignalGroup {
-        id,
+        id: SignalGroupId(id),
         name: name.trim().to_string(),
-        signals: vec![],
-        senders: vec![],
     });
     project.matrix_edited = true;
     project.touch();
@@ -599,17 +544,10 @@ pub fn move_signal(project: &mut Project, signal: u32, pdu: u32) -> bool {
         return false;
     }
     let old = project.comm.pdu_of(signal);
-    for carried in &mut project.comm.pdus {
-        if Some(carried.id) == old {
-            carried.signals.retain(|id| *id != signal);
-        }
-        if carried.id == pdu && !carried.signals.contains(&signal) {
-            carried.signals.push(signal);
-        }
-    }
     if let Some(mapping) = project.comm.isignal_pdu_mapping_mut(signal) {
-        mapping.pdu = pdu;
+        mapping.pdu = PduId(pdu);
     }
+    let _ = old;
     project.matrix_edited = true;
     project.touch();
     true
@@ -628,16 +566,13 @@ pub fn link_pdu_frame(project: &mut Project, pdu: u32, frame: Option<u32>) -> bo
     project
         .comm
         .frame_pdu_mappings
-        .retain(|mapping| mapping.pdu != pdu);
-    if let Some(item) = project.comm.pdu_mut(pdu) {
-        item.frame = frame;
-    }
+        .retain(|mapping| mapping.pdu != PduId(pdu));
     if let Some(frame_id) = frame {
-        let mapping_id = project.comm.frame_pdu_mappings.len() as u32;
+        let mapping_id = FramePduMappingId(project.comm.frame_pdu_mappings.len() as u32);
         project.comm.frame_pdu_mappings.push(crate::model::FramePduMapping {
             id: mapping_id,
-            frame: frame_id,
-            pdu,
+            frame: FrameId(frame_id),
+            pdu: PduId(pdu),
             start_position: 0,
             byte_order: crate::model::ByteOrder::LeastSignificantFirst,
         });
@@ -650,18 +585,21 @@ pub fn link_pdu_frame(project: &mut Project, pdu: u32, frame: Option<u32>) -> bo
 /// Set which ECU sends a PDU and which receive it. `sender` may be `u32::MAX` for no
 /// sender, which grouping reports rather than guesses.
 pub fn set_pdu_ecus(project: &mut Project, pdu: u32, sender: u32, receivers: &[u32]) -> bool {
-    let ecu_ids: BTreeSet<u32> = project.comm.ecus.iter().map(|ecu| ecu.id).collect();
+    let ecu_ids: BTreeSet<EcuId> = project.comm.ecus.iter().map(|ecu| ecu.id).collect();
     if project.comm.pdu(pdu).is_none()
-        || (sender != u32::MAX && !ecu_ids.contains(&sender))
-        || receivers.iter().any(|id| !ecu_ids.contains(id))
+        || (sender != u32::MAX && !ecu_ids.contains(&EcuId(sender)))
+        || receivers.iter().any(|id| !ecu_ids.contains(&EcuId(*id)))
         || (sender != u32::MAX && receivers.contains(&sender))
     {
         return false;
     }
-    if let Some(carried) = project.comm.pdu_mut(pdu) {
-        carried.sender = sender;
-        carried.receivers = receivers.to_vec();
-    }
+    project.comm.replace_pdu_ecus(
+        PduId(pdu),
+        &(sender != u32::MAX)
+            .then_some(vec![EcuId(sender)])
+            .unwrap_or_default(),
+        &receivers.iter().map(|id| EcuId(*id)).collect::<Vec<_>>(),
+    );
     project.matrix_edited = true;
     project.touch();
     true

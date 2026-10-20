@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn add_door_twins(project: &mut Project) -> [u32; 2] {
+fn add_door_twins(project: &mut Project) -> [IsignalId; 2] {
     let template = project
         .comm
         .signals
@@ -10,9 +10,9 @@ fn add_door_twins(project: &mut Project) -> [u32; 2] {
         .find(|signal| signal.name == "DriverDoorOpen")
         .expect("the door template")
         .clone();
-    let mut ids = [0, 0];
+    let mut ids = [IsignalId::NONE; 2];
     for (at, length) in [1, 2].into_iter().enumerate() {
-        let id = project.comm.signals.len() as u32;
+        let id = IsignalId(project.comm.signals.len() as u32);
         let mut twin = template.clone();
         twin.id = id;
         twin.name = "DoorLockStatus".into();
@@ -21,14 +21,13 @@ fn add_door_twins(project: &mut Project) -> [u32; 2] {
         twin.duplicate_of = None;
         project.comm.signals.push(twin);
         project.comm.isignal_pdu_mappings.push(IsignalPduMapping {
-            id: project.comm.isignal_pdu_mappings.len() as u32,
+            id: IsignalPduMappingId(project.comm.isignal_pdu_mappings.len() as u32),
             isignal: id,
-            pdu: 3,
+            pdu: PduId(3),
             start_bit: 0,
             byte_order: ByteOrder::LeastSignificantFirst,
             update_bit: None,
         });
-        project.comm.pdus[3].signals.push(id);
         ids[at] = id;
     }
     ids
@@ -71,17 +70,16 @@ fn a_skipped_signal_is_reported_with_its_reason() {
         .find(|signal| signal.name == "EngineSpeed")
         .expect("the engine speed")
         .clone();
-    duplicate.id = project.comm.signals.len() as u32;
-    duplicate.duplicate_of = Some(0);
+    duplicate.id = IsignalId(project.comm.signals.len() as u32);
+    duplicate.duplicate_of = Some(IsignalId(0));
     project.comm.isignal_pdu_mappings.push(IsignalPduMapping {
-        id: project.comm.isignal_pdu_mappings.len() as u32,
+        id: IsignalPduMappingId(project.comm.isignal_pdu_mappings.len() as u32),
         isignal: duplicate.id,
-        pdu: 7,
+        pdu: PduId(7),
         start_bit: 0,
         byte_order: ByteOrder::LeastSignificantFirst,
         update_bit: None,
     });
-    project.comm.pdus[7].signals.push(duplicate.id);
     project.comm.signals.push(duplicate);
     let report = preview_generation(&project);
     let line = line(&report, ReportKind::Note, "EngineSpeed")
@@ -179,7 +177,7 @@ fn one_signal_in_two_frames_becomes_one_element() {
     // element name only has to be unique inside its own interface.
     for mapping in &mut project.comm.isignal_pdu_mappings {
         if mapping.isignal == twins[1] {
-            mapping.pdu = 2;
+            mapping.pdu = PduId(2);
         }
     }
     let (model, report) = plan_generation(&project);

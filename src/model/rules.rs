@@ -44,7 +44,7 @@ pub struct Rules {
     /// PDUs the operator took out of generation. Named by id, because the matrix
     /// decides what a PDU is for; the tool never guesses it from the name.
     #[serde(default)]
-    pub excluded_pdus: Vec<u32>,
+    pub excluded_pdus: Vec<PduId>,
 }
 
 impl Default for Rules {
@@ -66,8 +66,8 @@ impl Default for Rules {
 
 impl Rules {
     /// Whether generation may use this PDU.
-    pub fn includes(&self, pdu: u32) -> bool {
-        !self.excluded_pdus.contains(&pdu)
+    pub fn includes(&self, pdu: impl Into<PduId>) -> bool {
+        !self.excluded_pdus.contains(&pdu.into())
     }
 }
 
@@ -85,7 +85,7 @@ pub fn rule_errors(rules: &Rules) -> Vec<Diagnostic> {
                 ),
                 Phase::Generation,
             )
-            .object(Key::new(Kind::Rule, 0))
+            .object(Key::new(Kind::Rule, 0u32))
             .action("Use letters and digits, starting with a letter; empty means no prefix."),
         );
     }
@@ -100,7 +100,7 @@ pub fn rule_errors(rules: &Rules) -> Vec<Diagnostic> {
                 ),
                 Phase::Generation,
             )
-            .object(Key::new(Kind::Rule, 0))
+            .object(Key::new(Kind::Rule, 0u32))
             .action("Start it with / and separate segments with /, e.g. /ApplicationDataTypes. Each segment starts with a letter."),
         );
     }
@@ -316,7 +316,7 @@ pub fn rule_preview_example(project: &Project) -> String {
         );
     };
     let group = group_key(&project.rules, project, signal, pdu);
-    let name = element_name(&project.rules, project, signal, pdu.sender);
+    let name = element_name(&project.rules, project, signal, project.comm.pdu_relation_senders(pdu.id).first().copied().unwrap_or(EcuId::NONE));
     let mut out = String::new();
     let _ = write!(
         out,

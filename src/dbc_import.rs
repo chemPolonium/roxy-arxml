@@ -16,8 +16,9 @@ use can_dbc::{
 
 use crate::arxml::{Import, SourceFormat, fingerprint};
 use crate::model::{
-    ByteOrder, Comm, Diagnostic, Ecu, Frame, FramePduMapping, IsignalPduMapping, Key, Kind, Network,
-    Pdu, Phase, Severity, Signal, SignalGroup,
+    ByteOrder, Comm, Diagnostic, Ecu, EcuId, Frame, FrameId, FramePduMapping, FramePduMappingId,
+    IsignalId, IsignalPduMapping, IsignalPduMappingId, Key, Kind, Network, NetworkId, Pdu, PduId,
+    Phase, Severity, Signal, SignalGroup, SignalGroupId,
 };
 
 /// Read one DBC file. A DBC is one CAN network; the file stem names it.
@@ -66,7 +67,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
     let can_fd = is_can_fd(&dbc);
     let mut comm = Comm::default();
     comm.networks.push(Network {
-        id: 0,
+        id: NetworkId(0),
         name: network_name.clone(),
         cluster: "CAN".to_string(),
         medium: "CAN".into(),
@@ -74,7 +75,6 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
         data_rate: None,
         vlan_id: None,
         physical_layer: None,
-        ecus: vec![],
     });
 
     let mut diagnostics: Vec<Diagnostic> = vec![];
@@ -126,37 +126,29 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
         };
         let cycle = cycle_ms(&dbc, message.id);
         comm.frames.push(Frame {
-            id: frame_id,
+            id: FrameId(frame_id),
             name: message.name.clone(),
             can_id,
-            network: 0,
+            network: NetworkId(0),
             length,
             cycle_ms: cycle,
             extended: matches!(message.id, MessageId::Extended(_)),
             can_fd: can_fd && length > 8,
             ethernet: None,
-            senders: vec![],
         });
         comm.frame_pdu_mappings.push(FramePduMapping {
-            id: comm.frame_pdu_mappings.len() as u32,
-            frame: frame_id,
-            pdu: pdu_id,
+            id: FramePduMappingId(comm.frame_pdu_mappings.len() as u32),
+            frame: FrameId(frame_id),
+            pdu: PduId(pdu_id),
             start_position: 0,
             byte_order: ByteOrder::LeastSignificantFirst,
         });
         comm.pdus.push(Pdu {
-            id: pdu_id,
+            id: PduId(pdu_id),
             name: message.name.clone(),
             length,
-            frame: Some(frame_id),
-            sender: u32::MAX,
-            senders: vec![],
-            receivers: vec![],
-            signals: vec![],
             kind: Default::default(),
             header_type: Default::default(),
-            contained: vec![],
-            container: None,
         });
         pdu_by_message.insert(message.id, pdu_id);
         provenance.insert(key, (file.to_string(), frame_path.clone()));
@@ -266,7 +258,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                     AttributeValue::String(_) => None,
                 });
             comm.signals.push(Signal {
-                id,
+                id: IsignalId(id),
                 name: signal.name.clone(),
                 system_signal: None,
                 length: signal.size as u32,
@@ -286,12 +278,11 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                     .filter(|comment| !comment.is_empty())
                     .map(str::to_string),
                 duplicate_of: None,
-                senders: vec![],
             });
             comm.isignal_pdu_mappings.push(IsignalPduMapping {
-                id: comm.isignal_pdu_mappings.len() as u32,
-                isignal: id,
-                pdu: pdu_id,
+                id: IsignalPduMappingId(comm.isignal_pdu_mappings.len() as u32),
+                isignal: IsignalId(id),
+                pdu: PduId(pdu_id),
                 start_bit: signal.start_bit as u32,
                 byte_order,
                 update_bit: None,
@@ -335,14 +326,13 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             .iter()
             .filter_map(|name| ecu_ids.get(name).copied())
             .collect();
-        if let Some(pdu) = comm.pdus.iter_mut().find(|pdu| pdu.id == pdu_id) {
-            pdu.sender = sender;
-            pdu.senders = (sender != u32::MAX)
-                .then_some(vec![sender])
-                .unwrap_or_default();
-            pdu.receivers = receivers;
-            pdu.signals = signal_ids;
-        }
+        comm.replace_pdu_ecus(
+            PduId(pdu_id),
+            &(sender != u32::MAX)
+                .then_some(vec![EcuId(sender)])
+                .unwrap_or_default(),
+            &receivers.into_iter().map(EcuId).collect::<Vec<_>>(),
+        );
         signal_ids_by_message.insert(message.id, signal_by_name);
     }
 
@@ -428,11 +418,13 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             ));
         }
         comm.groups.push(SignalGroup {
-            id: group_id,
+            id: SignalGroupId(group_id),
             name,
-            signals: members,
-            senders: vec![],
         });
+        comm.replace_group_members(
+            SignalGroupId(group_id),
+            &members.into_iter().map(IsignalId).collect::<Vec<_>>(),
+        );
         signal_groups_read += 1;
         provenance.insert(
             Key::new(Kind::SignalGroup, group_id),
@@ -444,7 +436,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
     }
 
     provenance.insert(
-        Key::new(Kind::Network, 0),
+        Key::new(Kind::Network, NetworkId(0)),
         (file.to_string(), format!("/{network_name}")),
     );
     for ecu in &comm.ecus {
@@ -453,21 +445,15 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             (file.to_string(), format!("BU_: {}", ecu.name)),
         );
     }
-    if let Some(network) = comm.networks.first_mut() {
-        network.ecus = comm.ecus.iter().map(|ecu| ecu.id).collect();
-    }
-    for pdu in &mut comm.pdus {
-        pdu.signals.sort();
-        pdu.receivers.sort();
-    }
-    for ecu in &mut comm.ecus {
-        ecu.networks = vec![0];
+    let ecu_ids: Vec<EcuId> = comm.ecus.iter().map(|ecu| ecu.id).collect();
+    for ecu in ecu_ids {
+        comm.replace_ecu_networks(ecu, &[NetworkId(0)]);
     }
 
     let senderless = comm
         .pdus
         .iter()
-        .filter(|pdu| pdu.sender == u32::MAX)
+        .filter(|pdu| comm.pdu_relation_senders(pdu.id).is_empty())
         .count();
     if senderless > 0 {
         let mut line = diagnostic(
@@ -637,9 +623,8 @@ fn ensure_ecu(comm: &mut Comm, ids: &mut HashMap<String, u32>, name: &str) -> Op
     }
     let id = comm.ecus.len() as u32;
     comm.ecus.push(Ecu {
-        id,
+        id: EcuId(id),
         name: name.to_string(),
-        networks: vec![0],
         ethernet_mac: None,
     });
     ids.insert(name.to_string(), id);

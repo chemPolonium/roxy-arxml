@@ -55,7 +55,7 @@ fn a_reference_resolves_across_two_files() {
     assert_eq!(import.comm.signals.len(), 1, "one signal was read");
     assert_eq!(import.comm.pdus.len(), 1, "one PDU was read");
     assert_eq!(
-        import.comm.pdus[0].signals,
+        import.comm.pdu_signal_ids(import.comm.pdus[0].id),
         vec![import.comm.signals[0].id],
         "the cross-file mapping must be recorded on the PDU"
     );
@@ -71,7 +71,7 @@ fn a_reference_resolves_across_two_files() {
     ])
     .expect("read them the other way round");
     assert_eq!(
-        reversed.comm.pdus[0].signals,
+        reversed.comm.pdu_signal_ids(reversed.comm.pdus[0].id),
         vec![reversed.comm.signals[0].id],
         "the mapping must resolve whichever file came first"
     );

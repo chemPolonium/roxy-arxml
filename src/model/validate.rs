@@ -12,12 +12,12 @@ pub fn validate(project: &mut Project) {
 
     // The generator already names the signals it left out and why, so validation
     // stays quiet about those and only reports what it can see.
-    let reported: std::collections::HashSet<u32> = project
+    let reported: std::collections::HashSet<IsignalId> = project
         .diagnostics
         .iter()
         .filter(|d| d.phase == Phase::Generation && d.code == "RXA-2201")
         .filter_map(|d| d.object.filter(|key| key.kind == Kind::Signal))
-        .map(|key| key.id)
+        .map(|key| IsignalId(key.id))
         .collect();
     for signal in &project.comm.signals {
         // A duplicate the generator left out is already explained at Info by
@@ -163,7 +163,7 @@ pub fn validate(project: &mut Project) {
             )
             .object(Key::new(Kind::DataType, data_type.id))
             .action("Confirm the application data type before exporting.")
-            .fix(Fix::ConfirmType(data_type.id)),
+            .fix(Fix::ConfirmType(data_type.id.get())),
         );
     }
     project.touch();
@@ -207,7 +207,7 @@ pub fn signal_map_status(project: &Project, signal_id: u32) -> MapStatus {
         .model
         .elements
         .iter()
-        .filter(|e| e.source_signal == Some(signal_id))
+        .filter(|e| e.source_signal == Some(IsignalId(signal_id)))
         .collect();
     if mapped.is_empty() {
         MapStatus::Unmapped

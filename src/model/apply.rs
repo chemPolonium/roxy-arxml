@@ -90,7 +90,7 @@ pub fn reviewable_types(project: &Project) -> Vec<(u32, String, usize)> {
                 .iter()
                 .filter(|element| element.data_type == Some(data_type.id))
                 .count();
-            (data_type.id, data_type.name.clone(), settled)
+            (data_type.id.get(), data_type.name.clone(), settled)
         })
         .collect();
     out.sort_by_key(|(id, _, _)| *id);
@@ -224,7 +224,7 @@ pub fn edit_element(
         element.name = name.trim().to_string();
     }
     if let Some(type_id) = data_type {
-        element.data_type = Some(type_id);
+        element.data_type = Some(DataTypeId(type_id));
     }
     if let Some(comment) = comment {
         let comment = comment.trim();

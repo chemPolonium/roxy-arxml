@@ -17,11 +17,8 @@ fn generated() -> model::Project {
 #[test]
 fn a_pdu_with_no_sender_or_receiver_is_exported_whatever_ecus_are_ticked() {
     let mut project = generated();
-    for pdu in &mut project.comm.pdus {
-        pdu.sender = u32::MAX;
-        pdu.senders.clear();
-        pdu.receivers.clear();
-    }
+    project.comm.pdu_ecu_relations.clear();
+    project.comm.frame_ecu_relations.clear();
     let ecu = project.comm.ecus[0].id;
     project.export_ecus = vec![ecu];
 
@@ -265,7 +262,7 @@ fn data_constr<'a>(text: &'a str, short: &str) -> &'a str {
 /// unit, so the range and unit assertions exercise both branches.
 fn application_type_with_signals(
     project: &model::Project,
-) -> (u32, String, Option<String>, Vec<u32>) {
+) -> (model::DataTypeId, String, Option<String>, Vec<model::IsignalId>) {
     let mut fallback = None;
     for data_type in project
         .model
@@ -276,7 +273,7 @@ fn application_type_with_signals(
                 && !data_type.needs_review
         })
     {
-        let mut signals: Vec<u32> = vec![];
+        let mut signals: Vec<model::IsignalId> = vec![];
         for element in &project.model.elements {
             if element.data_type == Some(data_type.id)
                 && let Some(signal) = element.source_signal

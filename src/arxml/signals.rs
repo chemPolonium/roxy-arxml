@@ -19,7 +19,7 @@ impl<'a> Reader<'a> {
         // matches too: two different signals that happen to share a name (the
         // same switch in two frames) are not one signal defined twice. Signals
         // that name the same SYSTEM-SIGNAL are fan-out instances, not duplicates.
-        let mut first_of: HashMap<String, (u32, (u32, bool, bool, f64, f64, Option<String>), Option<u32>)> =
+        let mut first_of: HashMap<String, (IsignalId, (u32, bool, bool, f64, f64, Option<String>), Option<SystemSignalId>)> =
             HashMap::new();
         for (path, node) in signals {
             let name = short_name(node);
@@ -181,7 +181,7 @@ impl<'a> Reader<'a> {
                         first_of.insert(
                             name.clone(),
                             (
-                                comm.signals.len() as u32,
+                                IsignalId(comm.signals.len() as u32),
                                 encoding.clone(),
                                 system_signal,
                             ),
@@ -190,16 +190,15 @@ impl<'a> Reader<'a> {
                 }
             }
 
-            let id = comm.signals.len() as u32;
+            let id = IsignalId(comm.signals.len() as u32);
             self.signal_ids.insert(path, id);
             let byte_order = if mapping.big_endian {
                 ByteOrder::MostSignificantFirst
             } else {
                 ByteOrder::LeastSignificantFirst
             };
-            comm.pdus[mapping.pdu as usize].signals.push(id);
             comm.isignal_pdu_mappings.push(IsignalPduMapping {
-                id: comm.isignal_pdu_mappings.len() as u32,
+                id: IsignalPduMappingId(comm.isignal_pdu_mappings.len() as u32),
                 isignal: id,
                 pdu: mapping.pdu,
                 start_bit: mapping.start_bit,
@@ -226,7 +225,6 @@ impl<'a> Reader<'a> {
                 base_type: declared,
                 comment: comment(node),
                 duplicate_of,
-                senders: vec![],
             });
         }
     }
@@ -408,7 +406,7 @@ impl<'a> Reader<'a> {
 
         // The port short name is unique enough to match the I-SIGNAL-PORT-REF tail;
         // its ECU is the ECU-INSTANCE it sits in.
-        let mut ports: HashMap<String, (String, u32)> = HashMap::new();
+        let mut ports: HashMap<String, (String, EcuId)> = HashMap::new();
         for node in port_nodes {
             let Some(ecu_name) = ancestor_ecu(node) else {
                 continue;
@@ -423,7 +421,7 @@ impl<'a> Reader<'a> {
             return;
         }
 
-        let mut usage: HashMap<String, (Vec<u32>, Vec<u32>)> = HashMap::new();
+        let mut usage: HashMap<String, (Vec<EcuId>, Vec<EcuId>)> = HashMap::new();
         for node in triggering_nodes {
             let Some(signal) = reference(node, "I-SIGNAL-REF") else {
                 continue;
@@ -447,8 +445,8 @@ impl<'a> Reader<'a> {
             return;
         }
 
-        let mut out_by_pdu: HashMap<u32, Vec<u32>> = HashMap::new();
-        let mut in_by_pdu: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut out_by_pdu: HashMap<PduId, Vec<EcuId>> = HashMap::new();
+        let mut in_by_pdu: HashMap<PduId, Vec<EcuId>> = HashMap::new();
         for signal in &comm.signals {
             let Some((out, input)) = usage.get(&signal.name) else {
                 continue;
@@ -472,31 +470,23 @@ impl<'a> Reader<'a> {
 
         let mut inferred = 0;
         let disagreed: Vec<String> = vec![];
-        for pdu in &mut comm.pdus {
-            if let Some(input) = in_by_pdu.remove(&pdu.id) {
+        for pdu_id in comm.pdus.iter().map(|pdu| pdu.id).collect::<Vec<_>>() {
+            if let Some(input) = in_by_pdu.remove(&pdu_id) {
                 for ecu in input {
-                    if !pdu.receivers.contains(&ecu) {
-                        pdu.receivers.push(ecu);
-                    }
+                    comm.ensure_pdu_ecu(pdu_id, ecu, RelationRole::Receiver);
                 }
             }
-            if let Some(senders) = out_by_pdu.get(&pdu.id)
-                && pdu.senders.is_empty()
+            let had_senders = !comm.pdu_relation_senders(pdu_id).is_empty();
+            if let Some(senders) = out_by_pdu.get(&pdu_id)
+                && !had_senders
             {
-                pdu.senders = senders.clone();
+                for ecu in senders {
+                    comm.ensure_pdu_ecu(pdu_id, *ecu, RelationRole::Sender);
+                }
             }
-            if pdu.sender != u32::MAX {
-                continue;
+            if !had_senders && !comm.pdu_relation_senders(pdu_id).is_empty() {
+                inferred += 1;
             }
-            let Some(first) = pdu
-                .senders
-                .first()
-                .or_else(|| out_by_pdu.get(&pdu.id).and_then(|senders| senders.first()))
-            else {
-                continue;
-            };
-            pdu.sender = *first;
-            inferred += 1;
         }
         if inferred > 0 {
             let note = if disagreed.is_empty() {
@@ -530,7 +520,7 @@ impl<'a> Reader<'a> {
         let mut read = 0usize;
         for (path, node) in groups {
             let name = short_name(node);
-            let mut members: Vec<u32> = vec![];
+            let mut members: Vec<IsignalId> = vec![];
             for reference_node in node
                 .descendants()
                 .filter(|child| child.has_tag_name("I-SIGNAL-REF"))
@@ -560,12 +550,12 @@ impl<'a> Reader<'a> {
                 continue;
             }
             members.sort();
+            let group_id = SignalGroupId(comm.groups.len() as u32);
             comm.groups.push(SignalGroup {
-                id: comm.groups.len() as u32,
+                id: group_id,
                 name,
-                signals: members,
-                senders: vec![],
             });
+            comm.replace_group_members(group_id, &members);
             read += 1;
         }
         if read > 0 {
@@ -583,7 +573,7 @@ impl<'a> Reader<'a> {
         let unmapped = comm
             .pdus
             .iter()
-            .filter(|pdu| pdu.signals.is_empty())
+            .filter(|pdu| comm.pdu_signal_ids(pdu.id).is_empty())
             .count();
         if unmapped > 0 {
             self.report(
@@ -597,7 +587,8 @@ impl<'a> Reader<'a> {
             .pdus
             .iter()
             .filter(|pdu| {
-                pdu.sender == u32::MAX && pdu.senders.is_empty() && pdu.container.is_none()
+                comm.pdu_relation_senders(pdu.id).is_empty()
+                    && comm.contained_mapping(pdu.id).is_none()
             })
             .count();
         if senderless > 0 {

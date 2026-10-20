@@ -124,7 +124,7 @@ fn a_container_pdu_survives_a_matrix_write_and_read() {
         .expect("the written container");
     assert_eq!(container.kind, PduKind::Container);
     assert_eq!(container.header_type, ContainerHeaderType::Short);
-    assert_eq!(container.contained.len(), 2);
+    assert_eq!(back.comm.container_mappings(container.id).len(), 2);
     assert_eq!(back.comm.pdu_signal_ids(container.id).len(), 2);
     let frame = back
         .comm
@@ -225,7 +225,7 @@ fn a_container_can_be_created_from_unframed_signal_pdus() {
         .id;
     matrix::delete(&mut project, Key::new(Kind::Pdu, old));
     assert!(project.comm.frame_pdu_id(frame).is_none());
-    assert!(project.comm.pdu(a).unwrap().container.is_none());
+    assert!(project.comm.pdu_container(a).is_none());
 
     let id = matrix::create(
         &mut project,
@@ -237,17 +237,17 @@ fn a_container_can_be_created_from_unframed_signal_pdus() {
             header_type: Some(ContainerHeaderType::Short),
             contained: Some(vec![
                 ContainedPduEdit {
-                    pdu: a,
+                    pdu: a.get(),
                     header_id: 1,
                     offset: 0,
                 },
                 ContainedPduEdit {
-                    pdu: b,
+                    pdu: b.get(),
                     header_id: 2,
                     offset: 0,
                 },
             ]),
-            frame: Some(Some(frame)),
+            frame: Some(Some(frame.get())),
             ..Default::default()
         },
     )
@@ -255,11 +255,11 @@ fn a_container_can_be_created_from_unframed_signal_pdus() {
     let container = project.comm.pdu(id).expect("the new container");
     assert_eq!(container.kind, PduKind::Container);
     assert_eq!(container.header_type, ContainerHeaderType::Short);
-    assert_eq!(container.frame, Some(frame));
-    assert_eq!(project.comm.frame_pdu_id(frame), Some(id));
-    assert_eq!(project.comm.pdu(a).unwrap().container, Some(id));
-    assert_eq!(project.comm.pdu(b).unwrap().container, Some(id));
-    assert_eq!(project.comm.pdu(a).unwrap().frame, None);
+    assert_eq!(project.comm.pdu_frame(model::PduId(id)), Some(frame));
+    assert_eq!(project.comm.frame_pdu_id(frame), Some(model::PduId(id)));
+    assert_eq!(project.comm.pdu_container(a), Some(model::PduId(id)));
+    assert_eq!(project.comm.pdu_container(b), Some(model::PduId(id)));
+    assert_eq!(project.comm.pdu_frame(a), None);
 }
 
 #[test]
@@ -287,8 +287,9 @@ fn a_container_pdu_carries_its_contained_signal_pdus() {
     assert_eq!(container.kind, PduKind::Container);
     assert_eq!(container.header_type, ContainerHeaderType::Short);
     assert_eq!(container.length, 32);
-    let ids: Vec<u32> = container
-        .contained
+    let ids: Vec<u32> = import
+        .comm
+        .container_mappings(container.id)
         .iter()
         .map(|mapping| mapping.header_id)
         .collect();
@@ -300,11 +301,12 @@ fn a_container_pdu_carries_its_contained_signal_pdus() {
             .iter()
             .find(|pdu| pdu.name == name)
             .expect("the contained PDU");
-        assert_eq!(child.container, Some(container.id));
-        assert_eq!(child.frame, None);
+        assert_eq!(import.comm.pdu_container(child.id), Some(container.id));
+        assert_eq!(import.comm.pdu_frame(child.id), None);
         assert!(
-            container
-                .contained
+            import
+                .comm
+                .container_mappings(container.id)
                 .iter()
                 .any(|mapping| mapping.pdu == child.id && mapping.header_id == header_id)
         );

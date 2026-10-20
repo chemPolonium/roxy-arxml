@@ -221,8 +221,8 @@ impl<'a> MatrixWriter<'a> {
             };
             let mut refs = String::new();
             let mut count = 0usize;
-            for id in &group.signals {
-                let Some(path) = self.signal_paths.get(id) else {
+            for id in self.comm.group_members(group.id) {
+                let Some(path) = self.signal_paths.get(&id) else {
                     continue;
                 };
                 let _ = writeln!(

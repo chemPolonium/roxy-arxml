@@ -236,19 +236,34 @@ Units 和 Compu Methods 是与 Signal 同级的独立目录页：
   `UPDATE-INDICATION-BIT-POSITION`；
 - `SYSTEM-SIGNAL` 是独立对象，I-Signal 通过 `SystemSignalId` 引用它；多个 I-Signal 共享一个
   SystemSignal 就是扇出；
-- `I-SIGNAL/INIT-VALUE` 属于 I-Signal，不属于 PDU 映射。
+- `I-SIGNAL/INIT-VALUE` 属于 I-Signal，不属于 PDU 映射；
+- `CONTAINER-I-PDU/CONTAINED-PDU-TRIGGERING-REFS` 由 `ContainedPduMapping` 表示，记录容器、子 PDU
+  以及该触发关系上的 Header ID 或 NO-HEADER 偏移；
+- 发送者/接收者是关联记录：帧级 `FrameEcuRelation`、PDU 级 `PduEcuRelation`、
+  I-Signal 覆盖 `SignalEcuRelation`、信号组共享 `SignalGroupEcuRelation`；实体本身不再保存
+  `senders`/`receivers` 向量；
+- ECU 与网络的成员关系保存在 `EcuNetworkRelation`，网络上的 `ecus` 和 ECU 上的 `networks`
+  只在 JSON 投影中出现。
 
-`src/model/query.rs` 从编辑器模型构建只读的 `AutosarModel`：所有实体和关联都使用 Newtype ID，
-包含 `EcuNetworkRelation`、`FrameEcuRelation`、Frame/PDU 与 I-Signal/PDU 映射、信号组成员和
-`DataTypeMap`，并在构建时一次性生成反向索引（如 `frames_by_network`、`isignals_by_pdu`、
-`isignals_by_ecu`）。查询只读这些索引，提供：
+PDU 实体只保留自身属性（名称、长度、类型、Header type）；它的信号成员、所在帧和容器归属分别由
+`IsignalPduMapping`、`FramePduMapping` 和 `ContainedPduMapping` 派生，不再在实体上保存
+`signals`、`frame`、`contained` 或 `container` 等反向字段。
+
+`src/model/ids.rs` 为所有实体、映射和类型定义 Newtype ID（`EcuId`、`PduId`、`IsignalId` 等），
+编辑器和查询层共用；serde 使用 transparent，因此 JSON、项目文件和前端仍看到普通数字。
+`src/model/query.rs` 从编辑器模型构建只读的 `AutosarModel`：包含 `EcuNetworkRelation`、
+`FrameEcuRelation`、Frame/PDU 与 I-Signal/PDU 映射、信号组成员和 `DataTypeMap`，并在构建时
+一次性生成反向索引（如 `frames_by_network`、`isignals_by_pdu`、`isignals_by_ecu`）。查询只读
+这些索引，提供：
 
 - `get_signals_by_ecu`：一个 ECU 发送/接收的 I-Signal，解析出 PDU、网络、SystemSignal 和数据元素；
 - `get_physical_signals_by_network`：一个网络上的信号，JOIN 到应用数据类型、实现数据类型和单位。
 
-编辑器为 UI 保留的扁平字段（信号上的 `pdu`、`start_bit` 等）只是保存/接口投影；项目 JSON 和
-前端仍按旧形状读写，后端在序列化时从映射对象展开，在加载时重建映射对象。这样既保持 ARXML
-结构，也不要求 UI 自己拼关联表。
+编辑器为 UI 保留的扁平字段（信号上的 `pdu`、`start_bit` 等，帧上的 `pdu`、PDU 上的 `frame`、
+`contained`、`container`）只是保存/接口投影；项目 JSON 和前端仍按旧形状读写，后端在序列化时从
+映射对象展开，在加载时重建映射对象。发送者/接收者、ECU 网络成员、信号组成员和容器成员都不在
+实体里保存 `Vec`，JSON 仍展开为 `senders`/`receivers`、`networks`/`ecus`、`signals` 和
+`contained`/`container` 数组。
 
 ## 车载以太网
 

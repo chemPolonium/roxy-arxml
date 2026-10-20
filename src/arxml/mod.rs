@@ -20,9 +20,11 @@ use std::path::{Path, PathBuf};
 use roxmltree::{Document, Node};
 
 use crate::model::{
-    ByteOrder, Comm, ContainedPdu, ContainerHeaderType, Diagnostic, Ecu, EthernetFrame, Frame,
-    FramePduMapping, IsignalPduMapping, Key, Kind, Network, Pdu, PduKind, Phase, Severity, Signal,
-    SignalGroup, SystemSignal,
+    ByteOrder, Comm, ContainedPduMapping, ContainedPduMappingId, ContainerHeaderType, Diagnostic,
+    Ecu, EcuId, EthernetFrame, Frame, FrameEcuRelation, FrameEcuRelationId, FrameId,
+    FramePduMapping, FramePduMappingId, IsignalId, IsignalPduMapping, IsignalPduMappingId, Key,
+    Kind, Network, NetworkId, Pdu, PduId, PduKind, Phase, RelationRole, Severity, Signal,
+    SignalGroup, SignalGroupId, SystemSignal, SystemSignalId,
 };
 
 mod reader;
@@ -266,7 +268,7 @@ pub fn parse_all(entries: &[(String, String)]) -> Result<Import, String> {
 /// Where a signal sits inside its PDU, as stated by the PDU's mapping.
 #[derive(Clone, Copy)]
 struct Mapping {
-    pdu: u32,
+    pdu: PduId,
     start_bit: u32,
     big_endian: bool,
     update_bit: Option<u32>,
@@ -280,15 +282,15 @@ struct Reader<'a> {
     nested: Vec<Node<'a, 'a>>,
     diagnostics: Vec<Diagnostic>,
     mappings: HashMap<String, Mapping>,
-    ecu_networks: HashMap<u32, HashSet<u32>>,
+    ecu_networks: HashMap<EcuId, HashSet<NetworkId>>,
     /// PHY read from each ECU's Ethernet controller; used when the cluster
     /// itself does not state a link speed.
-    ecu_physical_layers: HashMap<u32, crate::model::EthernetPhysicalLayer>,
+    ecu_physical_layers: HashMap<EcuId, crate::model::EthernetPhysicalLayer>,
     /// The id each I-SIGNAL path got, so I-SIGNAL-GROUP members can be resolved.
-    signal_ids: HashMap<String, u32>,
+    signal_ids: HashMap<String, IsignalId>,
     /// The id each SYSTEM-SIGNAL path got, so I-SIGNAL instances can share one
     /// logical signal (fan-out).
-    system_signal_ids: HashMap<String, u32>,
+    system_signal_ids: HashMap<String, SystemSignalId>,
     provenance: BTreeMap<Key, (String, String)>,
 }
 
@@ -384,13 +386,13 @@ trait Named {
 
 impl Named for Network {
     fn name_id(&self) -> (&str, u32) {
-        (self.name.as_str(), self.id)
+        (self.name.as_str(), self.id.get())
     }
 }
 
 impl Named for Ecu {
     fn name_id(&self) -> (&str, u32) {
-        (self.name.as_str(), self.id)
+        (self.name.as_str(), self.id.get())
     }
 }
 

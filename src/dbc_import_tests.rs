@@ -74,18 +74,24 @@ fn a_dbc_becomes_frames_pdus_and_signals() {
         .expect("the PDU of the frame");
     assert_eq!(pdu.name, "EngineStatus");
     assert_eq!(
-        comm.ecu(pdu.sender).map(|ecu| ecu.name.as_str()),
+        comm
+            .pdu_relation_senders(pdu.id)
+            .first()
+            .and_then(|id| comm.ecu(*id))
+            .map(|ecu| ecu.name.as_str()),
         Some("EngineControl")
     );
-    let receivers: Vec<&str> = pdu
-        .receivers
-        .iter()
-        .filter_map(|id| comm.ecu(*id).map(|ecu| ecu.name.as_str()))
+    let receivers: Vec<&str> = comm
+        .pdu_relation_receivers(pdu.id)
+        .into_iter()
+        .filter_map(|id| comm.ecu(id).map(|ecu| ecu.name.as_str()))
         .collect();
     assert_eq!(receivers, vec!["BodyControl", "Display"]);
 
     let speed = comm
-        .signal(pdu.signals[0])
+        .pdu_signal_ids(pdu.id)
+        .first()
+        .and_then(|id| comm.signal(*id))
         .filter(|signal| signal.name == "EngineSpeed")
         .expect("EngineSpeed is the first signal");
     assert_eq!(speed.length, 16);
@@ -148,10 +154,10 @@ fn a_dbc_becomes_frames_pdus_and_signals() {
     assert_eq!(comm.groups.len(), 1);
     let group = &comm.groups[0];
     assert_eq!(group.name, "Powertrain");
-    let members: Vec<&str> = group
-        .signals
-        .iter()
-        .filter_map(|id| comm.signal(*id).map(|signal| signal.name.as_str()))
+    let members: Vec<&str> = comm
+        .group_members(group.id)
+        .into_iter()
+        .filter_map(|id| comm.signal(id).map(|signal| signal.name.as_str()))
         .collect();
     assert_eq!(members, vec!["EngineSpeed", "EngineRunning"]);
 }
@@ -174,10 +180,10 @@ fn a_dbc_reports_the_receiver_union() {
         .iter()
         .find(|pdu| pdu.name == "EngineStatus")
         .expect("EngineStatus");
-    let receivers: Vec<&str> = pdu
-        .receivers
-        .iter()
-        .filter_map(|id| comm.ecu(*id).map(|ecu| ecu.name.as_str()))
+    let receivers: Vec<&str> = comm
+        .pdu_relation_receivers(pdu.id)
+        .into_iter()
+        .filter_map(|id| comm.ecu(id).map(|ecu| ecu.name.as_str()))
         .collect();
     assert_eq!(receivers, ["BodyControl", "Display"]);
 }

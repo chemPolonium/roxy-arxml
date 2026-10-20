@@ -3,44 +3,32 @@
 
 use super::*;
 
-fn direct_sender_ids(pdu: &Pdu) -> Vec<u32> {
-    if !pdu.senders.is_empty() {
-        pdu.senders.clone()
-    } else if pdu.sender != u32::MAX {
-        vec![pdu.sender]
-    } else {
-        vec![]
-    }
-}
-
 /// A signal PDU's group routing. A contained signal PDU inherits the routing
 /// of its container, because a container itself is not a member of an
 /// I-SIGNAL-I-PDU group.
-fn routed_senders(comm: &Comm, pdu: &Pdu) -> Vec<u32> {
+fn routed_senders(comm: &Comm, pdu: &Pdu) -> Vec<EcuId> {
     if pdu.kind == PduKind::Container {
         return vec![];
     }
-    let mut senders = pdu
-        .container
-        .and_then(|id| comm.pdu(id))
-        .map(direct_sender_ids)
+    let mut senders = comm
+        .pdu_container(pdu.id)
+        .map(|id| comm.pdu_relation_senders(id))
         .unwrap_or_default();
-    senders.extend(direct_sender_ids(pdu));
+    senders.extend(comm.pdu_relation_senders(pdu.id));
     senders.sort_unstable();
     senders.dedup();
     senders
 }
 
-fn routed_receivers(comm: &Comm, pdu: &Pdu) -> Vec<u32> {
+fn routed_receivers(comm: &Comm, pdu: &Pdu) -> Vec<EcuId> {
     if pdu.kind == PduKind::Container {
         return vec![];
     }
-    let mut receivers = pdu
-        .container
-        .and_then(|id| comm.pdu(id))
-        .map(|container| container.receivers.clone())
+    let mut receivers = comm
+        .pdu_container(pdu.id)
+        .map(|id| comm.pdu_relation_receivers(id))
         .unwrap_or_default();
-    receivers.extend(pdu.receivers.clone());
+    receivers.extend(comm.pdu_relation_receivers(pdu.id));
     receivers.sort_unstable();
     receivers.dedup();
     receivers
@@ -212,8 +200,8 @@ impl<'a> MatrixWriter<'a> {
             }
         }
         for pdu in &self.comm.pdus {
-            for id in &pdu.signals {
-                if self.comm.signal(*id).is_none() {
+            for id in self.comm.pdu_direct_signal_ids(pdu.id) {
+                if self.comm.signal(id).is_none() {
                     self.block(
                         Some(Key::new(Kind::Pdu, pdu.id)),
                         &format!("PDU {}", pdu.name),
@@ -221,25 +209,21 @@ impl<'a> MatrixWriter<'a> {
                     );
                 }
             }
-            if (pdu.sender != u32::MAX && self.comm.ecu(pdu.sender).is_none())
-                || pdu.senders.iter().any(|id| self.comm.ecu(*id).is_none())
+            for relation in self
+                .comm
+                .pdu_ecu_relations
+                .iter()
+                .filter(|relation| relation.pdu == pdu.id)
             {
-                self.block(
-                    Some(Key::new(Kind::Pdu, pdu.id)),
-                    &format!("PDU {}", pdu.name),
-                    "A sender is not an ECU in the matrix.",
-                );
-            }
-            for id in &pdu.receivers {
-                if self.comm.ecu(*id).is_none() {
+                if self.comm.ecu(relation.ecu).is_none() {
                     self.block(
                         Some(Key::new(Kind::Pdu, pdu.id)),
                         &format!("PDU {}", pdu.name),
-                        format!("Its receiver list names ECU #{id}, which is not in the matrix."),
+                        "A sender or receiver is not an ECU in the matrix.",
                     );
                 }
             }
-            if let Some(frame) = pdu.frame
+            if let Some(frame) = self.comm.pdu_frame(pdu.id)
                 && self.comm.frame(frame).is_none()
             {
                 self.block(
@@ -275,9 +259,9 @@ impl<'a> MatrixWriter<'a> {
                 }
             }
         }
-        let mut macs: HashMap<String, u32> = HashMap::new();
+        let mut macs: HashMap<String, EcuId> = HashMap::new();
         for ecu in &self.comm.ecus {
-            let on_ethernet = ecu.networks.iter().any(|id| {
+            let on_ethernet = self.comm.networks_of_ecu(ecu.id).iter().any(|id| {
                 self.comm
                     .network(*id)
                     .is_some_and(|network| network.medium.eq_ignore_ascii_case("Ethernet"))
@@ -412,8 +396,8 @@ impl<'a> MatrixWriter<'a> {
             }
         }
         for group in &self.comm.groups {
-            for id in &group.signals {
-                if self.comm.signal(*id).is_none() {
+            for id in self.comm.group_members(group.id) {
+                if self.comm.signal(id).is_none() {
                     self.block(
                         Some(Key::new(Kind::SignalGroup, group.id)),
                         &format!("Signal group {}", group.name),
@@ -427,7 +411,9 @@ impl<'a> MatrixWriter<'a> {
 
     fn validate_containers(&mut self) {
         for pdu in self.comm.pdus.clone() {
-            if pdu.container.is_some() && pdu.frame.is_some() {
+            if self.comm.pdu_container(pdu.id).is_some()
+                && self.comm.pdu_frame(pdu.id).is_some()
+            {
                 self.block(
                     Some(Key::new(Kind::Pdu, pdu.id)),
                     &format!("PDU {}", pdu.name),
@@ -437,7 +423,7 @@ impl<'a> MatrixWriter<'a> {
             if pdu.kind != PduKind::Container {
                 continue;
             }
-            if let Some(frame) = pdu.frame.and_then(|id| self.comm.frame(id))
+            if let Some(frame) = self.comm.pdu_frame(pdu.id).and_then(|id| self.comm.frame(id))
                 && !frame.can_fd
             {
                 self.block(
@@ -450,7 +436,13 @@ impl<'a> MatrixWriter<'a> {
             let mut used = 0u64;
             let mut header_ids = HashSet::new();
             let mut ranges: Vec<(u64, u64, &str)> = vec![];
-            for mapping in &pdu.contained {
+            let mappings: Vec<ContainedPduMapping> = self
+                .comm
+                .container_mappings(pdu.id)
+                .into_iter()
+                .cloned()
+                .collect();
+            for mapping in &mappings {
                 let Some(child) = self.comm.pdu(mapping.pdu) else {
                     self.block(
                         Some(Key::new(Kind::Pdu, pdu.id)),
@@ -473,14 +465,14 @@ impl<'a> MatrixWriter<'a> {
                     );
                     continue;
                 }
-                if child.container != Some(pdu.id) {
+                if self.comm.pdu_container(child.id) != Some(pdu.id) {
                     self.block(
                         Some(Key::new(Kind::Pdu, pdu.id)),
                         &format!("Container {}", pdu.name),
                         format!("{} does not name it as its container.", child.name),
                     );
                 }
-                if child.frame.is_some() {
+                if self.comm.pdu_frame(child.id).is_some() {
                     self.block(
                         Some(Key::new(Kind::Pdu, pdu.id)),
                         &format!("Container {}", pdu.name),
@@ -596,7 +588,13 @@ impl<'a> MatrixWriter<'a> {
             let Some(container_short) = self.pdu_short.get(&container.id).cloned() else {
                 continue;
             };
-            for mapping in &container.contained {
+            let mappings: Vec<ContainedPduMapping> = self
+                .comm
+                .container_mappings(container.id)
+                .into_iter()
+                .cloned()
+                .collect();
+            for mapping in &mappings {
                 let Some(child_short) = self.pdu_short.get(&mapping.pdu).cloned() else {
                     continue;
                 };
@@ -670,11 +668,12 @@ impl<'a> MatrixWriter<'a> {
         }
         for ecu in self.comm.ecus.clone() {
             let mut ports = vec![];
+            let ecu_networks = self.comm.networks_of_ecu(ecu.id);
             for frame in self
                 .comm
                 .frames
                 .iter()
-                .filter(|frame| ecu.networks.contains(&frame.network))
+                .filter(|frame| ecu_networks.contains(&frame.network))
             {
                 let short = self.frame_short[&frame.id].clone();
                 let names = self.port_names.entry(ecu.id).or_insert_with(Names::default);
@@ -921,9 +920,10 @@ impl<'a> MatrixWriter<'a> {
                     "<CONTAINER-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <LENGTH>{}</LENGTH>\n",
                     pdu.length
                 );
-                if !pdu.contained.is_empty() {
+                let contained = self.comm.container_mappings(pdu.id);
+                if !contained.is_empty() {
                     xml.push_str("  <CONTAINED-PDU-TRIGGERING-REFS>\n");
-                    for mapping in &pdu.contained {
+                    for mapping in &contained {
                         if let Some(path) = self.pdu_trigger_paths.get(&mapping.pdu) {
                             let _ = writeln!(
                                 xml,
@@ -950,11 +950,8 @@ impl<'a> MatrixWriter<'a> {
                 "<I-SIGNAL-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <LENGTH>{}</LENGTH>\n",
                 pdu.length
             );
-            if let Some(container) = pdu.container.and_then(|id| self.comm.pdu(id))
-                && let Some(mapping) = container
-                    .contained
-                    .iter()
-                    .find(|mapping| mapping.pdu == pdu.id)
+            if let Some(mapping) = self.comm.contained_mapping(pdu.id).cloned()
+                && let Some(container) = self.comm.pdu(mapping.container)
             {
                 const PROPS_OPEN: &str = "  <CONTAINED-I-PDU-PROPS>\n    <COLLECTION-SEMANTICS>LAST-IS-BEST</COLLECTION-SEMANTICS>\n";
                 match container.header_type {
@@ -994,23 +991,24 @@ impl<'a> MatrixWriter<'a> {
                     "  <I-PDU-TIMING-SPECIFICATIONS>\n    <I-PDU-TIMING>\n      <TRANSMISSION-MODE-DECLARATION>\n        <TRANSMISSION-MODE-TRUE-TIMING>\n          <CYCLIC-TIMING>\n            <TIME-OFFSET>\n              <VALUE>0</VALUE>\n            </TIME-OFFSET>\n            <TIME-PERIOD>\n              <VALUE>{seconds}</VALUE>\n            </TIME-PERIOD>\n          </CYCLIC-TIMING>\n        </TRANSMISSION-MODE-TRUE-TIMING>\n      </TRANSMISSION-MODE-DECLARATION>\n    </I-PDU-TIMING>\n  </I-PDU-TIMING-SPECIFICATIONS>\n"
                 );
             }
-            if !pdu.signals.is_empty() {
+            let signals = self.comm.pdu_direct_signal_ids(pdu.id);
+            if !signals.is_empty() {
                 xml.push_str("  <I-SIGNAL-TO-PDU-MAPPINGS>\n");
-                for id in &pdu.signals {
-                    if self.comm.signal(*id).is_none() {
+                for id in signals {
+                    if self.comm.signal(id).is_none() {
                         continue;
                     }
-                    let signal_short = &self.signal_short[id];
-                    let signal_path = &self.signal_paths[id];
+                    let signal_short = &self.signal_short[&id];
+                    let signal_path = &self.signal_paths[&id];
                     let byte_order = self
                         .signal_order
-                        .get(id)
+                        .get(&id)
                         .copied()
                         .unwrap_or(ByteOrder::LeastSignificantFirst);
-                    let start_bit = self.signal_start.get(id).copied().unwrap_or(0);
+                    let start_bit = self.signal_start.get(&id).copied().unwrap_or(0);
                     let update = self
                         .signal_update
-                        .get(id)
+                        .get(&id)
                         .copied()
                         .flatten()
                         .map(|bit| {
@@ -1043,7 +1041,13 @@ impl<'a> MatrixWriter<'a> {
             let Some(container_short) = self.pdu_short.get(&container.id).cloned() else {
                 continue;
             };
-            for mapping in &container.contained {
+            let mappings: Vec<ContainedPduMapping> = self
+                .comm
+                .container_mappings(container.id)
+                .into_iter()
+                .cloned()
+                .collect();
+            for mapping in &mappings {
                 let Some(child_path) = self.pdu_paths.get(&mapping.pdu).cloned() else {
                     continue;
                 };
@@ -1149,8 +1153,8 @@ impl<'a> MatrixWriter<'a> {
         for ecu in self.comm.ecus.clone() {
             let short = self.ecu_short[&ecu.id].clone();
             let (tx, rx) = &self.ecu_groups[&ecu.id];
-            let ethernet_networks: Vec<(crate::model::Network, String)> = ecu
-                .networks
+            let ecu_networks = self.comm.networks_of_ecu(ecu.id);
+            let ethernet_networks: Vec<(crate::model::Network, String)> = ecu_networks
                 .iter()
                 .filter_map(|id| {
                     let network = self.comm.network(*id)?;
@@ -1162,12 +1166,12 @@ impl<'a> MatrixWriter<'a> {
                 })
                 .collect();
             let has_ethernet = !ethernet_networks.is_empty();
-            let has_can = ecu.networks.iter().any(|id| {
+            let has_can = ecu_networks.iter().any(|id| {
                 self.comm
                     .network(*id)
                     .is_some_and(|network| !network.medium.eq_ignore_ascii_case("Ethernet"))
             }) || !has_ethernet;
-            let ports: Vec<(u32, String)> =
+            let ports: Vec<(FrameId, String)> =
                 self.ecu_ports.get(&ecu.id).cloned().unwrap_or_default();
             let ethernet_ports: Vec<_> = ports
                 .iter()
@@ -1269,7 +1273,7 @@ impl<'a> MatrixWriter<'a> {
         }
     }
 
-    fn write_ports(&self, xml: &mut String, ports: &[(u32, String)], ecu: &crate::model::Ecu) {
+    fn write_ports(&self, xml: &mut String, ports: &[(FrameId, String)], ecu: &crate::model::Ecu) {
         if ports.is_empty() {
             return;
         }
@@ -1295,7 +1299,7 @@ impl<'a> MatrixWriter<'a> {
                 let Some(name) = name else {
                     continue;
                 };
-                let mut pdus: Vec<u32> = self
+                let mut pdus: Vec<PduId> = self
                     .comm
                     .pdus
                     .iter()

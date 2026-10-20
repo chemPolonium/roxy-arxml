@@ -75,7 +75,7 @@ pub struct Snapshot {
     pub generation: Option<GenerationReport>,
     pub export_report: Option<crate::export::ExportReport>,
     pub matrix_report: Option<crate::matrix_write::MatrixReport>,
-    pub export_ecus: Vec<u32>,
+    pub export_ecus: Vec<crate::model::EcuId>,
     pub confirmed_types: Vec<String>,
     pub logs: Vec<LogLine>,
 }

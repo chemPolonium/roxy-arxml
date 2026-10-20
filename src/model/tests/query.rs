@@ -1,7 +1,8 @@
 //! The normalized query model and its reverse indices.
 
 use super::*;
-use crate::model::query::{AutosarModel, EcuId, NetworkId, SignalDirection, SystemSignalId};
+use crate::model::query::{AutosarModel, SignalDirection};
+use crate::model::SystemSignalId;
 
 #[test]
 fn the_query_model_joins_ecu_signals_and_network_types() {
@@ -10,7 +11,7 @@ fn the_query_model_joins_ecu_signals_and_network_types() {
     let model = AutosarModel::build(&project.comm, &project.model);
 
     let ecu = project.comm.ecus[0].id;
-    let signals = model.get_signals_by_ecu(EcuId(ecu));
+    let signals = model.get_signals_by_ecu(ecu);
     assert!(!signals.is_empty(), "the first sample ECU has signals");
     assert!(
         signals.iter().any(|signal| signal.data_element.is_some()),
@@ -27,7 +28,7 @@ fn the_query_model_joins_ecu_signals_and_network_types() {
     );
 
     let network = project.comm.networks[0].id;
-    let physical = model.get_physical_signals_by_network(NetworkId(network));
+    let physical = model.get_physical_signals_by_network(network);
     assert!(!physical.is_empty(), "the first sample network carries signals");
     assert!(
         physical
@@ -49,7 +50,7 @@ fn one_system_signal_can_have_several_i_signal_instances() {
         .find(|signal| project.comm.pdu_of(signal.id).is_some_and(|pdu| pdu != first_pdu))
         .expect("a signal in another PDU")
         .id;
-    let id = project.comm.system_signals.len() as u32;
+    let id = SystemSignalId(project.comm.system_signals.len() as u32);
     project.comm.system_signals.push(SystemSignal {
         id,
         name: "SharedLogicalSignal".into(),
@@ -69,12 +70,12 @@ fn one_system_signal_can_have_several_i_signal_instances() {
 
     let model = AutosarModel::build(&project.comm, &project.model);
     assert_eq!(
-        model.isignals_by_system_signal[&SystemSignalId(id)].len(),
+        model.isignals_by_system_signal[&id].len(),
         2,
         "the normalized table points both instances at one SystemSignal"
     );
     assert_eq!(
-        model.system_signals[&SystemSignalId(id)].name,
+        model.system_signals[&id].name,
         "SharedLogicalSignal"
     );
 }

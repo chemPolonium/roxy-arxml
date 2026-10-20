@@ -3,6 +3,7 @@
 
 use crate::matrix_write;
 use crate::model;
+use crate::model::ByteOrder;
 use crate::{arxml, mock};
 
 fn sample() -> model::Project {
@@ -139,22 +140,18 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
             .find(|other| other.name == pdu.name)
             .unwrap_or_else(|| panic!("PDU {} missing", pdu.name));
         assert_eq!(written.length, pdu.length, "PDU {}", pdu.name);
-        let mut expected_senders: Vec<&str> = pdu
-            .senders
-            .iter()
-            .filter_map(|id| project.comm.ecu(*id).map(|ecu| ecu.name.as_str()))
+        let mut expected_senders: Vec<&str> = project
+            .comm
+            .pdu_senders(pdu.id)
+            .into_iter()
+            .filter_map(|id| project.comm.ecu(id).map(|ecu| ecu.name.as_str()))
             .collect();
-        if expected_senders.is_empty() {
-            expected_senders.extend(project.comm.ecu(pdu.sender).map(|ecu| ecu.name.as_str()));
-        }
-        let mut written_senders: Vec<&str> = written
-            .senders
-            .iter()
-            .filter_map(|id| back.comm.ecu(*id).map(|ecu| ecu.name.as_str()))
+        let mut written_senders: Vec<&str> = back
+            .comm
+            .pdu_senders(written.id)
+            .into_iter()
+            .filter_map(|id| back.comm.ecu(id).map(|ecu| ecu.name.as_str()))
             .collect();
-        if written_senders.is_empty() {
-            written_senders.extend(back.comm.ecu(written.sender).map(|ecu| ecu.name.as_str()));
-        }
         expected_senders.sort();
         written_senders.sort();
         assert_eq!(
@@ -162,15 +159,17 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
             "senders of PDU {}",
             pdu.name
         );
-        let mut receivers: Vec<&str> = written
-            .receivers
-            .iter()
-            .filter_map(|id| back.comm.ecu(*id).map(|ecu| ecu.name.as_str()))
+        let mut receivers: Vec<&str> = back
+            .comm
+            .pdu_receivers(written.id)
+            .into_iter()
+            .filter_map(|id| back.comm.ecu(id).map(|ecu| ecu.name.as_str()))
             .collect();
-        let mut expected: Vec<&str> = pdu
-            .receivers
-            .iter()
-            .filter_map(|id| project.comm.ecu(*id).map(|ecu| ecu.name.as_str()))
+        let mut expected: Vec<&str> = project
+            .comm
+            .pdu_receivers(pdu.id)
+            .into_iter()
+            .filter_map(|id| project.comm.ecu(id).map(|ecu| ecu.name.as_str()))
             .collect();
         receivers.sort();
         expected.sort();
@@ -232,13 +231,15 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
             .iter()
             .find(|other| other.name == ecu.name)
             .unwrap_or_else(|| panic!("ECU {} missing", ecu.name));
-        let mut expected: Vec<&str> = ecu
-            .networks
+        let mut expected: Vec<&str> = project
+            .comm
+            .networks_of_ecu(ecu.id)
             .iter()
             .filter_map(|id| project.comm.network(*id).map(|net| net.name.as_str()))
             .collect();
-        let mut got: Vec<&str> = written
-            .networks
+        let mut got: Vec<&str> = back
+            .comm
+            .networks_of_ecu(written.id)
             .iter()
             .filter_map(|id| back.comm.network(*id).map(|net| net.name.as_str()))
             .collect();
@@ -255,10 +256,10 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
             .find(|other| other.name == group.name)
             .unwrap_or_else(|| panic!("signal group {} missing", group.name));
         let members = |group: &model::SignalGroup, comm: &model::Comm| {
-            let mut names: Vec<String> = group
-                .signals
-                .iter()
-                .filter_map(|id| comm.signal(*id))
+            let mut names: Vec<String> = comm
+                .group_members(group.id)
+                .into_iter()
+                .filter_map(|id| comm.signal(id))
                 .map(|signal| {
                     format!(
                         "{}.{}",
@@ -372,7 +373,7 @@ fn a_frame_without_a_pdu_is_written_and_reported() {
     let mut project = sample();
     let frame = project.comm.frames[0].id;
     let carried = project.comm.frame_pdu_id(frame).expect("the frame mapping");
-    crate::matrix::link_pdu_frame(&mut project, carried, None);
+    crate::matrix::link_pdu_frame(&mut project, carried.get(), None);
 
     let (text, report) = matrix_write::arxml(&project);
     assert!(!text.is_empty(), "{}", report.headline());
@@ -403,20 +404,18 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     project.name = "EthernetDemo".into();
     project.comm.ecus = vec![
         Ecu {
-            id: 0,
+            id: model::EcuId(0),
             name: "Adas".into(),
-            networks: vec![0],
             ethernet_mac: Some("02-00-00-00-00-01".into()),
         },
         Ecu {
-            id: 1,
+            id: model::EcuId(1),
             name: "Gateway".into(),
-            networks: vec![0],
             ethernet_mac: Some("02-00-00-00-00-02".into()),
         },
     ];
     project.comm.networks = vec![Network {
-        id: 0,
+        id: model::NetworkId(0),
         name: "EthBackbone".into(),
         cluster: "Ethernet, 100000000 bit/s".into(),
         medium: "Ethernet".into(),
@@ -424,13 +423,26 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         data_rate: None,
         vlan_id: Some(42),
         physical_layer: Some(model::EthernetPhysicalLayer::Base100T1),
-        ecus: vec![0, 1],
     }];
+    project.comm.ecu_network_relations = vec![
+        model::EcuNetworkRelation {
+            id: model::EcuNetworkRelationId(0),
+            ecu: model::EcuId(0),
+            network: model::NetworkId(0),
+            connector_type: model::EcuConnectorType::Ethernet,
+        },
+        model::EcuNetworkRelation {
+            id: model::EcuNetworkRelationId(1),
+            ecu: model::EcuId(1),
+            network: model::NetworkId(0),
+            connector_type: model::EcuConnectorType::Ethernet,
+        },
+    ];
     project.comm.frames = vec![Frame {
-        id: 0,
+        id: model::FrameId(0),
         name: "CameraStatus".into(),
         can_id: 0,
-        network: 0,
+        network: model::NetworkId(0),
         length: 64,
         cycle_ms: Some(10),
         extended: false,
@@ -439,24 +451,16 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
             frame_type: "IEEE802.3".into(),
             ..Default::default()
         }),
-        senders: vec![0],
     }];
     project.comm.pdus = vec![Pdu {
-        id: 0,
+        id: model::PduId(0),
         name: "CameraStatusPdu".into(),
         length: 64,
-        frame: Some(0),
-        sender: 0,
-        senders: vec![0],
-        receivers: vec![1],
-        signals: vec![0],
         kind: Default::default(),
         header_type: Default::default(),
-        contained: vec![],
-        container: None,
     }];
     project.comm.signals = vec![Signal {
-        id: 0,
+        id: model::IsignalId(0),
         name: "CameraFps".into(),
         system_signal: None,
         length: 8,
@@ -472,23 +476,42 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         base_type: Some("uint8".into()),
         comment: None,
         duplicate_of: None,
-        senders: vec![0],
     }];
     project.comm.frame_pdu_mappings = vec![model::FramePduMapping {
-        id: 0,
-        frame: 0,
-        pdu: 0,
+        id: model::FramePduMappingId(0),
+        frame: model::FrameId(0),
+        pdu: model::PduId(0),
         start_position: 0,
         byte_order: ByteOrder::LeastSignificantFirst,
     }];
     project.comm.isignal_pdu_mappings = vec![model::IsignalPduMapping {
-        id: 0,
-        isignal: 0,
-        pdu: 0,
+        id: model::IsignalPduMappingId(0),
+        isignal: model::IsignalId(0),
+        pdu: model::PduId(0),
         start_bit: 0,
         byte_order: ByteOrder::LeastSignificantFirst,
         update_bit: None,
     }];
+    project.comm.frame_ecu_relations = vec![model::FrameEcuRelation {
+        id: model::FrameEcuRelationId(0),
+        frame: model::FrameId(0),
+        ecu: model::EcuId(0),
+        role: model::RelationRole::Sender,
+    }];
+    project.comm.pdu_ecu_relations = vec![
+        model::PduEcuRelation {
+            id: model::PduEcuRelationId(0),
+            pdu: model::PduId(0),
+            ecu: model::EcuId(0),
+            role: model::RelationRole::Sender,
+        },
+        model::PduEcuRelation {
+            id: model::PduEcuRelationId(1),
+            pdu: model::PduId(0),
+            ecu: model::EcuId(1),
+            role: model::RelationRole::Receiver,
+        },
+    ];
 
     let (text, report) = matrix_write::arxml(&project);
     assert!(!text.is_empty(), "{}", report.headline());
@@ -526,9 +549,9 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     assert_eq!(back.comm.frames.len(), 1);
     assert_eq!(back.comm.frames[0].length, 64);
     assert!(back.comm.frames[0].ethernet.is_some());
-    assert_eq!(back.comm.frame_pdu_id(back.comm.frames[0].id), Some(0));
-    assert_eq!(back.comm.pdus[0].sender, 0);
-    assert_eq!(back.comm.pdus[0].receivers, vec![1]);
+    assert_eq!(back.comm.frame_pdu_id(back.comm.frames[0].id), Some(model::PduId(0)));
+    assert_eq!(back.comm.pdu_senders(back.comm.pdus[0].id), vec![model::EcuId(0)]);
+    assert_eq!(back.comm.pdu_receivers(back.comm.pdus[0].id), vec![model::EcuId(1)]);
 }
 
 /// An object the matrix points at but no longer contains must stop the write
@@ -536,7 +559,23 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
 #[test]
 fn a_dangling_reference_stops_the_write() {
     let mut project = sample();
-    project.comm.pdus[0].signals.push(999);
+    let pdu = project.comm.pdus[0].id;
+    let next_id = project
+        .comm
+        .isignal_pdu_mappings
+        .iter()
+        .map(|mapping| mapping.id.get())
+        .max()
+        .unwrap_or(0)
+        + 1;
+    project.comm.isignal_pdu_mappings.push(model::IsignalPduMapping {
+        id: model::IsignalPduMappingId(next_id),
+        isignal: model::IsignalId(999),
+        pdu,
+        start_bit: 0,
+        byte_order: ByteOrder::LeastSignificantFirst,
+        update_bit: None,
+    });
     let (text, report) = matrix_write::arxml(&project);
     assert!(text.is_empty(), "nothing may be written with a dangling id");
     assert!(report.blocked());
@@ -580,7 +619,7 @@ fn a_name_taken_inside_one_pdu_is_made_unique_and_reported() {
         report
             .lines
             .iter()
-            .any(|line| line.code == "RXA-3301" && line.object.map(|key| key.id) == Some(id)),
+            .any(|line| line.code == "RXA-3301" && line.object.map(|key| key.id) == Some(id.get())),
         "the rename must name the signal"
     );
     let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");
@@ -797,13 +836,12 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
     let mut project = model::Project::default();
     project.comm = model::Comm {
         ecus: vec![model::Ecu {
-            id: 0,
+            id: model::EcuId(0),
             name: "Sender".into(),
-            networks: vec![0],
             ethernet_mac: None,
         }],
         networks: vec![model::Network {
-            id: 0,
+            id: model::NetworkId(0),
             name: "Bus".into(),
             cluster: "CAN, 500000 bit/s".into(),
             medium: "CAN".into(),
@@ -811,69 +849,52 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
             data_rate: None,
             vlan_id: None,
             physical_layer: None,
-            ecus: vec![0],
         }],
         frames: vec![
             model::Frame {
-                id: 0,
+                id: model::FrameId(0),
                 name: "F1".into(),
                 can_id: 0x100,
-                network: 0,
+                network: model::NetworkId(0),
                 length: 8,
                 cycle_ms: Some(10),
                 extended: false,
                 can_fd: false,
                 ethernet: None,
-                senders: vec![0],
             },
             model::Frame {
-                id: 1,
+                id: model::FrameId(1),
                 name: "F2".into(),
                 can_id: 0x101,
-                network: 0,
+                network: model::NetworkId(0),
                 length: 8,
                 cycle_ms: Some(10),
                 extended: false,
                 can_fd: false,
                 ethernet: None,
-                senders: vec![0],
             },
         ],
         pdus: vec![
             model::Pdu {
-                id: 0,
+                id: model::PduId(0),
                 name: "P1".into(),
                 length: 2,
-                frame: Some(0),
-                sender: 0,
-                senders: vec![0],
-                receivers: vec![],
-                signals: vec![0],
                 kind: Default::default(),
                 header_type: Default::default(),
-                contained: vec![],
-                container: None,
             },
             model::Pdu {
-                id: 1,
+                id: model::PduId(1),
                 name: "P2".into(),
                 length: 2,
-                frame: Some(1),
-                sender: 0,
-                senders: vec![0],
-                receivers: vec![],
-                signals: vec![1],
                 kind: Default::default(),
                 header_type: Default::default(),
-                contained: vec![],
-                container: None,
             },
         ],
         signals: vec![
             model::Signal {
-                id: 0,
+                id: model::IsignalId(0),
                 name: "Speed".into(),
-                system_signal: Some(0),
+                system_signal: Some(model::SystemSignalId(0)),
                 length: 8,
                 init_value: Some(3.0),
                 signed: false,
@@ -887,12 +908,11 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 base_type: Some("uint8".into()),
                 comment: None,
                 duplicate_of: None,
-                senders: vec![0],
             },
             model::Signal {
-                id: 1,
+                id: model::IsignalId(1),
                 name: "SpeedCopy".into(),
-                system_signal: Some(0),
+                system_signal: Some(model::SystemSignalId(0)),
                 length: 8,
                 init_value: None,
                 signed: false,
@@ -906,47 +926,83 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 base_type: Some("uint8".into()),
                 comment: None,
                 duplicate_of: None,
-                senders: vec![0],
             },
         ],
         frame_pdu_mappings: vec![
             model::FramePduMapping {
-                id: 0,
-                frame: 0,
-                pdu: 0,
+                id: model::FramePduMappingId(0),
+                frame: model::FrameId(0),
+                pdu: model::PduId(0),
                 start_position: 0,
                 byte_order: ByteOrder::MostSignificantFirst,
             },
             model::FramePduMapping {
-                id: 1,
-                frame: 1,
-                pdu: 1,
+                id: model::FramePduMappingId(1),
+                frame: model::FrameId(1),
+                pdu: model::PduId(1),
                 start_position: 8,
                 byte_order: ByteOrder::LeastSignificantFirst,
             },
         ],
+        contained_pdu_mappings: vec![],
         isignal_pdu_mappings: vec![
             model::IsignalPduMapping {
-                id: 0,
-                isignal: 0,
-                pdu: 0,
+                id: model::IsignalPduMappingId(0),
+                isignal: model::IsignalId(0),
+                pdu: model::PduId(0),
                 start_bit: 0,
                 byte_order: ByteOrder::MostSignificantFirst,
                 update_bit: Some(15),
-            },
-            model::IsignalPduMapping {
-                id: 1,
-                isignal: 1,
-                pdu: 1,
+            },            model::IsignalPduMapping {
+                id: model::IsignalPduMappingId(1),
+                isignal: model::IsignalId(1),
+                pdu: model::PduId(1),
                 start_bit: 8,
                 byte_order: ByteOrder::LeastSignificantFirst,
                 update_bit: None,
             },
         ],
         system_signals: vec![model::SystemSignal {
-            id: 0,
+            id: model::SystemSignalId(0),
             name: "SharedSpeed".into(),
         }],
+        ecu_network_relations: vec![model::EcuNetworkRelation {
+            id: model::EcuNetworkRelationId(0),
+            ecu: model::EcuId(0),
+            network: model::NetworkId(0),
+            connector_type: model::EcuConnectorType::Can,
+        }],
+        frame_ecu_relations: vec![
+            model::FrameEcuRelation {
+                id: model::FrameEcuRelationId(0),
+                frame: model::FrameId(0),
+                ecu: model::EcuId(0),
+                role: model::RelationRole::Sender,
+            },
+            model::FrameEcuRelation {
+                id: model::FrameEcuRelationId(1),
+                frame: model::FrameId(1),
+                ecu: model::EcuId(0),
+                role: model::RelationRole::Sender,
+            },
+        ],
+        pdu_ecu_relations: vec![
+            model::PduEcuRelation {
+                id: model::PduEcuRelationId(0),
+                pdu: model::PduId(0),
+                ecu: model::EcuId(0),
+                role: model::RelationRole::Sender,
+            },
+            model::PduEcuRelation {
+                id: model::PduEcuRelationId(1),
+                pdu: model::PduId(1),
+                ecu: model::EcuId(0),
+                role: model::RelationRole::Sender,
+            },
+        ],
+        signal_ecu_relations: vec![],
+        signal_group_members: vec![],
+        signal_group_ecu_relations: vec![],
         groups: vec![],
         units: vec![],
         compu_methods: vec![],
@@ -982,8 +1038,8 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
         .iter()
         .find(|signal| signal.name == "SpeedCopy")
         .expect("the second instance");
-    assert_eq!(speed.system_signal, Some(0));
-    assert_eq!(copy.system_signal, Some(0));
+    assert_eq!(speed.system_signal, Some(model::SystemSignalId(0)));
+    assert_eq!(copy.system_signal, Some(model::SystemSignalId(0)));
     assert_eq!(speed.init_value, Some(3.0));
     assert_eq!(back.comm.signal_update_bit(speed.id), Some(15));
     assert_eq!(back.comm.signal_start_bit(copy.id), Some(8));

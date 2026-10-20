@@ -20,26 +20,26 @@ pub(crate) fn group_key(rules: &Rules, project: &Project, signal: &Signal, pdu: 
         .pdu_senders(pdu.id)
         .first()
         .copied()
-        .unwrap_or(u32::MAX);
+        .unwrap_or(EcuId::NONE);
     match rules.grouping {
         Grouping::PerFrame => frame
             .map(|frame| frame.name.clone())
             .unwrap_or_else(|| "Unframed".into()),
-        Grouping::PerSendingEcu if sender == u32::MAX => "Unassigned".into(),
+        Grouping::PerSendingEcu if sender.is_none() => "Unassigned".into(),
         Grouping::PerSendingEcu => project
             .comm
             .ecu(sender)
             .map(|e| e.name.clone())
-            .unwrap_or_else(|| format!("Ecu{sender}")),
+            .unwrap_or_else(|| format!("Ecu{}", sender.get())),
         Grouping::PerNetwork => frame
             .and_then(|frame| project.comm.network(frame.network))
             .map(|network| network.name.clone())
             .unwrap_or_else(|| "Unassigned".into()),
         Grouping::PerSignalGroup => project
             .comm
-            .groups
-            .iter()
-            .find(|group| group.signals.contains(&signal.id))
+            .groups_of_signal(signal.id)
+            .first()
+            .and_then(|id| project.comm.group(*id))
             .map(|group| group.name.clone())
             .unwrap_or_else(|| "Ungrouped".into()),
         Grouping::SingleInterface => "Common".into(),
@@ -51,7 +51,7 @@ pub(crate) fn element_name(
     rules: &Rules,
     project: &Project,
     signal: &Signal,
-    sender: u32,
+    sender: EcuId,
 ) -> String {
     match rules.naming {
         Naming::KeepSignalName => signal.name.clone(),
@@ -78,7 +78,7 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
     // data element, its type and the bit length it was made from. A matrix that
     // carries the same signal in two frames must produce one data element, not
     // a name collision.
-    let mut placed: HashMap<(u32, String), (u32, u32, u32)> = HashMap::new();
+    let mut placed: HashMap<(InterfaceId, String), (DataElementId, DataTypeId, u32)> = HashMap::new();
 
     if let Some(line) = grouping_cause(rules, project) {
         lines.push(line);
@@ -86,13 +86,13 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
 
     for signal in &project.comm.signals {
         let pdu_id = project.comm.pdu_of(signal.id);
-        if pdu_id.is_none_or(|id| !rules.includes(id)) {
+        if pdu_id.is_none_or(|id| !rules.includes(id.get())) {
             let pdu = pdu_id
                 .and_then(|id| project.comm.pdu(id))
                 .map(|pdu| pdu.name.clone())
                 .unwrap_or_else(|| {
                     pdu_id
-                        .map(|id| format!("PDU #{id}"))
+                        .map(|id| format!("PDU #{}", id.get()))
                         .unwrap_or_else(|| "no PDU".into())
                 });
             lines.push(
@@ -148,7 +148,12 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
             );
             continue;
         };
-        let sender = pdu.sender;
+        let sender = project
+            .comm
+            .pdu_relation_senders(pdu.id)
+            .first()
+            .copied()
+            .unwrap_or(EcuId::NONE);
         let group_key = group_key(rules, project, signal, pdu);
         if let Some(line) = grouping_note(rules, signal, pdu, &group_key, project) {
             lines.push(line);
@@ -167,7 +172,7 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
 
         let name = element_name(rules, project, signal, sender);
 
-        let access = if pdu.receivers.is_empty() {
+        let access = if project.comm.pdu_relation_receivers(pdu.id).is_empty() {
             "read"
         } else {
             "readWrite"
@@ -223,7 +228,7 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
     // collide - a data element name only has to be unique within its interface,
     // so the same name in two interfaces is fine. The generator keeps both and
     // marks the second so the engineer decides, instead of guessing.
-    let mut seen: HashMap<(u32, String), usize> = HashMap::new();
+    let mut seen: HashMap<(InterfaceId, String), usize> = HashMap::new();
     for index in 0..build.elements.len() {
         let name = build.elements[index].name.clone();
         let interface_id = build.elements[index].interface_id;
@@ -273,8 +278,11 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
             .iter_mut()
             .find(|(base, _)| *base == data_type.impl_type)
         {
-            Some((_, ids)) => ids.push(data_type.id as usize),
-            None => bases.push((data_type.impl_type.clone(), vec![data_type.id as usize])),
+            Some((_, ids)) => ids.push(data_type.id.get() as usize),
+            None => bases.push((
+                data_type.impl_type.clone(),
+                vec![data_type.id.get() as usize],
+            )),
         }
     }
     for (base, ids) in bases {
@@ -322,7 +330,7 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
                 ),
             )
             .action("Confirm this data type, or replace it on the elements that use it.")
-            .fix(Fix::ConfirmType(data_type.id)),
+            .fix(Fix::ConfirmType(data_type.id.get())),
         );
     }
     apply_type_confirmations(&mut model, &project.confirmed_types, &mut lines);
@@ -452,13 +460,13 @@ fn grouping_note(
         .pdu_senders(pdu.id)
         .first()
         .copied()
-        .unwrap_or(u32::MAX);
+        .unwrap_or(EcuId::NONE);
     let (missing, hint) = match rules.grouping {
         Grouping::PerFrame if project.comm.carrying_frame(pdu.id).is_none() => (
             "This PDU is not mapped to a frame, so it has no frame to group by".into(),
             "Map the PDU to a frame in the matrix, or group by sending ECU instead.",
         ),
-        Grouping::PerSendingEcu if sender == u32::MAX => (
+        Grouping::PerSendingEcu if sender.is_none() => (
             "No ECU sends this PDU in the matrix".into(),
             "Check the ECU list from the import; the sender cannot be guessed.",
         ),
@@ -471,11 +479,7 @@ fn grouping_note(
             "Map the PDU to a frame, or group by sending ECU instead.",
         ),
         Grouping::PerSignalGroup
-            if !project
-                .comm
-                .groups
-                .iter()
-                .any(|g| g.signals.contains(&signal.id)) =>
+            if project.comm.groups_of_signal(signal.id).is_empty() =>
         {
             (
                 "The signal is not a member of any signal group".into(),
@@ -561,7 +565,7 @@ fn apply_type_confirmations(
     if confirmed.is_empty() {
         return;
     }
-    let mut answered: HashMap<u32, String> = HashMap::new();
+    let mut answered: HashMap<DataTypeId, String> = HashMap::new();
     for data_type in model.types.iter_mut() {
         if !confirmed.iter().any(|name| *name == data_type.name) {
             continue;
@@ -580,7 +584,7 @@ fn apply_type_confirmations(
             .object
             .filter(|key| key.kind == Kind::DataType)
             .map(|key| key.id);
-        if !type_id.is_some_and(|id| answered.contains_key(&id)) {
+        if !type_id.is_some_and(|id| answered.contains_key(&DataTypeId(id))) {
             continue;
         }
         // The decision is made, so this row is a record, not a question: it goes
@@ -661,17 +665,17 @@ struct Builder {
     interfaces: Vec<Interface>,
     elements: Vec<DataElement>,
     types: Vec<DataType>,
-    interface_index: HashMap<String, usize>,
-    type_index: HashMap<String, usize>,
+    interface_index: HashMap<String, InterfaceId>,
+    type_index: HashMap<String, DataTypeId>,
 }
 
 impl Builder {
-    fn interface(&mut self, group: &str, package: &str, prefix: &str, source: String) -> u32 {
+    fn interface(&mut self, group: &str, package: &str, prefix: &str, source: String) -> InterfaceId {
         if let Some(index) = self.interface_index.get(group) {
-            return self.interfaces[*index].id;
+            return *index;
         }
-        let id = self.interfaces.len() as u32;
-        self.interface_index.insert(group.to_string(), id as usize);
+        let id = InterfaceId(self.interfaces.len() as u32);
+        self.interface_index.insert(group.to_string(), id);
         self.interfaces.push(Interface {
             id,
             name: format!("{prefix}{group}"),
@@ -689,7 +693,7 @@ impl Builder {
     /// lets the type keep its scaling: the exported application type is the only
     /// place a `numerictype` slope and offset can live, so a type shared by two
     /// different scalings would have to drop one of them.
-    fn data_type(&mut self, name: &str, size_bits: u32, review: bool, signal: &Signal) -> u32 {
+    fn data_type(&mut self, name: &str, size_bits: u32, review: bool, signal: &Signal) -> DataTypeId {
         let key = format!(
             "{name}|{}|{}|{}|{:?}",
             trim_number(signal.factor),
@@ -698,16 +702,17 @@ impl Builder {
             signal.values
         );
         if let Some(index) = self.type_index.get(&key) {
-            self.types[*index].needs_review |= review;
-            return self.types[*index].id;
+            let index = index.index();
+            self.types[index].needs_review |= review;
+            return self.types[index].id;
         }
         let display = type_display(name, signal);
         // A unit-only or plain enum type is written as an implementation type with
         // a compu method. Any physical scaling needs an application type and a data
         // type mapping, including an enum that also carries factor/offset.
         let physical = signal.factor != 1.0 || signal.offset != 0.0;
-        let id = self.types.len() as u32;
-        self.type_index.insert(key, id as usize);
+        let id = DataTypeId(self.types.len() as u32);
+        self.type_index.insert(key, id);
         self.types.push(DataType {
             id,
             name: display,
@@ -731,12 +736,12 @@ impl Builder {
     fn element(
         &mut self,
         name: String,
-        interface_id: u32,
-        type_id: u32,
-        signal_id: u32,
+        interface_id: InterfaceId,
+        type_id: DataTypeId,
+        signal_id: IsignalId,
         access: &str,
-    ) -> u32 {
-        let id = self.elements.len() as u32;
+    ) -> DataElementId {
+        let id = DataElementId(self.elements.len() as u32);
         self.elements.push(DataElement {
             id,
             name,

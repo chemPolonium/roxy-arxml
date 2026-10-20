@@ -14,7 +14,9 @@ use super::{
     ObjectRequest, PlanResponse, RenameRequest, RuleOptionsResponse, RuleSection, RulesRequest,
     Snapshot, TypeIdsRequest, TypeNameRequest, UnitEdit, UpdateRequest,
 };
-use crate::model::{CompuMethod, Diagnostic, Phase, Project, Severity, Stage, Unit};
+use crate::model::{
+    CompuMethod, CompuMethodId, Diagnostic, EcuId, Phase, Project, Severity, Stage, Unit, UnitId,
+};
 use crate::{export, import, matrix, matrix_write, mock, model};
 
 /// A user-facing failure. The message is shown directly by the frontend.
@@ -320,7 +322,7 @@ pub async fn export_ecus(
 ) -> Json<Snapshot> {
     let mut project = state.project.write().await;
     let before = project.clone();
-    project.export_ecus = request.ecus;
+    project.export_ecus = request.ecus.into_iter().map(EcuId).collect();
     project.touch();
     state.remember(before).await;
     Json(state.snapshot(&project).await)
@@ -406,15 +408,18 @@ pub async fn save_unit(
         ));
     }
     if project.comm.units.iter().any(|unit| {
-        Some(unit.id) != request.id && unit.short_name.eq_ignore_ascii_case(&short)
+        Some(unit.id.get()) != request.id && unit.short_name.eq_ignore_ascii_case(&short)
     }) {
         return Err(ApiError::bad(format!(
             "Unit short name {short} is already used."
         )));
     }
-    let id = request.id.unwrap_or_else(|| {
-        project.comm.units.iter().map(|unit| unit.id).max().unwrap_or(0) + 1
-    });
+    let id = request
+        .id
+        .map(UnitId)
+        .unwrap_or_else(|| {
+            UnitId(project.comm.units.iter().map(|unit| unit.id.get()).max().unwrap_or(0) + 1)
+        });
     let unit = Unit {
         id,
         short_name: short,
@@ -427,7 +432,7 @@ pub async fn save_unit(
         Some(item) => *item = unit,
         None => project.comm.units.push(unit),
     }
-    let methods: Vec<u32> = project
+    let methods: Vec<CompuMethodId> = project
         .comm
         .compu_methods
         .iter()
@@ -472,7 +477,7 @@ pub async fn save_compu_method(
         ));
     }
     if project.comm.compu_methods.iter().any(|method| {
-        Some(method.id) != request.id && method.name.eq_ignore_ascii_case(&name)
+        Some(method.id.get()) != request.id && method.name.eq_ignore_ascii_case(&name)
     }) {
         return Err(ApiError::bad(format!(
             "Computation method {name} is already used."
@@ -510,21 +515,26 @@ pub async fn save_compu_method(
             }
         }
     }
-    let id = request.id.unwrap_or_else(|| {
-        project
-            .comm
-            .compu_methods
-            .iter()
-            .map(|method| method.id)
-            .max()
-            .unwrap_or(0)
-            + 1
-    });
+    let id = request
+        .id
+        .map(CompuMethodId)
+        .unwrap_or_else(|| {
+            CompuMethodId(
+                project
+                    .comm
+                    .compu_methods
+                    .iter()
+                    .map(|method| method.id.get())
+                    .max()
+                    .unwrap_or(0)
+                    + 1,
+            )
+        });
     let method = CompuMethod {
         id,
         name,
         category: request.category,
-        unit: request.unit,
+        unit: request.unit.map(UnitId),
         factor,
         offset,
         values: values.clone(),
@@ -535,7 +545,7 @@ pub async fn save_compu_method(
     }
     let unit = request
         .unit
-        .and_then(|unit| project.comm.units.iter().find(|item| item.id == unit))
+        .and_then(|unit| project.comm.units.iter().find(|item| item.id == UnitId(unit)))
         .map(|unit| unit.display_name.clone());
     for signal in &mut project.comm.signals {
         if signal.compu_method == Some(id) {
@@ -568,14 +578,14 @@ pub async fn delete_unit(
         .comm
         .compu_methods
         .iter()
-        .any(|method| method.unit == Some(request.id))
+        .any(|method| method.unit == Some(UnitId(request.id)))
     {
         return Err(ApiError::bad(
             "That unit is used by a computation method; detach it first.",
         ));
     }
     let before = project.clone();
-    project.comm.units.retain(|unit| unit.id != request.id);
+    project.comm.units.retain(|unit| unit.id.get() != request.id);
     state.remember(before).await;
     Ok(Json(state.snapshot(&project).await))
 }
@@ -589,12 +599,12 @@ pub async fn delete_compu_method(
         .comm
         .signals
         .iter()
-        .any(|signal| signal.compu_method == Some(request.id))
+        .any(|signal| signal.compu_method == Some(CompuMethodId(request.id)))
         || project
             .model
             .types
             .iter()
-            .any(|data_type| data_type.compu_method == Some(request.id))
+            .any(|data_type| data_type.compu_method == Some(CompuMethodId(request.id)))
     {
         return Err(ApiError::bad(
             "That computation method is still used by a signal or data type.",

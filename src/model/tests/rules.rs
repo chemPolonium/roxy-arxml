@@ -353,12 +353,13 @@ fn every_signal_is_either_generated_or_explained() {
             .comm
             .pdus
             .iter()
-            .find(|pdu| !pdu.signals.is_empty())
+            .find(|pdu| !project.comm.pdu_signal_ids(pdu.id).is_empty())
             .expect("a PDU with signals");
-        let dropped: Vec<String> = pdu
-            .signals
-            .iter()
-            .filter_map(|id| project.comm.signal(*id))
+        let dropped: Vec<String> = project
+            .comm
+            .pdu_signal_ids(pdu.id)
+            .into_iter()
+            .filter_map(|id| project.comm.signal(id))
             .map(|signal| signal.name.clone())
             .collect();
         (pdu.id, pdu.name.clone(), dropped)
@@ -415,7 +416,7 @@ fn resetting_a_hand_edit_writes_back_what_the_rules_produce() {
     element.note = Some("Kept: hand edit, the rules would have written X.".into());
 
     assert_eq!(
-        reset_to_rules(&mut project, edited).as_deref(),
+        reset_to_rules(&mut project, edited.get()).as_deref(),
         Some("name and data type"),
         "the reset must say what it moved back"
     );

@@ -11,65 +11,6 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
-macro_rules! typed_id {
-    ($name:ident) => {
-        #[derive(
-            Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-        )]
-        #[serde(transparent)]
-        pub struct $name(pub u32);
-
-        impl $name {
-            pub fn new(id: u32) -> Self {
-                Self(id)
-            }
-            pub fn get(self) -> u32 {
-                self.0
-            }
-        }
-
-        impl From<u32> for $name {
-            fn from(id: u32) -> Self {
-                Self(id)
-            }
-        }
-
-        impl From<$name> for u32 {
-            fn from(id: $name) -> Self {
-                id.0
-            }
-        }
-
-        impl std::fmt::Display for $name {
-            fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                write!(out, "{}#{}", stringify!($name), self.0)
-            }
-        }
-    };
-}
-
-typed_id!(ClusterId);
-typed_id!(NetworkId);
-typed_id!(EcuId);
-typed_id!(FrameId);
-typed_id!(PduId);
-typed_id!(IsignalId);
-typed_id!(SystemSignalId);
-typed_id!(CompuMethodId);
-typed_id!(BaseTypeId);
-typed_id!(UnitId);
-typed_id!(ApplicationDataTypeId);
-typed_id!(ImplementationDataTypeId);
-typed_id!(DataTypeMapId);
-typed_id!(SignalGroupId);
-typed_id!(InterfaceId);
-typed_id!(DataElementId);
-typed_id!(EcuNetworkRelationId);
-typed_id!(FrameEcuRelationId);
-typed_id!(FramePduMappingId);
-typed_id!(IsignalPduMappingId);
-typed_id!(SignalGroupMemberId);
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BusProtocol {
     Can,
@@ -338,7 +279,7 @@ pub struct AutosarModel {
     /// A data element belongs to an interface and may map a SystemSignal.
     pub element_of_isignal: HashMap<IsignalId, DataElementId>,
     /// Data element to the generated data type it uses.
-    pub type_of_element: HashMap<DataElementId, u32>,
+    pub type_of_element: HashMap<DataElementId, DataTypeId>,
 
     pub frames_by_network: HashMap<NetworkId, Vec<FrameId>>,
     pub ecus_by_network: HashMap<NetworkId, Vec<EcuId>>,
@@ -357,29 +298,27 @@ impl AutosarModel {
     /// maps, never the editor vectors.
     pub fn build(comm: &Comm, model: &IfModel) -> Self {
         let mut store = Self::default();
-        let mut system_id_by_signal: HashMap<u32, SystemSignalId> = HashMap::new();
+        let mut system_id_by_signal: HashMap<IsignalId, SystemSignalId> = HashMap::new();
         let mut next_system = comm
             .system_signals
             .iter()
-            .map(|system| system.id)
+            .map(|system| system.id.get())
             .max()
             .map(|high| high + 1)
             .unwrap_or(0);
 
         for system in &comm.system_signals {
             store.system_signals.insert(
-                SystemSignalId(system.id),
+                system.id,
                 SystemSignalRecord {
-                    id: SystemSignalId(system.id),
+                    id: system.id,
                     name: system.name.clone(),
                 },
             );
         }
         for signal in &comm.signals {
             let id = match signal.system_signal {
-                Some(id) if store.system_signals.contains_key(&SystemSignalId(id)) => {
-                    SystemSignalId(id)
-                }
+                Some(id) if store.system_signals.contains_key(&id) => id,
                 _ => {
                     let id = SystemSignalId(next_system);
                     next_system += 1;
@@ -397,7 +336,7 @@ impl AutosarModel {
         }
 
         for network in &comm.networks {
-            let cluster = ClusterId(network.id);
+            let cluster = ClusterId(network.id.get());
             store.clusters.insert(
                 cluster,
                 Cluster {
@@ -406,52 +345,52 @@ impl AutosarModel {
                 },
             );
             store.networks.insert(
-                NetworkId(network.id),
+                network.id,
                 NetworkRecord {
-                    id: NetworkId(network.id),
+                    id: network.id,
                     name: network.name.clone(),
                     protocol: BusProtocol::of(network),
                     baudrate: parse_rate(&network.cluster),
                     cluster,
                 },
             );
-            for ecu in &network.ecus {
+            for ecu in comm.ecus_of_network(network.id) {
                 store
                     .ecus_by_network
-                    .entry(NetworkId(network.id))
+                    .entry(network.id)
                     .or_default()
-                    .push(EcuId(*ecu));
+                    .push(ecu);
             }
         }
         for ecu in &comm.ecus {
             store.ecus.insert(
-                EcuId(ecu.id),
+                ecu.id,
                 EcuRecord {
-                    id: EcuId(ecu.id),
+                    id: ecu.id,
                     name: ecu.name.clone(),
                     ethernet_mac: ecu.ethernet_mac.clone(),
                 },
             );
-            for network in &ecu.networks {
+            for network in comm.networks_of_ecu(ecu.id) {
                 store
                     .networks_by_ecu
-                    .entry(EcuId(ecu.id))
+                    .entry(ecu.id)
                     .or_default()
-                    .push(NetworkId(*network));
+                    .push(network);
                 let relation_id = store.ecu_networks.len() as u32;
                 store.ecu_networks.push(EcuNetworkRelation {
                     id: EcuNetworkRelationId(relation_id),
-                    ecu: EcuId(ecu.id),
-                    network: NetworkId(*network),
+                    ecu: ecu.id,
+                    network,
                     connector_type: comm
-                        .network(*network)
+                        .network(network)
                         .map(ConnectorType::of)
                         .unwrap_or(ConnectorType::Can),
                 });
             }
         }
         for frame in &comm.frames {
-            let network = NetworkId(frame.network);
+            let network = frame.network;
             let frame_type = match &frame.ethernet {
                 Some(_) => "ETHERNET".to_string(),
                 None if frame.can_fd => "CANFD".to_string(),
@@ -459,9 +398,9 @@ impl AutosarModel {
                 None => "STANDARD".to_string(),
             };
             store.frames.insert(
-                FrameId(frame.id),
+                frame.id,
                 FrameRecord {
-                    id: FrameId(frame.id),
+                    id: frame.id,
                     name: frame.name.clone(),
                     length: frame.length,
                     network,
@@ -472,7 +411,7 @@ impl AutosarModel {
                 .frames_by_network
                 .entry(network)
                 .or_default()
-                .push(FrameId(frame.id));
+                .push(frame.id);
             for mapping in comm
                 .frame_pdu_mappings
                 .iter()
@@ -481,8 +420,8 @@ impl AutosarModel {
                 let id = store.frame_pdus.len() as u32;
                 store.frame_pdus.push(FramePduMappingRecord {
                     id: FramePduMappingId(id),
-                    frame: FrameId(frame.id),
-                    pdu: PduId(mapping.pdu),
+                    frame: frame.id,
+                    pdu: mapping.pdu,
                     start_position: mapping.start_position,
                     byte_order: mapping.byte_order,
                 });
@@ -490,9 +429,9 @@ impl AutosarModel {
         }
         for pdu in &comm.pdus {
             store.pdus.insert(
-                PduId(pdu.id),
+                pdu.id,
                 PduRecord {
-                    id: PduId(pdu.id),
+                    id: pdu.id,
                     name: pdu.name.clone(),
                     length: pdu.length,
                     pdu_type: if pdu.kind == PduKind::Container {
@@ -505,28 +444,26 @@ impl AutosarModel {
         }
         // A frame carries its mapped PDU and, for a container, every child PDU.
         for mapping in comm.frame_pdu_mappings.iter() {
-            let frame = FrameId(mapping.frame);
+            let frame = mapping.frame;
             let list = store.pdus_by_frame.entry(frame).or_default();
-            if !list.contains(&PduId(mapping.pdu)) {
-                list.push(PduId(mapping.pdu));
+            if !list.contains(&mapping.pdu) {
+                list.push(mapping.pdu);
             }
-            store.frame_of_pdu.insert(PduId(mapping.pdu), frame);
-            if let Some(container) = comm.pdu(mapping.pdu) {
-                for child in &container.contained {
-                    let child = PduId(child.pdu);
-                    if !list.contains(&child) {
-                        list.push(child);
-                    }
-                    store.frame_of_pdu.entry(child).or_insert(frame);
+            store.frame_of_pdu.insert(mapping.pdu, frame);
+            for child in comm.container_pdus(mapping.pdu) {
+                let child = child.id;
+                if !list.contains(&child) {
+                    list.push(child);
                 }
+                store.frame_of_pdu.entry(child).or_insert(frame);
             }
         }
         for signal in &comm.signals {
             let system = system_id_by_signal[&signal.id];
             store.isignals.insert(
-                IsignalId(signal.id),
+                signal.id,
                 IsignalRecord {
-                    id: IsignalId(signal.id),
+                    id: signal.id,
                     name: signal.name.clone(),
                     length: signal.length,
                     init_value: signal.init_value,
@@ -539,49 +476,49 @@ impl AutosarModel {
                 .isignals_by_system_signal
                 .entry(system)
                 .or_default()
-                .push(IsignalId(signal.id));
+                .push(signal.id);
             if let Some(mapping) = comm.isignal_pdu_mapping(signal.id) {
                 let id = store.isignal_pdus.len() as u32;
                 store.isignal_pdus.push(IsignalPduMappingRecord {
                     id: IsignalPduMappingId(id),
-                    isignal: IsignalId(signal.id),
-                    pdu: PduId(mapping.pdu),
+                    isignal: signal.id,
+                    pdu: mapping.pdu,
                     start_bit: mapping.start_bit,
                     byte_order: mapping.byte_order,
                     update_bit: mapping.update_bit,
                 });
-                store.pdu_of_isignal.insert(IsignalId(signal.id), PduId(mapping.pdu));
+                store.pdu_of_isignal.insert(signal.id, mapping.pdu);
                 store
                     .isignals_by_pdu
-                    .entry(PduId(mapping.pdu))
+                    .entry(mapping.pdu)
                     .or_default()
-                    .push(IsignalId(signal.id));
+                    .push(signal.id);
                 if let Some(frame) = comm.carrying_frame(mapping.pdu)
                     && let Some(network) = comm.frame(frame).map(|frame| frame.network)
                 {
                     store
                         .isignals_by_network
-                        .entry(NetworkId(network))
+                        .entry(network)
                         .or_default()
-                        .push(IsignalId(signal.id));
+                        .push(signal.id);
                 }
             }
         }
         for group in &comm.groups {
-            for signal in &group.signals {
+            for signal in comm.group_members(group.id) {
                 let id = store.group_members.len() as u32;
                 store.group_members.push(SignalGroupMember {
                     id: SignalGroupMemberId(id),
-                    group: SignalGroupId(group.id),
-                    isignal: IsignalId(*signal),
+                    group: group.id,
+                    isignal: signal,
                 });
             }
         }
         for method in &comm.compu_methods {
             store.compu_methods.insert(
-                CompuMethodId(method.id),
+                method.id,
                 CompuMethodRecord {
-                    id: CompuMethodId(method.id),
+                    id: method.id,
                     name: method.name.clone(),
                     category: method.category,
                 },
@@ -589,9 +526,9 @@ impl AutosarModel {
         }
         for unit in &comm.units {
             store.units.insert(
-                UnitId(unit.id),
+                unit.id,
                 UnitRecord {
-                    id: UnitId(unit.id),
+                    id: unit.id,
                     short_name: unit.short_name.clone(),
                     display_name: unit.display_name.clone(),
                     factor_si_to_unit: unit.factor_si_to_unit,
@@ -616,7 +553,7 @@ impl AutosarModel {
                 comm.units
                     .iter()
                     .find(|unit| unit.display_name == display)
-                    .map(|unit| UnitId(unit.id))
+                    .map(|unit| unit.id)
             });
             let mapped: Vec<&Signal> = model
                 .elements
@@ -637,33 +574,31 @@ impl AutosarModel {
                 "VALUE"
             };
             store.application_types.insert(
-                ApplicationDataTypeId(data_type.id),
+                ApplicationDataTypeId(data_type.id.get()),
                 ApplicationDataTypeRecord {
-                    id: ApplicationDataTypeId(data_type.id),
+                    id: ApplicationDataTypeId(data_type.id.get()),
                     name: data_type.name.clone(),
                     category: category.into(),
                     min_phys,
                     max_phys,
                     unit,
-                    compu_method: data_type.compu_method.map(CompuMethodId),
+                    compu_method: data_type.compu_method,
                 },
             );
             store.implementation_types.insert(
-                ImplementationDataTypeId(data_type.id),
+                ImplementationDataTypeId(data_type.id.get()),
                 ImplementationDataTypeRecord {
-                    id: ImplementationDataTypeId(data_type.id),
+                    id: ImplementationDataTypeId(data_type.id.get()),
                     name: data_type.name.clone(),
                     category: "VALUE".into(),
                     base_type: base_id.get(&data_type.impl_type).copied(),
                 },
             );
         }
-        let mut mapped_pairs: HashSet<(SystemSignalId, u32)> = HashSet::new();
+        let mut mapped_pairs: HashSet<(SystemSignalId, DataTypeId)> = HashSet::new();
         for element in &model.elements {
             if let Some(data_type) = element.data_type {
-                store
-                    .type_of_element
-                    .insert(DataElementId(element.id), data_type);
+                store.type_of_element.insert(element.id, data_type);
             }
             let (Some(signal), Some(data_type)) = (element.source_signal, element.data_type) else {
                 continue;
@@ -674,12 +609,12 @@ impl AutosarModel {
             if !mapped_pairs.insert((*system, data_type)) {
                 continue;
             }
-            store.element_of_isignal.insert(IsignalId(signal), DataElementId(element.id));
+            store.element_of_isignal.insert(signal, element.id);
             store.data_type_maps.push(DataTypeMap {
                 id: DataTypeMapId(store.data_type_maps.len() as u32),
                 system_signal: *system,
-                application_type: ApplicationDataTypeId(data_type),
-                implementation_type: ImplementationDataTypeId(data_type),
+                application_type: ApplicationDataTypeId(data_type.get()),
+                implementation_type: ImplementationDataTypeId(data_type.get()),
             });
         }
 
@@ -690,8 +625,8 @@ impl AutosarModel {
                 let id = store.frame_ecus.len() as u32;
                 store.frame_ecus.push(FrameEcuRelation {
                     id: FrameEcuRelationId(id),
-                    frame: FrameId(frame.id),
-                    ecu: EcuId(ecu),
+                    frame: frame.id,
+                    ecu,
                     role: EcuRole::Sender,
                 });
             }
@@ -699,16 +634,17 @@ impl AutosarModel {
                 let id = store.frame_ecus.len() as u32;
                 store.frame_ecus.push(FrameEcuRelation {
                     id: FrameEcuRelationId(id),
-                    frame: FrameId(frame.id),
-                    ecu: EcuId(ecu),
+                    frame: frame.id,
+                    ecu,
                     role: EcuRole::Receiver,
                 });
             }
         }
         for signal in &comm.signals {
-            let id = IsignalId(signal.id);
-            let senders: HashSet<u32> = comm.signal_senders(signal.id).into_iter().collect();
-            let receivers: HashSet<u32> = comm.signal_receivers(signal.id).into_iter().collect();
+            let id = signal.id;
+            let senders: HashSet<EcuId> = comm.signal_senders(signal.id).into_iter().collect();
+            let receivers: HashSet<EcuId> =
+                comm.signal_receivers(signal.id).into_iter().collect();
             for ecu in senders.union(&receivers) {
                 let direction = match (senders.contains(ecu), receivers.contains(ecu)) {
                     (true, true) => SignalDirection::Both,
@@ -717,7 +653,7 @@ impl AutosarModel {
                 };
                 store
                     .isignals_by_ecu
-                    .entry(EcuId(*ecu))
+                    .entry(*ecu)
                     .or_default()
                     .push((id, direction));
             }
@@ -782,19 +718,22 @@ impl AutosarModel {
                 let element = self.element_of_isignal.get(id).copied();
                 let data_type = element.and_then(|element| self.type_of_element(element));
                 let application_type = data_type
-                    .and_then(|id| self.application_types.get(&ApplicationDataTypeId(id)))
+                    .and_then(|id| self.application_types.get(&ApplicationDataTypeId(id.get())))
                     .map(|data_type| data_type.name.clone());
                 let implementation_type = data_type
-                    .and_then(|id| self.implementation_types.get(&ImplementationDataTypeId(id)))
+                    .and_then(|id| {
+                        self.implementation_types
+                            .get(&ImplementationDataTypeId(id.get()))
+                    })
                     .map(|data_type| data_type.name.clone());
                 let unit = data_type
-                    .and_then(|id| self.application_types.get(&ApplicationDataTypeId(id)))
+                    .and_then(|id| self.application_types.get(&ApplicationDataTypeId(id.get())))
                     .and_then(|data_type| data_type.unit)
                     .and_then(|unit| self.units.get(&unit))
                     .map(|unit| unit.display_name.clone());
                 let (min, max) = element
                     .and_then(|element| self.type_of_element.get(&element).copied())
-                    .and_then(|id| self.application_types.get(&ApplicationDataTypeId(id)))
+                    .and_then(|id| self.application_types.get(&ApplicationDataTypeId(id.get())))
                     .map(|data_type| (data_type.min_phys, data_type.max_phys))
                     .unwrap_or((None, None));
                 Some(SignalPhysicalInfo {
@@ -826,19 +765,19 @@ impl AutosarModel {
             .map(|frame| frame.network)
     }
 
-    fn type_of_element(&self, element: DataElementId) -> Option<u32> {
+    fn type_of_element(&self, element: DataElementId) -> Option<DataTypeId> {
         self.type_of_element.get(&element).copied()
     }
 
     fn application_type_of_element(&self, element: DataElementId) -> Option<String> {
         self.type_of_element(element)
-            .and_then(|id| self.application_types.get(&ApplicationDataTypeId(id)))
+            .and_then(|id| self.application_types.get(&ApplicationDataTypeId(id.get())))
             .map(|data_type| data_type.name.clone())
     }
 
     fn unit_of_element(&self, element: DataElementId) -> Option<String> {
         self.type_of_element(element)
-            .and_then(|id| self.application_types.get(&ApplicationDataTypeId(id)))
+            .and_then(|id| self.application_types.get(&ApplicationDataTypeId(id.get())))
             .and_then(|data_type| data_type.unit)
             .and_then(|unit| self.units.get(&unit))
             .map(|unit| unit.display_name.clone())

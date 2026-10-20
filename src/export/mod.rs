@@ -118,8 +118,12 @@ fn name_note(
 /// `None` when any of them states no range (`min == max`) or has no source
 /// signal: a bound inferred from the others would be a claim the matrix never
 /// made.
-fn physical_range(project: &model::Project, plan: &ExportPlan, type_id: u32) -> Option<(f64, f64)> {
-    let mut signals: Vec<u32> = vec![];
+fn physical_range(
+    project: &model::Project,
+    plan: &ExportPlan,
+    type_id: model::DataTypeId,
+) -> Option<(f64, f64)> {
+    let mut signals: Vec<model::IsignalId> = vec![];
     for item in &plan.elements {
         let Some(element) = project.model.element(item.key.id) else {
             continue;
@@ -304,7 +308,7 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
     let mut maps = String::new();
     let mut noted_units: Vec<&str> = Vec::new();
     // Type id → (is an application type, the path a TYPE-TREF must use).
-    let mut written: HashMap<u32, (bool, String)> = HashMap::new();
+    let mut written: HashMap<model::DataTypeId, (bool, String)> = HashMap::new();
     for item in &plan.types {
         let Some(data_type) = project.model.data_type(item.key.id) else {
             continue;
@@ -709,7 +713,7 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
         .comm
         .pdus
         .iter()
-        .filter(|pdu| pdu.sender == u32::MAX && pdu.senders.is_empty() && pdu.receivers.is_empty())
+        .filter(|pdu| project.comm.pdu_relation_senders(pdu.id).is_empty() && project.comm.pdu_relation_receivers(pdu.id).is_empty())
         .count();
     if unowned > 0 {
         lines.push(ReportLine::new(

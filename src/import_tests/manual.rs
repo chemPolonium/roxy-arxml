@@ -318,8 +318,15 @@ fn a_pdu_takes_its_sender_and_receivers_from_the_signal_ports() {
         .iter()
         .find(|pdu| pdu.name == "P1")
         .expect("the PDU");
-    assert_eq!(pdu.sender, a, "the OUT port names the sender");
-    assert!(pdu.receivers.contains(&b), "the IN port names the receiver");
+    assert_eq!(
+        import.comm.pdu_relation_senders(pdu.id).first().copied(),
+        Some(a),
+        "the OUT port names the sender"
+    );
+    assert!(
+        import.comm.pdu_relation_receivers(pdu.id).contains(&b),
+        "the IN port names the receiver"
+    );
     assert!(
         import
             .diagnostics
@@ -608,15 +615,19 @@ fn a_signal_group_is_read_as_membership() {
     assert_eq!(import.comm.groups.len(), 1);
     let group = &import.comm.groups[0];
     assert_eq!(group.name, "G");
-    let members: Vec<&str> = group
-        .signals
-        .iter()
-        .map(|id| import.comm.signal(*id).expect("the member").name.as_str())
+    let members: Vec<&str> = import
+        .comm
+        .group_members(group.id)
+        .into_iter()
+        .map(|id| import.comm.signal(id).expect("the member").name.as_str())
         .collect();
     assert_eq!(members, ["S1", "S2"]);
     let source = import
         .provenance
-        .get(&crate::model::Key::new(crate::model::Kind::SignalGroup, 0))
+        .get(&crate::model::Key::new(
+            crate::model::Kind::SignalGroup,
+            0u32,
+        ))
         .expect("a read group must keep its source");
     assert_eq!(source.1, "/P/G");
     assert!(

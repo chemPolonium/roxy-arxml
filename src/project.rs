@@ -27,7 +27,7 @@ struct ProjectFile {
     name: String,
     source_file: Option<String>,
     rules: Rules,
-    export_ecus: Vec<u32>,
+    export_ecus: Vec<crate::model::EcuId>,
     model: IfModel,
     /// The report of the last generation, so reopening a project still explains
     /// what the rules did.

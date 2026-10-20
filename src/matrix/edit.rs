@@ -1,7 +1,10 @@
 //! The matrix form: create an object, then apply the validated field edits.
 
 use super::*;
-use crate::model::{ContainedPdu, ContainerHeaderType, EthernetPhysicalLayer, PduKind};
+use crate::model::{
+    ContainerHeaderType, EcuId, EthernetPhysicalLayer, FrameId, IsignalId, PduId, PduKind,
+    SystemSignal, SystemSignalId,
+};
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -166,25 +169,13 @@ pub fn apply_edit(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<
                 rename_or_refuse(project, key, name)?;
             }
             if let Some(networks) = &edit.networks {
-                let mut ids = networks.clone();
+                let mut ids: Vec<NetworkId> = networks.iter().map(|id| NetworkId(*id)).collect();
                 ids.sort();
                 ids.dedup();
                 if ids.iter().any(|id| project.comm.network(*id).is_none()) {
                     return Err("A network is not in the matrix.".into());
                 }
-                // The relation is stored on both sides; update the networks too.
-                for network in &mut project.comm.networks {
-                    if ids.contains(&network.id) {
-                        if !network.ecus.contains(&key.id) {
-                            network.ecus.push(key.id);
-                        }
-                    } else {
-                        network.ecus.retain(|ecu| *ecu != key.id);
-                    }
-                }
-                if let Some(ecu) = project.comm.ecu_mut(key.id) {
-                    ecu.networks = ids;
-                }
+                project.comm.replace_ecu_networks(EcuId(key.id), &ids);
             }
             if let Some(value) = &edit.ethernet_mac {
                 let mac = match value.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
@@ -200,13 +191,15 @@ pub fn apply_edit(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<
                             "Ethernet MAC {mac} is already used by another ECU."
                         ));
                     }
-                    let on_ethernet = project.comm.ecu(key.id).is_some_and(|ecu| {
-                        ecu.networks.iter().any(|id| {
+                    let on_ethernet = project
+                        .comm
+                        .networks_of_ecu(EcuId(key.id))
+                        .iter()
+                        .any(|id| {
                             project.comm.network(*id).is_some_and(|network| {
                                 network.medium.eq_ignore_ascii_case("Ethernet")
                             })
-                        })
-                    });
+                        });
                     if !on_ethernet {
                         return Err(
                             "An Ethernet MAC requires the ECU to be on an Ethernet network.".into(),
@@ -225,7 +218,7 @@ pub fn apply_edit(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<
                     if ids.iter().any(|id| project.comm.signal(*id).is_none()) {
                         return Err("A group member is not a signal in the matrix.".into());
                     }
-                    let mut ids = ids.clone();
+                    let mut ids: Vec<IsignalId> = ids.iter().map(|id| IsignalId(*id)).collect();
                     ids.sort();
                     ids.dedup();
                     Some(ids)
@@ -235,48 +228,53 @@ pub fn apply_edit(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<
             if let Some(name) = &edit.name {
                 rename_or_refuse(project, key, name)?;
             }
-            let current_members = project
-                .comm
-                .group(key.id)
-                .map(|group| group.signals.clone())
-                .unwrap_or_default();
+            let current_members = project.comm.group_members(SignalGroupId(key.id));
             let effective_members = members.as_deref().unwrap_or(&current_members);
-            let allowed: Vec<u32> = effective_members
+            let allowed: Vec<EcuId> = effective_members
                 .iter()
                 .filter_map(|id| project.comm.pdu_of(*id))
                 .filter_map(|pdu| project.comm.pdu(pdu))
-                .flat_map(pdu_sender_ids)
+                .flat_map(|pdu| project.comm.pdu_senders(pdu.id))
                 .collect();
             let group_senders = edit
                 .senders
                 .as_ref()
-                .map(|senders| validate_senders(project, senders, Some(&allowed)))
+                .map(|senders| {
+                    let senders: Vec<EcuId> = senders.iter().map(|id| EcuId(*id)).collect();
+                    validate_senders(project, &senders, Some(&allowed))
+                })
                 .transpose()?;
             if let Some(members) = members {
-                if let Some(group) = project.comm.group_mut(key.id) {
-                    group.signals = members.clone();
-                }
-                for signal in &mut project.comm.signals {
-                    if members.contains(&signal.id) {
-                        signal.senders.clear();
-                    }
+                project
+                    .comm
+                    .replace_group_members(SignalGroupId(key.id), &members);
+                let member_ids: Vec<IsignalId> = project
+                    .comm
+                    .signals
+                    .iter()
+                    .filter(|signal| members.contains(&signal.id))
+                    .map(|signal| signal.id)
+                    .collect();
+                for signal_id in member_ids {
+                    project.comm.replace_signal_senders(signal_id, &[]);
                 }
                 project.matrix_edited = true;
                 project.touch();
             }
             if let Some(senders) = group_senders {
-                if let Some(group) = project.comm.group_mut(key.id) {
-                    group.senders = senders.clone();
-                }
-                let members = project
+                project
                     .comm
-                    .group(key.id)
-                    .map(|group| group.signals.clone())
-                    .unwrap_or_default();
-                for signal in &mut project.comm.signals {
-                    if members.contains(&signal.id) {
-                        signal.senders.clear();
-                    }
+                    .replace_group_senders(SignalGroupId(key.id), &senders);
+                let members = project.comm.group_members(SignalGroupId(key.id));
+                let member_ids: Vec<IsignalId> = project
+                    .comm
+                    .signals
+                    .iter()
+                    .filter(|signal| members.contains(&signal.id))
+                    .map(|signal| signal.id)
+                    .collect();
+                for signal_id in member_ids {
+                    project.comm.replace_signal_senders(signal_id, &[]);
                 }
                 project.matrix_edited = true;
                 project.touch();
@@ -304,10 +302,10 @@ fn rename_or_refuse(project: &mut Project, key: Key, name: &str) -> Result<(), S
 
 fn validate_senders(
     project: &Project,
-    senders: &[u32],
-    allowed: Option<&[u32]>,
-) -> Result<Vec<u32>, String> {
-    let mut senders = senders.to_vec();
+    senders: &[EcuId],
+    allowed: Option<&[EcuId]>,
+) -> Result<Vec<EcuId>, String> {
+    let mut senders: Vec<EcuId> = senders.to_vec();
     senders.sort();
     senders.dedup();
     for sender in &senders {
@@ -321,16 +319,6 @@ fn validate_senders(
         }
     }
     Ok(senders)
-}
-
-fn pdu_sender_ids(pdu: &Pdu) -> Vec<u32> {
-    if !pdu.senders.is_empty() {
-        pdu.senders.clone()
-    } else if pdu.sender != u32::MAX {
-        vec![pdu.sender]
-    } else {
-        vec![]
-    }
 }
 
 fn normalize_values(values: &[(i64, String)]) -> Result<Vec<(i64, String)>, String> {
@@ -354,8 +342,8 @@ fn normalize_values(values: &[(i64, String)]) -> Result<Vec<(i64, String)>, Stri
 /// not overlap another signal (AUTOSAR constr_3009 and constr_3010).
 fn signal_layout_error(
     project: &Project,
-    pdu_id: u32,
-    signal_id: Option<u32>,
+    pdu_id: PduId,
+    signal_id: Option<IsignalId>,
     signal_name: &str,
     start_bit: u32,
     length: u32,
@@ -375,7 +363,9 @@ fn signal_layout_error(
         .comm
         .isignal_pdu_mappings
         .iter()
-        .filter(|mapping| mapping.pdu == pdu_id && Some(mapping.isignal) != signal_id)
+        .filter(|mapping| {
+            mapping.pdu == pdu_id && Some(mapping.isignal) != signal_id
+        })
     {
         let Some(other) = project.comm.signal(mapping.isignal) else {
             continue;
@@ -401,14 +391,14 @@ fn signal_layout_error(
 /// Bytes a ContainerIPdu needs for its headers and contained PDUs. Dynamic
 /// short/long headers are laid out back to back; a no-header container uses
 /// fixed offsets, so the largest end wins.
-fn container_used(comm: &Comm, container: &Pdu) -> u64 {
-    if container.kind != PduKind::Container {
-        return 0;
-    }
-    let header = u64::from(container.header_type.header_size());
-    match container.header_type {
-        ContainerHeaderType::None => container
-            .contained
+fn container_used(
+    comm: &Comm,
+    header_type: ContainerHeaderType,
+    contained: &[ContainedPduEdit],
+) -> u64 {
+    let header = u64::from(header_type.header_size());
+    match header_type {
+        ContainerHeaderType::None => contained
             .iter()
             .filter_map(|mapping| {
                 comm.pdu(mapping.pdu)
@@ -416,8 +406,7 @@ fn container_used(comm: &Comm, container: &Pdu) -> u64 {
             })
             .max()
             .unwrap_or_default(),
-        ContainerHeaderType::Short | ContainerHeaderType::Long => container
-            .contained
+        ContainerHeaderType::Short | ContainerHeaderType::Long => contained
             .iter()
             .filter_map(|mapping| comm.pdu(mapping.pdu))
             .map(|child| header + u64::from(child.length))
@@ -438,11 +427,11 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
     }
     let start_bit = edit.start_bit.unwrap_or(mapping.start_bit);
     if let Some(pdu) = edit.pdu
-        && project.comm.pdu(pdu).is_none()
+        && project.comm.pdu(PduId(pdu)).is_none()
     {
         return Err("That PDU is not in the matrix.".into());
     }
-    let target = edit.pdu.unwrap_or(mapping.pdu);
+    let target = edit.pdu.map(PduId).unwrap_or(mapping.pdu);
     if project
         .comm
         .pdu(target)
@@ -455,7 +444,7 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
     if let Some(error) = signal_layout_error(
         project,
         target,
-        Some(key.id),
+        Some(IsignalId(key.id)),
         &signal.name,
         start_bit,
         length,
@@ -509,7 +498,7 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
         None => mapping.update_bit,
     };
     if let Some(bit) = update_bit {
-        validate_update_bit(project, target, key.id, start_bit, length, bit)?;
+        validate_update_bit(project, target, IsignalId(key.id), start_bit, length, bit)?;
     }
     let init_value = match &edit.init_value {
         Some(value) => *value,
@@ -530,11 +519,7 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
             .and_then(|id| project.comm.system_signal(id))
             .map(|system| system.name.clone()),
     };
-    let in_group = project
-        .comm
-        .groups
-        .iter()
-        .any(|group| group.signals.contains(&key.id));
+    let in_group = !project.comm.groups_of_signal(IsignalId(key.id)).is_empty();
     let signal_senders = match &edit.senders {
         Some(_) if in_group => {
             return Err("A signal in a signal group inherits the group's sender selection.".into());
@@ -543,9 +528,13 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
             let allowed = project
                 .comm
                 .pdu(target)
-                .map(pdu_sender_ids)
+                .map(|pdu| project.comm.pdu_senders(pdu.id))
                 .unwrap_or_default();
-            Some(validate_senders(project, senders, Some(&allowed))?)
+            Some(validate_senders(
+                project,
+                &senders.iter().map(|id| EcuId(*id)).collect::<Vec<_>>(),
+                Some(&allowed),
+            )?)
         }
         None => None,
     };
@@ -581,9 +570,11 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
             item.unit = method_unit.clone();
             item.compu_method = Some(method.id);
         }
-        if let Some(senders) = signal_senders {
-            item.senders = senders;
-        }
+    }
+    if let Some(senders) = signal_senders {
+        project
+            .comm
+            .replace_signal_senders(IsignalId(key.id), &senders);
     }
     if let Some(mapping) = project.comm.isignal_pdu_mapping_mut(key.id) {
         mapping.pdu = target;
@@ -636,8 +627,8 @@ fn validate_init_value(
 /// overlap any signal or another update bit.
 fn validate_update_bit(
     project: &Project,
-    pdu_id: u32,
-    signal_id: u32,
+    pdu_id: PduId,
+    signal_id: IsignalId,
     start_bit: u32,
     length: u32,
     bit: u32,
@@ -700,11 +691,11 @@ fn set_system_signal(project: &mut Project, signal_id: u32, name: Option<&str>) 
                     .comm
                     .system_signals
                     .iter()
-                    .map(|system| system.id)
+                    .map(|system| system.id.get())
                     .max()
-                    .map(|high| high + 1)
-                    .unwrap_or(0);
-                project.comm.system_signals.push(crate::model::SystemSignal {
+                    .map(|high| SystemSignalId(high + 1))
+                    .unwrap_or(SystemSignalId(0));
+                project.comm.system_signals.push(SystemSignal {
                     id,
                     name: name.to_string(),
                 });
@@ -714,7 +705,7 @@ fn set_system_signal(project: &mut Project, signal_id: u32, name: Option<&str>) 
     if let Some(signal) = project.comm.signal_mut(signal_id) {
         signal.system_signal = id;
     }
-    let used: BTreeSet<u32> = project
+    let used: BTreeSet<SystemSignalId> = project
         .comm
         .signals
         .iter()
@@ -732,32 +723,34 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
     };
     let kind = edit.pdu_kind.unwrap_or(pdu.kind);
     let header_type = edit.header_type.unwrap_or(pdu.header_type);
-    let contained: Vec<ContainedPdu> = edit
+    let contained: Vec<ContainedPduEdit> = edit
         .contained
-        .as_ref()
-        .map(|items| {
-            items
-                .iter()
-                .map(|mapping| ContainedPdu {
-                    pdu: mapping.pdu,
+        .clone()
+        .unwrap_or_else(|| {
+            project
+                .comm
+                .container_mappings(key.id)
+                .into_iter()
+                .map(|mapping| ContainedPduEdit {
+                    pdu: mapping.pdu.get(),
                     header_id: mapping.header_id,
                     offset: mapping.offset,
                 })
                 .collect()
-        })
-        .unwrap_or_else(|| pdu.contained.clone());
-    if pdu.container.is_some() && kind != PduKind::Signal {
+        });
+    let container = project.comm.pdu_container(key.id);
+    if container.is_some() && kind != PduKind::Signal {
         return Err("A contained PDU must stay a signal PDU.".into());
     }
     if kind == PduKind::Signal && !contained.is_empty() {
         return Err("Only a ContainerIPdu can carry contained PDUs.".into());
     }
-    if kind == PduKind::Container && !pdu.signals.is_empty() {
+    if kind == PduKind::Container && !project.comm.pdu_direct_signal_ids(key.id).is_empty() {
         return Err(
             "A container cannot hold signals directly; move them into a signal PDU first.".into(),
         );
     }
-    if pdu.container.is_some() && edit.frame.flatten().is_some() {
+    if container.is_some() && edit.frame.flatten().is_some() {
         return Err(
             "A contained PDU cannot be mapped to a frame; its container is mapped instead.".into(),
         );
@@ -770,7 +763,7 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
         .comm
         .isignal_pdu_mappings
         .iter()
-        .filter(|mapping| mapping.pdu == key.id)
+        .filter(|mapping| mapping.pdu == PduId(key.id))
         .find_map(|mapping| {
             project
                 .comm
@@ -789,8 +782,10 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
             (u64::from(mapping.start_bit) + u64::from(signal.length)).div_ceil(8)
         ));
     }
-    let current_pdu = project.comm.frame_pdu_id(key.id);
-    let frame_id = edit.frame.unwrap_or(current_pdu);
+    let frame_id = edit
+        .frame
+        .map(|frame| frame.map(FrameId))
+        .unwrap_or_else(|| project.comm.pdu_frame(pdu.id));
     if let Some(frame) = frame_id
         && project.comm.frame(frame).is_none()
     {
@@ -810,18 +805,15 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
         {
             return Err("A ContainerIPdu must be carried by a CAN FD frame.".into());
         }
-        let mut candidate = pdu.clone();
-        candidate.kind = kind;
-        candidate.header_type = header_type;
-        candidate.contained = contained.clone();
         let mut child_ids = HashSet::new();
         let mut header_ids = HashSet::new();
         let mut ranges: Vec<(u64, u64, String)> = vec![];
         for mapping in &contained {
-            if !child_ids.insert(mapping.pdu) {
+            let child_id = PduId(mapping.pdu);
+            if !child_ids.insert(child_id) {
                 return Err("A PDU is contained more than once.".into());
             }
-            let Some(child) = project.comm.pdu(mapping.pdu).cloned() else {
+            let Some(child) = project.comm.pdu(child_id).cloned() else {
                 return Err("A contained PDU is not in the matrix.".into());
             };
             if child.id == key.id {
@@ -830,13 +822,17 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
             if child.kind == PduKind::Container {
                 return Err("Nested ContainerIPdus are not supported.".into());
             }
-            if child.frame.is_some() {
+            if project.comm.pdu_frame(child.id).is_some() {
                 return Err(format!(
                     "{} is mapped to a frame and cannot also be contained.",
                     child.name
                 ));
             }
-            if child.container.is_some_and(|container| container != key.id) {
+            if project
+                .comm
+                .pdu_container(child.id)
+                .is_some_and(|owner| owner != PduId(key.id))
+            {
                 return Err(format!(
                     "{} is already contained in another container.",
                     child.name
@@ -875,7 +871,7 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
                 )),
             }
         }
-        let used = container_used(&project.comm, &candidate);
+        let used = container_used(&project.comm, header_type, &contained);
         if u64::from(length) < used {
             return Err(format!(
                 "Container {} needs at least {used} byte(s) for its headers and contained PDUs.",
@@ -904,30 +900,32 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
     }
     let allowed = frame_id
         .and_then(|id| project.comm.frame(id))
-        .map(|frame| frame.senders.clone())
+        .map(|frame| project.comm.frame_relation_senders(frame.id))
         .filter(|senders| !senders.is_empty());
-    let all_ecus: Vec<u32> = project.comm.ecus.iter().map(|ecu| ecu.id).collect();
-    let selected = edit
+    let all_ecus: Vec<EcuId> = project.comm.ecus.iter().map(|ecu| ecu.id).collect();
+    let selected: Vec<EcuId> = edit
         .senders
-        .clone()
+        .as_ref()
+        .map(|senders| senders.iter().map(|id| EcuId(*id)).collect())
         .or_else(|| {
             edit.sender.map(|sender| {
                 (sender != u32::MAX)
-                    .then_some(vec![sender])
+                    .then_some(vec![EcuId(sender)])
                     .unwrap_or_default()
             })
         })
-        .unwrap_or_else(|| pdu_sender_ids(&pdu));
+        .unwrap_or_else(|| project.comm.pdu_senders(pdu.id));
     let senders = validate_senders(
         project,
         &selected,
         Some(allowed.as_deref().unwrap_or(&all_ecus)),
     )?;
-    let sender = senders.first().copied().unwrap_or(u32::MAX);
-    let mut receivers = edit
+    let sender = senders.first().copied().unwrap_or(EcuId::NONE);
+    let mut receivers: Vec<EcuId> = edit
         .receivers
-        .clone()
-        .unwrap_or_else(|| pdu.receivers.clone());
+        .as_ref()
+        .map(|ids| ids.iter().map(|id| EcuId(*id)).collect())
+        .unwrap_or_else(|| project.comm.pdu_relation_receivers(pdu.id));
     if receivers.iter().any(|id| project.comm.ecu(*id).is_none()) {
         return Err("A receiving ECU is not in the matrix.".into());
     }
@@ -940,51 +938,65 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
         rename_or_refuse(project, key, name)?;
     }
     if let Some(frame) = edit.frame
-        && pdu.frame != frame
+        && project.comm.pdu_frame(pdu.id) != frame.map(FrameId)
     {
         link_pdu_frame(project, key.id, frame);
     }
-    if senders != pdu_sender_ids(&pdu) || receivers != pdu.receivers {
-        let _ = set_pdu_ecus(project, key.id, sender, &receivers);
+    if senders != project.comm.pdu_senders(pdu.id)
+        || receivers != project.comm.pdu_relation_receivers(pdu.id)
+    {
+        let _ = set_pdu_ecus(
+            project,
+            key.id,
+            sender.get(),
+            &receivers.iter().map(|id| id.get()).collect::<Vec<_>>(),
+        );
     }
-    let child_ids: Vec<u32> = contained.iter().map(|mapping| mapping.pdu).collect();
-    for mapping in &pdu.contained {
-        if !child_ids.contains(&mapping.pdu)
-            && let Some(child) = project.comm.pdu_mut(mapping.pdu)
-            && child.container == Some(key.id)
-        {
-            child.container = None;
-        }
-    }
+    let mappings: Vec<(PduId, u32, u32)> = contained
+        .iter()
+        .map(|mapping| (PduId(mapping.pdu), mapping.header_id, mapping.offset))
+        .collect();
+    project
+        .comm
+        .replace_container_pdus(PduId(key.id), &mappings);
     for mapping in &contained {
+        let child_id = PduId(mapping.pdu);
         project
             .comm
             .frame_pdu_mappings
-            .retain(|frame_mapping| frame_mapping.pdu != mapping.pdu);
-        if let Some(child) = project.comm.pdu_mut(mapping.pdu) {
-            child.container = Some(key.id);
-            child.frame = None;
-        }
+            .retain(|frame_mapping| frame_mapping.pdu != child_id);
     }
     if let Some(item) = project.comm.pdu_mut(key.id) {
         item.length = length;
-        item.senders = senders.clone();
         item.kind = kind;
         item.header_type = header_type;
-        item.contained = contained;
     }
+    project
+        .comm
+        .replace_pdu_ecus(PduId(key.id), &senders, &receivers);
     let senders_for_pdu = senders.clone();
-    let mapped: HashSet<u32> = project
+    let mapped: HashSet<IsignalId> = project
         .comm
         .isignal_pdu_mappings
         .iter()
         .filter(|mapping| mapping.pdu == key.id)
         .map(|mapping| mapping.isignal)
         .collect();
-    for signal in &mut project.comm.signals {
-        if mapped.contains(&signal.id) {
-            signal.senders.retain(|id| senders_for_pdu.contains(id));
-        }
+    let mapped_ids: Vec<IsignalId> = project
+        .comm
+        .signals
+        .iter()
+        .filter(|signal| mapped.contains(&signal.id))
+        .map(|signal| signal.id)
+        .collect();
+    for signal_id in mapped_ids {
+        let kept: Vec<EcuId> = project
+            .comm
+            .signal_relation_senders(signal_id)
+            .into_iter()
+            .filter(|id| senders_for_pdu.contains(id))
+            .collect();
+        project.comm.replace_signal_senders(signal_id, &kept);
     }
     project.matrix_edited = true;
     project.touch();
@@ -996,8 +1008,8 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         return Err("That frame is no longer in the matrix.".into());
     };
     let current_pdu = project.comm.frame_pdu_id(key.id);
-    let network = edit.network.unwrap_or(frame.network);
-    if network != u32::MAX && project.comm.network(network).is_none() {
+    let network = edit.network.map(NetworkId).unwrap_or(frame.network);
+    if !network.is_none() && project.comm.network(network).is_none() {
         return Err("That network is not in the matrix.".into());
     }
     let ethernet = project
@@ -1041,7 +1053,7 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
             return Err("A standard CAN identifier is at most 0x7FF.".into());
         }
         if let Some(twin) = project.comm.frames.iter().find(|other| {
-            other.id != key.id && other.network == network && other.can_id == can_id && can_id != 0
+            other.id != FrameId(key.id) && other.network == network && other.can_id == can_id && can_id != 0
         }) {
             return Err(format!(
                 "0x{can_id:X} is already used by frame {} on that network.",
@@ -1049,25 +1061,30 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
             ));
         }
     }
-    let selected_senders = edit.senders.clone().unwrap_or_else(|| {
-        if !frame.senders.is_empty() {
-            frame.senders.clone()
-        } else {
-            project
-                .comm
-                .frame_pdu_id(key.id)
-                .and_then(|id| project.comm.pdu(id))
-                .map(pdu_sender_ids)
-                .unwrap_or_default()
-        }
-    });
+    let selected_senders: Vec<EcuId> = edit
+        .senders
+        .as_ref()
+        .map(|senders| senders.iter().map(|id| EcuId(*id)).collect())
+        .unwrap_or_else(|| {
+            let frame_senders = project.comm.frame_relation_senders(frame.id);
+            if !frame_senders.is_empty() {
+                frame_senders
+            } else {
+                project
+                    .comm
+                    .frame_pdu_id(key.id)
+                    .and_then(|id| project.comm.pdu(id))
+                    .map(|pdu| project.comm.pdu_senders(pdu.id))
+                    .unwrap_or_default()
+            }
+        });
     let selected_senders = validate_senders(project, &selected_senders, None)?;
     if let Some(pdu) = project
         .comm
         .frame_pdu_id(key.id)
         .and_then(|id| project.comm.pdu(id))
     {
-        let outside: Vec<u32> = pdu_sender_ids(pdu)
+        let outside: Vec<EcuId> = project.comm.pdu_senders(pdu.id)
             .into_iter()
             .filter(|id| !selected_senders.contains(id))
             .collect();
@@ -1081,7 +1098,7 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
     }
-    let target_pdu = edit.frame_pdu.unwrap_or(current_pdu);
+    let target_pdu = edit.frame_pdu.map(|pdu| pdu.map(PduId)).unwrap_or(current_pdu);
     if let Some(pdu) = target_pdu
         && project.comm.pdu(pdu).is_none()
     {
@@ -1110,7 +1127,7 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         ));
     }
     if let Some(pdu) = target_pdu.and_then(|id| project.comm.pdu(id)) {
-        if pdu.container.is_some() {
+        if project.comm.pdu_container(pdu.id).is_some() {
             return Err(
                 "A contained PDU cannot be mapped to a frame; its container is mapped instead."
                     .into(),
@@ -1122,10 +1139,10 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     }
     if target_pdu != current_pdu {
         if let Some(old) = current_pdu {
-            link_pdu_frame(project, old, None);
+            link_pdu_frame(project, old.get(), None);
         }
         if let Some(pdu) = target_pdu {
-            link_pdu_frame(project, pdu, Some(key.id));
+            link_pdu_frame(project, pdu.get(), Some(key.id));
         }
     }
     if target_pdu.is_some()
@@ -1141,23 +1158,36 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         let Some(pdu) = project.comm.pdu(pdu_id).cloned() else {
             return Err("That PDU is not in the matrix.".into());
         };
-        let sender = edit.sender.unwrap_or(pdu.sender);
-        if sender != u32::MAX && project.comm.ecu(sender).is_none() {
+        let sender = edit.sender.map(EcuId).unwrap_or_else(|| {
+            project
+                .comm
+                .pdu_relation_senders(pdu.id)
+                .first()
+                .copied()
+                .unwrap_or(EcuId::NONE)
+        });
+        if !sender.is_none() && project.comm.ecu(sender).is_none() {
             return Err("That ECU is not in the matrix.".into());
         }
-        let mut receivers = edit
+        let mut receivers: Vec<EcuId> = edit
             .receivers
-            .clone()
-            .unwrap_or_else(|| pdu.receivers.clone());
+            .as_ref()
+            .map(|ids| ids.iter().map(|id| EcuId(*id)).collect())
+            .unwrap_or_else(|| project.comm.pdu_relation_receivers(pdu.id));
         if receivers.iter().any(|id| project.comm.ecu(*id).is_none()) {
             return Err("A receiving ECU is not in the matrix.".into());
         }
         receivers.sort();
         receivers.dedup();
-        if sender != u32::MAX && receivers.contains(&sender) {
+        if !sender.is_none() && receivers.contains(&sender) {
             return Err("The sending ECU cannot also receive this PDU.".into());
         }
-        set_pdu_ecus(project, pdu_id, sender, &receivers);
+        set_pdu_ecus(
+            project,
+            pdu_id.get(),
+            sender.get(),
+            &receivers.iter().map(|id| id.get()).collect::<Vec<_>>(),
+        );
     }
     let cycle = match edit.cycle_ms {
         Some(cycle) => cycle.filter(|ms| *ms > 0),
@@ -1180,8 +1210,10 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         item.cycle_ms = cycle;
         item.can_fd = frame_can_fd;
         item.ethernet = ethernet_frame;
-        item.senders = selected_senders;
     }
+    project
+        .comm
+        .replace_frame_senders(FrameId(key.id), &selected_senders);
     project.matrix_edited = true;
     project.touch();
     Ok(())
@@ -1259,24 +1291,15 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
         item.physical_layer = physical_layer;
     }
     if let Some(ecus) = &edit.ecus {
-        let mut ids = ecus.clone();
+        let mut ids: Vec<EcuId> = ecus.iter().map(|id| EcuId(*id)).collect();
         ids.sort();
         ids.dedup();
         if ids.iter().any(|id| project.comm.ecu(*id).is_none()) {
             return Err("An ECU is not in the matrix.".into());
         }
-        for ecu in &mut project.comm.ecus {
-            if ids.contains(&ecu.id) {
-                if !ecu.networks.contains(&key.id) {
-                    ecu.networks.push(key.id);
-                }
-            } else {
-                ecu.networks.retain(|network| *network != key.id);
-            }
-        }
-        if let Some(item) = project.comm.network_mut(key.id) {
-            item.ecus = ids;
-        }
+        project
+            .comm
+            .replace_network_ecus(NetworkId(key.id), &ids);
     }
     project.matrix_edited = true;
     project.touch();

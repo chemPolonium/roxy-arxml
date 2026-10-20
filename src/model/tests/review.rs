@@ -336,13 +336,13 @@ fn the_default_groups_one_interface_per_frame() {
         "one interface per frame that contributed a signal"
     );
     for interface in &model.interfaces {
-        let signals: Vec<u32> = model
+        let signals: Vec<IsignalId> = model
             .elements
             .iter()
             .filter(|element| element.interface_id == interface.id)
             .filter_map(|element| element.source_signal)
             .collect();
-        let frame_of = |id: u32| {
+        let frame_of = |id: IsignalId| {
             project
                 .comm
                 .pdu_of(id)

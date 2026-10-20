@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
+pub mod ids;
 pub mod query;
+pub use ids::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Kind {
@@ -44,8 +46,11 @@ pub struct Key {
 }
 
 impl Key {
-    pub fn new(kind: Kind, id: u32) -> Self {
-        Self { kind, id }
+    pub fn new(kind: Kind, id: impl Into<u32>) -> Self {
+        Self {
+            kind,
+            id: id.into(),
+        }
     }
 }
 
@@ -152,25 +157,14 @@ impl MapStatus {
 // Communication model
 // ---------------------------------------------------------------------------
 
-fn find<T>(items: &[T], id: u32, get: impl Fn(&T) -> u32) -> Option<&T> {
+fn find<T, Id: PartialEq>(items: &[T], id: Id, get: impl Fn(&T) -> Id) -> Option<&T> {
     items.iter().find(|item| get(*item) == id)
-}
-
-fn direct_senders(pdu: &Pdu) -> Vec<u32> {
-    if !pdu.senders.is_empty() {
-        pdu.senders.clone()
-    } else if pdu.sender != u32::MAX {
-        vec![pdu.sender]
-    } else {
-        vec![]
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ecu {
-    pub id: u32,
+    pub id: EcuId,
     pub name: String,
-    pub networks: Vec<u32>,
     /// Unicast EUI-48 address, normalized as `02-00-00-00-00-01`.
     #[serde(default)]
     pub ethernet_mac: Option<String>,
@@ -178,7 +172,7 @@ pub struct Ecu {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Network {
-    pub id: u32,
+    pub id: NetworkId,
     pub name: String,
     /// Human-readable cluster text. For CAN it carries the nominal bit rate;
     /// `can_fd` and `data_rate` carry the optional data phase separately.
@@ -196,7 +190,6 @@ pub struct Network {
     /// Ethernet PHY type; link speed belongs to the coupling port, not the cluster.
     #[serde(default)]
     pub physical_layer: Option<EthernetPhysicalLayer>,
-    pub ecus: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,8 +322,79 @@ impl EthernetFrame {
 /// different PDUs; each I-Signal still belongs to exactly one PDU.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SystemSignal {
-    pub id: u32,
+    pub id: SystemSignalId,
     pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RelationRole {
+    Sender,
+    Receiver,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EcuConnectorType {
+    Can,
+    Ethernet,
+    Lin,
+    FlexRay,
+}
+
+impl EcuConnectorType {
+    pub fn of(network: &Network) -> Self {
+        if network.medium.eq_ignore_ascii_case("Ethernet") {
+            Self::Ethernet
+        } else if network.medium.contains("LIN") {
+            Self::Lin
+        } else if network.medium.contains("Flex") {
+            Self::FlexRay
+        } else {
+            Self::Can
+        }
+    }
+}
+
+/// `COMMUNICATION-CONNECTOR`: one ECU attached to one network.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EcuNetworkRelation {
+    pub id: EcuNetworkRelationId,
+    pub ecu: EcuId,
+    pub network: NetworkId,
+    pub connector_type: EcuConnectorType,
+}
+
+/// `FRAME-PORT` direction for one ECU and frame.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FrameEcuRelation {
+    pub id: FrameEcuRelationId,
+    pub frame: FrameId,
+    pub ecu: EcuId,
+    pub role: RelationRole,
+}
+
+/// `I-SIGNAL-I-PDU-GROUP` membership direction for one ECU and PDU.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PduEcuRelation {
+    pub id: PduEcuRelationId,
+    pub pdu: PduId,
+    pub ecu: EcuId,
+    pub role: RelationRole,
+}
+
+/// A sender override on one I-Signal outside a signal group.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SignalEcuRelation {
+    pub id: SignalEcuRelationId,
+    pub isignal: IsignalId,
+    pub ecu: EcuId,
+}
+
+/// A sender shared by every member of a signal group.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SignalGroupEcuRelation {
+    pub id: SignalGroupEcuRelationId,
+    pub group: SignalGroupId,
+    pub ecu: EcuId,
 }
 
 fn default_pdu_byte_order() -> ByteOrder {
@@ -342,9 +406,9 @@ fn default_pdu_byte_order() -> ByteOrder {
 /// exactly as it is in ARXML.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FramePduMapping {
-    pub id: u32,
-    pub frame: u32,
-    pub pdu: u32,
+    pub id: FramePduMappingId,
+    pub frame: FrameId,
+    pub pdu: PduId,
     /// `START-POSITION`, in bits; PDU mappings must be byte aligned.
     #[serde(default)]
     pub start_position: u32,
@@ -354,10 +418,10 @@ pub struct FramePduMapping {
 
 #[derive(Clone, Debug)]
 pub struct Frame {
-    pub id: u32,
+    pub id: FrameId,
     pub name: String,
     pub can_id: u32,
-    pub network: u32,
+    pub network: NetworkId,
     pub length: u32,
     pub cycle_ms: Option<u32>,
     /// True for a 29-bit extended CAN identifier.
@@ -368,8 +432,6 @@ pub struct Frame {
     /// Present when the frame belongs to an Ethernet network. CAN frames keep
     /// `None`; `can_id` is ignored for Ethernet frames.
     pub ethernet: Option<EthernetFrame>,
-    /// ECUs that transmit this frame. A PDU's senders are a subset of these.
-    pub senders: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,9 +461,14 @@ impl ContainerHeaderType {
     }
 }
 
+/// `CONTAINER-I-PDU/CONTAINED-PDU-TRIGGERING-REFS`: the triggering that carries
+/// one signal PDU inside a container. The header ID and fixed offset are stated
+/// on that triggering relationship, not on the container or the child PDU.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ContainedPdu {
-    pub pdu: u32,
+pub struct ContainedPduMapping {
+    pub id: ContainedPduMappingId,
+    pub container: PduId,
+    pub pdu: PduId,
     /// Header ID for a short/long header container.
     #[serde(default)]
     pub header_id: u32,
@@ -412,29 +479,15 @@ pub struct ContainedPdu {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Pdu {
-    pub id: u32,
+    pub id: PduId,
     pub name: String,
     pub length: u32,
-    pub frame: Option<u32>,
-    pub sender: u32,
-    /// Multiple senders, in UI order. `sender` stays the primary/first for
-    /// compatibility with callers that still need one ECU.
-    #[serde(default)]
-    pub senders: Vec<u32>,
-    pub receivers: Vec<u32>,
-    pub signals: Vec<u32>,
     /// A signal PDU or a ContainerIPdu.
     #[serde(default)]
     pub kind: PduKind,
     /// Header type for a ContainerIPdu.
     #[serde(default)]
     pub header_type: ContainerHeaderType,
-    /// The signal PDUs carried by a ContainerIPdu.
-    #[serde(default)]
-    pub contained: Vec<ContainedPdu>,
-    /// The ContainerIPdu this PDU is carried by, when it is contained.
-    #[serde(default)]
-    pub container: Option<u32>,
 }
 
 /// `I-SIGNAL-TO-I-PDU-MAPPING`: an I-Signal belongs to exactly one PDU, and
@@ -442,9 +495,9 @@ pub struct Pdu {
 /// the I-Signal, as it is in ARXML.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IsignalPduMapping {
-    pub id: u32,
-    pub isignal: u32,
-    pub pdu: u32,
+    pub id: IsignalPduMappingId,
+    pub isignal: IsignalId,
+    pub pdu: PduId,
     pub start_bit: u32,
     #[serde(default)]
     pub byte_order: ByteOrder,
@@ -454,11 +507,11 @@ pub struct IsignalPduMapping {
 
 #[derive(Clone, Debug)]
 pub struct Signal {
-    pub id: u32,
+    pub id: IsignalId,
     pub name: String,
     /// The logical signal this I-Signal instantiates. Sharing one SystemSignal
     /// between several I-Signals is fan-out, not a duplicate definition.
-    pub system_signal: Option<u32>,
+    pub system_signal: Option<SystemSignalId>,
     pub length: u32,
     /// Raw initial value as stated by `I-SIGNAL/INIT-VALUE`.
     pub init_value: Option<f64>,
@@ -469,7 +522,7 @@ pub struct Signal {
     pub max: f64,
     pub unit: Option<String>,
     /// The encoding catalog entry this signal uses.
-    pub compu_method: Option<u32>,
+    pub compu_method: Option<CompuMethodId>,
     /// The text table the matrix stated for this signal (`0 = Off`, `1 = On`), when
     /// its compu method is a TEXTTABLE. Generation still uses the raw integer; the
     /// table is carried so the meaning is not lost on the way to the interface.
@@ -479,38 +532,39 @@ pub struct Signal {
     pub base_type: Option<String>,
     pub comment: Option<String>,
     /// Set when the matrix names the same signal twice with different encoding.
-    pub duplicate_of: Option<u32>,
-    /// Sender ECUs for a signal that is not part of a signal group. A grouped
-    /// signal inherits its group's senders instead.
-    pub senders: Vec<u32>,
+    pub duplicate_of: Option<IsignalId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SignalGroup {
-    pub id: u32,
+    pub id: SignalGroupId,
     pub name: String,
-    pub signals: Vec<u32>,
-    /// Sender ECUs shared by every member that does not override them.
-    #[serde(default)]
-    pub senders: Vec<u32>,
+}
+
+/// `I-SIGNAL-GROUP/I-SIGNAL-REFS`: one I-Signal member of a group.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SignalGroupMember {
+    pub id: SignalGroupMemberId,
+    pub group: SignalGroupId,
+    pub isignal: IsignalId,
 }
 
 /// One frame a sender ECU addresses to a receiver ECU.
 #[derive(Clone, Debug, Serialize)]
 pub struct MatrixMessage {
-    pub frame: u32,
-    pub network: Option<u32>,
+    pub frame: FrameId,
+    pub network: Option<NetworkId>,
     /// The PDUs the frame carries. The current one-to-one mapping has one;
     /// the list keeps the client shape when a frame carries several.
-    pub pdus: Vec<u32>,
+    pub pdus: Vec<PduId>,
     pub signals: u32,
 }
 
 /// The frames one ECU sends to another. The diagonal is never a link.
 #[derive(Clone, Debug, Serialize)]
 pub struct MatrixLink {
-    pub sender: u32,
-    pub receiver: u32,
+    pub sender: EcuId,
+    pub receiver: EcuId,
     pub messages: Vec<MatrixMessage>,
 }
 
@@ -518,9 +572,9 @@ pub struct MatrixLink {
 pub struct CommunicationMatrix {
     pub links: Vec<MatrixLink>,
     /// Frames that name no sender, so they cannot be placed in a cell.
-    pub without_sender: Vec<u32>,
+    pub without_sender: Vec<FrameId>,
     /// Frames that name no receiver, so they cannot be placed in a cell.
-    pub without_receiver: Vec<u32>,
+    pub without_receiver: Vec<FrameId>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -534,8 +588,22 @@ pub struct Comm {
     pub frame_pdu_mappings: Vec<FramePduMapping>,
     /// `I-SIGNAL-I-PDU/I-SIGNAL-TO-I-PDU-MAPPINGS`.
     pub isignal_pdu_mappings: Vec<IsignalPduMapping>,
+    /// `CONTAINER-I-PDU/CONTAINED-PDU-TRIGGERING-REFS`.
+    pub contained_pdu_mappings: Vec<ContainedPduMapping>,
     pub system_signals: Vec<SystemSignal>,
     pub groups: Vec<SignalGroup>,
+    /// I-Signal membership of each signal group.
+    pub signal_group_members: Vec<SignalGroupMember>,
+    /// Communication-connector records, one per ECU and network.
+    pub ecu_network_relations: Vec<EcuNetworkRelation>,
+    /// Frame sender/receiver directions, one record per ECU and frame.
+    pub frame_ecu_relations: Vec<FrameEcuRelation>,
+    /// PDU sender/receiver directions, one record per ECU and PDU.
+    pub pdu_ecu_relations: Vec<PduEcuRelation>,
+    /// Sender overrides for I-Signals outside a signal group.
+    pub signal_ecu_relations: Vec<SignalEcuRelation>,
+    /// Senders shared by the members of a signal group.
+    pub signal_group_ecu_relations: Vec<SignalGroupEcuRelation>,
     pub units: Vec<Unit>,
     pub compu_methods: Vec<CompuMethod>,
 }
@@ -545,19 +613,19 @@ pub struct Comm {
 // while the in-memory model keeps `FRAME/PDU-TO-FRAME-MAPPINGS` and
 // `I-SIGNAL-TO-I-PDU-MAPPINGS` as the ARXML objects they are.
 
-fn missing_pdu() -> u32 {
-    u32::MAX
+fn missing_pdu() -> PduId {
+    PduId::NONE
 }
 
 #[derive(Serialize, Deserialize)]
 struct SignalWire {
-    id: u32,
+    id: IsignalId,
     name: String,
     #[serde(default)]
-    system_signal: Option<u32>,
+    system_signal: Option<SystemSignalId>,
     /// Flattened `I-SIGNAL-TO-I-PDU-MAPPING`.
     #[serde(default = "missing_pdu")]
-    pdu: u32,
+    pdu: PduId,
     #[serde(default)]
     start_bit: u32,
     #[serde(default = "default_pdu_byte_order")]
@@ -574,26 +642,26 @@ struct SignalWire {
     max: f64,
     unit: Option<String>,
     #[serde(default)]
-    compu_method: Option<u32>,
+    compu_method: Option<CompuMethodId>,
     #[serde(default)]
     values: Vec<(i64, String)>,
     #[serde(default)]
     base_type: Option<String>,
     comment: Option<String>,
-    duplicate_of: Option<u32>,
+    duplicate_of: Option<IsignalId>,
     #[serde(default)]
-    senders: Vec<u32>,
+    senders: Vec<EcuId>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct FrameWire {
-    id: u32,
+    id: FrameId,
     name: String,
     can_id: u32,
-    network: u32,
+    network: NetworkId,
     /// Flattened `PDU-TO-FRAME-MAPPING`.
     #[serde(default = "missing_pdu")]
-    pdu: u32,
+    pdu: PduId,
     #[serde(default)]
     pdu_start_position: u32,
     #[serde(default = "default_pdu_byte_order")]
@@ -607,19 +675,96 @@ struct FrameWire {
     #[serde(default)]
     ethernet: Option<EthernetFrame>,
     #[serde(default)]
-    senders: Vec<u32>,
+    senders: Vec<EcuId>,
+}
+
+fn missing_ecu() -> EcuId {
+    EcuId::NONE
+}
+
+/// Flattened shape of one `CONTAINED-PDU-TRIGGERING-REF` in a saved project.
+#[derive(Serialize, Deserialize)]
+struct ContainedPduWire {
+    pdu: PduId,
+    #[serde(default)]
+    header_id: u32,
+    #[serde(default)]
+    offset: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PduWire {
+    id: PduId,
+    name: String,
+    length: u32,
+    #[serde(default)]
+    frame: Option<FrameId>,
+    #[serde(default = "missing_ecu")]
+    sender: EcuId,
+    #[serde(default)]
+    senders: Vec<EcuId>,
+    #[serde(default)]
+    receivers: Vec<EcuId>,
+    #[serde(default)]
+    signals: Vec<IsignalId>,
+    #[serde(default)]
+    kind: PduKind,
+    #[serde(default)]
+    header_type: ContainerHeaderType,
+    #[serde(default)]
+    contained: Vec<ContainedPduWire>,
+    #[serde(default)]
+    container: Option<PduId>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SignalGroupWire {
+    id: SignalGroupId,
+    name: String,
+    #[serde(default)]
+    signals: Vec<IsignalId>,
+    #[serde(default)]
+    senders: Vec<EcuId>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct EcuWire {
+    id: EcuId,
+    name: String,
+    #[serde(default)]
+    ethernet_mac: Option<String>,
+    #[serde(default)]
+    networks: Vec<NetworkId>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct NetworkWire {
+    id: NetworkId,
+    name: String,
+    cluster: String,
+    medium: String,
+    #[serde(default)]
+    can_fd: bool,
+    #[serde(default)]
+    data_rate: Option<u64>,
+    #[serde(default)]
+    vlan_id: Option<u16>,
+    #[serde(default)]
+    physical_layer: Option<EthernetPhysicalLayer>,
+    #[serde(default)]
+    ecus: Vec<EcuId>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct CommWire {
-    ecus: Vec<Ecu>,
-    networks: Vec<Network>,
+    ecus: Vec<EcuWire>,
+    networks: Vec<NetworkWire>,
     frames: Vec<FrameWire>,
-    pdus: Vec<Pdu>,
+    pdus: Vec<PduWire>,
     signals: Vec<SignalWire>,
     #[serde(default)]
     system_signals: Vec<SystemSignal>,
-    groups: Vec<SignalGroup>,
+    groups: Vec<SignalGroupWire>,
     #[serde(default)]
     units: Vec<Unit>,
     #[serde(default)]
@@ -656,7 +801,7 @@ impl From<&Comm> for CommWire {
                     base_type: signal.base_type.clone(),
                     comment: signal.comment.clone(),
                     duplicate_of: signal.duplicate_of,
-                    senders: signal.senders.clone(),
+                    senders: comm.signal_relation_senders(signal.id),
                 }
             })
             .collect();
@@ -680,18 +825,79 @@ impl From<&Comm> for CommWire {
                     extended: frame.extended,
                     can_fd: frame.can_fd,
                     ethernet: frame.ethernet.clone(),
-                    senders: frame.senders.clone(),
+                    senders: comm.frame_relation_senders(frame.id),
                 }
             })
             .collect();
         Self {
-            ecus: comm.ecus.clone(),
-            networks: comm.networks.clone(),
+            ecus: comm
+                .ecus
+                .iter()
+                .map(|ecu| EcuWire {
+                    id: ecu.id,
+                    name: ecu.name.clone(),
+                    ethernet_mac: ecu.ethernet_mac.clone(),
+                    networks: comm.networks_of_ecu(ecu.id),
+                })
+                .collect(),
+            networks: comm
+                .networks
+                .iter()
+                .map(|network| NetworkWire {
+                    id: network.id,
+                    name: network.name.clone(),
+                    cluster: network.cluster.clone(),
+                    medium: network.medium.clone(),
+                    can_fd: network.can_fd,
+                    data_rate: network.data_rate,
+                    vlan_id: network.vlan_id,
+                    physical_layer: network.physical_layer,
+                    ecus: comm.ecus_of_network(network.id),
+                })
+                .collect(),
             frames,
-            pdus: comm.pdus.clone(),
+            pdus: comm
+                .pdus
+                .iter()
+                .map(|pdu| PduWire {
+                    id: pdu.id,
+                    name: pdu.name.clone(),
+                    length: pdu.length,
+                    frame: comm.pdu_frame(pdu.id),
+                    sender: comm
+                        .pdu_relation_senders(pdu.id)
+                        .first()
+                        .copied()
+                        .unwrap_or(EcuId::NONE),
+                    senders: comm.pdu_relation_senders(pdu.id),
+                    receivers: comm.pdu_relation_receivers(pdu.id),
+                    signals: comm.pdu_direct_signal_ids(pdu.id),
+                    kind: pdu.kind,
+                    header_type: pdu.header_type,
+                    contained: comm
+                        .container_mappings(pdu.id)
+                        .into_iter()
+                        .map(|mapping| ContainedPduWire {
+                            pdu: mapping.pdu,
+                            header_id: mapping.header_id,
+                            offset: mapping.offset,
+                        })
+                        .collect(),
+                    container: comm.pdu_container(pdu.id),
+                })
+                .collect(),
             signals,
             system_signals: comm.system_signals.clone(),
-            groups: comm.groups.clone(),
+            groups: comm
+                .groups
+                .iter()
+                .map(|group| SignalGroupWire {
+                    id: group.id,
+                    name: group.name.clone(),
+                    signals: comm.group_members(group.id),
+                    senders: comm.group_relation_senders(group.id),
+                })
+                .collect(),
             units: comm.units.clone(),
             compu_methods: comm.compu_methods.clone(),
         }
@@ -700,19 +906,82 @@ impl From<&Comm> for CommWire {
 
 impl From<CommWire> for Comm {
     fn from(wire: CommWire) -> Self {
+        let connector_types: HashMap<NetworkId, EcuConnectorType> = wire
+            .networks
+            .iter()
+            .map(|network| {
+                let connector = if network.medium.eq_ignore_ascii_case("Ethernet") {
+                    EcuConnectorType::Ethernet
+                } else if network.medium.contains("LIN") {
+                    EcuConnectorType::Lin
+                } else if network.medium.contains("Flex") {
+                    EcuConnectorType::FlexRay
+                } else {
+                    EcuConnectorType::Can
+                };
+                (network.id, connector)
+            })
+            .collect();
+        let mut ecu_network_relations = vec![];
+        let ecus = wire
+            .ecus
+            .into_iter()
+            .map(|ecu| {
+                for network in ecu.networks {
+                    let id = EcuNetworkRelationId(ecu_network_relations.len() as u32);
+                    ecu_network_relations.push(EcuNetworkRelation {
+                        id,
+                        ecu: ecu.id,
+                        network,
+                        connector_type: connector_types
+                            .get(&network)
+                            .copied()
+                            .unwrap_or(EcuConnectorType::Can),
+                    });
+                }
+                Ecu {
+                    id: ecu.id,
+                    name: ecu.name,
+                    ethernet_mac: ecu.ethernet_mac,
+                }
+            })
+            .collect();
+        let networks = wire
+            .networks
+            .into_iter()
+            .map(|network| Network {
+                id: network.id,
+                name: network.name,
+                cluster: network.cluster,
+                medium: network.medium,
+                can_fd: network.can_fd,
+                data_rate: network.data_rate,
+                vlan_id: network.vlan_id,
+                physical_layer: network.physical_layer,
+            })
+            .collect();
         let mut isignal_pdu_mappings = vec![];
+        let mut signal_ecu_relations = vec![];
         let signals = wire
             .signals
             .into_iter()
             .map(|signal| {
-                if signal.pdu != u32::MAX {
+                if !signal.pdu.is_none() {
                     isignal_pdu_mappings.push(IsignalPduMapping {
-                        id: isignal_pdu_mappings.len() as u32,
+                        id: IsignalPduMappingId(isignal_pdu_mappings.len() as u32),
                         isignal: signal.id,
                         pdu: signal.pdu,
                         start_bit: signal.start_bit,
                         byte_order: signal.byte_order,
                         update_bit: signal.update_bit,
+                    });
+                }
+                for ecu in signal.senders {
+                    let id = SignalEcuRelationId(signal_ecu_relations.len() as u32);
+                    signal_ecu_relations.push(SignalEcuRelation {
+                        id,
+                        isignal: signal.id,
+                        ecu,
                     });
                 }
                 Signal {
@@ -732,22 +1001,31 @@ impl From<CommWire> for Comm {
                     base_type: signal.base_type,
                     comment: signal.comment,
                     duplicate_of: signal.duplicate_of,
-                    senders: signal.senders,
                 }
             })
             .collect();
         let mut frame_pdu_mappings = vec![];
+        let mut frame_ecu_relations = vec![];
         let frames = wire
             .frames
             .into_iter()
             .map(|frame| {
-                if frame.pdu != u32::MAX {
+                if !frame.pdu.is_none() {
                     frame_pdu_mappings.push(FramePduMapping {
-                        id: frame_pdu_mappings.len() as u32,
+                        id: FramePduMappingId(frame_pdu_mappings.len() as u32),
                         frame: frame.id,
                         pdu: frame.pdu,
                         start_position: frame.pdu_start_position,
                         byte_order: frame.pdu_byte_order,
+                    });
+                }
+                for ecu in frame.senders {
+                    let id = FrameEcuRelationId(frame_ecu_relations.len() as u32);
+                    frame_ecu_relations.push(FrameEcuRelation {
+                        id,
+                        frame: frame.id,
+                        ecu,
+                        role: RelationRole::Sender,
                     });
                 }
                 Frame {
@@ -760,20 +1038,138 @@ impl From<CommWire> for Comm {
                     extended: frame.extended,
                     can_fd: frame.can_fd,
                     ethernet: frame.ethernet,
-                    senders: frame.senders,
+                }
+            })
+            .collect();
+        let mut pdu_ecu_relations = vec![];
+        let mut contained_pdu_mappings = vec![];
+        let mut declared_containers = vec![];
+        let mut declared_frames = vec![];
+        let pdus = wire
+            .pdus
+            .into_iter()
+            .map(|pdu| {
+                for ecu in pdu.senders {
+                    let id = PduEcuRelationId(pdu_ecu_relations.len() as u32);
+                    pdu_ecu_relations.push(PduEcuRelation {
+                        id,
+                        pdu: pdu.id,
+                        ecu,
+                        role: RelationRole::Sender,
+                    });
+                }
+                for ecu in pdu.receivers {
+                    let id = PduEcuRelationId(pdu_ecu_relations.len() as u32);
+                    pdu_ecu_relations.push(PduEcuRelation {
+                        id,
+                        pdu: pdu.id,
+                        ecu,
+                        role: RelationRole::Receiver,
+                    });
+                }
+                for mapping in pdu.contained {
+                    let id = ContainedPduMappingId(contained_pdu_mappings.len() as u32);
+                    contained_pdu_mappings.push(ContainedPduMapping {
+                        id,
+                        container: pdu.id,
+                        pdu: mapping.pdu,
+                        header_id: mapping.header_id,
+                        offset: mapping.offset,
+                    });
+                }
+                if let Some(container) = pdu.container {
+                    declared_containers.push((pdu.id, container));
+                }
+                if let Some(frame) = pdu.frame {
+                    declared_frames.push((pdu.id, frame));
+                }
+                Pdu {
+                    id: pdu.id,
+                    name: pdu.name,
+                    length: pdu.length,
+                    kind: pdu.kind,
+                    header_type: pdu.header_type,
+                }
+            })
+            .collect();
+        for (pdu, frame) in declared_frames {
+            if frame_pdu_mappings
+                .iter()
+                .any(|mapping| mapping.pdu == pdu)
+            {
+                continue;
+            }
+            let id = FramePduMappingId(frame_pdu_mappings.len() as u32);
+            frame_pdu_mappings.push(FramePduMapping {
+                id,
+                frame,
+                pdu,
+                start_position: 0,
+                byte_order: ByteOrder::LeastSignificantFirst,
+            });
+        }
+        for (pdu, container) in declared_containers {
+            if contained_pdu_mappings
+                .iter()
+                .any(|mapping| mapping.pdu == pdu)
+            {
+                continue;
+            }
+            let id = ContainedPduMappingId(contained_pdu_mappings.len() as u32);
+            contained_pdu_mappings.push(ContainedPduMapping {
+                id,
+                container,
+                pdu,
+                header_id: 0,
+                offset: 0,
+            });
+        }
+        let mut signal_group_ecu_relations = vec![];
+        let mut signal_group_members = vec![];
+        let groups = wire
+            .groups
+            .into_iter()
+            .map(|group| {
+                for ecu in group.senders {
+                    let id =
+                        SignalGroupEcuRelationId(signal_group_ecu_relations.len() as u32);
+                    signal_group_ecu_relations.push(SignalGroupEcuRelation {
+                        id,
+                        group: group.id,
+                        ecu,
+                    });
+                }
+                for isignal in group.signals {
+                    let id = SignalGroupMemberId(signal_group_members.len() as u32);
+                    signal_group_members.push(SignalGroupMember {
+                        id,
+                        group: group.id,
+                        isignal,
+                    });
+                }
+                SignalGroup {
+                    id: group.id,
+                    name: group.name,
                 }
             })
             .collect();
         Comm {
-            ecus: wire.ecus,
-            networks: wire.networks,
+            ecus,
+            networks,
             frames,
-            pdus: wire.pdus,
+            pdus,
             signals,
             frame_pdu_mappings,
             isignal_pdu_mappings,
+            contained_pdu_mappings,
             system_signals: wire.system_signals,
-            groups: wire.groups,
+            groups,
+            signal_group_members,
+            ecu_network_relations,
+            frame_ecu_relations,
+            pdu_ecu_relations,
+            signal_ecu_relations,
+            signal_group_ecu_relations,
             units: wire.units,
             compu_methods: wire.compu_methods,
         }
@@ -819,70 +1215,80 @@ impl Comm {
         self.signals.is_empty() && self.pdus.is_empty() && self.ecus.is_empty()
     }
 
-    fn find<T>(items: &[T], id: u32, get: impl Fn(&T) -> u32) -> Option<&T> {
+    fn find<T, Id: PartialEq>(items: &[T], id: Id, get: impl Fn(&T) -> Id) -> Option<&T> {
         items.iter().find(|item| get(*item) == id)
     }
 
-    pub fn ecu(&self, id: u32) -> Option<&Ecu> {
-        Self::find(&self.ecus, id, |e| e.id)
+    pub fn ecu(&self, id: impl Into<EcuId>) -> Option<&Ecu> {
+        Self::find(&self.ecus, id.into(), |e| e.id)
     }
-    pub fn network(&self, id: u32) -> Option<&Network> {
-        Self::find(&self.networks, id, |n| n.id)
+    pub fn network(&self, id: impl Into<NetworkId>) -> Option<&Network> {
+        Self::find(&self.networks, id.into(), |n| n.id)
     }
-    pub fn frame(&self, id: u32) -> Option<&Frame> {
-        Self::find(&self.frames, id, |f| f.id)
+    pub fn frame(&self, id: impl Into<FrameId>) -> Option<&Frame> {
+        Self::find(&self.frames, id.into(), |f| f.id)
     }
-    pub fn pdu(&self, id: u32) -> Option<&Pdu> {
-        Self::find(&self.pdus, id, |p| p.id)
+    pub fn pdu(&self, id: impl Into<PduId>) -> Option<&Pdu> {
+        Self::find(&self.pdus, id.into(), |p| p.id)
     }
-    pub fn signal(&self, id: u32) -> Option<&Signal> {
-        Self::find(&self.signals, id, |s| s.id)
+    pub fn signal(&self, id: impl Into<IsignalId>) -> Option<&Signal> {
+        Self::find(&self.signals, id.into(), |s| s.id)
     }
-    pub fn group(&self, id: u32) -> Option<&SignalGroup> {
-        Self::find(&self.groups, id, |g| g.id)
+    pub fn group(&self, id: impl Into<SignalGroupId>) -> Option<&SignalGroup> {
+        Self::find(&self.groups, id.into(), |g| g.id)
     }
-    pub fn system_signal(&self, id: u32) -> Option<&SystemSignal> {
-        Self::find(&self.system_signals, id, |s| s.id)
+    pub fn system_signal(&self, id: impl Into<SystemSignalId>) -> Option<&SystemSignal> {
+        Self::find(&self.system_signals, id.into(), |s| s.id)
     }
-    pub fn frame_pdu_mapping(&self, frame_id: u32) -> Option<&FramePduMapping> {
+    pub fn frame_pdu_mapping(&self, frame_id: impl Into<FrameId>) -> Option<&FramePduMapping> {
+        let frame_id = frame_id.into();
         self.frame_pdu_mappings
             .iter()
             .find(|mapping| mapping.frame == frame_id)
     }
-    pub fn frame_pdu_mapping_mut(&mut self, frame_id: u32) -> Option<&mut FramePduMapping> {
+    pub fn frame_pdu_mapping_mut(
+        &mut self,
+        frame_id: impl Into<FrameId>,
+    ) -> Option<&mut FramePduMapping> {
+        let frame_id = frame_id.into();
         self.frame_pdu_mappings
             .iter_mut()
             .find(|mapping| mapping.frame == frame_id)
     }
-    pub fn isignal_pdu_mapping(&self, signal_id: u32) -> Option<&IsignalPduMapping> {
+    pub fn isignal_pdu_mapping(&self, signal_id: impl Into<IsignalId>) -> Option<&IsignalPduMapping> {
+        let signal_id = signal_id.into();
         self.isignal_pdu_mappings
             .iter()
             .find(|mapping| mapping.isignal == signal_id)
     }
-    pub fn isignal_pdu_mapping_mut(&mut self, signal_id: u32) -> Option<&mut IsignalPduMapping> {
+    pub fn isignal_pdu_mapping_mut(
+        &mut self,
+        signal_id: impl Into<IsignalId>,
+    ) -> Option<&mut IsignalPduMapping> {
+        let signal_id = signal_id.into();
         self.isignal_pdu_mappings
             .iter_mut()
             .find(|mapping| mapping.isignal == signal_id)
     }
-    pub fn frame_pdu_id(&self, frame_id: u32) -> Option<u32> {
+    pub fn frame_pdu_id(&self, frame_id: impl Into<FrameId>) -> Option<PduId> {
         self.frame_pdu_mapping(frame_id)
             .map(|mapping| mapping.pdu)
             .filter(|id| self.pdu(*id).is_some())
     }
-    pub fn signal_pdu_id(&self, signal_id: u32) -> Option<u32> {
+    pub fn signal_pdu_id(&self, signal_id: impl Into<IsignalId>) -> Option<PduId> {
         self.isignal_pdu_mapping(signal_id)
             .map(|mapping| mapping.pdu)
             .filter(|id| self.pdu(*id).is_some())
     }
-    pub fn signal_start_bit(&self, signal_id: u32) -> Option<u32> {
+    pub fn signal_start_bit(&self, signal_id: impl Into<IsignalId>) -> Option<u32> {
         self.isignal_pdu_mapping(signal_id)
             .map(|mapping| mapping.start_bit)
     }
-    pub fn signal_byte_order(&self, signal_id: u32) -> Option<ByteOrder> {
+    pub fn signal_byte_order(&self, signal_id: impl Into<IsignalId>) -> Option<ByteOrder> {
         self.isignal_pdu_mapping(signal_id)
             .map(|mapping| mapping.byte_order)
     }
-    pub fn signal_update_bit(&self, signal_id: u32) -> Option<u32> {
+    pub fn signal_update_bit(&self, signal_id: impl Into<IsignalId>) -> Option<u32> {
         self.isignal_pdu_mapping(signal_id)
             .and_then(|mapping| mapping.update_bit)
     }
@@ -893,7 +1299,11 @@ impl Comm {
     }
     /// Every I-Signal that instantiates this logical signal. More than one is
     /// fan-out: the same meaning carried in several PDUs.
-    pub fn system_signal_instances(&self, system_signal: u32) -> Vec<&Signal> {
+    pub fn system_signal_instances(
+        &self,
+        system_signal: impl Into<SystemSignalId>,
+    ) -> Vec<&Signal> {
+        let system_signal = system_signal.into();
         self.signals
             .iter()
             .filter(|signal| signal.system_signal == Some(system_signal))
@@ -901,7 +1311,7 @@ impl Comm {
     }
     /// The logical signal an I-Signal belongs to. An I-Signal without a stated
     /// SystemSignal is its own logical signal.
-    pub fn system_signal_of(&self, signal_id: u32) -> Option<&SystemSignal> {
+    pub fn system_signal_of(&self, signal_id: impl Into<IsignalId>) -> Option<&SystemSignal> {
         let signal = self.signal(signal_id)?;
         signal
             .system_signal
@@ -909,7 +1319,7 @@ impl Comm {
             .or_else(|| self.system_signal_by_name(&signal.name))
     }
     /// All I-Signal instances that share this I-Signal's logical signal.
-    pub fn fanout_of(&self, signal_id: u32) -> Vec<&Signal> {
+    pub fn fanout_of(&self, signal_id: impl Into<IsignalId>) -> Vec<&Signal> {
         let Some(signal) = self.signal(signal_id) else {
             return vec![];
         };
@@ -919,8 +1329,9 @@ impl Comm {
         }
     }
     /// Sender ECUs of the logical signal: the union over every PDU instance.
-    pub fn system_signal_senders(&self, signal_id: u32) -> Vec<u32> {
-        let mut senders: Vec<u32> = self
+    pub fn system_signal_senders(&self, signal_id: impl Into<IsignalId>) -> Vec<EcuId> {
+        let signal_id = signal_id.into();
+        let mut senders: Vec<EcuId> = self
             .fanout_of(signal_id)
             .into_iter()
             .flat_map(|signal| self.signal_senders(signal.id))
@@ -930,8 +1341,9 @@ impl Comm {
         senders
     }
     /// Receivers of the logical signal: the union over every PDU instance.
-    pub fn system_signal_receivers(&self, signal_id: u32) -> Vec<u32> {
-        let mut receivers: Vec<u32> = self
+    pub fn system_signal_receivers(&self, signal_id: impl Into<IsignalId>) -> Vec<EcuId> {
+        let signal_id = signal_id.into();
+        let mut receivers: Vec<EcuId> = self
             .fanout_of(signal_id)
             .into_iter()
             .flat_map(|signal| self.signal_receivers(signal.id))
@@ -941,98 +1353,503 @@ impl Comm {
         receivers
     }
 
-    pub fn ecu_mut(&mut self, id: u32) -> Option<&mut Ecu> {
+    pub fn ecu_mut(&mut self, id: impl Into<EcuId>) -> Option<&mut Ecu> {
+        let id = id.into();
         self.ecus.iter_mut().find(|ecu| ecu.id == id)
     }
-    pub fn network_mut(&mut self, id: u32) -> Option<&mut Network> {
+    pub fn network_mut(&mut self, id: impl Into<NetworkId>) -> Option<&mut Network> {
+        let id = id.into();
         self.networks.iter_mut().find(|network| network.id == id)
     }
-    pub fn frame_mut(&mut self, id: u32) -> Option<&mut Frame> {
+    pub fn frame_mut(&mut self, id: impl Into<FrameId>) -> Option<&mut Frame> {
+        let id = id.into();
         self.frames.iter_mut().find(|frame| frame.id == id)
     }
-    pub fn pdu_mut(&mut self, id: u32) -> Option<&mut Pdu> {
+    pub fn pdu_mut(&mut self, id: impl Into<PduId>) -> Option<&mut Pdu> {
+        let id = id.into();
         self.pdus.iter_mut().find(|pdu| pdu.id == id)
     }
-    pub fn signal_mut(&mut self, id: u32) -> Option<&mut Signal> {
+    pub fn signal_mut(&mut self, id: impl Into<IsignalId>) -> Option<&mut Signal> {
+        let id = id.into();
         self.signals.iter_mut().find(|signal| signal.id == id)
     }
-    pub fn group_mut(&mut self, id: u32) -> Option<&mut SignalGroup> {
+    pub fn group_mut(&mut self, id: impl Into<SignalGroupId>) -> Option<&mut SignalGroup> {
+        let id = id.into();
         self.groups.iter_mut().find(|group| group.id == id)
     }
 
-    pub fn pdu_of(&self, signal_id: u32) -> Option<u32> {
+    pub fn pdu_of(&self, signal_id: impl Into<IsignalId>) -> Option<PduId> {
         self.signal_pdu_id(signal_id)
     }
 
     /// The frame a PDU travels in: the frame stated by its frame mapping, or the
     /// frame mapping of the container it is nested in. A contained PDU has no
     /// frame of its own.
-    pub fn carrying_frame(&self, pdu_id: u32) -> Option<u32> {
+    pub fn carrying_frame(&self, pdu_id: impl Into<PduId>) -> Option<FrameId> {
+        let pdu_id = pdu_id.into();
         self.frame_pdu_mappings
             .iter()
             .find(|mapping| mapping.pdu == pdu_id)
             .map(|mapping| mapping.frame)
             .or_else(|| {
-                self.pdu(pdu_id)
-                    .and_then(|pdu| pdu.container)
+                self.contained_mapping(pdu_id)
+                    .map(|mapping| mapping.container)
                     .and_then(|container| self.carrying_frame(container))
             })
     }
 
-    /// The signal PDUs a container carries, in its declared order.
-    pub fn container_pdus(&self, container_id: u32) -> Vec<&Pdu> {
-        self.pdu(container_id)
-            .map(|container| {
-                container
-                    .contained
-                    .iter()
-                    .filter_map(|mapping| self.pdu(mapping.pdu))
-                    .collect()
-            })
-            .unwrap_or_default()
+    /// The `CONTAINED-PDU-TRIGGERING-REF` records of a ContainerIPdu, in
+    /// declared order.
+    pub fn container_mappings(&self, container_id: impl Into<PduId>) -> Vec<&ContainedPduMapping> {
+        let container_id = container_id.into();
+        self.contained_pdu_mappings
+            .iter()
+            .filter(|mapping| mapping.container == container_id)
+            .collect()
     }
 
-    /// Every signal a PDU carries. A container sums its contained signal PDUs.
-    pub fn pdu_signal_ids(&self, pdu_id: u32) -> Vec<u32> {
-        let Some(pdu) = self.pdu(pdu_id) else {
-            return vec![];
-        };
-        let mut signals = pdu.signals.clone();
-        if pdu.kind == PduKind::Container {
-            for child in self.container_pdus(pdu_id) {
-                signals.extend(child.signals.iter().copied());
+    /// The triggering record that places a PDU inside its container.
+    pub fn contained_mapping(&self, pdu_id: impl Into<PduId>) -> Option<&ContainedPduMapping> {
+        let pdu_id = pdu_id.into();
+        self.contained_pdu_mappings
+            .iter()
+            .find(|mapping| mapping.pdu == pdu_id)
+    }
+
+    /// The ContainerIPdu a PDU is carried by, from the triggering record.
+    pub fn pdu_container(&self, pdu_id: impl Into<PduId>) -> Option<PduId> {
+        self.contained_mapping(pdu_id)
+            .map(|mapping| mapping.container)
+    }
+
+    /// The signal PDUs a container carries, in its declared order.
+    pub fn container_pdus(&self, container_id: impl Into<PduId>) -> Vec<&Pdu> {
+        self.container_mappings(container_id)
+            .into_iter()
+            .filter_map(|mapping| self.pdu(mapping.pdu))
+            .collect()
+    }
+
+    /// The signals mapped directly to a PDU, in mapping order. A container has
+    /// none; its signals belong to its contained PDUs.
+    pub fn pdu_direct_signal_ids(&self, pdu_id: impl Into<PduId>) -> Vec<IsignalId> {
+        let pdu_id = pdu_id.into();
+        let mut signals: Vec<IsignalId> = vec![];
+        for mapping in self
+            .isignal_pdu_mappings
+            .iter()
+            .filter(|mapping| mapping.pdu == pdu_id)
+        {
+            if !signals.contains(&mapping.isignal) {
+                signals.push(mapping.isignal);
             }
         }
         signals
     }
 
-    /// The PDUs a frame carries, from its `PDU-TO-FRAME-MAPPING` objects. The
-    /// back-reference on the PDU covers imported files that only set one side.
-    pub fn frame_pdus(&self, frame_id: u32) -> Vec<&Pdu> {
-        let mut ids: Vec<u32> = self
+    /// Every signal a PDU carries, from its `I-SIGNAL-TO-I-PDU-MAPPING` objects.
+    /// A container sums its contained signal PDUs.
+    pub fn pdu_signal_ids(&self, pdu_id: impl Into<PduId>) -> Vec<IsignalId> {
+        let pdu_id = pdu_id.into();
+        let Some(pdu) = self.pdu(pdu_id) else {
+            return vec![];
+        };
+        let mut signals = self.pdu_direct_signal_ids(pdu_id);
+        if pdu.kind == PduKind::Container {
+            for child in self.container_pdus(pdu_id) {
+                for id in self.pdu_signal_ids(child.id) {
+                    if !signals.contains(&id) {
+                        signals.push(id);
+                    }
+                }
+            }
+        }
+        signals
+    }
+
+    /// The PDUs a frame carries, from its `PDU-TO-FRAME-MAPPING` objects.
+    pub fn frame_pdus(&self, frame_id: impl Into<FrameId>) -> Vec<&Pdu> {
+        let frame_id = frame_id.into();
+        let mut ids: Vec<PduId> = self
             .frame_pdu_mappings
             .iter()
             .filter(|mapping| mapping.frame == frame_id)
             .map(|mapping| mapping.pdu)
             .collect();
-        ids.extend(
-            self.pdus
-                .iter()
-                .filter(|pdu| pdu.frame == Some(frame_id))
-                .map(|pdu| pdu.id),
-        );
         ids.sort_unstable();
         ids.dedup();
         ids.into_iter().filter_map(|id| self.pdu(id)).collect()
     }
 
+    /// The frame a PDU travels in, from its `PDU-TO-FRAME-MAPPING`.
+    pub fn pdu_frame(&self, pdu_id: impl Into<PduId>) -> Option<FrameId> {
+        let pdu_id = pdu_id.into();
+        self.frame_pdu_mappings
+            .iter()
+            .find(|mapping| mapping.pdu == pdu_id)
+            .map(|mapping| mapping.frame)
+    }
+
+    /// I-Signals belonging to one signal group.
+    pub fn group_members(&self, group: impl Into<SignalGroupId>) -> Vec<IsignalId> {
+        let group = group.into();
+        let mut members: Vec<IsignalId> = self
+            .signal_group_members
+            .iter()
+            .filter(|member| member.group == group)
+            .map(|member| member.isignal)
+            .collect();
+        members.sort_unstable();
+        members.dedup();
+        members
+    }
+
+    /// Signal groups one I-Signal belongs to.
+    pub fn groups_of_signal(&self, isignal: impl Into<IsignalId>) -> Vec<SignalGroupId> {
+        let isignal = isignal.into();
+        let mut groups: Vec<SignalGroupId> = self
+            .signal_group_members
+            .iter()
+            .filter(|member| member.isignal == isignal)
+            .map(|member| member.group)
+            .collect();
+        groups.sort_unstable();
+        groups.dedup();
+        groups
+    }
+
+    /// Replace the member list of one signal group.
+    pub fn replace_group_members(&mut self, group: SignalGroupId, members: &[IsignalId]) {
+        self.signal_group_members
+            .retain(|member| member.group != group);
+        for isignal in members {
+            let id = SignalGroupMemberId(
+                self.signal_group_members
+                    .iter()
+                    .map(|member| member.id.get())
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0),
+            );
+            self.signal_group_members.push(SignalGroupMember {
+                id,
+                group,
+                isignal: *isignal,
+            });
+        }
+    }
+
+    /// Replace the contained signal PDUs of one container from its triggering
+    /// records. A signal PDU belongs to at most one container.
+    pub fn replace_container_pdus(
+        &mut self,
+        container: PduId,
+        items: &[(PduId, u32, u32)],
+    ) {
+        self.contained_pdu_mappings
+            .retain(|mapping| mapping.container != container);
+        for (pdu, header_id, offset) in items {
+            self.contained_pdu_mappings
+                .retain(|mapping| mapping.pdu != *pdu);
+            let id = ContainedPduMappingId(
+                self.contained_pdu_mappings
+                    .iter()
+                    .map(|mapping| mapping.id.get())
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0),
+            );
+            self.contained_pdu_mappings.push(ContainedPduMapping {
+                id,
+                container,
+                pdu: *pdu,
+                header_id: *header_id,
+                offset: *offset,
+            });
+        }
+    }
+
+    /// Networks one ECU is attached to.
+    pub fn networks_of_ecu(&self, ecu: impl Into<EcuId>) -> Vec<NetworkId> {
+        let ecu = ecu.into();
+        let mut networks: Vec<NetworkId> = self
+            .ecu_network_relations
+            .iter()
+            .filter(|relation| relation.ecu == ecu)
+            .map(|relation| relation.network)
+            .collect();
+        networks.sort_unstable();
+        networks.dedup();
+        networks
+    }
+
+    /// ECUs attached to one network.
+    pub fn ecus_of_network(&self, network: impl Into<NetworkId>) -> Vec<EcuId> {
+        let network = network.into();
+        let mut ecus: Vec<EcuId> = self
+            .ecu_network_relations
+            .iter()
+            .filter(|relation| relation.network == network)
+            .map(|relation| relation.ecu)
+            .collect();
+        ecus.sort_unstable();
+        ecus.dedup();
+        ecus
+    }
+
+    /// Replace the network membership of one ECU.
+    pub fn replace_ecu_networks(&mut self, ecu: EcuId, networks: &[NetworkId]) {
+        self.ecu_network_relations
+            .retain(|relation| relation.ecu != ecu);
+        for network in networks {
+            let connector_type = self
+                .network(*network)
+                .map(EcuConnectorType::of)
+                .unwrap_or(EcuConnectorType::Can);
+            let id = EcuNetworkRelationId(
+                self.ecu_network_relations
+                    .iter()
+                    .map(|relation| relation.id.get())
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0),
+            );
+            self.ecu_network_relations.push(EcuNetworkRelation {
+                id,
+                ecu,
+                network: *network,
+                connector_type,
+            });
+        }
+    }
+
+    /// Replace the ECU membership of one network.
+    pub fn replace_network_ecus(&mut self, network: NetworkId, ecus: &[EcuId]) {
+        self.ecu_network_relations
+            .retain(|relation| relation.network != network);
+        let connector_type = self
+            .network(network)
+            .map(EcuConnectorType::of)
+            .unwrap_or(EcuConnectorType::Can);
+        for ecu in ecus {
+            let id = EcuNetworkRelationId(
+                self.ecu_network_relations
+                    .iter()
+                    .map(|relation| relation.id.get())
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0),
+            );
+            self.ecu_network_relations.push(EcuNetworkRelation {
+                id,
+                ecu: *ecu,
+                network,
+                connector_type,
+            });
+        }
+    }
+
+    /// Sender ECUs recorded for one frame.
+    pub fn frame_relation_senders(&self, frame_id: impl Into<FrameId>) -> Vec<EcuId> {
+        let frame_id = frame_id.into();
+        let mut senders: Vec<EcuId> = self
+            .frame_ecu_relations
+            .iter()
+            .filter(|relation| relation.frame == frame_id && relation.role == RelationRole::Sender)
+            .map(|relation| relation.ecu)
+            .collect();
+        senders.sort_unstable();
+        senders.dedup();
+        senders
+    }
+
+    /// Sender ECUs recorded for one PDU.
+    pub fn pdu_relation_senders(&self, pdu_id: impl Into<PduId>) -> Vec<EcuId> {
+        let pdu_id = pdu_id.into();
+        let mut senders: Vec<EcuId> = self
+            .pdu_ecu_relations
+            .iter()
+            .filter(|relation| relation.pdu == pdu_id && relation.role == RelationRole::Sender)
+            .map(|relation| relation.ecu)
+            .collect();
+        senders.sort_unstable();
+        senders.dedup();
+        senders
+    }
+
+    /// Receiver ECUs recorded for one PDU.
+    pub fn pdu_relation_receivers(&self, pdu_id: impl Into<PduId>) -> Vec<EcuId> {
+        let pdu_id = pdu_id.into();
+        let mut receivers: Vec<EcuId> = self
+            .pdu_ecu_relations
+            .iter()
+            .filter(|relation| relation.pdu == pdu_id && relation.role == RelationRole::Receiver)
+            .map(|relation| relation.ecu)
+            .collect();
+        receivers.sort_unstable();
+        receivers.dedup();
+        receivers
+    }
+
+    /// Sender overrides recorded for one I-Signal.
+    pub fn signal_relation_senders(&self, signal_id: impl Into<IsignalId>) -> Vec<EcuId> {
+        let signal_id = signal_id.into();
+        let mut senders: Vec<EcuId> = self
+            .signal_ecu_relations
+            .iter()
+            .filter(|relation| relation.isignal == signal_id)
+            .map(|relation| relation.ecu)
+            .collect();
+        senders.sort_unstable();
+        senders.dedup();
+        senders
+    }
+
+    /// Senders recorded for one signal group.
+    pub fn group_relation_senders(&self, group_id: impl Into<SignalGroupId>) -> Vec<EcuId> {
+        let group_id = group_id.into();
+        let mut senders: Vec<EcuId> = self
+            .signal_group_ecu_relations
+            .iter()
+            .filter(|relation| relation.group == group_id)
+            .map(|relation| relation.ecu)
+            .collect();
+        senders.sort_unstable();
+        senders.dedup();
+        senders
+    }
+
+    /// Add one ECU direction for a PDU when it is not recorded yet.
+    pub fn ensure_pdu_ecu(&mut self, pdu: PduId, ecu: EcuId, role: RelationRole) {
+        if self
+            .pdu_ecu_relations
+            .iter()
+            .any(|relation| relation.pdu == pdu && relation.ecu == ecu && relation.role == role)
+        {
+            return;
+        }
+        let id = PduEcuRelationId(
+            self.pdu_ecu_relations
+                .iter()
+                .map(|relation| relation.id.get())
+                .max()
+                .map(|high| high + 1)
+                .unwrap_or(0),
+        );
+        self.pdu_ecu_relations.push(PduEcuRelation {
+            id,
+            pdu,
+            ecu,
+            role,
+        });
+    }
+
+    /// Replace the ECU directions recorded for one PDU.
+    pub fn replace_pdu_ecus(&mut self, pdu: PduId, senders: &[EcuId], receivers: &[EcuId]) {
+        self.pdu_ecu_relations.retain(|relation| relation.pdu != pdu);
+        for ecu in senders {
+            let id = PduEcuRelationId(
+                self.pdu_ecu_relations
+                    .iter()
+                    .map(|relation| relation.id.get())
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0),
+            );
+            self.pdu_ecu_relations.push(PduEcuRelation {
+                id,
+                pdu,
+                ecu: *ecu,
+                role: RelationRole::Sender,
+            });
+        }
+        for ecu in receivers {
+            let id = PduEcuRelationId(
+                self.pdu_ecu_relations
+                    .iter()
+                    .map(|relation| relation.id.get())
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0),
+            );
+            self.pdu_ecu_relations.push(PduEcuRelation {
+                id,
+                pdu,
+                ecu: *ecu,
+                role: RelationRole::Receiver,
+            });
+        }
+    }
+
+    /// Replace the sender ECUs recorded for one frame.
+    pub fn replace_frame_senders(&mut self, frame: FrameId, senders: &[EcuId]) {
+        self.frame_ecu_relations
+            .retain(|relation| relation.frame != frame);
+        for ecu in senders {
+            let id = FrameEcuRelationId(
+                self.frame_ecu_relations
+                    .iter()
+                    .map(|relation| relation.id.get())
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0),
+            );
+            self.frame_ecu_relations.push(FrameEcuRelation {
+                id,
+                frame,
+                ecu: *ecu,
+                role: RelationRole::Sender,
+            });
+        }
+    }
+
+    /// Replace the sender override recorded for one I-Signal.
+    pub fn replace_signal_senders(&mut self, isignal: IsignalId, senders: &[EcuId]) {
+        self.signal_ecu_relations
+            .retain(|relation| relation.isignal != isignal);
+        for ecu in senders {
+            let id = SignalEcuRelationId(
+                self.signal_ecu_relations
+                    .iter()
+                    .map(|relation| relation.id.get())
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0),
+            );
+            self.signal_ecu_relations.push(SignalEcuRelation {
+                id,
+                isignal,
+                ecu: *ecu,
+            });
+        }
+    }
+
+    /// Replace the shared sender list recorded for one signal group.
+    pub fn replace_group_senders(&mut self, group: SignalGroupId, senders: &[EcuId]) {
+        self.signal_group_ecu_relations
+            .retain(|relation| relation.group != group);
+        for ecu in senders {
+            let id = SignalGroupEcuRelationId(
+                self.signal_group_ecu_relations
+                    .iter()
+                    .map(|relation| relation.id.get())
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0),
+            );
+            self.signal_group_ecu_relations.push(SignalGroupEcuRelation {
+                id,
+                group,
+                ecu: *ecu,
+            });
+        }
+    }
+
     /// ECUs that transmit a frame. An explicit frame relation wins; otherwise
     /// the senders of its PDUs define the frame's senders.
-    pub fn frame_senders(&self, frame_id: u32) -> Vec<u32> {
-        let mut senders = self
-            .frame(frame_id)
-            .map(|frame| frame.senders.clone())
-            .unwrap_or_default();
+    pub fn frame_senders(&self, frame_id: impl Into<FrameId>) -> Vec<EcuId> {
+        let frame_id = frame_id.into();
+        let mut senders = self.frame_relation_senders(frame_id);
         if senders.is_empty() {
             senders = self
                 .frame_pdus(frame_id)
@@ -1047,8 +1864,9 @@ impl Comm {
 
     /// ECUs that receive a frame: the union of its PDUs' receivers. A container
     /// contributes its own receivers and those of its contained PDUs.
-    pub fn frame_receivers(&self, frame_id: u32) -> Vec<u32> {
-        let mut receivers: Vec<u32> = self
+    pub fn frame_receivers(&self, frame_id: impl Into<FrameId>) -> Vec<EcuId> {
+        let frame_id = frame_id.into();
+        let mut receivers: Vec<EcuId> = self
             .frame_pdus(frame_id)
             .into_iter()
             .flat_map(|pdu| self.pdu_receivers(pdu.id))
@@ -1058,25 +1876,25 @@ impl Comm {
         receivers
     }
 
-    /// ECUs that transmit a PDU. The explicit sender list wins; a single
-    /// primary sender is the fallback for older imports. A contained PDU falls
-    /// back to its container, and a container adds its contained PDUs' senders.
-    pub fn pdu_senders(&self, pdu_id: u32) -> Vec<u32> {
+    /// ECUs that transmit a PDU, from its PDU-group relations. A contained PDU
+    /// falls back to its container, and a container adds its contained PDUs.
+    pub fn pdu_senders(&self, pdu_id: impl Into<PduId>) -> Vec<EcuId> {
+        let pdu_id = pdu_id.into();
         let Some(pdu) = self.pdu(pdu_id) else {
             return vec![];
         };
-        let mut senders = direct_senders(pdu);
+        let mut senders = self.pdu_relation_senders(pdu_id);
         if pdu.kind == PduKind::Container {
             for child in self.container_pdus(pdu_id) {
-                senders.extend(direct_senders(child));
+                senders.extend(self.pdu_relation_senders(child.id));
             }
         }
         if senders.is_empty()
-            && let Some(container) = pdu.container.and_then(|id| self.pdu(id))
+            && let Some(container) = self.pdu_container(pdu_id).and_then(|id| self.pdu(id))
         {
-            senders = direct_senders(container);
+            senders = self.pdu_relation_senders(container.id);
             for child in self.container_pdus(container.id) {
-                senders.extend(direct_senders(child));
+                senders.extend(self.pdu_relation_senders(child.id));
             }
         }
         senders.sort_unstable();
@@ -1084,24 +1902,25 @@ impl Comm {
         senders
     }
 
-    /// ECUs that receive a PDU. A contained PDU with no list falls back to its
-    /// container; a container unions its own receivers with those of its PDUs.
-    pub fn pdu_receivers(&self, pdu_id: u32) -> Vec<u32> {
+    /// ECUs that receive a PDU. A contained PDU with no relation falls back to
+    /// its container; a container unions its own receivers with its PDUs'.
+    pub fn pdu_receivers(&self, pdu_id: impl Into<PduId>) -> Vec<EcuId> {
+        let pdu_id = pdu_id.into();
         let Some(pdu) = self.pdu(pdu_id) else {
             return vec![];
         };
-        let mut receivers = pdu.receivers.clone();
+        let mut receivers = self.pdu_relation_receivers(pdu_id);
         if pdu.kind == PduKind::Container {
             for child in self.container_pdus(pdu_id) {
-                receivers.extend(child.receivers.clone());
+                receivers.extend(self.pdu_relation_receivers(child.id));
             }
         }
         if receivers.is_empty()
-            && let Some(container) = pdu.container.and_then(|id| self.pdu(id))
+            && let Some(container) = self.pdu_container(pdu_id).and_then(|id| self.pdu(id))
         {
-            receivers = container.receivers.clone();
+            receivers = self.pdu_relation_receivers(container.id);
             for child in self.container_pdus(container.id) {
-                receivers.extend(child.receivers.clone());
+                receivers.extend(self.pdu_relation_receivers(child.id));
             }
         }
         receivers.sort_unstable();
@@ -1113,7 +1932,7 @@ impl Comm {
     /// (`Frame_ECU_Relation`). A sender does not address itself, and frames
     /// missing a side are reported instead of being hidden.
     pub fn communication_matrix(&self) -> CommunicationMatrix {
-        let mut links: BTreeMap<(u32, u32), Vec<MatrixMessage>> = BTreeMap::new();
+        let mut links: BTreeMap<(EcuId, EcuId), Vec<MatrixMessage>> = BTreeMap::new();
         let mut matrix = CommunicationMatrix::default();
         for frame in &self.frames {
             let senders = self.frame_senders(frame.id);
@@ -1172,38 +1991,36 @@ impl Comm {
 
     /// ECUs that transmit this signal. A grouped signal inherits its group's
     /// senders; otherwise the signal's own selection wins, then the PDU's.
-    pub fn signal_senders(&self, signal_id: u32) -> Vec<u32> {
+    pub fn signal_senders(&self, signal_id: impl Into<IsignalId>) -> Vec<EcuId> {
+        let signal_id = signal_id.into();
         let Some(pdu) = self.pdu_of(signal_id).and_then(|id| self.pdu(id)) else {
             return vec![];
         };
-        let signal = self.signal(signal_id);
-        let group = self
-            .groups
-            .iter()
-            .find(|group| group.signals.contains(&signal_id));
-        if let Some(group) = group {
-            group.senders.clone()
-        } else if signal.is_some_and(|signal| !signal.senders.is_empty()) {
-            signal
-                .map(|signal| signal.senders.clone())
-                .unwrap_or_default()
+        if let Some(group) = self.groups_of_signal(signal_id).first().copied() {
+            self.group_relation_senders(group)
         } else {
-            self.pdu_senders(pdu.id)
+            let selected = self.signal_relation_senders(signal_id);
+            if selected.is_empty() {
+                self.pdu_senders(pdu.id)
+            } else {
+                selected
+            }
         }
     }
 
     /// ECUs that receive this ISignal: its PDU decides them. A contained PDU
     /// falls back to its container. `system_signal_receivers` unions every
     /// I-Signal instance of the same logical signal.
-    pub fn signal_receivers(&self, signal_id: u32) -> Vec<u32> {
+    pub fn signal_receivers(&self, signal_id: impl Into<IsignalId>) -> Vec<EcuId> {
         self.pdu_of(signal_id)
             .map(|pdu| self.pdu_receivers(pdu))
             .unwrap_or_default()
     }
 
     /// ECUs that send / receive this signal, resolved through its PDU.
-    pub fn peers_of(&self, signal_id: u32) -> (Vec<String>, Vec<String>) {
-        let name = |id: u32| self.ecu(id).map(|e| e.name.clone()).unwrap_or_default();
+    pub fn peers_of(&self, signal_id: impl Into<IsignalId>) -> (Vec<String>, Vec<String>) {
+        let signal_id = signal_id.into();
+        let name = |id: EcuId| self.ecu(id).map(|e| e.name.clone()).unwrap_or_default();
         (
             self.signal_senders(signal_id)
                 .into_iter()
@@ -1238,9 +2055,9 @@ impl TypeCategory {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Unit {
-    pub id: u32,
+    pub id: UnitId,
     pub short_name: String,
     pub long_name: String,
     pub display_name: String,
@@ -1267,10 +2084,10 @@ impl CompuMethodCategory {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CompuMethod {
-    pub id: u32,
+    pub id: CompuMethodId,
     pub name: String,
     pub category: CompuMethodCategory,
-    pub unit: Option<u32>,
+    pub unit: Option<UnitId>,
     pub factor: f64,
     pub offset: f64,
     pub values: Vec<(i64, String)>,
@@ -1278,14 +2095,14 @@ pub struct CompuMethod {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DataType {
-    pub id: u32,
+    pub id: DataTypeId,
     pub name: String,
     pub category: TypeCategory,
     pub impl_type: String,
     pub size_bits: u32,
     pub unit: Option<String>,
     #[serde(default)]
-    pub compu_method: Option<u32>,
+    pub compu_method: Option<CompuMethodId>,
     /// The text table the type's signals carry (`0 = Off`), when enumerated.
     /// An enumerated type is written with a `TEXTTABLE` compu method, so the
     /// table is part of what makes the type what it is.
@@ -1343,11 +2160,11 @@ impl ExportForm {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DataElement {
-    pub id: u32,
+    pub id: DataElementId,
     pub name: String,
-    pub interface_id: u32,
-    pub data_type: Option<u32>,
-    pub source_signal: Option<u32>,
+    pub interface_id: InterfaceId,
+    pub data_type: Option<DataTypeId>,
+    pub source_signal: Option<IsignalId>,
     pub access: String,
     pub status: GenStatus,
     pub note: Option<String>,
@@ -1355,10 +2172,10 @@ pub struct DataElement {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Interface {
-    pub id: u32,
+    pub id: InterfaceId,
     pub name: String,
     pub package: String,
-    pub elements: Vec<u32>,
+    pub elements: Vec<DataElementId>,
     pub source: String,
 }
 
@@ -1370,17 +2187,18 @@ pub struct IfModel {
 }
 
 impl IfModel {
-    pub fn interface(&self, id: u32) -> Option<&Interface> {
-        find(&self.interfaces, id, |i| i.id)
+    pub fn interface(&self, id: impl Into<InterfaceId>) -> Option<&Interface> {
+        find(&self.interfaces, id.into(), |i| i.id)
     }
-    pub fn element(&self, id: u32) -> Option<&DataElement> {
-        find(&self.elements, id, |e| e.id)
+    pub fn element(&self, id: impl Into<DataElementId>) -> Option<&DataElement> {
+        find(&self.elements, id.into(), |e| e.id)
     }
-    pub fn element_mut(&mut self, id: u32) -> Option<&mut DataElement> {
+    pub fn element_mut(&mut self, id: impl Into<DataElementId>) -> Option<&mut DataElement> {
+        let id = id.into();
         self.elements.iter_mut().find(|e| e.id == id)
     }
-    pub fn data_type(&self, id: u32) -> Option<&DataType> {
-        find(&self.types, id, |t| t.id)
+    pub fn data_type(&self, id: impl Into<DataTypeId>) -> Option<&DataType> {
+        find(&self.types, id.into(), |t| t.id)
     }
 }
 
@@ -1551,7 +2369,7 @@ pub struct Project {
     pub matrix_origin: Vec<(Kind, u32, String)>,
     pub model: IfModel,
     pub rules: Rules,
-    pub export_ecus: Vec<u32>,
+    pub export_ecus: Vec<EcuId>,
     pub diagnostics: Vec<Diagnostic>,
     /// What the last `Generate interfaces` (or preview) decided, line by line.
     pub generation: Option<GenerationReport>,

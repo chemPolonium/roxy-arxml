@@ -63,22 +63,29 @@ pub fn sync(project: &mut Project) {
     }
 }
 
-fn ensure_unit(comm: &mut Comm, display: &str) -> u32 {
+fn ensure_unit(comm: &mut Comm, display: &str) -> UnitId {
     let display = display.trim();
     if let Some(unit) = comm.units.iter().find(|unit| unit.display_name == display) {
         return unit.id;
     }
-    let id = comm.units.iter().map(|unit| unit.id).max().unwrap_or(0) + 1;
+    let id = UnitId(
+        comm.units
+            .iter()
+            .map(|unit| unit.id.get())
+            .max()
+            .unwrap_or(0)
+            + 1,
+    );
     let mut short = identifier(display);
     if short.is_empty() {
-        short = format!("Unit{id}");
+        short = format!("Unit{}", id.get());
     }
     if comm
         .units
         .iter()
         .any(|unit| unit.short_name.eq_ignore_ascii_case(&short))
     {
-        short = format!("{short}{id}");
+        short = format!("{short}{}", id.get());
     }
     comm.units.push(Unit {
         id,
@@ -94,11 +101,11 @@ fn ensure_unit(comm: &mut Comm, display: &str) -> u32 {
 fn ensure_method(
     comm: &mut Comm,
     hint: &str,
-    unit: Option<u32>,
+    unit: Option<UnitId>,
     factor: f64,
     offset: f64,
     values: &[(i64, String)],
-) -> u32 {
+) -> CompuMethodId {
     let category = if values.is_empty() {
         CompuMethodCategory::Linear
     } else if factor != 1.0 || offset != 0.0 {
@@ -115,23 +122,24 @@ fn ensure_method(
     }) {
         return method.id;
     }
-    let id = comm
-        .compu_methods
-        .iter()
-        .map(|method| method.id)
-        .max()
-        .unwrap_or(0)
-        + 1;
+    let id = CompuMethodId(
+        comm.compu_methods
+            .iter()
+            .map(|method| method.id.get())
+            .max()
+            .unwrap_or(0)
+            + 1,
+    );
     let mut name = identifier(&format!("{hint}Encoding"));
     if name.is_empty() {
-        name = format!("Encoding{id}");
+        name = format!("Encoding{}", id.get());
     }
     if comm
         .compu_methods
         .iter()
         .any(|method| method.name.eq_ignore_ascii_case(&name))
     {
-        name = format!("{name}{id}");
+        name = format!("{name}{}", id.get());
     }
     comm.compu_methods.push(CompuMethod {
         id,

@@ -14,7 +14,8 @@ fn a_fix_only_applies_while_its_object_waits_for_it() {
         .iter()
         .find(|data_type| data_type.needs_review)
         .expect("the sample guesses a type")
-        .id;
+        .id
+        .get();
     assert!(project.fix_applies(Fix::ConfirmType(flagged)));
     assert!(
         !project.fix_applies(Fix::ConfirmType(9_999)),

@@ -1,7 +1,7 @@
 //! The inspector's grouped rows for one model object.
 
 use super::*;
-use super::query::{AutosarModel, EcuId, NetworkId};
+use super::query::AutosarModel;
 
 // ---------------------------------------------------------------------------
 // Properties, for the inspector
@@ -72,17 +72,17 @@ impl Group {
 
 pub fn properties(project: &Project, key: Key) -> Vec<Group> {
     let mut groups = match key.kind {
-        Kind::Signal => signal_properties(project, key.id),
-        Kind::Pdu => pdu_properties(project, key.id),
-        Kind::Frame => frame_properties(project, key.id),
-        Kind::Ecu => ecu_properties(project, key.id),
-        Kind::Network => network_properties(project, key.id),
-        Kind::SignalGroup => group_properties(project, key.id),
-        Kind::Interface => interface_properties(project, key.id),
-        Kind::DataElement => element_properties(project, key.id),
-        Kind::DataType => type_properties(project, key.id),
-        Kind::Unit => unit_properties(project, key.id),
-        Kind::CompuMethod => compu_method_properties(project, key.id),
+        Kind::Signal => signal_properties(project, IsignalId(key.id)),
+        Kind::Pdu => pdu_properties(project, PduId(key.id)),
+        Kind::Frame => frame_properties(project, FrameId(key.id)),
+        Kind::Ecu => ecu_properties(project, EcuId(key.id)),
+        Kind::Network => network_properties(project, NetworkId(key.id)),
+        Kind::SignalGroup => group_properties(project, SignalGroupId(key.id)),
+        Kind::Interface => interface_properties(project, InterfaceId(key.id)),
+        Kind::DataElement => element_properties(project, DataElementId(key.id)),
+        Kind::DataType => type_properties(project, DataTypeId(key.id)),
+        Kind::Unit => unit_properties(project, UnitId(key.id)),
+        Kind::CompuMethod => compu_method_properties(project, CompuMethodId(key.id)),
         Kind::Rule => rules_properties(project),
     };
     if let Some(group) = why_group(project, key) {
@@ -163,7 +163,7 @@ fn refs_value(refs: Vec<(String, Key)>) -> Value {
     }
 }
 
-fn ecu_refs(project: &Project, ids: &[u32]) -> Value {
+fn ecu_refs(project: &Project, ids: &[EcuId]) -> Value {
     refs_value(
         ids.iter()
             .filter_map(|id| project.comm.ecu(*id))
@@ -190,7 +190,7 @@ fn unit_ref(project: &Project, display: Option<&str>) -> Value {
     }
 }
 
-fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
+fn signal_properties(project: &Project, id: IsignalId) -> Vec<Group> {
     let Some(signal) = project.comm.signal(id) else {
         return vec![];
     };
@@ -273,7 +273,7 @@ fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
             .tip("A Signal is an ISignal; its receivers come from its PDU."),
             Row::new(
                 "Mapping",
-                Value::Text(signal_map_status(project, id).label().into()),
+                Value::Text(signal_map_status(project, id.get()).label().into()),
             ),
             Row::new(
                 "Data element",
@@ -333,7 +333,7 @@ fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
 
     let mut generated = vec![Row::new(
         "Status",
-        Value::Text(signal_map_status(project, id).label().into()),
+        Value::Text(signal_map_status(project, id.get()).label().into()),
     )];
     if signal.duplicate_of.is_some() {
         generated.push(Row::new(
@@ -361,7 +361,7 @@ fn num(value: f64) -> String {
     }
 }
 
-fn pdu_properties(project: &Project, id: u32) -> Vec<Group> {
+fn pdu_properties(project: &Project, id: PduId) -> Vec<Group> {
     let Some(pdu) = project.comm.pdu(id) else {
         return vec![];
     };
@@ -369,7 +369,10 @@ fn pdu_properties(project: &Project, id: u32) -> Vec<Group> {
         .comm
         .carrying_frame(id)
         .and_then(|f| project.comm.frame(f));
-    let container = pdu.container.and_then(|c| project.comm.pdu(c));
+    let container = project
+        .comm
+        .pdu_container(id)
+        .and_then(|c| project.comm.pdu(c));
     let mut mapping = vec![
         Row::new(
             "Kind",
@@ -437,9 +440,10 @@ fn pdu_properties(project: &Project, id: u32) -> Vec<Group> {
     if pdu.kind == PduKind::Container {
         groups.push(Group::new(
             "Contained PDUs",
-            pdu.contained
-                .iter()
-                .filter_map(|mapping| project.comm.pdu(mapping.pdu))
+            project
+                .comm
+                .container_pdus(id)
+                .into_iter()
                 .map(|child| {
                     Row::new(
                         "",
@@ -473,7 +477,7 @@ fn pdu_properties(project: &Project, id: u32) -> Vec<Group> {
     groups
 }
 
-fn frame_properties(project: &Project, id: u32) -> Vec<Group> {
+fn frame_properties(project: &Project, id: FrameId) -> Vec<Group> {
     let Some(frame) = project.comm.frame(id) else {
         return vec![];
     };
@@ -608,18 +612,18 @@ fn frame_properties(project: &Project, id: u32) -> Vec<Group> {
     vec![Group::new("General", general)]
 }
 
-fn ecu_properties(project: &Project, id: u32) -> Vec<Group> {
+fn ecu_properties(project: &Project, id: EcuId) -> Vec<Group> {
     let Some(ecu) = project.comm.ecu(id) else {
         return vec![];
     };
-    let sent = project.comm.pdus.iter().filter(|p| p.sender == id).count();
+    let sent = project.comm.pdus.iter().filter(|p| project.comm.pdu_relation_senders(p.id).contains(&id)).count();
     let received = project
         .comm
         .pdus
         .iter()
-        .filter(|p| p.receivers.contains(&id))
+        .filter(|p| project.comm.pdu_relation_receivers(p.id).contains(&id))
         .count();
-    let on_ethernet = ecu.networks.iter().any(|id| {
+    let on_ethernet = project.comm.networks_of_ecu(ecu.id).iter().any(|id| {
         project
             .comm
             .network(*id)
@@ -630,7 +634,9 @@ fn ecu_properties(project: &Project, id: u32) -> Vec<Group> {
         Row::new(
             "Networks",
             refs_value(
-                ecu.networks
+                project
+                    .comm
+                    .networks_of_ecu(ecu.id)
                     .iter()
                     .filter_map(|id| project.comm.network(*id))
                     .map(|network| (network.name.clone(), Key::new(Kind::Network, network.id)))
@@ -650,7 +656,7 @@ fn ecu_properties(project: &Project, id: u32) -> Vec<Group> {
         );
     }
     let query = AutosarModel::build(&project.comm, &project.model);
-    let signals = query.get_signals_by_ecu(EcuId(id));
+    let signals = query.get_signals_by_ecu(id);
     let sent = signals
         .iter()
         .filter(|signal| {
@@ -677,7 +683,7 @@ fn ecu_properties(project: &Project, id: u32) -> Vec<Group> {
     vec![Group::new("General", rows)]
 }
 
-fn network_properties(project: &Project, id: u32) -> Vec<Group> {
+fn network_properties(project: &Project, id: NetworkId) -> Vec<Group> {
     let Some(network) = project.comm.network(id) else {
         return vec![];
     };
@@ -718,9 +724,12 @@ fn network_properties(project: &Project, id: u32) -> Vec<Group> {
                 .unwrap_or(Value::Empty),
         ));
     }
-    rows.push(Row::new("ECUs", ecu_refs(project, &network.ecus)));
+    rows.push(Row::new(
+        "ECUs",
+        ecu_refs(project, &project.comm.ecus_of_network(id)),
+    ));
     let query = AutosarModel::build(&project.comm, &project.model);
-    let signals = query.get_physical_signals_by_network(NetworkId(id));
+    let signals = query.get_physical_signals_by_network(id);
     let typed = signals
         .iter()
         .filter(|signal| signal.application_type.is_some())
@@ -755,7 +764,7 @@ fn bit_rate(rate: u64) -> String {
     }
 }
 
-fn group_properties(project: &Project, id: u32) -> Vec<Group> {
+fn group_properties(project: &Project, id: SignalGroupId) -> Vec<Group> {
     let Some(group) = project.comm.group(id) else {
         return vec![];
     };
@@ -764,10 +773,12 @@ fn group_properties(project: &Project, id: u32) -> Vec<Group> {
             "General",
             vec![
                 Row::new("Name", Value::Text(group.name.clone())),
-                Row::new("Signals", Value::Text(group.signals.len().to_string())),
+                Row::new(
+                    "Signals",
+                    Value::Text(project.comm.group_members(group.id).len().to_string()),
+                ),
                 Row::new("Senders", {
-                    let refs: Vec<(String, Key)> = group
-                        .senders
+                    let refs: Vec<(String, Key)> = project.comm.group_relation_senders(group.id)
                         .iter()
                         .filter_map(|id| project.comm.ecu(*id))
                         .map(|ecu| (ecu.name.clone(), Key::new(Kind::Ecu, ecu.id)))
@@ -786,10 +797,11 @@ fn group_properties(project: &Project, id: u32) -> Vec<Group> {
         ),
         Group::new(
             "Members",
-            group
-                .signals
-                .iter()
-                .filter_map(|id| project.comm.signal(*id))
+            project
+                .comm
+                .group_members(group.id)
+                .into_iter()
+                .filter_map(|id| project.comm.signal(id))
                 .map(|signal| {
                     Row::new(
                         "",
@@ -804,7 +816,7 @@ fn group_properties(project: &Project, id: u32) -> Vec<Group> {
     ]
 }
 
-fn interface_properties(project: &Project, id: u32) -> Vec<Group> {
+fn interface_properties(project: &Project, id: InterfaceId) -> Vec<Group> {
     let Some(interface) = project.model.interface(id) else {
         return vec![];
     };
@@ -855,7 +867,7 @@ fn interface_properties(project: &Project, id: u32) -> Vec<Group> {
     ]
 }
 
-fn element_properties(project: &Project, id: u32) -> Vec<Group> {
+fn element_properties(project: &Project, id: DataElementId) -> Vec<Group> {
     let Some(element) = project.model.element(id) else {
         return vec![];
     };
@@ -870,7 +882,7 @@ fn element_properties(project: &Project, id: u32) -> Vec<Group> {
             "General",
             vec![
                 Row::new("Name", Value::Text(element.name.clone()))
-                    .field(Field::ElementName(id))
+                    .field(Field::ElementName(id.get()))
                     .tip("Renaming keeps the link to the source signal."),
                 Row::new("Access mode", Value::Text(element.access.clone())),
             ],
@@ -903,7 +915,7 @@ fn element_properties(project: &Project, id: u32) -> Vec<Group> {
                         })
                         .unwrap_or(Value::Empty),
                 )
-                .field(Field::ElementType(id))
+                .field(Field::ElementType(id.get()))
                 .tip("Choose among the data types already in the model."),
                 Row::new(
                     "Needs review",
@@ -934,7 +946,7 @@ fn element_properties(project: &Project, id: u32) -> Vec<Group> {
             "Generation Status",
             vec![
                 Row::new("Status", Value::Text(status.label().into())),
-                Row::new("Note", Value::Text(comment)).field(Field::ElementComment(id)),
+                Row::new("Note", Value::Text(comment)).field(Field::ElementComment(id.get())),
             ],
         ),
         Group::new(
@@ -944,7 +956,7 @@ fn element_properties(project: &Project, id: u32) -> Vec<Group> {
     ]
 }
 
-fn type_properties(project: &Project, id: u32) -> Vec<Group> {
+fn type_properties(project: &Project, id: DataTypeId) -> Vec<Group> {
     let Some(data_type) = project.model.data_type(id) else {
         return vec![];
     };
@@ -997,7 +1009,7 @@ fn type_properties(project: &Project, id: u32) -> Vec<Group> {
     if let Some(row) = values_row(&data_type.values) {
         general.push(row);
     }
-    let mut derived_ids: Vec<u32> = vec![];
+    let mut derived_ids: Vec<IsignalId> = vec![];
     for element in &used_by {
         if let Some(signal) = element.source_signal
             && !derived_ids.contains(&signal)
@@ -1069,7 +1081,7 @@ fn type_properties(project: &Project, id: u32) -> Vec<Group> {
     groups
 }
 
-fn unit_properties(project: &Project, id: u32) -> Vec<Group> {
+fn unit_properties(project: &Project, id: UnitId) -> Vec<Group> {
     let Some(unit) = project.comm.units.iter().find(|unit| unit.id == id) else {
         return vec![];
     };
@@ -1106,7 +1118,7 @@ fn unit_properties(project: &Project, id: u32) -> Vec<Group> {
     )]
 }
 
-fn compu_method_properties(project: &Project, id: u32) -> Vec<Group> {
+fn compu_method_properties(project: &Project, id: CompuMethodId) -> Vec<Group> {
     let Some(method) = project
         .comm
         .compu_methods

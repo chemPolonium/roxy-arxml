@@ -1,6 +1,7 @@
 //! Reading ARXML text: objects, references, merging and project files.
 
 use super::*;
+use crate::model::{EcuId, FrameId, NetworkId, SystemSignalId};
 
 #[test]
 fn a_matrix_is_read_into_the_communication_model() {
@@ -13,11 +14,15 @@ fn a_matrix_is_read_into_the_communication_model() {
     assert_eq!(comm.frames[0].can_id, 291);
     assert_eq!(comm.pdus.len(), 1);
     assert_eq!(
-        comm.pdus[0].frame,
-        Some(0),
+        comm.pdu_frame(comm.pdus[0].id),
+        Some(FrameId(0)),
         "the PDU-to-frame mapping is read"
     );
-    assert_eq!(comm.pdus[0].sender, 0, "the OUT PDU group names the sender");
+    assert_eq!(
+        comm.pdu_relation_senders(comm.pdus[0].id).first().copied(),
+        Some(EcuId(0)),
+        "the OUT PDU group names the sender"
+    );
     assert_eq!(comm.signals.len(), 1);
     assert_eq!(
         comm.signal_start_bit(comm.signals[0].id),
@@ -27,8 +32,8 @@ fn a_matrix_is_read_into_the_communication_model() {
     assert_eq!(comm.signals[0].length, 12);
     assert!(comm.signals[0].signed, "sint16 is signed");
     assert_eq!(
-        comm.ecus[0].networks,
-        vec![0],
+        comm.networks_of_ecu(comm.ecus[0].id),
+        vec![NetworkId(0)],
         "the frame port ties the ECU to the cluster"
     );
     assert!(
@@ -522,8 +527,8 @@ fn system_signal_fanout_and_mapping_properties_are_read() {
     let import = read(xml);
     let comm = &import.comm;
     assert_eq!(comm.system_signals.len(), 1);
-    assert_eq!(comm.signals[0].system_signal, Some(0));
-    assert_eq!(comm.signals[1].system_signal, Some(0));
+    assert_eq!(comm.signals[0].system_signal, Some(SystemSignalId(0)));
+    assert_eq!(comm.signals[1].system_signal, Some(SystemSignalId(0)));
     assert_eq!(comm.fanout_of(0).len(), 2, "one SystemSignal, two instances");
     assert_eq!(comm.signals[0].init_value, Some(3.0));
     assert_eq!(comm.signal_update_bit(comm.signals[0].id), Some(15));
@@ -567,10 +572,10 @@ fn a_saved_project_rebuilds_mapping_tables_and_keeps_signal_state() {
     let frame = project.comm.frames[0].id;
     project.comm.signals[0].init_value = Some(7.0);
     project.comm.system_signals.push(crate::model::SystemSignal {
-        id: 0,
+        id: crate::model::SystemSignalId(0),
         name: "Shared".into(),
     });
-    project.comm.signals[0].system_signal = Some(0);
+    project.comm.signals[0].system_signal = Some(crate::model::SystemSignalId(0));
     if let Some(mapping) = project.comm.isignal_pdu_mapping_mut(signal) {
         mapping.update_bit = Some(63);
         mapping.start_bit = 0;
@@ -593,7 +598,7 @@ fn a_saved_project_rebuilds_mapping_tables_and_keeps_signal_state() {
     let loaded = crate::project::load(&file).expect("load it back");
     assert_eq!(loaded.comm.signals[0].init_value, Some(7.0));
     assert_eq!(loaded.comm.signal_update_bit(signal), Some(63));
-    assert_eq!(loaded.comm.signals[0].system_signal, Some(0));
+    assert_eq!(loaded.comm.signals[0].system_signal, Some(crate::model::SystemSignalId(0)));
     assert_eq!(
         loaded
             .comm
@@ -602,5 +607,18 @@ fn a_saved_project_rebuilds_mapping_tables_and_keeps_signal_state() {
         Some(crate::model::ByteOrder::MostSignificantFirst)
     );
     assert_eq!(loaded.comm.isignal_pdu_mappings.len(), project.comm.isignal_pdu_mappings.len());
+    let first_pdu = loaded.comm.pdus[0].id;
+    assert_eq!(
+        loaded.comm.pdu_relation_senders(first_pdu),
+        project.comm.pdu_relation_senders(first_pdu)
+    );
+    assert!(
+        !loaded.comm.frame_ecu_relations.is_empty(),
+        "frame sender relations are rebuilt from the flat wire arrays"
+    );
+    assert!(
+        !loaded.comm.signal_group_ecu_relations.is_empty(),
+        "signal-group sender relations are rebuilt from the flat wire arrays"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

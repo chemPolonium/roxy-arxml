@@ -95,13 +95,13 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
                     } else {
                         "Keep the name, or choose Reset to the rules."
                     })
-                    .fix(Fix::ResetElement(fresh.elements[index].id)),
+                    .fix(Fix::ResetElement(fresh.elements[index].id.get())),
                 );
                 let _ = interface_id;
             }
             None => {
                 let mut element = old.clone();
-                element.id = fresh.elements.len() as u32;
+                element.id = DataElementId(fresh.elements.len() as u32);
                 let signal_gone = old
                     .source_signal
                     .is_some_and(|id| project.comm.signal(id).is_none());
@@ -115,7 +115,7 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
                 } else if signal_gone {
                     format!(
                         "Its source signal #{} is no longer in the matrix.",
-                        old.source_signal.unwrap_or_default()
+                        old.source_signal.map(|id| id.get()).unwrap_or_default()
                     )
                 } else {
                     "The current rules skip its source signal, so it was kept as it is.".to_string()
@@ -206,12 +206,12 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
 /// matched by its source signal. A rule edit that silently renames or re-types
 /// the model is the thing an engineer must not have to discover by eye.
 fn report_changes(previous: &IfModel, fresh: &IfModel, lines: &mut Vec<ReportLine>) {
-    let type_name = |model: &IfModel, id: Option<u32>| {
+    let type_name = |model: &IfModel, id: Option<DataTypeId>| {
         id.and_then(|id| model.data_type(id))
             .map(|data_type| data_type.name.clone())
     };
     let interface_name =
-        |model: &IfModel, id: u32| model.interface(id).map(|interface| interface.name.clone());
+        |model: &IfModel, id: InterfaceId| model.interface(id).map(|interface| interface.name.clone());
     for element in &fresh.elements {
         let Some(signal) = element.source_signal else {
             continue;
