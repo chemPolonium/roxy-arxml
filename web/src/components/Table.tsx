@@ -109,7 +109,7 @@ export function DataTable({ model, selected, filter, onSelect }: Props) {
           {rows.length === 0 && (
             <tr>
               <td className="empty" colSpan={model.columns.length}>
-                No row matches the filter.
+                No row matches the current scope or filter.
               </td>
             </tr>
           )}

@@ -396,11 +396,13 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
             id: 0,
             name: "Adas".into(),
             networks: vec![0],
+            ethernet_mac: Some("02-00-00-00-00-01".into()),
         },
         Ecu {
             id: 1,
             name: "Gateway".into(),
             networks: vec![0],
+            ethernet_mac: Some("02-00-00-00-00-02".into()),
         },
     ];
     project.comm.networks = vec![Network {
@@ -410,6 +412,8 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         medium: "Ethernet".into(),
         can_fd: false,
         data_rate: None,
+        vlan_id: Some(42),
+        physical_layer: Some(model::EthernetPhysicalLayer::Base100T1),
         ecus: vec![0, 1],
     }];
     project.comm.frames = vec![Frame {
@@ -468,11 +472,33 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     assert!(text.contains("<ETHERNET-CLUSTER>"), "{text}");
     assert!(text.contains("<ETHERNET-FRAME>"), "{text}");
     assert!(text.contains("<ETHERNET-FRAME-TRIGGERING>"), "{text}");
+    assert!(text.contains("<VLAN-CONFIG>"), "{text}");
+    assert!(text.contains("<VLAN-IDENTIFIER>42</VLAN-IDENTIFIER>"), "{text}");
+    assert!(text.contains("<COUPLING-PORT>"), "{text}");
+    assert!(
+        text.contains("<PHYSICAL-LAYER-TYPE>100BASE-T1</PHYSICAL-LAYER-TYPE>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<MAC-UNICAST-ADDRESS>02:00:00:00:00:01</MAC-UNICAST-ADDRESS>"),
+        "{text}"
+    );
+    assert!(!text.contains("<FRAME-TYPE>"), "{text}");
+    assert!(!text.contains("<SPEED>"), "{text}");
     assert_eq!(crate::export::check_references(&text), Vec::<String>::new());
 
     let back = arxml::parse_all(&[("ethernet_matrix.arxml".into(), text)]).expect("read back");
     assert_eq!(back.comm.networks[0].medium, "Ethernet");
     assert_eq!(back.comm.networks[0].cluster, "Ethernet, 100000000 bit/s");
+    assert_eq!(back.comm.networks[0].vlan_id, Some(42));
+    assert_eq!(
+        back.comm.networks[0].physical_layer,
+        Some(model::EthernetPhysicalLayer::Base100T1)
+    );
+    assert_eq!(
+        back.comm.ecus[0].ethernet_mac.as_deref(),
+        Some("02:00:00:00:00:01")
+    );
     assert_eq!(back.comm.frames.len(), 1);
     assert_eq!(back.comm.frames[0].length, 64);
     assert!(back.comm.frames[0].ethernet.is_some());

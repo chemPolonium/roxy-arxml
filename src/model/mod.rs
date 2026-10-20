@@ -169,6 +169,9 @@ pub struct Ecu {
     pub id: u32,
     pub name: String,
     pub networks: Vec<u32>,
+    /// Unicast EUI-48 address, normalized as `02-00-00-00-00-01`.
+    #[serde(default)]
+    pub ethernet_mac: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -185,7 +188,100 @@ pub struct Network {
     /// CAN FD data-phase bit rate in bit/s. `None` for classic CAN/Ethernet.
     #[serde(default)]
     pub data_rate: Option<u64>,
+    /// IEEE 802.1Q VLAN identifier on an Ethernet physical channel.
+    #[serde(default)]
+    pub vlan_id: Option<u16>,
+    /// Ethernet PHY type; link speed belongs to the coupling port, not the cluster.
+    #[serde(default)]
+    pub physical_layer: Option<EthernetPhysicalLayer>,
     pub ecus: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EthernetPhysicalLayer {
+    Base10T1s,
+    Base100T1,
+    Base1000T1,
+    Base100Tx,
+    Base1000T,
+    Ieee80211p,
+}
+
+impl EthernetPhysicalLayer {
+    pub fn xml_name(self) -> &'static str {
+        match self {
+            Self::Base10T1s => "10BASE-T1S",
+            Self::Base100T1 => "100BASE-T1",
+            Self::Base1000T1 => "1000BASE-T1",
+            Self::Base100Tx => "100BASE-TX",
+            Self::Base1000T => "1000BASE-T",
+            Self::Ieee80211p => "IEEE802.11P",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        self.xml_name()
+    }
+
+    pub fn speed_bps(self) -> Option<u64> {
+        match self {
+            Self::Base10T1s => Some(10_000_000),
+            Self::Base100T1 | Self::Base100Tx => Some(100_000_000),
+            Self::Base1000T1 | Self::Base1000T => Some(1_000_000_000),
+            Self::Ieee80211p => None,
+        }
+    }
+
+    pub fn from_xml(value: &str) -> Option<Self> {
+        match value.trim() {
+            "10BASE-T1S" => Some(Self::Base10T1s),
+            "100BASE-T1" => Some(Self::Base100T1),
+            "1000BASE-T1" => Some(Self::Base1000T1),
+            "100BASE-TX" => Some(Self::Base100Tx),
+            "1000BASE-T" => Some(Self::Base1000T),
+            "IEEE802.11P" => Some(Self::Ieee80211p),
+            _ => None,
+        }
+    }
+
+    /// The automotive single-pair PHY for a stated speed.
+    pub fn from_speed(speed: u64) -> Option<Self> {
+        match speed {
+            10_000_000 => Some(Self::Base10T1s),
+            100_000_000 => Some(Self::Base100T1),
+            1_000_000_000 => Some(Self::Base1000T1),
+            _ => None,
+        }
+    }
+}
+
+/// Normalize an EUI-48 address to AUTOSAR's `MacAddressString` form:
+/// six uppercase hex octets separated by colons. The address must be unicast
+/// and must not be the all-zero address.
+pub fn normalize_mac(value: &str) -> Result<String, String> {
+    let text = value.trim();
+    let compact: String = text
+        .chars()
+        .filter(|ch| !matches!(ch, ':' | '-' | '.' | ' '))
+        .collect();
+    if compact.len() != 12 || !compact.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return Err("Use six hexadecimal octets, for example 02-00-00-00-00-01.".into());
+    }
+    let octets: Vec<u8> = (0..6)
+        .map(|index| u8::from_str_radix(&compact[index * 2..index * 2 + 2], 16))
+        .collect::<Result<_, _>>()
+        .map_err(|_| "Use six hexadecimal octets, for example 02-00-00-00-00-01.")?;
+    if octets.iter().all(|octet| *octet == 0) {
+        return Err("The all-zero MAC address is not a valid ECU address.".into());
+    }
+    if octets[0] & 1 == 1 {
+        return Err("An ECU MAC address must be unicast (the first octet must be even).".into());
+    }
+    Ok(octets
+        .iter()
+        .map(|octet| format!("{octet:02X}"))
+        .collect::<Vec<_>>()
+        .join(":"))
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

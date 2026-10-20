@@ -30,6 +30,8 @@ export function Checklist({
   summary,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const [menuUp, setMenuUp] = useState(false);
+  const [menuLimit, setMenuLimit] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -49,6 +51,25 @@ export function Checklist({
     summary?.(selected, options) ??
     (names.length === 0 ? placeholder : names.join(", "));
 
+  const toggle = () => {
+    if (!open && root.current) {
+      const rect = root.current.getBoundingClientRect();
+      const inModal = rect.width > 0 && root.current.closest(".modal") != null;
+      if (inModal) {
+        setMenuUp(false);
+        setMenuLimit(null);
+      } else {
+        const below = window.innerHeight - rect.bottom - 10;
+        const above = rect.top - 10;
+        const wanted = Math.min(210, options.length * 30 + 6);
+        const up = below < wanted && above > below;
+        setMenuUp(up);
+        setMenuLimit(Math.max(96, Math.min(210, up ? above : below)));
+      }
+    }
+    setOpen((current) => !current);
+  };
+
   return (
     <div className="checklist" ref={root}>
       <button
@@ -57,13 +78,18 @@ export function Checklist({
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
+        onClick={toggle}
       >
         <span className={names.length === 0 ? "placeholder" : ""}>{text}</span>
         <span className="checklist-caret" />
       </button>
       {open && (
-        <div className="checklist-menu" role="listbox" aria-multiselectable="true">
+        <div
+          className={`checklist-menu${menuUp ? " up" : ""}`}
+          style={menuLimit == null ? undefined : { maxHeight: `${menuLimit}px` }}
+          role="listbox"
+          aria-multiselectable="true"
+        >
           {options.map((option) => (
             <label className="checklist-option" key={option.id}>
               <input

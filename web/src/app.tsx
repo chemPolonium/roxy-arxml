@@ -11,7 +11,20 @@ import { MatrixEditor } from "./components/MatrixEditor";
 import { CatalogEditor } from "./components/CatalogEditor";
 import { Reports, reportHeadline, type BottomTab } from "./components/Reports";
 import { CommunicationMatrix } from "./components/CommunicationMatrix";
-import { PAGES, countFor, isCatalogKind, isMatrixKind, kindLabel, nameOf, tableFor, type PageId } from "./pages";
+import {
+  EMPTY_SCOPE,
+  PAGES,
+  countFor,
+  isCatalogKind,
+  isMatrixKind,
+  kindLabel,
+  nameOf,
+  scopedPage,
+  tableFor,
+  type PageId,
+  type ScopeDirection,
+  type TableScope,
+} from "./pages";
 
 const STAGE_LABEL: Record<Snapshot["stage"], string> = {
   Empty: "Nothing imported",
@@ -19,6 +32,13 @@ const STAGE_LABEL: Record<Snapshot["stage"], string> = {
   Generated: "Interfaces generated",
   Validated: "Validated",
   Exported: "Exported",
+};
+
+const SCOPE_NOUN: Partial<Record<PageId, string>> = {
+  frames: "frames",
+  pdus: "PDUs",
+  groups: "signal groups",
+  signals: "signals",
 };
 
 type PanelAxis = "left" | "right" | "bottom";
@@ -62,6 +82,9 @@ export function App() {
   const [editor, setEditor] = useState<{ kind: Kind; editKey: Key | null } | null>(null);
   const [bottom, setBottom] = useState<BottomTab>("problems");
   const [filter, setFilter] = useState("");
+  const [scopeNetwork, setScopeNetwork] = useState("");
+  const [scopeEcu, setScopeEcu] = useState("");
+  const [scopeDirection, setScopeDirection] = useState<ScopeDirection>("either");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -72,6 +95,7 @@ export function App() {
     y: number;
     layout: PanelLayout;
   } | null>(null);
+  const matrixIdentity = snapshot ? `${snapshot.name}\u0000${snapshot.source_file ?? ""}` : "";
 
   useEffect(() => {
     try {
@@ -81,6 +105,28 @@ export function App() {
       // this session.
     }
   }, [layout]);
+
+  useEffect(() => {
+    setScopeNetwork("");
+    setScopeEcu("");
+    setScopeDirection("either");
+  }, [matrixIdentity]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    if (
+      scopeNetwork !== "" &&
+      !snapshot.comm.networks.some((network) => String(network.id) === scopeNetwork)
+    ) {
+      setScopeNetwork("");
+    }
+    if (
+      scopeEcu !== "" &&
+      !snapshot.comm.ecus.some((ecu) => String(ecu.id) === scopeEcu)
+    ) {
+      setScopeEcu("");
+    }
+  }, [snapshot, scopeNetwork, scopeEcu]);
 
   const moveResize = (event: PointerEvent) => {
     const start = dragStart.current;
@@ -411,7 +457,21 @@ export function App() {
     return <div className="boot">Connecting to the Roxy backend…</div>;
   }
 
-  const table = tableFor(snapshot, page);
+  const scope: TableScope = {
+    network: scopeNetwork === "" ? null : Number(scopeNetwork),
+    ecu: scopeEcu === "" ? null : Number(scopeEcu),
+    direction: scopeDirection,
+  };
+  const showScope = scopedPage(page);
+  const table = tableFor(snapshot, page, scope);
+  const allTable = showScope ? tableFor(snapshot, page, EMPTY_SCOPE) : table;
+  const activeScope = scope.network != null || scope.ecu != null;
+  const scopeNoun = SCOPE_NOUN[page] ?? "rows";
+  const clearScope = () => {
+    setScopeNetwork("");
+    setScopeEcu("");
+    setScopeDirection("either");
+  };
   const pageInfo = PAGES.find((item) => item.id === page);
   const tablePage = !["overview", "communication", "rules", "help", "export"].includes(page);
   const focusObject = (key: Key) => {
@@ -590,6 +650,76 @@ export function App() {
               </button>
             )}
           </div>
+
+          {showScope && (
+            <div className="scope-bar">
+              <span className="scope-title">SCOPE</span>
+              <label className="scope-field">
+                Network
+                <select
+                  value={scopeNetwork}
+                  className={scopeNetwork === "" ? "" : "active"}
+                  onChange={(event) =>
+                    setScopeNetwork((event.currentTarget as HTMLSelectElement).value)
+                  }
+                >
+                  <option value="">All networks</option>
+                  {snapshot.comm.networks.map((network) => (
+                    <option value={network.id} key={network.id}>
+                      {network.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <span className="scope-sep">›</span>
+              <label className="scope-field">
+                ECU
+                <select
+                  value={scopeEcu}
+                  className={scopeEcu === "" ? "" : "active"}
+                  onChange={(event) =>
+                    setScopeEcu((event.currentTarget as HTMLSelectElement).value)
+                  }
+                >
+                  <option value="">All ECUs</option>
+                  {snapshot.comm.ecus.map((ecu) => (
+                    <option value={ecu.id} key={ecu.id}>
+                      {ecu.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {scopeEcu !== "" && (
+                <label className="scope-field">
+                  Direction
+                  <select
+                    value={scopeDirection}
+                    onChange={(event) =>
+                      setScopeDirection(
+                        (event.currentTarget as HTMLSelectElement)
+                          .value as ScopeDirection,
+                      )
+                    }
+                  >
+                    <option value="either">Sent or received</option>
+                    <option value="sent">Sent</option>
+                    <option value="received">Received</option>
+                  </select>
+                </label>
+              )}
+              <button
+                type="button"
+                className="link scope-clear"
+                disabled={!activeScope}
+                onClick={clearScope}
+              >
+                Clear
+              </button>
+              <span className="scope-count">
+                {table.rows.length} of {allTable.rows.length} {scopeNoun}
+              </span>
+            </div>
+          )}
 
           <div className={tablePage ? "main-body table-page" : "main-body"}>
             {page === "overview" ? (

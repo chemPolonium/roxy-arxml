@@ -8,6 +8,13 @@ export function HelpPage() {
         and data types that a system model binds to. The application component,
         its ports and behavior are built in Simulink System Composer.
       </p>
+      <h3>Scope filters</h3>
+      <p>
+        Frames, PDUs, Signal Groups and Signals share a Scope bar above the table.
+        Choose a Network and an ECU, then narrow the ECU to Sent, Received or either.
+        The scope stays active while you move between those pages; Clear removes it,
+        and the count shows how many rows remain.
+      </p>
       <h3>AUTOSAR layers</h3>
       <table className="help-table">
         <thead>
@@ -44,6 +51,13 @@ export function HelpPage() {
         lists the contained signal PDUs and all of their signals. The PDU editor creates a
         container from unframed signal PDUs and edits their header IDs or offsets.
       </p>
+      <p className="hint">
+        Ethernet VLAN IDs and the physical layer are edited on the Network;
+        VLAN is written to the EthernetPhysicalChannel and the PHY to each ECU
+        coupling port. ECUs on Ethernet can carry a unicast EUI-48 MAC, written on
+        their Ethernet communication controller. A cluster with several VLANs
+        imports only the first one.
+      </p>
       <h3>What the export contains</h3>
       <ul>
         <li>Sender-receiver interfaces with their data elements.</li>
@@ -77,7 +91,7 @@ export function HelpPage() {
         <tbody>
           <tr><td>ECU</td><td>Role name</td><td>EngineControl, BodyControl</td></tr>
           <tr><td>CAN cluster</td><td>Network name</td><td>CanPt, CanBd</td></tr>
-          <tr><td>Ethernet cluster</td><td>Network name; frames use FRAME-TYPE and length</td><td>EthBackbone, CameraStatus</td></tr>
+          <tr><td>Ethernet cluster</td><td>Network name; frames use length and have no FRAME-TYPE</td><td>EthBackbone, CameraStatus</td></tr>
           <tr><td>Frame / PDU</td><td>Content stem; add an instance when needed</td><td>EngineStatus, Mcu1StatusA</td></tr>
           <tr><td>Signal</td><td>Physical field name; instance prefix only when ambiguous</td><td>EngineSpeed, Mcu1Speed</td></tr>
           <tr><td>Interface</td><td>Content name, no kind prefix or instance</td><td>EngineStatus, WheelSpeed</td></tr>

@@ -193,6 +193,7 @@ pub fn parse_all(entries: &[(String, String)]) -> Result<Import, String> {
         diagnostics: vec![],
         mappings: HashMap::new(),
         ecu_networks: HashMap::new(),
+        ecu_physical_layers: HashMap::new(),
         signal_ids: HashMap::new(),
         provenance: BTreeMap::new(),
     };
@@ -277,6 +278,9 @@ struct Reader<'a> {
     diagnostics: Vec<Diagnostic>,
     mappings: HashMap<String, Mapping>,
     ecu_networks: HashMap<u32, HashSet<u32>>,
+    /// PHY read from each ECU's Ethernet controller; used when the cluster
+    /// itself does not state a link speed.
+    ecu_physical_layers: HashMap<u32, crate::model::EthernetPhysicalLayer>,
     /// The id each I-SIGNAL path got, so I-SIGNAL-GROUP members can be resolved.
     signal_ids: HashMap<String, u32>,
     provenance: BTreeMap<Key, (String, String)>,

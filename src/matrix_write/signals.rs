@@ -263,5 +263,36 @@ impl<'a> MatrixWriter<'a> {
             "Source files",
             "This is a new file; the imported matrices were not modified.",
         ));
+        if self
+            .comm
+            .frames
+            .iter()
+            .any(|frame| frame.ethernet.is_some() && frame.pdu != u32::MAX)
+        {
+            self.lines.push(ReportLine::new(
+                ReportKind::NeedsReview,
+                "RXA-3310",
+                None,
+                "Ethernet frame PDU links",
+                "AUTOSAR does not define PduToFrameMapping for EthernetFrame. The tool keeps the frame-to-PDU link so Save Matrix can read the file back; model Ethernet PDU exchange through SocketAddress/SoAd configuration.",
+            ));
+        }
+        if self.comm.frames.iter().any(|frame| {
+            frame
+                .ethernet
+                .as_ref()
+                .is_some_and(|ethernet| {
+                    let kind = ethernet.frame_type.trim();
+                    !kind.is_empty() && kind != "IEEE802.3"
+                })
+        }) {
+            self.lines.push(ReportLine::new(
+                ReportKind::NeedsReview,
+                "RXA-3311",
+                None,
+                "Ethernet frame kinds",
+                "Generic, user-defined and IEEE1722 Ethernet frames are imported for visibility, but AUTOSAR's EthernetFrame has no FRAME-TYPE and the type-specific attributes are not modeled; Save Matrix writes a base ETHERNET-FRAME.",
+            ));
+        }
     }
 }

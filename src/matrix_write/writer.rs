@@ -176,6 +176,83 @@ impl<'a> MatrixWriter<'a> {
                 );
             }
         }
+        for network in &self.comm.networks {
+            if network.physical_layer.is_some()
+                && !network.medium.eq_ignore_ascii_case("Ethernet")
+            {
+                self.block(
+                    Some(Key::new(Kind::Network, network.id)),
+                    &format!("Network {}", network.name),
+                    "A physical layer can only be set on an Ethernet network.",
+                );
+            }
+            if let Some(vlan) = network.vlan_id {
+                if !network.medium.eq_ignore_ascii_case("Ethernet") {
+                    self.block(
+                        Some(Key::new(Kind::Network, network.id)),
+                        &format!("Network {}", network.name),
+                        "A VLAN identifier can only be set on an Ethernet network.",
+                    );
+                } else if vlan > 4095 {
+                    self.block(
+                        Some(Key::new(Kind::Network, network.id)),
+                        &format!("Network {}", network.name),
+                        "A VLAN identifier must be between 0 and 4095.",
+                    );
+                }
+            }
+        }
+        let mut macs: HashMap<String, u32> = HashMap::new();
+        for ecu in &self.comm.ecus {
+            let on_ethernet = ecu.networks.iter().any(|id| {
+                self.comm
+                    .network(*id)
+                    .is_some_and(|network| network.medium.eq_ignore_ascii_case("Ethernet"))
+            });
+            match &ecu.ethernet_mac {
+                Some(mac) => {
+                    if !on_ethernet {
+                        self.block(
+                            Some(Key::new(Kind::Ecu, ecu.id)),
+                            &format!("ECU {}", ecu.name),
+                            "It has an Ethernet MAC but is not on an Ethernet network.",
+                        );
+                    }
+                    match crate::model::normalize_mac(mac) {
+                        Ok(normalized) => {
+                            if let Some(other) = macs.insert(normalized.clone(), ecu.id) {
+                                self.block(
+                                    Some(Key::new(Kind::Ecu, ecu.id)),
+                                    &format!("ECU {}", ecu.name),
+                                    format!(
+                                        "Ethernet MAC {normalized} is also used by ECU #{}.",
+                                        other
+                                    ),
+                                );
+                            }
+                        }
+                        Err(reason) => self.block(
+                            Some(Key::new(Kind::Ecu, ecu.id)),
+                            &format!("ECU {}", ecu.name),
+                            format!("It carries an invalid Ethernet MAC {mac}: {reason}"),
+                        ),
+                    }
+                }
+                None if on_ethernet => {
+                    self.lines.push(
+                        ReportLine::new(
+                            ReportKind::NeedsReview,
+                            "RXA-3312",
+                            Some(Key::new(Kind::Ecu, ecu.id)),
+                            format!("ECU {}", ecu.name),
+                            "It is on an Ethernet network but has no MAC address; the written Ethernet controller has none.",
+                        )
+                        .action("Edit the ECU and set its Ethernet MAC address."),
+                    );
+                }
+                None => {}
+            }
+        }
         for frame in &self.comm.frames {
             if frame.pdu != u32::MAX && self.comm.pdu(frame.pdu).is_none() {
                 self.block(
@@ -547,42 +624,51 @@ impl<'a> MatrixWriter<'a> {
                 .filter(|frame| frame.network == network.id)
                 .map(|frame| self.triggering_xml(frame))
                 .collect();
-            if !triggerings.is_empty() {
-                if ethernet {
+            if ethernet {
+                if network.vlan_id.is_some() || !triggerings.is_empty() {
                     cluster.push_str(
                         "      <PHYSICAL-CHANNELS>\n        <ETHERNET-PHYSICAL-CHANNEL>\n",
                     );
                     let _ = writeln!(cluster, "          <SHORT-NAME>{short}Channel</SHORT-NAME>");
-                    cluster.push_str("          <FRAME-TRIGGERINGS>\n");
-                    for triggering in &triggerings {
-                        cluster.push_str(&indent_lines(triggering, 12));
+                    if !triggerings.is_empty() {
+                        cluster.push_str("          <FRAME-TRIGGERINGS>\n");
+                        for triggering in &triggerings {
+                            cluster.push_str(&indent_lines(triggering, 12));
+                        }
+                        cluster.push_str("          </FRAME-TRIGGERINGS>\n");
+                    }
+                    if let Some(vlan) = network.vlan_id {
+                        let _ = write!(
+                            cluster,
+                            "          <VLAN-CONFIG>\n            <VLAN-IDENTIFIER>{vlan}</VLAN-IDENTIFIER>\n          </VLAN-CONFIG>\n"
+                        );
                     }
                     cluster.push_str(
-                        "          </FRAME-TRIGGERINGS>\n        </ETHERNET-PHYSICAL-CHANNEL>\n      </PHYSICAL-CHANNELS>\n",
-                    );
-                } else {
-                    cluster.push_str("      <PHYSICAL-CHANNELS>\n        <CAN-PHYSICAL-CHANNEL>\n");
-                    let _ = writeln!(cluster, "          <SHORT-NAME>{short}Channel</SHORT-NAME>");
-                    cluster.push_str("          <FRAME-TRIGGERINGS>\n");
-                    for triggering in &triggerings {
-                        cluster.push_str(&indent_lines(triggering, 12));
-                    }
-                    cluster.push_str(
-                        "          </FRAME-TRIGGERINGS>\n        </CAN-PHYSICAL-CHANNEL>\n      </PHYSICAL-CHANNELS>\n",
+                        "        </ETHERNET-PHYSICAL-CHANNEL>\n      </PHYSICAL-CHANNELS>\n",
                     );
                 }
+            } else if !triggerings.is_empty() {
+                cluster.push_str("      <PHYSICAL-CHANNELS>\n        <CAN-PHYSICAL-CHANNEL>\n");
+                let _ = writeln!(cluster, "          <SHORT-NAME>{short}Channel</SHORT-NAME>");
+                cluster.push_str("          <FRAME-TRIGGERINGS>\n");
+                for triggering in &triggerings {
+                    cluster.push_str(&indent_lines(triggering, 12));
+                }
+                cluster.push_str(
+                    "          </FRAME-TRIGGERINGS>\n        </CAN-PHYSICAL-CHANNEL>\n      </PHYSICAL-CHANNELS>\n",
+                );
             }
             if ethernet {
-                if let Some(speed) = ethernet_baud_of(&network.cluster) {
-                    let _ = writeln!(cluster, "      <SPEED>{speed}</SPEED>");
-                } else if !matches!(network.cluster.as_str(), "Ethernet" | "") {
+                if ethernet_physical_layer(&network).is_none()
+                    && !matches!(network.cluster.as_str(), "Ethernet" | "")
+                {
                     self.lines.push(ReportLine::new(
                         ReportKind::Note,
                         "RXA-3308",
                         Some(Key::new(Kind::Network, network.id)),
                         format!("Network {}", network.name),
                         format!(
-                            "Its cluster text {} is not carried over; the written cluster states Ethernet without a link speed.",
+                            "Its cluster text {} cannot be mapped to an AUTOSAR PHY, so no link speed is written on the coupling ports.",
                             network.cluster
                         ),
                     ));
@@ -623,7 +709,7 @@ impl<'a> MatrixWriter<'a> {
                     "    </CAN-CLUSTER-CONDITIONAL>\n  </CAN-CLUSTER-VARIANTS>\n</CAN-CLUSTER>",
                 );
             }
-            self.tree.push(&["Cluster", &short], cluster);
+            self.tree.push(&["Cluster"], cluster);
         }
     }
 
@@ -722,6 +808,9 @@ impl<'a> MatrixWriter<'a> {
                     ContainerHeaderType::None => "NO-HEADER",
                 };
                 let _ = writeln!(xml, "  <HEADER-TYPE>{header}</HEADER-TYPE>");
+                xml.push_str(
+                    "  <RX-ACCEPT-CONTAINED-I-PDU>ACCEPT-CONFIGURED</RX-ACCEPT-CONTAINED-I-PDU>\n",
+                );
                 xml.push_str("</CONTAINER-I-PDU>");
                 self.tree.push(&["Matrix", "Pdus"], xml);
                 continue;
@@ -736,25 +825,26 @@ impl<'a> MatrixWriter<'a> {
                     .iter()
                     .find(|mapping| mapping.pdu == pdu.id)
             {
+                const PROPS_OPEN: &str = "  <CONTAINED-I-PDU-PROPS>\n    <COLLECTION-SEMANTICS>LAST-IS-BEST</COLLECTION-SEMANTICS>\n";
                 match container.header_type {
                     ContainerHeaderType::Short => {
                         let _ = write!(
                             xml,
-                            "  <CONTAINED-I-PDU-PROPS>\n    <HEADER-ID-SHORT-HEADER>{}</HEADER-ID-SHORT-HEADER>\n  </CONTAINED-I-PDU-PROPS>\n",
+                            "{PROPS_OPEN}    <HEADER-ID-SHORT-HEADER>{}</HEADER-ID-SHORT-HEADER>\n  </CONTAINED-I-PDU-PROPS>\n",
                             mapping.header_id
                         );
                     }
                     ContainerHeaderType::Long => {
                         let _ = write!(
                             xml,
-                            "  <CONTAINED-I-PDU-PROPS>\n    <HEADER-ID-LONG-HEADER>{}</HEADER-ID-LONG-HEADER>\n  </CONTAINED-I-PDU-PROPS>\n",
+                            "{PROPS_OPEN}    <HEADER-ID-LONG-HEADER>{}</HEADER-ID-LONG-HEADER>\n  </CONTAINED-I-PDU-PROPS>\n",
                             mapping.header_id
                         );
                     }
                     ContainerHeaderType::None => {
                         let _ = write!(
                             xml,
-                            "  <CONTAINED-I-PDU-PROPS>\n    <OFFSET>{}</OFFSET>\n  </CONTAINED-I-PDU-PROPS>\n",
+                            "{PROPS_OPEN}    <OFFSET>{}</OFFSET>\n  </CONTAINED-I-PDU-PROPS>\n",
                             mapping.offset
                         );
                     }
@@ -832,14 +922,8 @@ impl<'a> MatrixWriter<'a> {
                     .is_some_and(|network| network.medium.eq_ignore_ascii_case("Ethernet"));
             let mut xml = if ethernet {
                 format!(
-                    "<ETHERNET-FRAME>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <FRAME-LENGTH>{}</FRAME-LENGTH>\n  <FRAME-TYPE>{}</FRAME-TYPE>\n",
-                    frame.length,
-                    frame
-                        .ethernet
-                        .as_ref()
-                        .map(|ethernet| ethernet.frame_type.as_str())
-                        .filter(|frame_type| !frame_type.trim().is_empty())
-                        .unwrap_or("IEEE802.3")
+                    "<ETHERNET-FRAME>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <FRAME-LENGTH>{}</FRAME-LENGTH>\n",
+                    frame.length
                 )
             } else {
                 format!(
@@ -862,7 +946,7 @@ impl<'a> MatrixWriter<'a> {
                 };
                 let _ = write!(
                     xml,
-                    "  <PDU-TO-FRAME-MAPPINGS>\n    <PDU-TO-FRAME-MAPPING>\n      <SHORT-NAME>{pdu_short}</SHORT-NAME>\n      <PDU-REF DEST=\"{dest}\">{pdu_path}</PDU-REF>\n    </PDU-TO-FRAME-MAPPING>\n  </PDU-TO-FRAME-MAPPINGS>\n"
+                    "  <PDU-TO-FRAME-MAPPINGS>\n    <PDU-TO-FRAME-MAPPING>\n      <SHORT-NAME>{pdu_short}</SHORT-NAME>\n      <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>\n      <PDU-REF DEST=\"{dest}\">{pdu_path}</PDU-REF>\n      <START-POSITION>0</START-POSITION>\n    </PDU-TO-FRAME-MAPPING>\n  </PDU-TO-FRAME-MAPPINGS>\n"
                 );
             } else {
                 self.lines.push(
@@ -889,11 +973,19 @@ impl<'a> MatrixWriter<'a> {
         for ecu in self.comm.ecus.clone() {
             let short = self.ecu_short[&ecu.id].clone();
             let (tx, rx) = &self.ecu_groups[&ecu.id];
-            let has_ethernet = ecu.networks.iter().any(|id| {
-                self.comm
-                    .network(*id)
-                    .is_some_and(|network| network.medium.eq_ignore_ascii_case("Ethernet"))
-            });
+            let ethernet_networks: Vec<(crate::model::Network, String)> = ecu
+                .networks
+                .iter()
+                .filter_map(|id| {
+                    let network = self.comm.network(*id)?;
+                    if !network.medium.eq_ignore_ascii_case("Ethernet") {
+                        return None;
+                    }
+                    let short = self.network_short.get(id)?.clone();
+                    Some((network.clone(), short))
+                })
+                .collect();
+            let has_ethernet = !ethernet_networks.is_empty();
             let has_can = ecu.networks.iter().any(|id| {
                 self.comm
                     .network(*id)
@@ -940,8 +1032,44 @@ impl<'a> MatrixWriter<'a> {
             if has_ethernet {
                 let _ = write!(
                     xml,
-                    "    <ETHERNET-COMMUNICATION-CONTROLLER>\n      <SHORT-NAME>{short}EthernetController</SHORT-NAME>\n      <ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>\n        <ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>\n          <ETHERNET-CONTROLLER-ATTRIBUTES>\n            <ETHERNET-CONTROLLER-CONFIGURATION/>\n          </ETHERNET-CONTROLLER-ATTRIBUTES>\n        </ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>\n      </ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>\n    </ETHERNET-COMMUNICATION-CONTROLLER>\n"
+                    "    <ETHERNET-COMMUNICATION-CONTROLLER>\n      <SHORT-NAME>{short}EthernetController</SHORT-NAME>\n"
                 );
+                let mut coupling_ports = String::new();
+                for (network, network_short) in &ethernet_networks {
+                    let layer = ethernet_physical_layer(network);
+                    if layer.is_none() && network.vlan_id.is_none() {
+                        continue;
+                    }
+                    let port = format!("{short}{network_short}Port");
+                    let _ = writeln!(
+                        coupling_ports,
+                        "        <COUPLING-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>"
+                    );
+                    if network.vlan_id.is_some() {
+                        let _ = writeln!(
+                            coupling_ports,
+                            "          <DEFAULT-VLAN-REF DEST=\"ETHERNET-PHYSICAL-CHANNEL\">/Cluster/{network_short}/{network_short}Channel</DEFAULT-VLAN-REF>"
+                        );
+                    }
+                    if let Some(layer) = layer {
+                        let _ = writeln!(
+                            coupling_ports,
+                            "          <PHYSICAL-LAYER-TYPE>{}</PHYSICAL-LAYER-TYPE>",
+                            layer.xml_name()
+                        );
+                    }
+                    coupling_ports.push_str("        </COUPLING-PORT>\n");
+                }
+                if !coupling_ports.is_empty() {
+                    xml.push_str("      <COUPLING-PORTS>\n");
+                    xml.push_str(&coupling_ports);
+                    xml.push_str("      </COUPLING-PORTS>\n");
+                }
+                if let Some(mac) = &ecu.ethernet_mac {
+                    let mac = crate::model::normalize_mac(mac).unwrap_or_else(|_| mac.clone());
+                    let _ = writeln!(xml, "      <MAC-UNICAST-ADDRESS>{mac}</MAC-UNICAST-ADDRESS>");
+                }
+                xml.push_str("      <ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>\n        <ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>\n          <ETHERNET-CONTROLLER-ATTRIBUTES>\n            <ETHERNET-CONTROLLER-CONFIGURATION/>\n          </ETHERNET-CONTROLLER-ATTRIBUTES>\n        </ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>\n      </ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>\n    </ETHERNET-COMMUNICATION-CONTROLLER>\n");
             }
             xml.push_str("  </COMM-CONTROLLERS>\n  <CONNECTORS>\n");
             if has_can {

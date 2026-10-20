@@ -28,7 +28,16 @@ export interface Ecu {
   id: number;
   name: string;
   networks: number[];
+  ethernet_mac: string | null;
 }
+
+export type EthernetPhysicalLayer =
+  | "Base10T1s"
+  | "Base100T1"
+  | "Base1000T1"
+  | "Base100Tx"
+  | "Base1000T"
+  | "Ieee80211p";
 
 export interface Network {
   id: number;
@@ -37,6 +46,8 @@ export interface Network {
   medium: string;
   can_fd: boolean;
   data_rate: number | null;
+  vlan_id: number | null;
+  physical_layer: EthernetPhysicalLayer | null;
   ecus: number[];
 }
 
@@ -256,6 +267,9 @@ export interface MatrixEdit {  name?: string;
   cycle_ms?: number | null;
   cluster?: string;
   medium?: string;
+  vlan_id?: number | null;
+  physical_layer?: EthernetPhysicalLayer | null;
+  ethernet_mac?: string | null;
 }
 
 export interface CreateResponse {

@@ -284,6 +284,12 @@ pub fn sample(source_file: Option<String>) -> Project {
         id: id as u32,
         name: (*name).into(),
         networks: networks.clone(),
+        ethernet_mac: match *name {
+            "ClusterDisplay" => Some("02:00:00:00:00:03".into()),
+            "SafetyController" => Some("02:00:00:00:00:04".into()),
+            "CameraSensor" => Some("02:00:00:00:00:05".into()),
+            _ => None,
+        },
     })
     .collect();
 
@@ -294,15 +300,28 @@ pub fn sample(source_file: Option<String>) -> Project {
             "CAN",
             false,
             None,
+            None,
+            None,
             vec![0, 1, 3],
         ),
-        ("CanBd", "CAN, 125000 bit/s", "CAN", false, None, vec![2, 3]),
+        (
+            "CanBd",
+            "CAN, 125000 bit/s",
+            "CAN",
+            false,
+            None,
+            None,
+            None,
+            vec![2, 3],
+        ),
         (
             "CanFd",
             "CAN, 500000 bit/s",
             "CAN",
             true,
             Some(2_000_000),
+            None,
+            None,
             vec![0, 1, 4],
         ),
         (
@@ -311,19 +330,23 @@ pub fn sample(source_file: Option<String>) -> Project {
             "Ethernet",
             false,
             None,
+            Some(100),
+            Some(crate::model::EthernetPhysicalLayer::Base100T1),
             vec![3, 4, 5],
         ),
     ]
     .iter()
     .enumerate()
     .map(
-        |(id, (name, cluster, medium, can_fd, data_rate, ecus))| Network {
+        |(id, (name, cluster, medium, can_fd, data_rate, vlan_id, physical_layer, ecus))| Network {
             id: id as u32,
             name: (*name).into(),
             cluster: (*cluster).into(),
             medium: (*medium).into(),
             can_fd: *can_fd,
             data_rate: *data_rate,
+            vlan_id: *vlan_id,
+            physical_layer: *physical_layer,
             ecus: ecus.clone(),
         },
     )

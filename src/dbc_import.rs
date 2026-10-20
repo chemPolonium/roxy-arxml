@@ -72,6 +72,8 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
         medium: "CAN".into(),
         can_fd,
         data_rate: None,
+        vlan_id: None,
+        physical_layer: None,
         ecus: vec![],
     });
 
@@ -616,6 +618,7 @@ fn ensure_ecu(comm: &mut Comm, ids: &mut HashMap<String, u32>, name: &str) -> Op
         id,
         name: name.to_string(),
         networks: vec![0],
+        ethernet_mac: None,
     });
     ids.insert(name.to_string(), id);
     Some(id)

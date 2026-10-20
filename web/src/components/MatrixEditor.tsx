@@ -3,6 +3,7 @@ import type {
   ByteOrder,
   ContainedPdu,
   ContainerHeaderType,
+  EthernetPhysicalLayer,
   Key,
   Kind,
   MatrixEdit,
@@ -23,7 +24,19 @@ interface Props {
 const NO_ECU = 0xffffffff;
 const CAN_RATES = [125000, 250000, 500000, 1000000];
 const CAN_FD_DATA_RATES = [1000000, 2000000, 4000000, 5000000, 8000000];
-const ETHERNET_RATES = [100000000, 1000000000];
+const ETHERNET_RATES = [100_000_000, 1_000_000_000, 10_000_000];
+const ETHERNET_PHYSICAL_LAYERS: {
+  value: EthernetPhysicalLayer;
+  label: string;
+  speed: number | null;
+}[] = [
+  { value: "Base10T1s", label: "10BASE-T1S", speed: 10_000_000 },
+  { value: "Base100T1", label: "100BASE-T1", speed: 100_000_000 },
+  { value: "Base1000T1", label: "1000BASE-T1", speed: 1_000_000_000 },
+  { value: "Base100Tx", label: "100BASE-TX", speed: 100_000_000 },
+  { value: "Base1000T", label: "1000BASE-T", speed: 1_000_000_000 },
+  { value: "Ieee80211p", label: "IEEE 802.11p", speed: null },
+];
 
 type ClusterMode = "baud" | "none" | "custom";
 
@@ -58,6 +71,10 @@ const LABELS: Partial<Record<Kind, string>> = {
 function sendersOf(senders: number[] | undefined, primary: number): number[] {
   if (senders != null && senders.length > 0) return senders;
   return primary === NO_ECU ? [] : [primary];
+}
+
+function idOf(value: string): number | null {
+  return value === "" ? null : Number(value);
 }
 
 export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props) {
@@ -163,16 +180,26 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [frameId, setFrameId] = useState(pdu?.frame != null ? String(pdu.frame) : "");
   const [members, setMembers] = useState<number[]>(group?.signals ?? []);
   const [ecuNetworks, setEcuNetworks] = useState<number[]>(ecu?.networks ?? []);
+  const [ethernetMac, setEthernetMac] = useState(ecu?.ethernet_mac ?? "");
   const [networkEcus, setNetworkEcus] = useState<number[]>(network?.ecus ?? []);
+  const [vlanId, setVlanId] = useState(network?.vlan_id?.toString() ?? "");
+  const [physicalLayer, setPhysicalLayer] = useState<EthernetPhysicalLayer | "">(
+    network?.physical_layer ?? "",
+  );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const label = LABELS[kind] ?? kind;
   const selectedNetwork = snapshot.comm.networks.find(
-    (item) => item.id === Number(networkId),
+    (item) => item.id === idOf(networkId),
   );
   const ethernetNetwork = selectedNetwork?.medium.toLowerCase() === "ethernet";
-  const selectedPdu = snapshot.comm.pdus.find((item) => item.id === Number(framePduId));
+  const selectedPdu = snapshot.comm.pdus.find(
+    (item) => item.id === idOf(framePduId),
+  );
+  const selectedPduSenders = selectedPdu
+    ? sendersOf(selectedPdu.senders, selectedPdu.sender)
+    : [];
   const containedIds = contained.map((mapping) => mapping.pdu);
   const containedOptions = snapshot.comm.pdus.filter(
     (item) =>
@@ -184,7 +211,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         containedIds.includes(item.id)),
   );
   const chosenMethod = snapshot.comm.compu_methods.find(
-    (item) => item.id === Number(compuMethodId),
+    (item) => item.id === idOf(compuMethodId),
   );
   const chosenUnit =
     chosenMethod?.unit != null
@@ -210,19 +237,17 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const inheritedGroupSenders = signalGroup
     ? sendersOf(signalGroup.senders, NO_ECU)
     : [];
-  const pduForSignal = snapshot.comm.pdus.find((item) => item.id === Number(pduId));
+  const pduForSignal = snapshot.comm.pdus.find((item) => item.id === idOf(pduId));
   const signalPduSenders = pduForSignal
     ? sendersOf(pduForSignal.senders, pduForSignal.sender)
     : [];
   const pduParentFrame = snapshot.comm.frames.find(
-    (item) => item.id === Number(frameId),
+    (item) => item.id === idOf(frameId),
   );
   const pduSenderOptions =
     pduParentFrame && pduParentFrame.senders.length > 0
       ? pduParentFrame.senders
-      : pdu
-        ? sendersOf(pdu.senders, pdu.sender)
-        : [];
+      : snapshot.comm.ecus.map((item) => item.id);
   const groupAllowedSenderIds = new Set<number>();
   for (const id of members) {
     const member = snapshot.comm.signals.find((item) => item.id === id);
@@ -353,6 +378,22 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.medium = ethernetMedium ? "Ethernet" : "CAN";
       edit.can_fd = !ethernetMedium && canFd;
       edit.data_rate = !ethernetMedium && canFd ? Number(dataRate) : null;
+      if (ethernetMedium) {
+        if (vlanId.trim() === "") {
+          edit.vlan_id = null;
+        } else {
+          const id = num(vlanId, "VLAN ID");
+          if (id != null && (!Number.isInteger(id) || id < 0 || id > 4095)) {
+            problem = "A VLAN ID must be an integer between 0 and 4095.";
+          } else {
+            edit.vlan_id = id;
+          }
+        }
+      } else {
+        edit.vlan_id = null;
+      }
+      edit.physical_layer =
+        ethernetMedium && physicalLayer !== "" ? physicalLayer : null;
       edit.ecus = networkEcus;
       if (!ethernetMedium && canFd) {
         const rate = Number(dataRate);
@@ -362,6 +403,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       }
     } else if (kind === "Ecu") {
       edit.networks = ecuNetworks;
+      edit.ethernet_mac = ethernetMac.trim() === "" ? null : ethernetMac.trim();
     } else if (kind === "SignalGroup") {
       edit.signals = members;
       edit.senders = groupSenders;
@@ -419,19 +461,35 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
           </label>
 
           {kind === "Ecu" && (
-            <div className="field span-2">
-              <span>Networks</span>
-              <Checklist
-                options={snapshot.comm.networks.map((network) => ({
-                  id: network.id,
-                  label: network.name,
-                }))}
-                selected={ecuNetworks}
-                onChange={setEcuNetworks}
-                placeholder="Select networks…"
-                empty="No networks in the matrix."
-              />
-            </div>
+            <>
+              <div className="field span-2">
+                <span>Networks</span>
+                <Checklist
+                  options={snapshot.comm.networks.map((network) => ({
+                    id: network.id,
+                    label: network.name,
+                  }))}
+                  selected={ecuNetworks}
+                  onChange={setEcuNetworks}
+                  placeholder="Select networks…"
+                  empty="No networks in the matrix."
+                />
+              </div>
+              <label className="field span-2">
+                <span>Ethernet MAC</span>
+                <input
+                  value={ethernetMac}
+                  placeholder="02:00:00:00:00:01"
+                  onInput={(event) =>
+                    setEthernetMac((event.currentTarget as HTMLInputElement).value)
+                  }
+                />
+                <span className="inline-note">
+                  Optional; must be a unicast EUI-48 address. It is written on the
+                  ECU's Ethernet communication controller.
+                </span>
+              </label>
+            </>
           )}
 
           {kind === "Signal" && (
@@ -445,7 +503,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     const value = (event.currentTarget as HTMLSelectElement).value;
                     setPduId(value);
                     const nextPdu = snapshot.comm.pdus.find(
-                      (item) => item.id === Number(value),
+                      (item) => item.id === idOf(value),
                     );
                     const allowed = nextPdu
                       ? sendersOf(nextPdu.senders, nextPdu.sender)
@@ -648,7 +706,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                           setPduKind(next);
                           if (next === "Container") {
                             const current = snapshot.comm.frames.find(
-                              (item) => item.id === Number(frameId),
+                              (item) => item.id === idOf(frameId),
                             );
                             if (current != null && !current.can_fd) setFrameId("");
                           } else {
@@ -828,7 +886,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         const value = (event.currentTarget as HTMLSelectElement).value;
                         setFrameId(value);
                         const parent = snapshot.comm.frames.find(
-                          (item) => item.id === Number(value),
+                          (item) => item.id === idOf(value),
                         );
                         const allowed = parent?.senders ?? [];
                         setPduSenders((current) =>
@@ -965,7 +1023,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     const value = (event.currentTarget as HTMLSelectElement).value;
                     setNetworkId(value);
                     const next = snapshot.comm.networks.find(
-                      (item) => item.id === Number(value),
+                      (item) => item.id === idOf(value),
                     );
                     if (next?.medium.toLowerCase() !== "ethernet" && !next?.can_fd) {
                       setFrameCanFd(false);
@@ -1047,9 +1105,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               {ethernetNetwork && (
                 <div className="field span-2">
                   <span className="inline-note">
-                    Ethernet frames carry one I-SIGNAL-I-PDU and use a frame type
-                    (IEEE802.3) instead of a CAN ID. Destination MAC/VLAN are part of
-                    the physical channel configuration, not the frame.
+                    Ethernet frames carry one PDU in this tool and have no CAN ID.
+                    AUTOSAR does not define a frame type on ETHERNET-FRAME; destination
+                    MAC, VLAN and sockets belong to the connector/physical channel.
                   </span>
                 </div>
               )}
@@ -1062,7 +1120,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     const value = (event.currentTarget as HTMLSelectElement).value;
                     setFramePduId(value);
                     const next = snapshot.comm.pdus.find(
-                      (item) => item.id === Number(value),
+                      (item) => item.id === idOf(value),
                     );
                     setReceivers(next?.receivers ?? []);
                     setLeftPick("");
@@ -1084,10 +1142,15 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     <strong>{selectedPdu.name}</strong>
                     <span>{selectedPdu.length} bytes</span>
                     <span>
-                      {selectedPdu.sender === NO_ECU
+                      {selectedPduSenders.length === 0
                         ? "no sender"
-                        : snapshot.comm.ecus.find((ecu) => ecu.id === selectedPdu.sender)
-                            ?.name ?? "sender missing"}
+                        : selectedPduSenders
+                            .map(
+                              (id) =>
+                                snapshot.comm.ecus.find((ecu) => ecu.id === id)?.name ??
+                                "sender missing",
+                            )
+                            .join(", ")}
                     </span>
                     <span>
                       {selectedPdu.kind === "Container"
@@ -1104,8 +1167,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   </div>
                 ) : (
                   <span className="inline-note">
-                    A CAN frame carries one I-SIGNAL-I-PDU (constr_3036); ContainerIPdu
-                    is not modeled.
+                    A CAN frame carries one PDU. On CAN FD, a ContainerIPdu can gather
+                    several signal PDUs in that frame.
                   </span>
                 )}
               </div>
@@ -1258,6 +1321,20 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       setClusterMode("baud");
                       setBaud(value);
                     }
+                    if (physicalLayer !== "") {
+                      const layer = ETHERNET_PHYSICAL_LAYERS.find(
+                        (item) => item.value === physicalLayer,
+                      );
+                      const rate =
+                        value === "none" ||
+                        value === "raw" ||
+                        value === "custom-rate"
+                          ? null
+                          : Number(value);
+                      if (rate == null || layer?.speed !== rate) {
+                        setPhysicalLayer("");
+                      }
+                    }
                   }}
                 >
                   <option value="none">Not specified</option>
@@ -1294,6 +1371,59 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       setRawCluster((event.currentTarget as HTMLInputElement).value)
                     }
                   />
+                </label>
+              )}
+              {ethernetMedium && (
+                <label className="field span-2">
+                  <span>Physical layer</span>
+                  <select
+                    value={physicalLayer}
+                    onChange={(event) => {
+                      const next = (event.currentTarget as HTMLSelectElement)
+                        .value as EthernetPhysicalLayer | "";
+                      setPhysicalLayer(next);
+                      if (next === "") return;
+                      const layer = ETHERNET_PHYSICAL_LAYERS.find(
+                        (item) => item.value === next,
+                      );
+                      if (layer?.speed == null) {
+                        setClusterMode("none");
+                      } else {
+                        setBaud(String(layer.speed));
+                        setClusterMode("baud");
+                      }
+                    }}
+                  >
+                    <option value="">Auto from link speed</option>
+                    {ETHERNET_PHYSICAL_LAYERS.map((layer) => (
+                      <option value={layer.value} key={layer.value}>
+                        {layer.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="inline-note">
+                    Written as CouplingPort.physicalLayerType; it determines the
+                    link speed on each Ethernet ECU.
+                  </span>
+                </label>
+              )}
+              {ethernetMedium && (
+                <label className="field span-2">
+                  <span>VLAN ID</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="4095"
+                    value={vlanId}
+                    placeholder="(untagged)"
+                    onInput={(event) =>
+                      setVlanId((event.currentTarget as HTMLInputElement).value)
+                    }
+                  />
+                  <span className="inline-note">
+                    IEEE 802.1Q VLAN identifier on the Ethernet physical channel;
+                    leave empty for an untagged channel.
+                  </span>
                 </label>
               )}
               {!ethernetMedium && (

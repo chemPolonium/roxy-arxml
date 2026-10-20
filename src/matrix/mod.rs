@@ -391,6 +391,7 @@ pub fn add_ecu(project: &mut Project, name: &str) -> Option<u32> {
         id,
         name: name.trim().to_string(),
         networks: vec![],
+        ethernet_mac: None,
     });
     project.matrix_edited = true;
     project.touch();
@@ -409,6 +410,8 @@ pub fn add_network(project: &mut Project, name: &str) -> Option<u32> {
         medium: "CAN".into(),
         can_fd: false,
         data_rate: None,
+        vlan_id: None,
+        physical_layer: None,
         ecus: vec![],
     });
     project.matrix_edited = true;

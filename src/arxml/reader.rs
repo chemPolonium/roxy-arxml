@@ -16,11 +16,17 @@ impl<'a> Reader<'a> {
             return comm;
         }
 
-        for (_, node) in self.nodes("ECU-INSTANCE") {
+        for (path, node) in self.nodes("ECU-INSTANCE") {
+            let id = comm.ecus.len() as u32;
+            let ethernet_mac = self.read_ecu_mac(node, &path);
+            if let Some(layer) = self.read_physical_layer(node, &path) {
+                self.ecu_physical_layers.insert(id, layer);
+            }
             comm.ecus.push(Ecu {
-                id: comm.ecus.len() as u32,
+                id,
                 name: short_name(node),
                 networks: vec![],
+                ethernet_mac,
             });
         }
         for (_, node) in self.nodes("CAN-CLUSTER") {
@@ -39,11 +45,21 @@ impl<'a> Reader<'a> {
                 medium: "CAN".into(),
                 can_fd: data_rate.is_some(),
                 data_rate,
+                vlan_id: None,
+                physical_layer: None,
                 ecus: vec![],
             });
         }
-        for (_, node) in self.nodes("ETHERNET-CLUSTER") {
-            let speed = number(node, "SPEED").or_else(|| number(node, "BAUDRATE"));
+        for (path, node) in self.nodes("ETHERNET-CLUSTER") {
+            let physical_layer = self.read_physical_layer(node, &path);
+            let speed = number(node, "SPEED")
+                .or_else(|| number(node, "BAUDRATE"))
+                .or_else(|| {
+                    physical_layer
+                        .and_then(|layer| layer.speed_bps())
+                        .map(|speed| speed as f64)
+                });
+            let vlan_id = self.read_ethernet_vlan(node, &path);
             comm.networks.push(Network {
                 id: comm.networks.len() as u32,
                 name: short_name(node),
@@ -54,13 +70,18 @@ impl<'a> Reader<'a> {
                 medium: "Ethernet".into(),
                 can_fd: false,
                 data_rate: None,
+                vlan_id,
+                physical_layer,
                 ecus: vec![],
             });
         }
         let mut frame_nodes = self.nodes("CAN-FRAME");
         frame_nodes.extend(self.nodes("ETHERNET-FRAME"));
+        frame_nodes.extend(self.nodes("GENERIC-ETHERNET-FRAME"));
+        frame_nodes.extend(self.nodes("USER-DEFINED-ETHERNET-FRAME"));
+        frame_nodes.extend(self.nodes("IEEE1722-TP-ETHERNET-FRAME"));
         for (_, node) in &frame_nodes {
-            let is_ethernet = node.has_tag_name("ETHERNET-FRAME");
+            let is_ethernet = Self::is_ethernet_frame(*node);
             comm.frames.push(Frame {
                 id: comm.frames.len() as u32,
                 name: short_name(*node),
@@ -161,6 +182,20 @@ impl<'a> Reader<'a> {
                 .filter(|ecu| ecu.networks.contains(&network.id))
                 .map(|ecu| ecu.id)
                 .collect();
+            if network.medium.eq_ignore_ascii_case("Ethernet") && network.physical_layer.is_none()
+            {
+                network.physical_layer = network
+                    .ecus
+                    .iter()
+                    .find_map(|ecu| self.ecu_physical_layers.get(ecu).copied());
+                if network.cluster == "Ethernet"
+                    && let Some(speed) = network
+                        .physical_layer
+                        .and_then(|layer| layer.speed_bps())
+                {
+                    network.cluster = format!("Ethernet, {speed} bit/s");
+                }
+            }
         }
         let grouped: std::collections::HashSet<u32> = comm
             .groups
@@ -207,15 +242,140 @@ impl<'a> Reader<'a> {
         comm
     }
 
-    /// Read the optional Ethernet frame type. AUTOSAR puts the type on the
-    /// frame; destination MAC/VLAN belong to the connector/physical channel,
-    /// not to the frame itself.
+    /// AUTOSAR's `EthernetFrame` has no frame-type attribute. Keep the label
+    /// for display only; a legacy tool-written `FRAME-TYPE` is still accepted.
+    /// Destination MAC/VLAN belong to the connector/physical channel.
+    fn is_ethernet_frame(node: Node) -> bool {
+        [
+            "ETHERNET-FRAME",
+            "GENERIC-ETHERNET-FRAME",
+            "USER-DEFINED-ETHERNET-FRAME",
+            "IEEE1722-TP-ETHERNET-FRAME",
+        ]
+        .iter()
+        .any(|tag| node.has_tag_name(*tag))
+    }
+
     fn read_ethernet_frame(node: Node) -> EthernetFrame {
+        let kind = if node.has_tag_name("GENERIC-ETHERNET-FRAME") {
+            Some("Generic")
+        } else if node.has_tag_name("USER-DEFINED-ETHERNET-FRAME") {
+            Some("User defined")
+        } else if node.has_tag_name("IEEE1722-TP-ETHERNET-FRAME") {
+            Some("IEEE1722")
+        } else {
+            None
+        };
         EthernetFrame {
             frame_type: child_text(node, "FRAME-TYPE")
                 .map(|text| text.trim().to_string())
                 .filter(|text| !text.is_empty())
+                .or_else(|| kind.map(str::to_string))
                 .unwrap_or_else(|| "IEEE802.3".into()),
+        }
+    }
+
+    fn read_physical_layer(
+        &mut self,
+        node: Node,
+        path: &str,
+    ) -> Option<crate::model::EthernetPhysicalLayer> {
+        let raw = node
+            .descendants()
+            .find(|child| child.has_tag_name("PHYSICAL-LAYER-TYPE"))
+            .and_then(|layer| layer.text())?
+            .trim();
+        match crate::model::EthernetPhysicalLayer::from_xml(raw) {
+            Some(layer) => Some(layer),
+            None => {
+                self.report(
+                    Severity::Warning,
+                    "RXA-1142",
+                    format!(
+                        "Ethernet description {} states an unknown physical layer {raw}; it is ignored.",
+                        short_name(node)
+                    ),
+                    path,
+                );
+                None
+            }
+        }
+    }
+
+    /// The tool models one network per Ethernet cluster. Read the first VLAN
+    /// identifier from its physical channels and report an ambiguous cluster.
+    fn read_ethernet_vlan(&mut self, node: Node, path: &str) -> Option<u16> {
+        let mut ids: Vec<u16> = vec![];
+        for channel in node
+            .descendants()
+            .filter(|child| child.has_tag_name("ETHERNET-PHYSICAL-CHANNEL"))
+        {
+            let Some(config) = channel
+                .children()
+                .find(|child| child.has_tag_name("VLAN-CONFIG"))
+            else {
+                continue;
+            };
+            let Some(raw) = number(config, "VLAN-IDENTIFIER") else {
+                continue;
+            };
+            if !raw.is_finite() || raw.fract() != 0.0 || !(0.0..=4095.0).contains(&raw) {
+                self.report(
+                    Severity::Warning,
+                    "RXA-1142",
+                    format!(
+                        "Ethernet cluster {} states VLAN identifier {raw}, which is outside 0..4095; it is ignored.",
+                        short_name(node)
+                    ),
+                    path,
+                );
+                continue;
+            }
+            let id = raw as u16;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        if ids.len() > 1 {
+            self.report(
+                Severity::Warning,
+                "RXA-1143",
+                format!(
+                    "Ethernet cluster {} has several VLANs ({}); only the first is modeled as this tool's single network.",
+                    short_name(node),
+                    ids.iter()
+                        .map(u16::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                path,
+            );
+        }
+        ids.first().copied()
+    }
+
+    fn read_ecu_mac(&mut self, node: Node, path: &str) -> Option<String> {
+        let raw = node
+            .descendants()
+            .find(|child| child.has_tag_name("ETHERNET-COMMUNICATION-CONTROLLER"))
+            .and_then(|controller| {
+                child_text(controller, "MAC-UNICAST-ADDRESS")
+                    .or_else(|| child_text(controller, "MAC-ADDRESS"))
+            })?;
+        match crate::model::normalize_mac(&raw) {
+            Ok(mac) => Some(mac),
+            Err(reason) => {
+                self.report(
+                    Severity::Warning,
+                    "RXA-1142",
+                    format!(
+                        "ECU {} carries an invalid MAC address {raw}: {reason} It is ignored.",
+                        short_name(node)
+                    ),
+                    path,
+                );
+                None
+            }
         }
     }
 
@@ -588,6 +748,9 @@ impl<'a> Reader<'a> {
     ) {
         let mut frame_nodes = self.nodes("CAN-FRAME");
         frame_nodes.extend(self.nodes("ETHERNET-FRAME"));
+        frame_nodes.extend(self.nodes("GENERIC-ETHERNET-FRAME"));
+        frame_nodes.extend(self.nodes("USER-DEFINED-ETHERNET-FRAME"));
+        frame_nodes.extend(self.nodes("IEEE1722-TP-ETHERNET-FRAME"));
         for (path, frame) in frame_nodes {
             let pdu_path = below(frame, "PDU-TO-FRAME-MAPPING")
                 .and_then(|mapping| reference(mapping, "PDU-REF"))
@@ -632,6 +795,16 @@ impl<'a> Reader<'a> {
                     comm.pdus[*pdu_id as usize].frame = Some(frame_id);
                     comm.frames[frame_id as usize].pdu = *pdu_id;
                 }
+                None if comm.frames[frame_id as usize].ethernet.is_some() => self.report_action(
+                    Severity::Info,
+                    "RXA-1141",
+                    format!(
+                        "Ethernet frame {} uses frame-type-based communication or no PDU mapping, so it carries no signals in this tool.",
+                        short_name(frame)
+                    ),
+                    &path,
+                    "The frame stays visible for reference; signal traffic over Ethernet needs SocketAddress/SoAd PDU modeling, which this tool does not import yet.",
+                ),
                 None => self.report_action(
                     Severity::Warning,
                     "RXA-1103",

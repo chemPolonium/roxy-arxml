@@ -104,6 +104,26 @@ export interface TableModel {
   rows: { key: Key; cells: Cell[] }[];
 }
 
+export type ScopeDirection = "either" | "sent" | "received";
+
+export interface TableScope {
+  network: number | null;
+  ecu: number | null;
+  direction: ScopeDirection;
+}
+
+export const EMPTY_SCOPE: TableScope = {
+  network: null,
+  ecu: null,
+  direction: "either",
+};
+
+const SCOPED_PAGES: PageId[] = ["frames", "pdus", "groups", "signals"];
+
+export function scopedPage(page: PageId): boolean {
+  return SCOPED_PAGES.includes(page);
+}
+
 export function countFor(snapshot: Snapshot, page: PageId): number {
   const { counts } = snapshot;
   switch (page) {
@@ -138,7 +158,11 @@ export function countFor(snapshot: Snapshot, page: PageId): number {
   }
 }
 
-export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
+export function tableFor(
+  snapshot: Snapshot,
+  page: PageId,
+  scope: TableScope = EMPTY_SCOPE,
+): TableModel {
   const { comm, model } = snapshot;
   const pduName = (id: number) => comm.pdus.find((pdu) => pdu.id === id)?.name ?? "—";
   const frameName = (id: number | null) =>
@@ -157,8 +181,7 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
     model.interfaces.find((item) => item.id === id)?.name ?? "—";
   const names = (ids: number[], lookup: (id: number) => string) =>
     ids.length === 0 ? "—" : ids.map(lookup).join(", ");
-  const pduSenderCell = (pdu: Pdu): Cell => {
-    const ids = pdu.senders.length > 0 ? pdu.senders : pdu.sender === 0xffffffff ? [] : [pdu.sender];
+  const senderCell = (ids: number[]): Cell => {
     const labels = ids.map(ecuName).filter((name) => name !== "—");
     if (labels.length === 0) return { text: "—", tone: "muted" };
     if (labels.length === 1) return { text: labels[0] };
@@ -167,16 +190,126 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
       title: labels.join(", "),
     };
   };
+  const pduById = (id: number | null) =>
+    id == null ? undefined : comm.pdus.find((item) => item.id === id);
+  const pduRoute = (pdu: Pdu): Pdu => pduById(pdu.container) ?? pdu;
+  const addPduSenders = (ids: Set<number>, pdu: Pdu) => {
+    pdu.senders.forEach((id) => ids.add(id));
+    if (pdu.sender !== 0xffffffff) ids.add(pdu.sender);
+  };
+  const pduSenderIds = (pdu: Pdu): number[] => {
+    const route = pduRoute(pdu);
+    const ids = new Set<number>();
+    addPduSenders(ids, route);
+    addPduSenders(ids, pdu);
+    if (pdu.kind === "Container") {
+      pdu.contained.forEach((mapping) => {
+        const child = pduById(mapping.pdu);
+        if (child) addPduSenders(ids, child);
+      });
+    }
+    return [...ids];
+  };
+  const pduReceiverIds = (pdu: Pdu): number[] => {
+    const route = pduRoute(pdu);
+    const ids = new Set([...route.receivers, ...pdu.receivers]);
+    if (pdu.kind === "Container") {
+      pdu.contained.forEach((mapping) => {
+        const child = pduById(mapping.pdu);
+        child?.receivers.forEach((id) => ids.add(id));
+      });
+    }
+    return [...ids];
+  };
+  const pduNetwork = (pdu: Pdu): number | null => {
+    const frame = pduRoute(pdu).frame;
+    return frame == null
+      ? null
+      : comm.frames.find((item) => item.id === frame)?.network ?? null;
+  };
+  const frameSenderIds = (frame: (typeof comm.frames)[number]): number[] => {
+    if (frame.senders.length > 0) return frame.senders;
+    const linked = pduById(frame.pdu);
+    return linked ? pduSenderIds(linked) : [];
+  };
+  const frameReceiverIds = (frame: (typeof comm.frames)[number]): number[] => {
+    const linked = pduById(frame.pdu);
+    return linked ? pduReceiverIds(linked) : [];
+  };
+  const signalSenderIds = (signal: (typeof comm.signals)[number]): number[] => {
+    if (signal.senders.length > 0) return signal.senders;
+    const pdu = pduById(signal.pdu);
+    return pdu ? pduSenderIds(pdu) : [];
+  };
+  const signalReceiverIds = (signal: (typeof comm.signals)[number]): number[] => {
+    const pdu = pduById(signal.pdu);
+    return pdu ? pduReceiverIds(pdu) : [];
+  };
+  const groupSenderIds = (group: (typeof comm.groups)[number]): number[] =>
+    Array.from(
+      new Set(
+        group.signals.flatMap((id) => {
+          const signal = comm.signals.find((item) => item.id === id);
+          return signal ? signalSenderIds(signal) : [];
+        }),
+      ),
+    );
+  const groupReceiverIds = (group: (typeof comm.groups)[number]): number[] =>
+    Array.from(
+      new Set(
+        group.signals.flatMap((id) => {
+          const signal = comm.signals.find((item) => item.id === id);
+          return signal ? signalReceiverIds(signal) : [];
+        }),
+      ),
+    );
+  const groupNetworks = (group: (typeof comm.groups)[number]): number[] =>
+    Array.from(
+      new Set(
+        group.signals.flatMap((id) => {
+          const signal = comm.signals.find((item) => item.id === id);
+          if (!signal) return [];
+          const pdu = pduById(signal.pdu);
+          const network = pdu ? pduNetwork(pdu) : null;
+          return network == null ? [] : [network];
+        }),
+      ),
+    );
+  const withinScope = (
+    networks: number[],
+    senders: number[],
+    receivers: number[],
+  ): boolean => {
+    if (scope.network != null && !networks.includes(scope.network)) return false;
+    if (scope.ecu != null) {
+      const sent = senders.includes(scope.ecu);
+      const received = receivers.includes(scope.ecu);
+      if (scope.direction === "sent" && !sent) return false;
+      if (scope.direction === "received" && !received) return false;
+      if (scope.direction === "either" && !sent && !received) return false;
+    }
+    return true;
+  };
+  const pduSenderCell = (pdu: Pdu): Cell => senderCell(pduSenderIds(pdu));
 
   switch (page) {
     case "ecus":
       return {
-        columns: [{ label: "Name" }, { label: "Networks" }],
+        columns: [
+          { label: "Name" },
+          { label: "Networks" },
+          { label: "Ethernet MAC" },
+        ],
         rows: comm.ecus.map((ecu) => ({
           key: { kind: "Ecu", id: ecu.id },
           cells: [
             { text: ecu.name },
             { text: names(ecu.networks, networkName), tone: "muted" },
+            {
+              text: ecu.ethernet_mac ?? "—",
+              mono: ecu.ethernet_mac != null,
+              tone: "muted",
+            },
           ],
         })),
       };
@@ -186,6 +319,7 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
           { label: "Name" },
           { label: "Cluster" },
           { label: "Medium" },
+          { label: "VLAN" },
           { label: "ECUs" },
         ],
         rows: comm.networks.map((network) => ({
@@ -199,6 +333,13 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
                   ? "CAN FD"
                   : network.medium,
             },
+            {
+              text:
+                network.medium.toLowerCase() === "ethernet"
+                  ? network.vlan_id?.toString() ?? "Untagged"
+                  : "—",
+              tone: "muted",
+            },
             { text: names(network.ecus, ecuName), tone: "muted" },
           ],
         })),
@@ -209,27 +350,39 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
           { label: "Name" },
           { label: "Network" },
           { label: "PDU" },
+          { label: "Senders" },
           { label: "Address" },
           { label: "Length" },
           { label: "Cycle" },
         ],
-        rows: comm.frames.map((frame) => {
+        rows: comm.frames
+          .filter((frame) =>
+            withinScope(
+              [frame.network],
+              frameSenderIds(frame),
+              frameReceiverIds(frame),
+            ),
+          )
+          .map((frame) => {
           const frameNetwork = comm.networks.find((network) => network.id === frame.network);
           const ethernet =
             frame.ethernet != null ||
             frameNetwork?.medium.toLowerCase() === "ethernet";
+          const senderIds = frameSenderIds(frame);
           return {
             key: { kind: "Frame", id: frame.id },
             cells: [
               { text: frame.name },
               { text: networkName(frame.network), tone: "muted" },
               { text: pduName(frame.pdu), tone: "muted" },
+              senderCell(senderIds),
               {
                 text: ethernet
-                  ? `${frame.ethernet?.frame_type || "IEEE802.3"} · Ethernet`
+                  ? "—"
                   : `0x${frame.can_id.toString(16).toUpperCase()}${frame.extended ? " ext" : ""}${frame.can_fd ? " · FD" : ""}`,
-                mono: true,
-                tone: ethernet ? "accent" : undefined,
+                title: ethernet ? "Ethernet frames have no CAN ID" : undefined,
+                mono: !ethernet,
+                tone: ethernet ? "muted" : undefined,
               },
               { text: `${frame.length} B`, right: true },
               { text: frame.cycle_ms == null ? "—" : `${frame.cycle_ms} ms`, right: true },
@@ -248,23 +401,21 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
           { label: "Signals" },
           { label: "Length" },
         ],
-        rows: comm.pdus.map((pdu) => {
+        rows: comm.pdus
+          .filter((pdu) => {
+            const network = pduNetwork(pdu);
+            return withinScope(
+              network == null ? [] : [network],
+              pduSenderIds(pdu),
+              pduReceiverIds(pdu),
+            );
+          })
+          .map((pdu) => {
           const carriedBy =
             pdu.container == null
               ? null
               : comm.pdus.find((item) => item.id === pdu.container) ?? null;
-          const route = carriedBy ?? pdu;
-          const senderIds = Array.from(
-            new Set([
-              ...route.senders,
-              ...(route.sender === 0xffffffff ? [] : [route.sender]),
-              ...pdu.senders,
-              ...(pdu.sender === 0xffffffff ? [] : [pdu.sender]),
-            ]),
-          );
-          const receiverIds = Array.from(
-            new Set([...route.receivers, ...pdu.receivers]),
-          );
+          const receiverIds = pduReceiverIds(pdu);
           const signalCount =
             pdu.kind === "Container"
               ? pdu.contained.reduce(
@@ -289,7 +440,7 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
                     tone: "muted",
                   }
                 : { text: frameName(pdu.frame), tone: "muted" },
-              pduSenderCell({ ...pdu, senders: senderIds, sender: 0xffffffff }),
+              pduSenderCell(pdu),
               { text: names(receiverIds, ecuName), tone: "muted" },
               { text: `${signalCount}`, right: true },
               { text: `${pdu.length} B`, right: true },
@@ -310,7 +461,17 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
           { label: "Storage" },
           { label: "Data element" },
         ],
-        rows: comm.signals.map((signal) => {
+        rows: comm.signals
+          .filter((signal) => {
+            const pdu = pduById(signal.pdu);
+            const network = pdu ? pduNetwork(pdu) : null;
+            return withinScope(
+              network == null ? [] : [network],
+              signalSenderIds(signal),
+              signalReceiverIds(signal),
+            );
+          })
+          .map((signal) => {
           const element = elementForSignal(signal.id);
           const status = element ? statusFor(element, model) : null;
           return {
@@ -341,13 +502,21 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
     case "groups":
       return {
         columns: [{ label: "Name" }, { label: "Members" }],
-        rows: comm.groups.map((group) => ({
-          key: { kind: "SignalGroup", id: group.id },
-          cells: [
-            { text: group.name },
-            { text: names(group.signals, signalName), tone: "muted" },
-          ],
-        })),
+        rows: comm.groups
+          .filter((group) =>
+            withinScope(
+              groupNetworks(group),
+              groupSenderIds(group),
+              groupReceiverIds(group),
+            ),
+          )
+          .map((group) => ({
+            key: { kind: "SignalGroup", id: group.id },
+            cells: [
+              { text: group.name },
+              { text: names(group.signals, signalName), tone: "muted" },
+            ],
+          })),
       };
     case "interfaces":
       return {

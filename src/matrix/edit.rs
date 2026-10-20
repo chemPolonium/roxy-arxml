@@ -1,7 +1,7 @@
 //! The matrix form: create an object, then apply the validated field edits.
 
 use super::*;
-use crate::model::{ContainedPdu, ContainerHeaderType, PduKind};
+use crate::model::{ContainedPdu, ContainerHeaderType, EthernetPhysicalLayer, PduKind};
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -72,6 +72,15 @@ pub struct MatrixEdit {
     /// `Some(None)` clears the data-phase rate when CAN FD is turned off.
     #[serde(default, deserialize_with = "double_option")]
     pub data_rate: Option<Option<u64>>,
+    /// `Some(None)` makes the Ethernet channel untagged.
+    #[serde(default, deserialize_with = "double_option")]
+    pub vlan_id: Option<Option<u16>>,
+    /// `Some(None)` leaves the PHY unspecified.
+    #[serde(default, deserialize_with = "double_option")]
+    pub physical_layer: Option<Option<EthernetPhysicalLayer>>,
+    /// `Some(None)` clears the ECU's Ethernet MAC address.
+    #[serde(default, deserialize_with = "double_option")]
+    pub ethernet_mac: Option<Option<String>>,
 }
 
 /// JSON has no "missing" value, so `Option<Option<T>>` would collapse both the
@@ -161,6 +170,37 @@ pub fn apply_edit(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<
                 }
                 if let Some(ecu) = project.comm.ecu_mut(key.id) {
                     ecu.networks = ids;
+                }
+            }
+            if let Some(value) = &edit.ethernet_mac {
+                let mac = match value.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+                    Some(raw) => Some(crate::model::normalize_mac(raw)?),
+                    None => None,
+                };
+                if let Some(mac) = &mac {
+                    if project.comm.ecus.iter().any(|other| {
+                        other.id != key.id
+                            && other.ethernet_mac.as_deref() == Some(mac.as_str())
+                    }) {
+                        return Err(format!(
+                            "Ethernet MAC {mac} is already used by another ECU."
+                        ));
+                    }
+                    let on_ethernet = project.comm.ecu(key.id).is_some_and(|ecu| {
+                        ecu.networks.iter().any(|id| {
+                            project.comm.network(*id).is_some_and(|network| {
+                                network.medium.eq_ignore_ascii_case("Ethernet")
+                            })
+                        })
+                    });
+                    if !on_ethernet {
+                        return Err(
+                            "An Ethernet MAC requires the ECU to be on an Ethernet network.".into(),
+                        );
+                    }
+                }
+                if let Some(ecu) = project.comm.ecu_mut(key.id) {
+                    ecu.ethernet_mac = mac;
                 }
             }
             Ok(())
@@ -970,6 +1010,25 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
         can_fd = false;
         data_rate = None;
     }
+    let vlan_id = if ethernet {
+        match edit.vlan_id {
+            Some(value) => value,
+            None => current.vlan_id,
+        }
+    } else {
+        None
+    };
+    if vlan_id.is_some_and(|id| id > 4095) {
+        return Err("A VLAN identifier must be between 0 and 4095.".into());
+    }
+    let physical_layer = if ethernet {
+        match edit.physical_layer {
+            Some(value) => value,
+            None => current.physical_layer,
+        }
+    } else {
+        None
+    };
     if let Some(item) = project.comm.network_mut(key.id) {
         if let Some(cluster) = &edit.cluster {
             item.cluster = cluster.trim().to_string();
@@ -977,6 +1036,8 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
         item.medium = medium;
         item.can_fd = can_fd;
         item.data_rate = data_rate;
+        item.vlan_id = vlan_id;
+        item.physical_layer = physical_layer;
     }
     if let Some(ecus) = &edit.ecus {
         let mut ids = ecus.clone();

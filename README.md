@@ -75,6 +75,8 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 
 1. `Import Matrix` 选择 ARXML/DBC（可多选），或 `Load Sample`。
 2. 在左侧页面按 Communication Matrix → Networks → ECUs → Frames → PDUs → Signal Groups → Signals → Compu Methods → Units 的顺序检查矩阵。
+   Frames / PDUs / Signal Groups / Signals 页共用一条 Scope 栏，可按 Network、ECU 和
+   Sent/Received 过滤；范围在页面间保持，`Clear` 清除，右侧显示 `4 of 10 frames` 这样的计数。
 3. 在 `Mapping Rules` 选择分组、命名、类型映射，设置包路径、接口前缀和排除的 PDU。
 4. `Generate Interfaces`：生成 Interface、Data Element、Data Type，并显示逐条报告。
 5. 在 `Interfaces / Data Elements / Data Types` 检查结果；类型是按位宽猜测的会标
@@ -155,7 +157,8 @@ Container / Signal，`Frame / Container` 列显示所属容器；属性面板列
 子 PDU 的信号。Frame 仍然只有一个 PDU，在 CAN FD 下这个 PDU 可以是容器；容器只能放在 CAN FD
 帧上，子 PDU 不能直接映射到 Frame。校验覆盖：子 PDU 必须是单层 Signal PDU、Header ID 唯一且
 符合位宽、NO-HEADER 的 offset 不重叠、Header 与载荷总和不超过容器长度、容器不超过 Frame 长度。
-Save Matrix 写回 `CONTAINER-I-PDU`、`CONTAINED-I-PDU-PROPS`、所需的 PDU-TRIGGERING 和容器的
+Save Matrix 写回 `CONTAINER-I-PDU`（含 `HEADER-TYPE`、`RX-ACCEPT-CONTAINED-I-PDU`）、
+`CONTAINED-I-PDU-PROPS`（含 `COLLECTION-SEMANTICS`）、所需的 PDU-TRIGGERING 和容器的
 PDU 映射；路由写在子 PDU 的 PDU group 上，报告用 `RXA-3309` 说明这一点。
 
 当前 PDU 编辑器可以新建 Container PDU、选择 Header type，并从“未映射到 Frame 的 Signal PDU”
@@ -193,7 +196,7 @@ Signal 的布局在新建和编辑时按 AUTOSAR 约束校验：一个 Signal �
 任意两个信号的比特区间不得重叠（constr_3009）；信号结束位不能越过 PDU 长度（constr_3010）。
 违反时保存被拒绝，错误会指出冲突信号的名字和区间。导入的源文件不做改写；源数据本身如果重叠，
 需要在源数据或 PDU 编辑页修正。CAN 的 Frame↔PDU 一对一来自 constr_3036/constr_3516；CAN FD
-的 ContainerIPdu 打包尚未建模。FlexRay 不在本工具范围内。
+的 ContainerIPdu 打包见上文。FlexRay 不在本工具范围内。
 
 Units 和 Compu Methods 是与 Signal 同级的独立目录页：
 
@@ -224,14 +227,33 @@ Ethernet, 100000000 bit/s
 支持的基本模型：
 
 - 导入 `ETHERNET-CLUSTER`、`ETHERNET-FRAME`、`ETHERNET-FRAME-TRIGGERING`；
-- 帧使用 `FRAME-TYPE`（默认 `IEEE802.3`）和 `FRAME-LENGTH`，不使用 CAN ID；
+- 同时识别标准的 `GENERIC-ETHERNET-FRAME`、`USER-DEFINED-ETHERNET-FRAME` 和
+  `IEEE1722-TP-ETHERNET-FRAME`，但它们没有 PDU，只能作为帧列出（`RXA-1141`）；
+- 帧只使用 `FRAME-LENGTH`，不使用 CAN ID；AUTOSAR 的 `ETHERNET-FRAME` 没有
+  `FRAME-TYPE`，本工具不再写这个标签，`frame_type` 只作为导入后的显示标签；
 - 帧仍然映射一个 `I-SIGNAL-I-PDU`，信号、PDU、信号组和生成/导出流程与 CAN 共用；
 - 写出 `ETHERNET-CLUSTER`、`ETHERNET-FRAME`、Ethernet ECU controller/connector；
-- Ethernet 帧最长 9000 字节，PDU 最长 1500 字节。
+- Ethernet 帧最长 9000 字节，PDU 最长 1500 字节；
+- Ethernet Network 可填写 `VLAN ID`（0..4095，空表示 untagged），写出为
+  `ETHERNET-PHYSICAL-CHANNEL/VLAN-CONFIG/VLAN-IDENTIFIER`；
+- Ethernet Network 可选择 `Physical layer`（10BASE-T1S / 100BASE-T1 / 1000BASE-T1 /
+  100BASE-TX / 1000BASE-T / IEEE 802.11p）；链路速率由它决定，写到每个 Ethernet ECU 的
+  `COUPLING-PORT/PHYSICAL-LAYER-TYPE`，不再写 cluster `SPEED`；
+- ECU 可填写 unicast EUI-48 `Ethernet MAC`，统一为 `02:00:00:00:00:01` 形式，写出为
+  `ETHERNET-COMMUNICATION-CONTROLLER/MAC-UNICAST-ADDRESS`；同一矩阵内 MAC 必须唯一；
 
-当前不包含 SOME/IP、服务发现（SD）、TSN、交换机配置，也不把 MAC/VLAN 写进
-`ETHERNET-FRAME`：这些属于 Ethernet physical channel/connector 配置，不是信号帧本身。
-需要这些能力时应作为独立的服务/网络配置层扩展，而不是塞进帧名称或 PDU 字段。
+AUTOSAR 的 `ETHERNET-FRAME` 本身不能携带 `PDU-TO-FRAME-MAPPING`。本工具为了保存和重新读取矩阵，
+仍把这一帧→PDU 链接写进文件，并在 Matrix Log 中用 `RXA-3310` 说明；严格的以太网通信应在 ECU
+配置中用 `SocketAddress` / `SoAd` 描述 PDU 交换。
+
+`EthernetCluster` 的 baudrate 对以太网没有意义；链路速率由 CouplingPort 的 physical layer 决定。
+本工具把可识别的速率映射为 PHY 并写到每个 Ethernet ECU 的 coupling port；无法映射时不再写
+cluster `SPEED`，并在 Matrix Log 中用 `RXA-3308` 说明。
+Generic/User-defined/IEEE1722 帧写出时只能是基础 `ETHERNET-FRAME`，由 `RXA-3311` 记录。
+一个 Ethernet cluster 里的多个 VLAN 只会导入第一个，并给出 `RXA-1143`；当前模型保持一网络一 VLAN。
+
+当前不包含 SOME/IP、服务发现（SD）、TSN、交换机配置、IP/socket 和 CouplingPort。
+MAC/VLAN 已支持，但它们分别属于 Ethernet controller 和 physical channel，不是帧字段。
 
 ## AUTOSAR 命名
 
@@ -315,6 +337,9 @@ Ethernet, 100000000 bit/s
 | RXA-1138 | DBC 属性、初始值、环境变量和信号类型不导入 |
 | RXA-1139 | 非 UTF-8 的 DBC 按 GBK/ANSI 或 Windows-1252 读取 |
 | RXA-1140 | ContainerIPdu 结构无效：引用、Header ID、长度、offset 或非 CAN FD 帧 |
+| RXA-1141 | 标准 Ethernet 帧类型（Generic/User defined/IEEE1722）或未映射 PDU 的以太网帧，只保留显示、不产生信号 |
+| RXA-1142 | Ethernet VLAN ID 超出 0..4095、PHY 未知，或 ECU MAC 不是合法 unicast EUI-48；导入时忽略 |
+| RXA-1143 | 一个 Ethernet cluster 有多个 VLAN；当前模型只取第一个 |
 
 ### 生成报告
 
@@ -374,8 +399,11 @@ Ethernet, 100000000 bit/s
 | RXA-3305 | 单位名改写，原文保留在 DISPLAY-NAME |
 | RXA-3306 | 帧没有 PDU，写出空帧 |
 | RXA-3307 | 没有可用成员的信号组不写 |
-| RXA-3308 | 网络 Cluster 文本不是位率写法，只写介质、不写 SPEED |
+| RXA-3308 | 网络 Cluster 文本不是位率写法，或 Ethernet 速率无法映射为 PHY；只写介质、不写 SPEED |
 | RXA-3309 | 文件不携带 SWC/ECUC、UUID、原路径、初始值、数据约束、传输属性和厂商扩展 |
+| RXA-3310 | EthernetFrame 的 PDU 映射是本工具的往返扩展；AUTOSAR 要求以太网 PDU 走 SocketAddress/SoAd |
+| RXA-3311 | Generic/User defined/IEEE1722 帧只能写成基础 ETHERNET-FRAME；类型专属属性和 FRAME-TYPE 不写回 |
+| RXA-3312 | 以太网 ECU 没有 MAC 地址；写出的 Ethernet controller 不带 MAC |
 
 ## 源码结构
 

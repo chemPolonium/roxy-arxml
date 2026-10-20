@@ -845,3 +845,98 @@ fn the_sample_uses_the_documented_naming_conventions() {
         );
     }
 }
+
+#[test]
+fn ethernet_vlan_and_mac_edits_are_validated_and_normalized() {
+    let mut project = project();
+    let network = project
+        .comm
+        .networks
+        .iter()
+        .find(|network| network.medium.eq_ignore_ascii_case("Ethernet"))
+        .expect("the sample Ethernet network")
+        .id;
+    apply_edit(
+        &mut project,
+        Key::new(Kind::Network, network),
+        &MatrixEdit {
+            vlan_id: Some(Some(200)),
+            ..Default::default()
+        },
+    )
+    .expect("set the VLAN");
+    assert_eq!(project.comm.network(network).unwrap().vlan_id, Some(200));
+    assert!(
+        apply_edit(
+            &mut project,
+            Key::new(Kind::Network, network),
+            &MatrixEdit {
+                vlan_id: Some(Some(5000)),
+                ..Default::default()
+            },
+        )
+        .is_err(),
+        "a VLAN above 4095 must be refused"
+    );
+
+    let camera = project
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "CameraSensor")
+        .expect("the sample Ethernet ECU")
+        .id;
+    apply_edit(
+        &mut project,
+        Key::new(Kind::Ecu, camera),
+        &MatrixEdit {
+            ethernet_mac: Some(Some("02:00:00:00:00:0A".into())),
+            ..Default::default()
+        },
+    )
+    .expect("set a MAC with colons");
+    assert_eq!(
+        project.comm.ecu(camera).unwrap().ethernet_mac.as_deref(),
+        Some("02:00:00:00:00:0A")
+    );
+
+    let cluster_display = project
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "ClusterDisplay")
+        .expect("another Ethernet ECU")
+        .id;
+    assert!(
+        apply_edit(
+            &mut project,
+            Key::new(Kind::Ecu, cluster_display),
+            &MatrixEdit {
+                ethernet_mac: Some(Some("02-00-00-00-00-0A".into())),
+                ..Default::default()
+            },
+        )
+        .is_err(),
+        "two ECUs cannot share a MAC"
+    );
+
+    let engine = project
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "EngineControl")
+        .expect("the CAN-only ECU")
+        .id;
+    assert!(
+        apply_edit(
+            &mut project,
+            Key::new(Kind::Ecu, engine),
+            &MatrixEdit {
+                ethernet_mac: Some(Some("02-00-00-00-00-99".into())),
+                ..Default::default()
+            },
+        )
+        .is_err(),
+        "a MAC needs an Ethernet network"
+    );
+}

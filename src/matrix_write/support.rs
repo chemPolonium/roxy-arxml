@@ -1,6 +1,7 @@
 //! Package rendering and the small number/name helpers every package uses.
 
 use super::*;
+use crate::model::{EthernetPhysicalLayer, Network};
 
 pub(super) fn render_package(name: &str, tree: &Tree, depth: usize, out: &mut String) {
     let pad = "  ".repeat(depth);
@@ -80,12 +81,20 @@ pub(super) fn baud_of(cluster: &str) -> Option<u32> {
 }
 
 /// The link speed an Ethernet cluster text carries, in bit/s.
-pub(super) fn ethernet_baud_of(cluster: &str) -> Option<u64> {
+pub(super) fn ethernet_speed_of(cluster: &str) -> Option<u64> {
     cluster
         .strip_prefix("Ethernet, ")?
         .strip_suffix(" bit/s")?
         .parse()
         .ok()
+}
+
+/// The declared PHY, or the automotive single-pair PHY matching the stated speed.
+pub(super) fn ethernet_physical_layer(network: &Network) -> Option<EthernetPhysicalLayer> {
+    network.physical_layer.or_else(|| {
+        ethernet_speed_of(&network.cluster)
+            .and_then(EthernetPhysicalLayer::from_speed)
+    })
 }
 
 pub(super) fn indent_lines(text: &str, spaces: usize) -> String {

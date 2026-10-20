@@ -454,7 +454,7 @@ fn frame_properties(project: &Project, id: u32) -> Vec<Group> {
         });
     if let Some(frame_type) = ethernet_type {
         general.push(Row::new(
-            "Frame type",
+            "Ethernet kind (display)",
             Value::Text(if frame_type.is_empty() {
                 "IEEE802.3".into()
             } else {
@@ -533,25 +533,37 @@ fn ecu_properties(project: &Project, id: u32) -> Vec<Group> {
         .iter()
         .filter(|p| p.receivers.contains(&id))
         .count();
-    vec![Group::new(
-        "General",
-        vec![
-            Row::new("Name", Value::Text(ecu.name.clone())),
-            Row::new(
-                "Networks",
-                refs_value(
-                    ecu.networks
-                        .iter()
-                        .filter_map(|id| project.comm.network(*id))
-                        .map(|network| (network.name.clone(), Key::new(Kind::Network, network.id)))
-                        .collect(),
-                ),
+    let on_ethernet = ecu.networks.iter().any(|id| {
+        project
+            .comm
+            .network(*id)
+            .is_some_and(|network| network.medium.eq_ignore_ascii_case("Ethernet"))
+    });
+    let mut rows = vec![
+        Row::new("Name", Value::Text(ecu.name.clone())),
+        Row::new(
+            "Networks",
+            refs_value(
+                ecu.networks
+                    .iter()
+                    .filter_map(|id| project.comm.network(*id))
+                    .map(|network| (network.name.clone(), Key::new(Kind::Network, network.id)))
+                    .collect(),
             ),
-            Row::new("Sent PDUs", Value::Text(sent.to_string())),
-            Row::new("Received PDUs", Value::Text(received.to_string())),
-            Row::new("In export", Value::Bool(project.export_ecus.contains(&id))),
-        ],
-    )]
+        ),
+        Row::new("Sent PDUs", Value::Text(sent.to_string())),
+        Row::new("Received PDUs", Value::Text(received.to_string())),
+        Row::new("In export", Value::Bool(project.export_ecus.contains(&id))),
+    ];
+    if let Some(mac) = &ecu.ethernet_mac {
+        rows.push(Row::new("Ethernet MAC", Value::Text(mac.clone())));
+    } else if on_ethernet {
+        rows.push(
+            Row::new("Ethernet MAC", Value::Empty)
+                .tip("Set a unicast MAC address in the ECU editor."),
+        );
+    }
+    vec![Group::new("General", rows)]
 }
 
 fn network_properties(project: &Project, id: u32) -> Vec<Group> {
@@ -576,8 +588,24 @@ fn network_properties(project: &Project, id: u32) -> Vec<Group> {
                     .unwrap_or(Value::Empty),
             ));
         }
-    } else if let Some(rate) = cluster_rate(&network.cluster) {
-        rows.push(Row::new("Link speed", Value::Text(bit_rate(rate))));
+    } else {
+        if let Some(rate) = cluster_rate(&network.cluster) {
+            rows.push(Row::new("Link speed", Value::Text(bit_rate(rate))));
+        }
+        rows.push(Row::new(
+            "VLAN",
+            network
+                .vlan_id
+                .map(|id| Value::Text(id.to_string()))
+                .unwrap_or_else(|| Value::Text("Untagged".into())),
+        ));
+        rows.push(Row::new(
+            "Physical layer",
+            network
+                .physical_layer
+                .map(|layer| Value::Text(layer.label().into()))
+                .unwrap_or(Value::Empty),
+        ));
     }
     rows.push(Row::new("ECUs", ecu_refs(project, &network.ecus)));
     vec![Group::new("General", rows)]
