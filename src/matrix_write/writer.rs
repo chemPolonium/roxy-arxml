@@ -10,8 +10,15 @@ fn routed_senders(comm: &Comm, pdu: &Pdu) -> Vec<EcuId> {
     if pdu.kind == PduKind::Container {
         return vec![];
     }
+    if pdu.kind == PduKind::Multiplexed {
+        let mut senders = comm.pdu_relation_senders(pdu.id);
+        senders.sort_unstable();
+        senders.dedup();
+        return senders;
+    }
     let mut senders = comm
         .pdu_container(pdu.id)
+        .or_else(|| comm.multiplexed_parent(pdu.id))
         .map(|id| comm.pdu_relation_senders(id))
         .unwrap_or_default();
     senders.extend(comm.pdu_relation_senders(pdu.id));
@@ -24,8 +31,15 @@ fn routed_receivers(comm: &Comm, pdu: &Pdu) -> Vec<EcuId> {
     if pdu.kind == PduKind::Container {
         return vec![];
     }
+    if pdu.kind == PduKind::Multiplexed {
+        let mut receivers = comm.pdu_relation_receivers(pdu.id);
+        receivers.sort_unstable();
+        receivers.dedup();
+        return receivers;
+    }
     let mut receivers = comm
         .pdu_container(pdu.id)
+        .or_else(|| comm.multiplexed_parent(pdu.id))
         .map(|id| comm.pdu_relation_receivers(id))
         .unwrap_or_default();
     receivers.extend(comm.pdu_relation_receivers(pdu.id));
@@ -426,6 +440,174 @@ impl<'a> MatrixWriter<'a> {
             }
         }
         self.validate_containers();
+        self.validate_multiplexed();
+    }
+
+    fn validate_multiplexed(&mut self) {
+        for pdu in self.comm.pdus.clone() {
+            if pdu.kind == PduKind::Multiplexed {
+                let Some(selector) = &pdu.selector else {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Multiplexed PDU {}", pdu.name),
+                        "It has no selector field.",
+                    );
+                    continue;
+                };
+                if !(1..=16).contains(&selector.length) {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Multiplexed PDU {}", pdu.name),
+                        format!(
+                            "Its selector field is {} bit(s) long; AUTOSAR allows 1 to 16.",
+                            selector.length
+                        ),
+                    );
+                }
+                if u64::from(selector.start_bit) + u64::from(selector.length)
+                    > u64::from(pdu.length) * 8
+                {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Multiplexed PDU {}", pdu.name),
+                        "Its selector field does not fit the PDU length.",
+                    );
+                }
+                let parts: Vec<_> = self
+                    .comm
+                    .multiplexed_parts(pdu.id)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+                let dynamic: Vec<_> = parts
+                    .iter()
+                    .filter(|part| part.selector_code.is_some())
+                    .collect();
+                if dynamic.is_empty() {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Multiplexed PDU {}", pdu.name),
+                        "It has no dynamic part.",
+                    );
+                }
+                let mut codes = HashSet::new();
+                for part in &parts {
+                    if let Some(code) = part.selector_code
+                        && !codes.insert(code)
+                    {
+                        self.block(
+                            Some(Key::new(Kind::Pdu, pdu.id)),
+                            &format!("Multiplexed PDU {}", pdu.name),
+                            format!("Selector code {code} is used more than once."),
+                        );
+                    }
+                    let Some(child) = self.comm.pdu(part.part) else {
+                        self.block(
+                            Some(Key::new(Kind::Pdu, pdu.id)),
+                            &format!("Multiplexed PDU {}", pdu.name),
+                            "A part PDU is no longer in the matrix.",
+                        );
+                        continue;
+                    };
+                    if child.kind != PduKind::Signal {
+                        self.block(
+                            Some(Key::new(Kind::Pdu, pdu.id)),
+                            &format!("Multiplexed PDU {}", pdu.name),
+                            format!("Part {} is not an I-SIGNAL-I-PDU.", child.name),
+                        );
+                    }
+                    if child.length > pdu.length {
+                        self.block(
+                            Some(Key::new(Kind::Pdu, pdu.id)),
+                            &format!("Multiplexed PDU {}", pdu.name),
+                            format!(
+                                "Part {} is {} byte(s) long, but the multiplexed PDU is only {}.",
+                                child.name, child.length, pdu.length
+                            ),
+                        );
+                    }
+                    if self.comm.pdu_frame(child.id).is_some() {
+                        self.block(
+                            Some(Key::new(Kind::Pdu, pdu.id)),
+                            &format!("Multiplexed PDU {}", pdu.name),
+                            format!("Part {} is also mapped to a frame.", child.name),
+                        );
+                    }
+                    if self.comm.contained_mapping(child.id).is_some() {
+                        self.block(
+                            Some(Key::new(Kind::Pdu, pdu.id)),
+                            &format!("Multiplexed PDU {}", pdu.name),
+                            format!("Part {} is also contained in a container.", child.name),
+                        );
+                    }
+                    if part.selector_code.is_some() {
+                        let selector_range = u64::from(selector.start_bit)
+                            ..u64::from(selector.start_bit) + u64::from(selector.length);
+                        for mapping in self
+                            .comm
+                            .isignal_pdu_mappings
+                            .iter()
+                            .filter(|mapping| mapping.pdu == child.id)
+                        {
+                            if Some(mapping.isignal) == selector.signal {
+                                continue;
+                            }
+                            if let Some(signal) = self.comm.signal(mapping.isignal) {
+                                let range = u64::from(mapping.start_bit)
+                                    ..u64::from(mapping.start_bit) + u64::from(signal.length);
+                                if range.start < selector_range.end
+                                    && selector_range.start < range.end
+                                {
+                                    self.block(
+                                        Some(Key::new(Kind::Pdu, pdu.id)),
+                                        &format!("Multiplexed PDU {}", pdu.name),
+                                        format!(
+                                            "Signal {} in part {} overlaps the selector field.",
+                                            signal.name, child.name
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                let selector_mapped = selector.signal.is_some_and(|signal| {
+                    self.comm
+                        .signal(signal)
+                        .is_some_and(|signal| signal.length == selector.length)
+                        && dynamic.iter().any(|part| {
+                            self.comm.isignal_pdu_mappings.iter().any(|mapping| {
+                                mapping.pdu == part.part
+                                    && mapping.isignal == signal
+                                    && mapping.start_bit == selector.start_bit
+                            })
+                        })
+                });
+                if !selector_mapped {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Multiplexed PDU {}", pdu.name),
+                        "No dynamic part maps a selector signal at the selector field.",
+                    );
+                }
+            }
+            if self.comm.multiplexed_parent(pdu.id).is_some() {
+                if pdu.kind != PduKind::Signal {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("PDU {}", pdu.name),
+                        "A multiplexed part must stay an I-SIGNAL-I-PDU.",
+                    );
+                }
+                if self.comm.pdu_frame(pdu.id).is_some() {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("PDU {}", pdu.name),
+                        "It is part of a multiplexed PDU and cannot also be mapped to a frame.",
+                    );
+                }
+            }
+        }
     }
 
     fn validate_containers(&mut self) {
@@ -473,12 +655,12 @@ impl<'a> MatrixWriter<'a> {
                     );
                     continue;
                 };
-                if child.kind == PduKind::Container {
+                if child.kind != PduKind::Signal {
                     self.block(
                         Some(Key::new(Kind::Pdu, pdu.id)),
                         &format!("Container {}", pdu.name),
                         format!(
-                            "It contains another container, {}, which is not supported.",
+                            "It contains {}, which is not a signal PDU.",
                             child.name
                         ),
                     );
@@ -986,6 +1168,69 @@ impl<'a> MatrixWriter<'a> {
                 self.tree.push(&["Matrix", "Pdus"], xml);
                 continue;
             }
+            if pdu.kind == PduKind::Multiplexed {
+                let mut xml = format!(
+                    "<MULTIPLEXED-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <LENGTH>{}</LENGTH>\n",
+                    pdu.length
+                );
+                let parts: Vec<_> = self
+                    .comm
+                    .multiplexed_parts(pdu.id)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+                let dynamic: Vec<_> = parts
+                    .iter()
+                    .filter(|part| part.selector_code.is_some())
+                    .collect();
+                if !dynamic.is_empty() {
+                    xml.push_str("  <DYNAMIC-PARTS>\n    <DYNAMIC-PART>\n      <DYNAMIC-PART-ALTERNATIVES>\n");
+                    for part in dynamic {
+                        let Some(path) = self.pdu_paths.get(&part.part) else {
+                            continue;
+                        };
+                        let _ = write!(
+                            xml,
+                            "        <DYNAMIC-PART-ALTERNATIVE>\n          <I-PDU-REF DEST=\"I-SIGNAL-I-PDU\">{path}</I-PDU-REF>\n          <INITIAL-DYNAMIC-PART>{}</INITIAL-DYNAMIC-PART>\n          <SELECTOR-FIELD-CODE>{}</SELECTOR-FIELD-CODE>\n        </DYNAMIC-PART-ALTERNATIVE>\n",
+                            part.initial,
+                            part.selector_code.unwrap_or_default()
+                        );
+                    }
+                    xml.push_str("      </DYNAMIC-PART-ALTERNATIVES>\n    </DYNAMIC-PART>\n  </DYNAMIC-PARTS>\n");
+                }
+                if let Some(selector) = &pdu.selector {
+                    let _ = write!(
+                        xml,
+                        "  <SELECTOR-FIELD-BYTE-ORDER>{}</SELECTOR-FIELD-BYTE-ORDER>\n  <SELECTOR-FIELD-LENGTH>{}</SELECTOR-FIELD-LENGTH>\n  <SELECTOR-FIELD-START-POSITION>{}</SELECTOR-FIELD-START-POSITION>\n",
+                        match selector.byte_order {
+                            ByteOrder::MostSignificantFirst => "MOST-SIGNIFICANT-BYTE-FIRST",
+                            ByteOrder::LeastSignificantFirst => "MOST-SIGNIFICANT-BYTE-LAST",
+                        },
+                        selector.length,
+                        selector.start_bit
+                    );
+                }
+                let static_parts: Vec<_> = parts
+                    .iter()
+                    .filter(|part| part.selector_code.is_none())
+                    .collect();
+                if !static_parts.is_empty() {
+                    xml.push_str("  <STATIC-PARTS>\n");
+                    for part in static_parts {
+                        let Some(path) = self.pdu_paths.get(&part.part) else {
+                            continue;
+                        };
+                        let _ = write!(
+                            xml,
+                            "    <STATIC-PART>\n      <I-PDU-REF DEST=\"I-SIGNAL-I-PDU\">{path}</I-PDU-REF>\n    </STATIC-PART>\n"
+                        );
+                    }
+                    xml.push_str("  </STATIC-PARTS>\n");
+                }
+                xml.push_str("</MULTIPLEXED-I-PDU>");
+                self.tree.push(&["Matrix", "Pdus"], xml);
+                continue;
+            }
             let mut xml = format!(
                 "<I-SIGNAL-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <LENGTH>{}</LENGTH>\n",
                 pdu.length
@@ -1032,40 +1277,71 @@ impl<'a> MatrixWriter<'a> {
                 );
             }
             let signals = self.comm.pdu_direct_signal_ids(pdu.id);
-            if !signals.is_empty() {
-                xml.push_str("  <I-SIGNAL-TO-PDU-MAPPINGS>\n");
-                for id in signals {
-                    if self.comm.signal(id).is_none() {
-                        continue;
-                    }
-                    let signal_short = &self.signal_short[&id];
-                    let signal_path = &self.signal_paths[&id];
-                    let byte_order = self
-                        .signal_order
-                        .get(&id)
-                        .copied()
-                        .unwrap_or(ByteOrder::LeastSignificantFirst);
-                    let start_bit = self.signal_start.get(&id).copied().unwrap_or(0);
-                    let update = self
-                        .signal_update
-                        .get(&id)
-                        .copied()
-                        .flatten()
-                        .map(|bit| {
-                            format!(
-                                "      <UPDATE-INDICATION-BIT-POSITION>{bit}</UPDATE-INDICATION-BIT-POSITION>\n"
-                            )
-                        })
-                        .unwrap_or_default();
-                    let _ = write!(
-                        xml,
-                        "    <I-SIGNAL-TO-I-PDU-MAPPING>\n      <SHORT-NAME>{signal_short}</SHORT-NAME>\n      <I-SIGNAL-REF DEST=\"I-SIGNAL\">{signal_path}</I-SIGNAL-REF>\n      <PACKING-BYTE-ORDER>{}</PACKING-BYTE-ORDER>\n      <START-POSITION>{start_bit}</START-POSITION>\n{update}    </I-SIGNAL-TO-I-PDU-MAPPING>\n",
-                        match byte_order {
-                            ByteOrder::MostSignificantFirst => "MOST-SIGNIFICANT-BYTE-FIRST",
-                            ByteOrder::LeastSignificantFirst => "MOST-SIGNIFICANT-BYTE-LAST",
-                        },
-                    );
+            let mut mappings_xml = String::new();
+            for id in &signals {
+                if self.comm.signal(*id).is_none() {
+                    continue;
                 }
+                let signal_short = &self.signal_short[id];
+                let signal_path = &self.signal_paths[id];
+                let byte_order = self
+                    .signal_order
+                    .get(id)
+                    .copied()
+                    .unwrap_or(ByteOrder::LeastSignificantFirst);
+                let start_bit = self.signal_start.get(id).copied().unwrap_or(0);
+                let update = self
+                    .signal_update
+                    .get(id)
+                    .copied()
+                    .flatten()
+                    .map(|bit| {
+                        format!(
+                            "      <UPDATE-INDICATION-BIT-POSITION>{bit}</UPDATE-INDICATION-BIT-POSITION>\n"
+                        )
+                    })
+                    .unwrap_or_default();
+                let _ = write!(
+                    mappings_xml,
+                    "    <I-SIGNAL-TO-I-PDU-MAPPING>\n      <SHORT-NAME>{signal_short}</SHORT-NAME>\n      <I-SIGNAL-REF DEST=\"I-SIGNAL\">{signal_path}</I-SIGNAL-REF>\n      <PACKING-BYTE-ORDER>{}</PACKING-BYTE-ORDER>\n      <START-POSITION>{start_bit}</START-POSITION>\n{update}    </I-SIGNAL-TO-I-PDU-MAPPING>\n",
+                    match byte_order {
+                        ByteOrder::MostSignificantFirst => "MOST-SIGNIFICANT-BYTE-FIRST",
+                        ByteOrder::LeastSignificantFirst => "MOST-SIGNIFICANT-BYTE-LAST",
+                    },
+                );
+            }
+            // AUTOSAR states the selector signal in every dynamic part. The
+            // model keeps one mapping; the writer repeats it into the other
+            // variants so readers can identify the selector from each layout.
+            if let Some(parent_id) = self.comm.multiplexed_parent(pdu.id)
+                && self
+                    .comm
+                    .multiplexed_parts(parent_id)
+                    .iter()
+                    .any(|part| part.part == pdu.id && part.selector_code.is_some())
+                && let Some(selector) = self
+                    .comm
+                    .pdu(parent_id)
+                    .and_then(|parent| parent.selector.clone())
+                && let Some(signal_id) = selector.signal
+                && !signals.contains(&signal_id)
+                && self.comm.signal(signal_id).is_some()
+            {
+                let signal_short = &self.signal_short[&signal_id];
+                let signal_path = &self.signal_paths[&signal_id];
+                let _ = write!(
+                    mappings_xml,
+                    "    <I-SIGNAL-TO-I-PDU-MAPPING>\n      <SHORT-NAME>{signal_short}</SHORT-NAME>\n      <I-SIGNAL-REF DEST=\"I-SIGNAL\">{signal_path}</I-SIGNAL-REF>\n      <PACKING-BYTE-ORDER>{}</PACKING-BYTE-ORDER>\n      <START-POSITION>{}</START-POSITION>\n    </I-SIGNAL-TO-I-PDU-MAPPING>\n",
+                    match selector.byte_order {
+                        ByteOrder::MostSignificantFirst => "MOST-SIGNIFICANT-BYTE-FIRST",
+                        ByteOrder::LeastSignificantFirst => "MOST-SIGNIFICANT-BYTE-LAST",
+                    },
+                    selector.start_bit
+                );
+            }
+            if !mappings_xml.is_empty() {
+                xml.push_str("  <I-SIGNAL-TO-PDU-MAPPINGS>\n");
+                xml.push_str(&mappings_xml);
                 xml.push_str("  </I-SIGNAL-TO-PDU-MAPPINGS>\n");
             }
             xml.push_str("</I-SIGNAL-I-PDU>");
@@ -1135,6 +1411,12 @@ impl<'a> MatrixWriter<'a> {
                     .is_some_and(|pdu| pdu.kind == PduKind::Container)
                 {
                     "CONTAINER-I-PDU"
+                } else if self
+                    .comm
+                    .pdu(pdu_id)
+                    .is_some_and(|pdu| pdu.kind == PduKind::Multiplexed)
+                {
+                    "MULTIPLEXED-I-PDU"
                 } else {
                     "I-SIGNAL-I-PDU"
                 };
@@ -1345,6 +1627,7 @@ impl<'a> MatrixWriter<'a> {
                     .iter()
                     .filter(|pdu| {
                         pdu.kind != PduKind::Container
+                            && self.comm.multiplexed_parent(pdu.id).is_none()
                             && match direction {
                                 "OUT" => routed_senders(self.comm, pdu).contains(&ecu.id),
                                 _ => routed_receivers(self.comm, pdu).contains(&ecu.id),
@@ -1363,9 +1646,16 @@ impl<'a> MatrixWriter<'a> {
                     let Some(path) = self.pdu_paths.get(&id) else {
                         continue;
                     };
+                    let dest = if self.comm.pdu(id).is_some_and(|pdu| {
+                        pdu.kind == PduKind::Multiplexed
+                    }) {
+                        "MULTIPLEXED-I-PDU"
+                    } else {
+                        "I-SIGNAL-I-PDU"
+                    };
                     let _ = write!(
                         xml,
-                        "    <I-SIGNAL-I-PDU-REF-CONDITIONAL>\n      <I-SIGNAL-I-PDU-REF DEST=\"I-SIGNAL-I-PDU\">{path}</I-SIGNAL-I-PDU-REF>\n    </I-SIGNAL-I-PDU-REF-CONDITIONAL>\n"
+                        "    <I-SIGNAL-I-PDU-REF-CONDITIONAL>\n      <I-SIGNAL-I-PDU-REF DEST=\"{dest}\">{path}</I-SIGNAL-I-PDU-REF>\n    </I-SIGNAL-I-PDU-REF-CONDITIONAL>\n"
                     );
                 }
                 xml.push_str("  </I-SIGNAL-I-PDUS>\n</I-SIGNAL-I-PDU-GROUP>");

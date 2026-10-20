@@ -563,6 +563,8 @@ table.comm-grid { width: max-content; min-width: 100%; border-spacing: 0; }
 .contained-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .contained-row input { height: 28px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: #ffffff; }
 .contained-row button { padding: 2px 6px; }
+.multiplexed-row { grid-template-columns: minmax(0, 1fr) 72px 76px 26px; }
+.multiplexed-row .check { white-space: nowrap; }
 
 @media (max-width: 1040px) {
   .rules-page { grid-template-columns: 1fr; }

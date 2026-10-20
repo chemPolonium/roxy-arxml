@@ -18,7 +18,7 @@ use crate::arxml::{Import, SourceFormat, fingerprint};
 use crate::model::{
     ByteOrder, Comm, Diagnostic, Ecu, EcuId, Frame, FrameId, FramePduMapping, FramePduMappingId,
     IsignalId, IsignalPduMapping, IsignalPduMappingId, Key, Kind, Network, NetworkId, Pdu, PduId,
-    Phase, Severity, Signal, SignalGroup, SignalGroupId,
+    PduKind, Phase, SelectorField, Severity, Signal, SignalGroup, SignalGroupId,
 };
 
 /// Read one DBC file. A DBC is one CAN network; the file stem names it.
@@ -83,6 +83,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
     let mut used_group_names: HashSet<String> = HashSet::new();
     let mut multiplexed_signals = 0usize;
     let mut multiplexed_messages: HashSet<MessageId> = HashSet::new();
+    let mut nested_multiplexed = 0usize;
     let mut mixed_receiver_messages = 0usize;
     let mut dropped_comments = 0usize;
     let mut multiple_transmitters = 0usize;
@@ -119,7 +120,6 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             }
         };
         let frame_id = comm.frames.len() as u32;
-        let pdu_id = comm.pdus.len() as u32;
         let can_id = match message.id {
             MessageId::Standard(id) => u32::from(id),
             MessageId::Extended(id) => id,
@@ -136,19 +136,115 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             can_fd: can_fd && length > 8,
             ethernet: None,
         });
+        let selector = message.signals.iter().find(|signal| {
+            matches!(
+                signal.multiplexer_indicator,
+                MultiplexIndicator::Multiplexor
+                    | MultiplexIndicator::MultiplexorAndMultiplexedSignal(_)
+            )
+        });
+        let variant_codes: std::collections::BTreeSet<u64> = message
+            .signals
+            .iter()
+            .filter_map(|signal| match signal.multiplexer_indicator {
+                MultiplexIndicator::MultiplexedSignal(code)
+                | MultiplexIndicator::MultiplexorAndMultiplexedSignal(code) => Some(code),
+                _ => None,
+            })
+            .collect();
+        let has_plain = message
+            .signals
+            .iter()
+            .any(|signal| matches!(signal.multiplexer_indicator, MultiplexIndicator::Plain));
+        let is_multiplexed = selector.is_some() && !variant_codes.is_empty();
+
+        let pdu_id = comm.pdus.len() as u32;
+        let mut variant_pdu: HashMap<u64, u32> = HashMap::new();
+        let mut static_pdu = None;
+        if is_multiplexed {
+            let selector = selector.expect("checked above");
+            comm.pdus.push(Pdu {
+                id: PduId(pdu_id),
+                name: message.name.clone(),
+                length,
+                kind: PduKind::Multiplexed,
+                header_type: Default::default(),
+                selector: Some(SelectorField {
+                    start_bit: selector.start_bit as u32,
+                    length: selector.size as u32,
+                    byte_order: match selector.byte_order {
+                        can_dbc::ByteOrder::LittleEndian => ByteOrder::LeastSignificantFirst,
+                        can_dbc::ByteOrder::BigEndian => ByteOrder::MostSignificantFirst,
+                    },
+                    signal: None,
+                }),
+            });
+            for code in &variant_codes {
+                let id = comm.pdus.len() as u32;
+                comm.pdus.push(Pdu {
+                    id: PduId(id),
+                    name: format!("{}_m{}", message.name, code),
+                    length,
+                    kind: PduKind::Signal,
+                    header_type: Default::default(),
+                    selector: None,
+                });
+                variant_pdu.insert(*code, id);
+                provenance.insert(
+                    Key::new(Kind::Pdu, id),
+                    (
+                        file.to_string(),
+                        format!("multiplexed variant m{code} of {}", message.name),
+                    ),
+                );
+            }
+            if has_plain {
+                let id = comm.pdus.len() as u32;
+                comm.pdus.push(Pdu {
+                    id: PduId(id),
+                    name: format!("{}_static", message.name),
+                    length,
+                    kind: PduKind::Signal,
+                    header_type: Default::default(),
+                    selector: None,
+                });
+                static_pdu = Some(id);
+                provenance.insert(
+                    Key::new(Kind::Pdu, id),
+                    (
+                        file.to_string(),
+                        format!("static part of {}", message.name),
+                    ),
+                );
+            }
+            let parts: Vec<(PduId, Option<u32>, bool)> = variant_codes
+                .iter()
+                .map(|code| {
+                    (
+                        PduId(variant_pdu[code]),
+                        Some(*code as u32),
+                        Some(*code) == variant_codes.iter().next().copied(),
+                    )
+                })
+                .chain(static_pdu.map(|id| (PduId(id), None, false)))
+                .collect();
+            comm.replace_multiplexed_parts(PduId(pdu_id), &parts);
+        } else {
+            comm.pdus.push(Pdu {
+                id: PduId(pdu_id),
+                name: message.name.clone(),
+                length,
+                kind: Default::default(),
+                header_type: Default::default(),
+                selector: None,
+            });
+        }
         comm.frame_pdu_mappings.push(FramePduMapping {
             id: FramePduMappingId(comm.frame_pdu_mappings.len() as u32),
             frame: FrameId(frame_id),
             pdu: PduId(pdu_id),
             start_position: 0,
             byte_order: ByteOrder::LeastSignificantFirst,
-        });
-        comm.pdus.push(Pdu {
-            id: PduId(pdu_id),
-            name: message.name.clone(),
-            length,
-            kind: Default::default(),
-            header_type: Default::default(),
         });
         pdu_by_message.insert(message.id, pdu_id);
         provenance.insert(key, (file.to_string(), frame_path.clone()));
@@ -191,12 +287,18 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
         let mut signal_ids = vec![];
         let mut signal_by_name: HashMap<String, u32> = HashMap::new();
         let mut receiver_sets: Vec<Vec<String>> = vec![];
+        let mut selector_id = None;
         for signal in &message.signals {
-            if matches!(signal.multiplexer_indicator, MultiplexIndicator::Plain) {
-                // ordinary
-            } else {
+            let multiplexer = &signal.multiplexer_indicator;
+            if !matches!(multiplexer, MultiplexIndicator::Plain) {
                 multiplexed_signals += 1;
                 multiplexed_messages.insert(message.id);
+            }
+            if matches!(
+                multiplexer,
+                MultiplexIndicator::MultiplexorAndMultiplexedSignal(_)
+            ) {
+                nested_multiplexed += 1;
             }
             if signal.size == 0 || signal.size > 64 {
                 let mut line = diagnostic(
@@ -283,10 +385,31 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                     .map(str::to_string),
                 duplicate_of: None,
             });
+            let signal_pdu = if is_multiplexed {
+                match multiplexer {
+                    MultiplexIndicator::Plain => static_pdu.unwrap_or(pdu_id),
+                    MultiplexIndicator::MultiplexedSignal(code)
+                    | MultiplexIndicator::MultiplexorAndMultiplexedSignal(code) => {
+                        variant_pdu.get(code).copied().unwrap_or(pdu_id)
+                    }
+                    MultiplexIndicator::Multiplexor => variant_pdu
+                        .iter()
+                        .min_by_key(|(code, _)| **code)
+                        .map(|(_, id)| *id)
+                        .unwrap_or(pdu_id),
+                }
+            } else {
+                pdu_id
+            };
+            if is_multiplexed
+                && selector.is_some_and(|selector| selector.name == signal.name)
+            {
+                selector_id = Some(id);
+            }
             comm.isignal_pdu_mappings.push(IsignalPduMapping {
                 id: IsignalPduMappingId(comm.isignal_pdu_mappings.len() as u32),
                 isignal: IsignalId(id),
-                pdu: PduId(pdu_id),
+                pdu: PduId(signal_pdu),
                 start_bit: signal.start_bit as u32,
                 byte_order,
                 update_bit: None,
@@ -312,6 +435,12 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                 ));
             }
             signal_ids.push(id);
+        }
+        if let Some(selector_id) = selector_id
+            && let Some(parent) = comm.pdu_mut(pdu_id)
+            && let Some(selector) = parent.selector.as_mut()
+        {
+            selector.signal = Some(IsignalId(selector_id));
         }
 
         if receiver_sets
@@ -457,6 +586,10 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
     let senderless = comm
         .pdus
         .iter()
+        .filter(|pdu| {
+            comm.pdu_container(pdu.id).is_none()
+                && comm.multiplexed_parent(pdu.id).is_none()
+        })
         .filter(|pdu| comm.pdu_relation_senders(pdu.id).is_empty())
         .count();
     if senderless > 0 {
@@ -475,21 +608,27 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
         diagnostics.push(line);
     }
     if multiplexed_signals > 0 {
+        let severity = if nested_multiplexed > 0 {
+            Severity::Warning
+        } else {
+            Severity::Info
+        };
         let mut line = diagnostic(
-            Severity::Warning,
+            severity,
             "RXA-1131",
             None,
             format!(
-                "{multiplexed_signals} multiplexed signal(s) in {} message(s) were imported as ordinary signals; the multiplexer condition is not part of the model.",
+                "{multiplexed_signals} multiplexed signal(s) in {} message(s) were imported as Multiplexed-I-PDU static and dynamic parts.",
                 multiplexed_messages.len()
             ),
             Some(file),
             None,
         );
-        line.suggested_action = Some(
-            "Exclude those messages under Mapping Rules / Signal selection, or accept that every multiplexed signal becomes a data element."
-                .into(),
-        );
+        line.suggested_action = Some(if nested_multiplexed > 0 {
+            "Nested multiplexers are flattened into their outer selector code; review those signals on the PDUs page.".into()
+        } else {
+            "Review the selector field and dynamic parts on the PDUs page.".into()
+        });
         diagnostics.push(line);
     }
     if mixed_receiver_messages > 0 {

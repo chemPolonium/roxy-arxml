@@ -391,6 +391,7 @@ fn pdu_properties(project: &Project, id: PduId) -> Vec<Group> {
             Value::Text(match pdu.kind {
                 PduKind::Signal => "Signal PDU".into(),
                 PduKind::Container => "Container PDU".into(),
+                PduKind::Multiplexed => "Multiplexed PDU".into(),
             }),
         ),
         Row::new(
@@ -412,6 +413,19 @@ fn pdu_properties(project: &Project, id: PduId) -> Vec<Group> {
             },
         ));
     }
+    if let Some(parent) = project
+        .comm
+        .multiplexed_parent(id)
+        .and_then(|parent| project.comm.pdu(parent))
+    {
+        mapping.push(Row::new(
+            "Multiplexed part of",
+            Value::Ref {
+                label: parent.name.clone(),
+                target: Key::new(Kind::Pdu, parent.id),
+            },
+        ));
+    }
     if pdu.kind == PduKind::Container {
         mapping.push(Row::new(
             "Header type",
@@ -420,6 +434,30 @@ fn pdu_properties(project: &Project, id: PduId) -> Vec<Group> {
                 ContainerHeaderType::Long => "Long header".into(),
                 ContainerHeaderType::None => "No header".into(),
             }),
+        ));
+    }
+    if pdu.kind == PduKind::Multiplexed
+        && let Some(selector) = &pdu.selector
+    {
+        mapping.push(Row::new(
+            "Selector",
+            Value::Text(format!(
+                "bits {}..{} / {}",
+                selector.start_bit,
+                selector.start_bit + selector.length,
+                selector.byte_order.label()
+            )),
+        ));
+        mapping.push(Row::new(
+            "Selector signal",
+            selector
+                .signal
+                .and_then(|id| project.comm.signal(id))
+                .map(|signal| Value::Ref {
+                    label: signal.name.clone(),
+                    target: Key::new(Kind::Signal, signal.id),
+                })
+                .unwrap_or(Value::Empty),
         ));
     }
     mapping.extend([
@@ -464,6 +502,35 @@ fn pdu_properties(project: &Project, id: PduId) -> Vec<Group> {
                             target: Key::new(Kind::Pdu, child.id),
                         },
                     )
+                })
+                .collect(),
+        ));
+    }
+    if pdu.kind == PduKind::Multiplexed {
+        groups.push(Group::new(
+            "Multiplexed parts",
+            project
+                .comm
+                .multiplexed_parts(id)
+                .into_iter()
+                .filter_map(|part| {
+                    project.comm.pdu(part.part).map(|child| {
+                        let label = match part.selector_code {
+                            Some(code) => format!(
+                                "{} · m{code}{}",
+                                child.name,
+                                if part.initial { " · initial" } else { "" }
+                            ),
+                            None => format!("{} · static", child.name),
+                        };
+                        Row::new(
+                            "",
+                            Value::Ref {
+                                label,
+                                target: Key::new(Kind::Pdu, child.id),
+                            },
+                        )
+                    })
                 })
                 .collect(),
         ));

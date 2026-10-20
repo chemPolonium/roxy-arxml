@@ -99,6 +99,7 @@ impl<'a> Reader<'a> {
                 length: number(node, "LENGTH").unwrap_or_default() as u32,
                 kind: PduKind::Signal,
                 header_type: ContainerHeaderType::Short,
+                selector: None,
             });
         }
         // The system description separates the logical signal from the network
@@ -125,6 +126,28 @@ impl<'a> Reader<'a> {
                 length: number(*node, "LENGTH").unwrap_or_default() as u32,
                 kind: PduKind::Container,
                 header_type,
+                selector: None,
+            });
+        }
+        let multiplexed = self.nodes("MULTIPLEXED-I-PDU");
+        for (_, node) in &multiplexed {
+            let byte_order = match child_text(*node, "SELECTOR-FIELD-BYTE-ORDER").as_deref() {
+                Some("MOST-SIGNIFICANT-BYTE-FIRST") => ByteOrder::MostSignificantFirst,
+                _ => ByteOrder::LeastSignificantFirst,
+            };
+            comm.pdus.push(Pdu {
+                id: PduId(comm.pdus.len() as u32),
+                name: short_name(*node),
+                length: number(*node, "LENGTH").unwrap_or_default() as u32,
+                kind: PduKind::Multiplexed,
+                header_type: ContainerHeaderType::Short,
+                selector: Some(SelectorField {
+                    start_bit: number(*node, "SELECTOR-FIELD-START-POSITION")
+                        .unwrap_or_default() as u32,
+                    length: number(*node, "SELECTOR-FIELD-LENGTH").unwrap_or_default() as u32,
+                    byte_order,
+                    signal: None,
+                }),
             });
         }
 
@@ -144,8 +167,15 @@ impl<'a> Reader<'a> {
         for (index, (path, _)) in containers.iter().enumerate() {
             pdu_ids.insert(path.clone(), (signal_pdus.len() + index) as u32);
         }
+        for (index, (path, _)) in multiplexed.iter().enumerate() {
+            pdu_ids.insert(
+                path.clone(),
+                (signal_pdus.len() + containers.len() + index) as u32,
+            );
+        }
 
         self.read_containers(&mut comm, &pdu_ids);
+        self.read_multiplexed(&mut comm, &pdu_ids);
         self.read_triggerings(&mut comm, &frame_ids, &network_ids, &ecu_ids);
         // The frame→PDU link has to exist before a PDU cycle is copied onto its frame.
         self.read_frame_pdus(&mut comm, &frame_ids, &pdu_ids);
@@ -153,6 +183,7 @@ impl<'a> Reader<'a> {
         self.wire_directions(&mut comm, &pdu_ids, &ecu_ids);
         self.read_base_types(&mut comm);
         self.read_signals(&mut comm, &pdu_ids);
+        self.resolve_multiplexed_selectors(&mut comm);
         self.read_signal_ports(&mut comm);
         self.read_signal_groups(&mut comm);
 
@@ -475,13 +506,13 @@ impl<'a> Reader<'a> {
                 let Some(child) = comm.pdu(child_id).cloned() else {
                     continue;
                 };
-                if child.kind == PduKind::Container {
+                if child.kind != PduKind::Signal {
                     self.report(
                         Severity::Warning,
                         "RXA-1140",
                         format!(
-                            "Container {} carries another container {}; nested containers are not modeled, so it is skipped.",
-                            container.name, child.name
+                            "Container {} carries {} ({:?}); only I-SIGNAL-I-PDUs are modeled as contained PDUs, so it is skipped.",
+                            container.name, child.name, child.kind
                         ),
                         &path,
                     );
@@ -633,6 +664,245 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Resolve the static and dynamic child PDUs of each MultiplexedIPdu. The
+    /// selector field lives on the parent; each child is a normal I-SIGNAL-I-PDU.
+    fn read_multiplexed(&mut self, comm: &mut Comm, pdu_ids: &HashMap<String, u32>) {
+        for (path, node) in self.nodes("MULTIPLEXED-I-PDU") {
+            let Some(&parent_id) = pdu_ids.get(&path) else {
+                continue;
+            };
+            let Some(selector) = comm.pdu(parent_id).and_then(|pdu| pdu.selector.clone()) else {
+                continue;
+            };
+            if !(1..=16).contains(&selector.length) {
+                self.report_action(
+                    Severity::Error,
+                    "RXA-1146",
+                    format!(
+                        "Multiplexed PDU {} has selector length {}; AUTOSAR allows 1 to 16 bits.",
+                        short_name(node),
+                        selector.length
+                    ),
+                    &path,
+                    "Set SELECTOR-FIELD-LENGTH to the number of selector bits.",
+                );
+            }
+            let mut parts = vec![];
+            let mut children = HashSet::new();
+            let mut codes = HashSet::new();
+            for alternative in node
+                .descendants()
+                .filter(|child| child.has_tag_name("DYNAMIC-PART-ALTERNATIVE"))
+            {
+                let Some(selector_code) = number(alternative, "SELECTOR-FIELD-CODE") else {
+                    self.report(
+                        Severity::Error,
+                        "RXA-1146",
+                        format!(
+                            "A dynamic part alternative in {} has no SELECTOR-FIELD-CODE.",
+                            short_name(node)
+                        ),
+                        &path,
+                    );
+                    continue;
+                };
+                let Some(child_path) = reference(alternative, "I-PDU-REF") else {
+                    self.report(
+                        Severity::Error,
+                        "RXA-1146",
+                        format!(
+                            "A dynamic part alternative in {} names no I-PDU.",
+                            short_name(node)
+                        ),
+                        &path,
+                    );
+                    continue;
+                };
+                let Some(&child_id) = pdu_ids.get(&child_path) else {
+                    self.report_action(
+                        Severity::Error,
+                        "RXA-1146",
+                        format!(
+                            "Multiplexed PDU {} refers to {child_path}, which is not a PDU in the files read.",
+                            short_name(node)
+                        ),
+                        &path,
+                        "Add the file that defines the child PDU, or fix the reference.",
+                    );
+                    continue;
+                };
+                if let Some(child) = comm.pdu(child_id)
+                    && child.kind != PduKind::Signal
+                {
+                    self.report(
+                        Severity::Error,
+                        "RXA-1146",
+                        format!(
+                            "Dynamic part {} of {} is not an I-SIGNAL-I-PDU; only signal PDUs can be multiplexed variants.",
+                            child.name,
+                            short_name(node)
+                        ),
+                        &path,
+                    );
+                    continue;
+                }
+                if !children.insert(child_id) {
+                    self.report(
+                        Severity::Warning,
+                        "RXA-1146",
+                        format!(
+                            "{} lists child PDU {} more than once; the later reference is ignored.",
+                            short_name(node),
+                            child_path
+                        ),
+                        &path,
+                    );
+                    continue;
+                }
+                let code = selector_code as u32;
+                if !codes.insert(code) {
+                    self.report(
+                        Severity::Error,
+                        "RXA-1146",
+                        format!(
+                            "Selector code {code} is used by more than one dynamic part of {}.",
+                            short_name(node)
+                        ),
+                        &path,
+                    );
+                    continue;
+                }
+                let initial = child_text(alternative, "INITIAL-DYNAMIC-PART").as_deref()
+                    == Some("true");
+                parts.push((PduId(child_id), Some(code), initial));
+            }
+            for static_part in node
+                .descendants()
+                .filter(|child| child.has_tag_name("STATIC-PART"))
+            {
+                let Some(child_path) = reference(static_part, "I-PDU-REF") else {
+                    self.report(
+                        Severity::Error,
+                        "RXA-1146",
+                        format!("A static part of {} names no I-PDU.", short_name(node)),
+                        &path,
+                    );
+                    continue;
+                };
+                let Some(&child_id) = pdu_ids.get(&child_path) else {
+                    self.report_action(
+                        Severity::Error,
+                        "RXA-1146",
+                        format!(
+                            "Multiplexed PDU {} refers to {child_path}, which is not a PDU in the files read.",
+                            short_name(node)
+                        ),
+                        &path,
+                        "Add the file that defines the child PDU, or fix the reference.",
+                    );
+                    continue;
+                };
+                if let Some(child) = comm.pdu(child_id)
+                    && child.kind != PduKind::Signal
+                {
+                    self.report(
+                        Severity::Error,
+                        "RXA-1146",
+                        format!(
+                            "Static part {} of {} is not an I-SIGNAL-I-PDU.",
+                            child.name,
+                            short_name(node)
+                        ),
+                        &path,
+                    );
+                    continue;
+                }
+                if !children.insert(child_id) {
+                    self.report(
+                        Severity::Warning,
+                        "RXA-1146",
+                        format!(
+                            "{} lists child PDU {} more than once; the later reference is ignored.",
+                            short_name(node),
+                            child_path
+                        ),
+                        &path,
+                    );
+                    continue;
+                }
+                parts.push((PduId(child_id), None, false));
+            }
+            if parts.is_empty() {
+                self.report(
+                    Severity::Error,
+                    "RXA-1146",
+                    format!(
+                        "Multiplexed PDU {} has no static or dynamic child PDU.",
+                        short_name(node)
+                    ),
+                    &path,
+                );
+            }
+            comm.replace_multiplexed_parts(PduId(parent_id), &parts);
+        }
+    }
+
+    /// After signals are read, bind each selector field to the I-Signal that
+    /// occupies it in a dynamic part. That signal is the one the matrix calls
+    /// the multiplexer.
+    fn resolve_multiplexed_selectors(&mut self, comm: &mut Comm) {
+        let parents: Vec<(PduId, SelectorField)> = comm
+            .pdus
+            .iter()
+            .filter(|pdu| pdu.kind == PduKind::Multiplexed)
+            .filter_map(|pdu| pdu.selector.clone().map(|selector| (pdu.id, selector)))
+            .collect();
+        for (parent, mut selector) in parents {
+            let mut signal = None;
+            for part in comm.multiplexed_parts(parent) {
+                if part.selector_code.is_none() {
+                    continue;
+                }
+                for mapping in comm
+                    .isignal_pdu_mappings
+                    .iter()
+                    .filter(|mapping| mapping.pdu == part.part)
+                {
+                    if mapping.start_bit == selector.start_bit
+                        && comm
+                            .signal(mapping.isignal)
+                            .is_some_and(|signal| signal.length == selector.length)
+                    {
+                        signal = Some(mapping.isignal);
+                        break;
+                    }
+                }
+                if signal.is_some() {
+                    break;
+                }
+            }
+            if signal.is_none() {
+                self.report(
+                    Severity::Warning,
+                    "RXA-1146",
+                    format!(
+                        "Multiplexed PDU {} has selector field {}..{}, but no dynamic part maps an I-Signal of that width there.",
+                        comm.pdu(parent)
+                            .map(|pdu| pdu.name.as_str())
+                            .unwrap_or("?"),
+                        selector.start_bit,
+                        selector.start_bit + selector.length
+                    ),
+                    "/",
+                );
+            }
+            selector.signal = signal;
+            if let Some(pdu) = comm.pdu_mut(parent) {
+                pdu.selector = Some(selector);
+            }
+        }
+    }
+
     /// Identifier, network and the ECUs on the bus all come from the triggerings.
     fn read_triggerings(
         &mut self,
@@ -761,7 +1031,24 @@ impl<'a> Reader<'a> {
                 let Some(signal_path) = reference(mapping, "I-SIGNAL-REF") else {
                     continue;
                 };
-                if self.mappings.contains_key(&signal_path) {
+                if let Some(first) = self.mappings.get(&signal_path) {
+                    let current = PduId(id);
+                    let parent = comm.multiplexed_parent(current);
+                    let selector_duplicate = parent.is_some()
+                        && comm.multiplexed_parent(first.pdu) == parent
+                        && comm
+                            .pdu(parent.unwrap_or(PduId::NONE))
+                            .and_then(|pdu| pdu.selector.as_ref())
+                            .is_some_and(|selector| {
+                                first.start_bit == selector.start_bit
+                                    && number(mapping, "START-POSITION")
+                                        .is_some_and(|position| {
+                                            position as u32 == selector.start_bit
+                                        })
+                            });
+                    if selector_duplicate {
+                        continue;
+                    }
                     self.report_action(
                         Severity::Warning,
                         "RXA-1110",
@@ -835,6 +1122,19 @@ impl<'a> Reader<'a> {
                             "RXA-1140",
                             format!(
                                 "PDU {} is contained in a container and cannot also be mapped directly to frame {}.",
+                                pdu.as_ref().map(|pdu| pdu.name.as_str()).unwrap_or("?"),
+                                short_name(frame)
+                            ),
+                            &path,
+                        );
+                        continue;
+                    }
+                    if comm.multiplexed_parent(*pdu_id).is_some() {
+                        self.report(
+                            Severity::Error,
+                            "RXA-1146",
+                            format!(
+                                "PDU {} is a static or dynamic part of a multiplexed PDU and cannot also be mapped directly to frame {}.",
                                 pdu.as_ref().map(|pdu| pdu.name.as_str()).unwrap_or("?"),
                                 short_name(frame)
                             ),

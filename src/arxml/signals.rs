@@ -592,6 +592,7 @@ impl<'a> Reader<'a> {
             .filter(|pdu| {
                 comm.pdu_relation_senders(pdu.id).is_empty()
                     && comm.contained_mapping(pdu.id).is_none()
+                    && comm.multiplexed_parent(pdu.id).is_none()
             })
             .count();
         if senderless > 0 {

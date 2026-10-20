@@ -54,7 +54,9 @@ export function HelpPage() {
         signal and inside the PDU. A CAN FD ContainerIPdu appears on the PDUs page
         with Kind = Container; Properties lists the contained signal PDUs and all of
         their signals. The PDU editor creates a container from unframed signal PDUs
-        and edits their header IDs or offsets.
+        and edits their header IDs or offsets. A Multiplexed PDU lists its static
+        and dynamic child PDUs; the selector field and selector signal are edited on
+        the parent, and every dynamic variant is generated as a data element.
       </p>
       <p className="hint">
         A Compu Method can be Linear, Text Table, or Linear + Text Table. The

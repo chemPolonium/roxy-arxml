@@ -436,6 +436,8 @@ impl AutosarModel {
                     length: pdu.length,
                     pdu_type: if pdu.kind == PduKind::Container {
                         "CONTAINER-I-PDU".into()
+                    } else if pdu.kind == PduKind::Multiplexed {
+                        "MULTIPLEXED-I-PDU".into()
                     } else {
                         "I-SIGNAL-I-PDU".into()
                     },
@@ -452,6 +454,13 @@ impl AutosarModel {
             store.frame_of_pdu.insert(mapping.pdu, frame);
             for child in comm.container_pdus(mapping.pdu) {
                 let child = child.id;
+                if !list.contains(&child) {
+                    list.push(child);
+                }
+                store.frame_of_pdu.entry(child).or_insert(frame);
+            }
+            for part in comm.multiplexed_parts(mapping.pdu) {
+                let child = part.part;
                 if !list.contains(&child) {
                     list.push(child);
                 }

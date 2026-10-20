@@ -204,7 +204,8 @@ export function tableFor(
   };
   const pduById = (id: number | null) =>
     id == null ? undefined : comm.pdus.find((item) => item.id === id);
-  const pduRoute = (pdu: Pdu): Pdu => pduById(pdu.container) ?? pdu;
+  const pduRoute = (pdu: Pdu): Pdu =>
+    pduById(pdu.container) ?? pduById(pdu.multiplexed_parent) ?? pdu;
   const addPduSenders = (ids: Set<number>, pdu: Pdu) => {
     pdu.senders.forEach((id) => ids.add(id));
     if (pdu.sender !== 0xffffffff) ids.add(pdu.sender);
@@ -219,6 +220,11 @@ export function tableFor(
         const child = pduById(mapping.pdu);
         if (child) addPduSenders(ids, child);
       });
+    } else if (pdu.kind === "Multiplexed") {
+      pdu.multiplexed_parts.forEach((part) => {
+        const child = pduById(part.pdu);
+        if (child) addPduSenders(ids, child);
+      });
     }
     return [...ids];
   };
@@ -228,6 +234,11 @@ export function tableFor(
     if (pdu.kind === "Container") {
       pdu.contained.forEach((mapping) => {
         const child = pduById(mapping.pdu);
+        child?.receivers.forEach((id) => ids.add(id));
+      });
+    } else if (pdu.kind === "Multiplexed") {
+      pdu.multiplexed_parts.forEach((part) => {
+        const child = pduById(part.pdu);
         child?.receivers.forEach((id) => ids.add(id));
       });
     }
@@ -437,9 +448,11 @@ export function tableFor(
           })
           .map((pdu) => {
           const carriedBy =
-            pdu.container == null
-              ? null
-              : comm.pdus.find((item) => item.id === pdu.container) ?? null;
+            pdu.container != null
+              ? comm.pdus.find((item) => item.id === pdu.container) ?? null
+              : pdu.multiplexed_parent != null
+                ? comm.pdus.find((item) => item.id === pdu.multiplexed_parent) ?? null
+                : null;
           const receiverIds = pduReceiverIds(pdu);
           const signalCount =
             pdu.kind === "Container"
@@ -449,14 +462,26 @@ export function tableFor(
                     (comm.pdus.find((item) => item.id === mapping.pdu)?.signals.length ?? 0),
                   0,
                 )
-              : pdu.signals.length;
+              : pdu.kind === "Multiplexed"
+                ? pdu.multiplexed_parts.reduce(
+                    (sum, part) =>
+                      sum +
+                      (comm.pdus.find((item) => item.id === part.pdu)?.signals.length ?? 0),
+                    0,
+                  )
+                : pdu.signals.length;
           return {
             key: { kind: "Pdu", id: pdu.id },
             cells: [
               { text: pdu.name },
               {
-                text: pdu.kind === "Container" ? "Container" : "Signal",
-                tone: pdu.kind === "Container" ? "accent" : "muted",
+                text:
+                  pdu.kind === "Container"
+                    ? "Container"
+                    : pdu.kind === "Multiplexed"
+                      ? "Multiplexed"
+                      : "Signal",
+                tone: pdu.kind === "Signal" ? "muted" : "accent",
               },
               carriedBy
                 ? {

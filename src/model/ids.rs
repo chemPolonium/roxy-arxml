@@ -92,4 +92,5 @@ id_type!(SignalGroupEcuRelationId);
 id_type!(FramePduMappingId);
 id_type!(IsignalPduMappingId);
 id_type!(ContainedPduMappingId);
+id_type!(MultiplexedPduPartId);
 id_type!(SignalGroupMemberId);

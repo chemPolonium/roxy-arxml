@@ -72,13 +72,26 @@ export interface Frame {
   senders: number[];
 }
 
-export type PduKind = "Signal" | "Container";
+export type PduKind = "Signal" | "Container" | "Multiplexed";
 export type ContainerHeaderType = "Short" | "Long" | "None";
 
 export interface ContainedPdu {
   pdu: number;
   header_id: number;
   offset: number;
+}
+
+export interface SelectorField {
+  start_bit: number;
+  length: number;
+  byte_order: ByteOrder;
+  signal: number | null;
+}
+
+export interface MultiplexedPart {
+  pdu: number;
+  selector_code: number | null;
+  initial: boolean;
 }
 
 export interface Pdu {
@@ -92,8 +105,11 @@ export interface Pdu {
   signals: number[];
   kind: PduKind;
   header_type: ContainerHeaderType;
+  selector: SelectorField | null;
   contained: ContainedPdu[];
   container: number | null;
+  multiplexed_parent: number | null;
+  multiplexed_parts: MultiplexedPart[];
 }
 
 export interface Signal {
@@ -281,6 +297,11 @@ export interface MatrixEdit {  name?: string;
   pdu_kind?: PduKind;
   header_type?: ContainerHeaderType;
   contained?: ContainedPdu[];
+  selector_start?: number;
+  selector_length?: number;
+  selector_byte_order?: ByteOrder;
+  selector_signal?: number | null;
+  multiplexed_parts?: MultiplexedPart[];
   signals?: number[];
   network?: number;
   networks?: number[];

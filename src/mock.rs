@@ -457,6 +457,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             length: *length,
             kind: Default::default(),
             header_type: Default::default(),
+            selector: None,
         });
         pdu_ecu_relations.push(crate::model::PduEcuRelation {
             id: crate::model::PduEcuRelationId(pdu_ecu_relations.len() as u32),
@@ -693,6 +694,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             frame_pdu_mappings: frame_mappings,
             isignal_pdu_mappings: signal_mappings,
             contained_pdu_mappings: vec![],
+            multiplexed_pdu_parts: vec![],
             system_signals: vec![],
             groups,
             signal_group_members,

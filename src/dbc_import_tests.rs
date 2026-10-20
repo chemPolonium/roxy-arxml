@@ -1,7 +1,7 @@
 //! Tests for reading DBC databases into the communication model.
 
 use crate::dbc_import;
-use crate::model::{ByteOrder, Severity};
+use crate::model::{ByteOrder, PduKind, Severity};
 
 const MATRIX: &str = r#"VERSION ""
 
@@ -218,24 +218,134 @@ BO_ 100 Big: 12 ECU_A
     );
 }
 
-/// Multiplexed signals are imported, but their condition cannot be represented.
+/// A DBC multiplexer becomes a MultiplexedIPdu with one dynamic child PDU per
+/// selector code; the selector signal is identified on the parent.
 #[test]
-fn a_multiplexed_dbc_is_imported_with_a_warning() {
+fn a_multiplexed_dbc_is_imported_as_dynamic_parts() {
     let text = r#"VERSION ""
 BU_: ECU_A ECU_B
 BO_ 100 Muxed: 8 ECU_A
  SG_ Selector M : 0|2@1+ (1,0) [0|3] "" ECU_B
  SG_ First m0 : 8|8@1+ (1,0) [0|255] "" ECU_B
  SG_ Second m1 : 8|8@1+ (1,0) [0|255] "" ECU_B
+ SG_ Static : 32|8@1+ (1,0) [0|255] "" ECU_B
 "#;
     let import = dbc_import::parse_text("Mux.dbc", text).expect("parse the DBC");
-    assert_eq!(import.comm.signals.len(), 3);
+    assert_eq!(import.comm.signals.len(), 4);
     assert!(
         import
             .diagnostics
             .iter()
-            .any(|line| line.code == "RXA-1131" && line.severity == Severity::Warning),
-        "multiplexing must be a warning"
+            .any(|line| line.code == "RXA-1131" && line.severity == Severity::Info),
+        "one-level multiplexing imports without a warning"
+    );
+    let parent = import
+        .comm
+        .pdus
+        .iter()
+        .find(|pdu| pdu.name == "Muxed")
+        .expect("the multiplexed PDU");
+    assert_eq!(parent.kind, PduKind::Multiplexed);
+    let selector = parent.selector.as_ref().expect("selector field");
+    assert_eq!((selector.start_bit, selector.length), (0, 2));
+    assert_eq!(
+        selector
+            .signal
+            .and_then(|id| import.comm.signal(id))
+            .map(|signal| signal.name.as_str()),
+        Some("Selector")
+    );
+    let parts: Vec<(Option<u32>, &str)> = import
+        .comm
+        .multiplexed_parts(parent.id)
+        .into_iter()
+        .filter_map(|part| {
+            import
+                .comm
+                .pdu(part.part)
+                .map(|pdu| (part.selector_code, pdu.name.as_str()))
+        })
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            (Some(0), "Muxed_m0"),
+            (Some(1), "Muxed_m1"),
+            (None, "Muxed_static")
+        ],
+        "one dynamic child PDU per selector code, plus the static part"
+    );
+    assert_eq!(import.comm.frame_pdu_id(import.comm.frames[0].id), Some(parent.id));
+    for (code, child_name, expected) in [
+        (0u32, "Muxed_m0", vec!["First", "Selector"]),
+        (1, "Muxed_m1", vec!["Second"]),
+    ] {
+        let part = import
+            .comm
+            .multiplexed_parts(parent.id)
+            .into_iter()
+            .find(|part| part.selector_code == Some(code))
+            .expect("the dynamic part");
+        let child = import.comm.pdu(part.part).expect("the child PDU");
+        assert_eq!(child.name, child_name);
+        let mut signals: Vec<&str> = import
+            .comm
+            .pdu_direct_signal_ids(child.id)
+            .into_iter()
+            .filter_map(|id| import.comm.signal(id))
+            .map(|signal| signal.name.as_str())
+            .collect();
+        signals.sort_unstable();
+        assert_eq!(signals, expected, "dynamic part m{code} carries");
+    }
+    // The selector is one signal even though AUTOSAR repeats it in each layout.
+    let selector_id = selector.signal.expect("selector signal");
+    assert_eq!(
+        import
+            .comm
+            .isignal_pdu_mappings
+            .iter()
+            .filter(|mapping| mapping.isignal == selector_id)
+            .count(),
+        1
+    );
+
+    let project = crate::model::Project {
+        comm: import.comm,
+        ..Default::default()
+    };
+    let (text, report) = crate::matrix_write::arxml(&project);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(text.contains("<MULTIPLEXED-I-PDU>"), "{text}");
+    assert!(text.contains("<SELECTOR-FIELD-CODE>0</SELECTOR-FIELD-CODE>"), "{text}");
+    assert!(text.contains("<SELECTOR-FIELD-CODE>1</SELECTOR-FIELD-CODE>"), "{text}");
+    let back = crate::arxml::parse_all(&[("written.arxml".to_string(), text)])
+        .expect("read the written multiplexed matrix");
+    let parent = back
+        .comm
+        .pdus
+        .iter()
+        .find(|pdu| pdu.name == "Muxed")
+        .expect("the written multiplexed PDU");
+    assert_eq!(parent.kind, PduKind::Multiplexed);
+    assert_eq!(back.comm.multiplexed_parts(parent.id).len(), 3);
+    let static_part = back
+        .comm
+        .multiplexed_parts(parent.id)
+        .into_iter()
+        .find(|part| part.selector_code.is_none())
+        .and_then(|part| back.comm.pdu(part.part))
+        .expect("the written static part");
+    assert_eq!(static_part.name, "MuxedStatic");
+    assert_eq!(back.comm.pdu_direct_signal_ids(static_part.id).len(), 1);
+    assert_eq!(
+        parent
+            .selector
+            .as_ref()
+            .and_then(|selector| selector.signal)
+            .and_then(|id| back.comm.signal(id))
+            .map(|signal| signal.name.as_str()),
+        Some("Selector")
     );
 }
 

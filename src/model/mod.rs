@@ -532,6 +532,31 @@ pub enum PduKind {
     #[default]
     Signal,
     Container,
+    Multiplexed,
+}
+
+/// `MULTIPLEXED-I-PDU` selector field and the I-Signal that carries it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SelectorField {
+    pub start_bit: u32,
+    pub length: u32,
+    #[serde(default = "default_pdu_byte_order")]
+    pub byte_order: ByteOrder,
+    #[serde(default)]
+    pub signal: Option<IsignalId>,
+}
+
+/// One child I-SIGNAL-I-PDU of a `MULTIPLEXED-I-PDU`. A static part has no
+/// selector code; a dynamic part is selected by one code.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MultiplexedPduPart {
+    pub id: MultiplexedPduPartId,
+    pub pdu: PduId,
+    pub part: PduId,
+    #[serde(default)]
+    pub selector_code: Option<u32>,
+    #[serde(default)]
+    pub initial: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -581,6 +606,9 @@ pub struct Pdu {
     /// Header type for a ContainerIPdu.
     #[serde(default)]
     pub header_type: ContainerHeaderType,
+    /// Selector field for a MultiplexedIPdu.
+    #[serde(default)]
+    pub selector: Option<SelectorField>,
 }
 
 /// `I-SIGNAL-TO-I-PDU-MAPPING`: an I-Signal belongs to exactly one PDU, and
@@ -685,6 +713,8 @@ pub struct Comm {
     pub isignal_pdu_mappings: Vec<IsignalPduMapping>,
     /// `CONTAINER-I-PDU/CONTAINED-PDU-TRIGGERING-REFS`.
     pub contained_pdu_mappings: Vec<ContainedPduMapping>,
+    /// `MULTIPLEXED-I-PDU` static and dynamic child PDUs.
+    pub multiplexed_pdu_parts: Vec<MultiplexedPduPart>,
     pub system_signals: Vec<SystemSignal>,
     pub groups: Vec<SignalGroup>,
     /// I-Signal membership of each signal group.
@@ -842,9 +872,24 @@ struct PduWire {
     #[serde(default)]
     header_type: ContainerHeaderType,
     #[serde(default)]
+    selector: Option<SelectorField>,
+    #[serde(default)]
     contained: Vec<ContainedPduWire>,
     #[serde(default)]
     container: Option<PduId>,
+    #[serde(default)]
+    multiplexed_parent: Option<PduId>,
+    #[serde(default)]
+    multiplexed_parts: Vec<MultiplexedPartWire>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct MultiplexedPartWire {
+    pdu: PduId,
+    #[serde(default)]
+    selector_code: Option<u32>,
+    #[serde(default)]
+    initial: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1009,6 +1054,7 @@ impl From<&Comm> for CommWire {
                     signals: comm.pdu_direct_signal_ids(pdu.id),
                     kind: pdu.kind,
                     header_type: pdu.header_type,
+                    selector: pdu.selector.clone(),
                     contained: comm
                         .container_mappings(pdu.id)
                         .into_iter()
@@ -1019,6 +1065,16 @@ impl From<&Comm> for CommWire {
                         })
                         .collect(),
                     container: comm.pdu_container(pdu.id),
+                    multiplexed_parent: comm.multiplexed_parent(pdu.id),
+                    multiplexed_parts: comm
+                        .multiplexed_parts(pdu.id)
+                        .into_iter()
+                        .map(|part| MultiplexedPartWire {
+                            pdu: part.part,
+                            selector_code: part.selector_code,
+                            initial: part.initial,
+                        })
+                        .collect(),
                 })
                 .collect(),
             signals,
@@ -1203,7 +1259,9 @@ impl From<CommWire> for Comm {
             .collect();
         let mut pdu_ecu_relations = vec![];
         let mut contained_pdu_mappings = vec![];
+        let mut multiplexed_pdu_parts = vec![];
         let mut declared_containers = vec![];
+        let mut declared_multiplexed_parents = vec![];
         let mut declared_frames = vec![];
         let pdus = wire
             .pdus
@@ -1240,6 +1298,19 @@ impl From<CommWire> for Comm {
                 if let Some(container) = pdu.container {
                     declared_containers.push((pdu.id, container));
                 }
+                for part in pdu.multiplexed_parts {
+                    let id = MultiplexedPduPartId(multiplexed_pdu_parts.len() as u32);
+                    multiplexed_pdu_parts.push(MultiplexedPduPart {
+                        id,
+                        pdu: pdu.id,
+                        part: part.pdu,
+                        selector_code: part.selector_code,
+                        initial: part.initial,
+                    });
+                }
+                if let Some(parent) = pdu.multiplexed_parent {
+                    declared_multiplexed_parents.push((pdu.id, parent));
+                }
                 if let Some(frame) = pdu.frame {
                     declared_frames.push((pdu.id, frame));
                 }
@@ -1249,9 +1320,26 @@ impl From<CommWire> for Comm {
                     length: pdu.length,
                     kind: pdu.kind,
                     header_type: pdu.header_type,
+                    selector: pdu.selector,
                 }
             })
             .collect();
+        for (part, parent) in declared_multiplexed_parents {
+            if multiplexed_pdu_parts
+                .iter()
+                .any(|mapping| mapping.part == part)
+            {
+                continue;
+            }
+            let id = MultiplexedPduPartId(multiplexed_pdu_parts.len() as u32);
+            multiplexed_pdu_parts.push(MultiplexedPduPart {
+                id,
+                pdu: parent,
+                part,
+                selector_code: None,
+                initial: false,
+            });
+        }
         for (pdu, frame) in declared_frames {
             if frame_pdu_mappings
                 .iter()
@@ -1323,6 +1411,7 @@ impl From<CommWire> for Comm {
             frame_pdu_mappings,
             isignal_pdu_mappings,
             contained_pdu_mappings,
+            multiplexed_pdu_parts,
             system_signals: wire.system_signals,
             groups,
             signal_group_members,
@@ -1367,6 +1456,7 @@ impl Default for Comm {
             frame_pdu_mappings: vec![],
             isignal_pdu_mappings: vec![],
             contained_pdu_mappings: vec![],
+            multiplexed_pdu_parts: vec![],
             system_signals: vec![],
             groups: vec![],
             signal_group_members: vec![],
@@ -1613,12 +1703,63 @@ impl Comm {
                     .map(|mapping| mapping.container)
                     .and_then(|container| self.carrying_frame(container))
             })
+            .or_else(|| {
+                self.multiplexed_parent(pdu_id)
+                    .and_then(|parent| self.carrying_frame(parent))
+            })
+    }
+
+    /// The static and dynamic child PDUs of a MultiplexedIPdu, in declared order.
+    pub fn multiplexed_parts(&self, pdu_id: impl Into<PduId>) -> Vec<&MultiplexedPduPart> {
+        let pdu_id = pdu_id.into();
+        self.multiplexed_pdu_parts
+            .iter()
+            .filter(|part| part.pdu == pdu_id)
+            .collect()
+    }
+
+    /// The MultiplexedIPdu a child PDU belongs to, when it is a static or
+    /// dynamic part.
+    pub fn multiplexed_parent(&self, pdu_id: impl Into<PduId>) -> Option<PduId> {
+        let pdu_id = pdu_id.into();
+        self.multiplexed_pdu_parts
+            .iter()
+            .find(|part| part.part == pdu_id)
+            .map(|part| part.pdu)
+    }
+
+    /// `(child, selector code, initial)` records of a multiplexed PDU.
+    pub fn replace_multiplexed_parts(
+        &mut self,
+        pdu: PduId,
+        parts: &[(PduId, Option<u32>, bool)],
+    ) {
+        self.multiplexed_pdu_parts
+            .retain(|mapping| mapping.pdu != pdu);
+        for (part, selector_code, initial) in parts {
+            self.multiplexed_pdu_parts
+                .retain(|mapping| mapping.part != *part);
+            let id = MultiplexedPduPartId(
+                self.multiplexed_pdu_parts
+                    .iter()
+                    .map(|mapping| mapping.id.get())
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0),
+            );
+            self.multiplexed_pdu_parts.push(MultiplexedPduPart {
+                id,
+                pdu,
+                part: *part,
+                selector_code: *selector_code,
+                initial: *initial,
+            });
+        }
     }
 
     /// The `CONTAINED-PDU-TRIGGERING-REF` records of a ContainerIPdu, in
     /// declared order.
-    pub fn container_mappings(&self, container_id: impl Into<PduId>) -> Vec<&ContainedPduMapping> {
-        let container_id = container_id.into();
+    pub fn container_mappings(&self, container_id: impl Into<PduId>) -> Vec<&ContainedPduMapping> {        let container_id = container_id.into();
         self.contained_pdu_mappings
             .iter()
             .filter(|mapping| mapping.container == container_id)
@@ -1675,6 +1816,14 @@ impl Comm {
         if pdu.kind == PduKind::Container {
             for child in self.container_pdus(pdu_id) {
                 for id in self.pdu_signal_ids(child.id) {
+                    if !signals.contains(&id) {
+                        signals.push(id);
+                    }
+                }
+            }
+        } else if pdu.kind == PduKind::Multiplexed {
+            for part in self.multiplexed_parts(pdu_id) {
+                for id in self.pdu_signal_ids(part.part) {
                     if !signals.contains(&id) {
                         signals.push(id);
                     }
@@ -2105,6 +2254,10 @@ impl Comm {
             for child in self.container_pdus(pdu_id) {
                 senders.extend(self.pdu_relation_senders(child.id));
             }
+        } else if pdu.kind == PduKind::Multiplexed {
+            for part in self.multiplexed_parts(pdu_id) {
+                senders.extend(self.pdu_relation_senders(part.part));
+            }
         }
         if senders.is_empty()
             && let Some(container) = self.pdu_container(pdu_id).and_then(|id| self.pdu(id))
@@ -2113,6 +2266,11 @@ impl Comm {
             for child in self.container_pdus(container.id) {
                 senders.extend(self.pdu_relation_senders(child.id));
             }
+        }
+        if senders.is_empty()
+            && let Some(parent) = self.multiplexed_parent(pdu_id)
+        {
+            senders = self.pdu_relation_senders(parent);
         }
         senders.sort_unstable();
         senders.dedup();
@@ -2131,6 +2289,10 @@ impl Comm {
             for child in self.container_pdus(pdu_id) {
                 receivers.extend(self.pdu_relation_receivers(child.id));
             }
+        } else if pdu.kind == PduKind::Multiplexed {
+            for part in self.multiplexed_parts(pdu_id) {
+                receivers.extend(self.pdu_relation_receivers(part.part));
+            }
         }
         if receivers.is_empty()
             && let Some(container) = self.pdu_container(pdu_id).and_then(|id| self.pdu(id))
@@ -2139,6 +2301,11 @@ impl Comm {
             for child in self.container_pdus(container.id) {
                 receivers.extend(self.pdu_relation_receivers(child.id));
             }
+        }
+        if receivers.is_empty()
+            && let Some(parent) = self.multiplexed_parent(pdu_id)
+        {
+            receivers = self.pdu_relation_receivers(parent);
         }
         receivers.sort_unstable();
         receivers.dedup();
@@ -2168,6 +2335,10 @@ impl Comm {
                 if pdu.kind == PduKind::Container {
                     for child in self.container_pdus(pdu.id) {
                         payload.push(child.id);
+                    }
+                } else if pdu.kind == PduKind::Multiplexed {
+                    for part in self.multiplexed_parts(pdu.id) {
+                        payload.push(part.part);
                     }
                 }
                 signals += self.pdu_signal_ids(pdu.id).len() as u32;

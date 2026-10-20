@@ -80,6 +80,7 @@ fn codes(import: &crate::arxml::Import) -> Vec<(String, String)> {
 mod container;
 mod ethernet;
 mod manual;
+mod multiplexed;
 mod parse;
 mod real;
 mod reopen;

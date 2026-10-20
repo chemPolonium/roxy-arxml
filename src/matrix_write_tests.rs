@@ -509,6 +509,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         length: 64,
         kind: Default::default(),
         header_type: Default::default(),
+        selector: None,
     }];
     project.comm.signals = vec![Signal {
         id: model::IsignalId(0),
@@ -932,6 +933,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 length: 2,
                 kind: Default::default(),
                 header_type: Default::default(),
+                selector: None,
             },
             model::Pdu {
                 id: model::PduId(1),
@@ -939,6 +941,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 length: 2,
                 kind: Default::default(),
                 header_type: Default::default(),
+                selector: None,
             },
         ],
         signals: vec![
@@ -996,6 +999,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
             },
         ],
         contained_pdu_mappings: vec![],
+        multiplexed_pdu_parts: vec![],
         base_types: model::BaseType::platform_catalog(),
         isignal_pdu_mappings: vec![
             model::IsignalPduMapping {

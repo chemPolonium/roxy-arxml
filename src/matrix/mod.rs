@@ -289,6 +289,22 @@ pub fn repair(project: &mut Project) -> Vec<String> {
         .iter()
         .map(|mapping| mapping.pdu)
         .collect();
+    let mut multiplexed_children = BTreeSet::new();
+    let multiplexed_before = comm.multiplexed_pdu_parts.len();
+    comm.multiplexed_pdu_parts.retain(|part| {
+        pdu_ids.contains(&part.pdu)
+            && pdu_ids.contains(&part.part)
+            && part.pdu != part.part
+            && multiplexed_children.insert(part.part)
+    });
+    if comm.multiplexed_pdu_parts.len() != multiplexed_before {
+        notes.push("a multiplexed part no longer pointed at a PDU, so it was dropped".into());
+    }
+    let multiplexed_part_ids: BTreeSet<PduId> = comm
+        .multiplexed_pdu_parts
+        .iter()
+        .map(|part| part.part)
+        .collect();
     for frame in &mut comm.frames {
         if !frame.network.is_none() && !network_ids.contains(&frame.network) {
             notes.push(format!(
@@ -310,7 +326,8 @@ pub fn repair(project: &mut Project) -> Vec<String> {
     comm.frame_pdu_mappings.retain(|mapping| {
         let keep = frame_ids.contains(&mapping.frame)
             && pdu_ids.contains(&mapping.pdu)
-            && !contained_ids.contains(&mapping.pdu);
+            && !contained_ids.contains(&mapping.pdu)
+            && !multiplexed_part_ids.contains(&mapping.pdu);
         if !keep {
             dropped_frame_mappings.push(mapping.pdu);
         }
@@ -338,6 +355,19 @@ pub fn repair(project: &mut Project) -> Vec<String> {
                 signal.name
             ));
             signal.base_type = None;
+        }
+    }
+    for pdu in &mut comm.pdus {
+        if let Some(selector) = &mut pdu.selector
+            && selector
+                .signal
+                .is_some_and(|signal| !signal_ids.contains(&signal))
+        {
+            notes.push(format!(
+                "multiplexed PDU {} no longer points at a selector signal",
+                pdu.name
+            ));
+            selector.signal = None;
         }
     }
     // A signal whose duplicate it deleted is no longer a duplicate of anything.
@@ -459,6 +489,7 @@ pub fn add_pdu(project: &mut Project, name: &str) -> Option<u32> {
         length: 8,
         kind: Default::default(),
         header_type: Default::default(),
+        selector: None,
     });
     project.matrix_edited = true;
     project.touch();
@@ -624,5 +655,5 @@ mod edit;
 mod tests;
 
 #[cfg(test)]
-pub use edit::ContainedPduEdit;
+pub use edit::{ContainedPduEdit, MultiplexedPartEdit};
 pub use edit::{MatrixEdit, apply_edit, create};

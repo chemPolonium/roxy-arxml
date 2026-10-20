@@ -7,6 +7,7 @@ import type {
   Key,
   Kind,
   MatrixEdit,
+  MultiplexedPart,
   PduKind,
   Snapshot,
 } from "../types";
@@ -139,6 +140,21 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     pdu?.header_type ?? "Short",
   );
   const [contained, setContained] = useState<ContainedPdu[]>(pdu?.contained ?? []);
+  const [selectorStart, setSelectorStart] = useState(
+    String(pdu?.selector?.start_bit ?? 0),
+  );
+  const [selectorLength, setSelectorLength] = useState(
+    String(pdu?.selector?.length ?? 4),
+  );
+  const [selectorByteOrder, setSelectorByteOrder] = useState<ByteOrder>(
+    pdu?.selector?.byte_order ?? "LeastSignificantFirst",
+  );
+  const [selectorSignal, setSelectorSignal] = useState(
+    pdu?.selector?.signal != null ? String(pdu.selector.signal) : "",
+  );
+  const [multiplexedParts, setMultiplexedParts] = useState<MultiplexedPart[]>(
+    pdu?.multiplexed_parts ?? [],
+  );
   const [signed, setSigned] = useState(signal?.signed ?? false);
   const [byteOrder, setByteOrder] = useState<ByteOrder>(
     signal?.byte_order ?? "LeastSignificantFirst",
@@ -233,10 +249,36 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     (item) =>
       item.kind === "Signal" &&
       item.id !== pdu?.id &&
+      item.multiplexed_parent == null &&
       (item.frame == null || containedIds.includes(item.id)) &&
       (item.container == null ||
         item.container === pdu?.id ||
         containedIds.includes(item.id)),
+  );
+  const multiplexedIds = multiplexedParts.map((part) => part.pdu);
+  const routedPdu = (item: (typeof snapshot.comm.pdus)[number]) =>
+    snapshot.comm.pdus.find((pduItem) => pduItem.id === item.container) ??
+    snapshot.comm.pdus.find((pduItem) => pduItem.id === item.multiplexed_parent) ??
+    item;
+  const dynamicIds = multiplexedParts
+    .filter((part) => part.selector_code != null)
+    .map((part) => part.pdu);
+  const multiplexedOptions = snapshot.comm.pdus.filter(
+    (item) =>
+      item.kind === "Signal" &&
+      item.id !== pdu?.id &&
+      item.frame == null &&
+      item.container == null &&
+      (item.multiplexed_parent == null ||
+        item.multiplexed_parent === pdu?.id ||
+        multiplexedIds.includes(item.id)) &&
+      !containedIds.includes(item.id),
+  );
+  const selectorCandidates = snapshot.comm.signals.filter(
+    (signal) =>
+      dynamicIds.includes(signal.pdu) &&
+      signal.start_bit === Number(selectorStart) &&
+      signal.length === Number(selectorLength),
   );
   const chosenMethod = snapshot.comm.compu_methods.find(
     (item) => item.id === idOf(compuMethodId),
@@ -369,6 +411,16 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.pdu_kind = pduKind;
       edit.header_type = headerType;
       edit.contained = pduKind === "Container" ? contained : [];
+      if (pduKind === "Multiplexed") {
+        edit.selector_start = num(selectorStart, "Selector start");
+        edit.selector_length = num(selectorLength, "Selector length");
+        edit.selector_byte_order = selectorByteOrder;
+        edit.selector_signal =
+          selectorSignal === "" ? null : Number(selectorSignal);
+        edit.multiplexed_parts = multiplexedParts;
+      } else {
+        edit.multiplexed_parts = [];
+      }
     } else if (kind === "Frame") {
       edit.network = num(networkId, "Network");
       const selectedNetwork = snapshot.comm.networks.find(
@@ -541,7 +593,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       (item) => item.id === idOf(value),
                     );
                     const allowed = nextPdu
-                      ? sendersOf(nextPdu.senders, nextPdu.sender)
+                      ? sendersOf(routedPdu(nextPdu).senders, routedPdu(nextPdu).sender)
                       : [];
                     setSignalSenders((current) =>
                       current.filter((id) => allowed.includes(id)),
@@ -549,7 +601,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }}
                 >
                   {snapshot.comm.pdus
-                    .filter((item) => item.kind !== "Container")
+                    .filter(
+                      (item) =>
+                        item.kind !== "Container" && item.kind !== "Multiplexed",
+                    )
                     .map((item) => (
                       <option value={item.id} key={item.id}>
                         {item.name}
@@ -810,7 +865,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       }
                     />
                   </label>
-                  {pdu?.container == null && (
+                  {pdu?.container == null && pdu?.multiplexed_parent == null && (
                     <label className="field">
                       <span>Kind</span>
                       <select
@@ -824,14 +879,21 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                               (item) => item.id === idOf(frameId),
                             );
                             if (current != null && !current.can_fd) setFrameId("");
+                            setMultiplexedParts([]);
+                          } else if (next === "Multiplexed") {
+                            setContained([]);
                           } else {
                             setContained([]);
+                            setMultiplexedParts([]);
                           }
                         }}
                       >
                         <option
                           value="Signal"
-                          disabled={pduKind === "Container" && contained.length > 0}
+                          disabled={
+                            (pduKind === "Container" && contained.length > 0) ||
+                            (pduKind === "Multiplexed" && multiplexedParts.length > 0)
+                          }
                         >
                           Signal PDU
                         </option>
@@ -840,6 +902,14 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                           disabled={(pdu?.signals.length ?? 0) > 0}
                         >
                           Container PDU
+                        </option>
+                        <option
+                          value="Multiplexed"
+                          disabled={
+                            (pdu?.signals.length ?? 0) > 0 || contained.length > 0
+                          }
+                        >
+                          Multiplexed PDU
                         </option>
                       </select>
                     </label>
@@ -850,6 +920,16 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       <div className="sender-inherited">
                         {snapshot.comm.pdus.find((item) => item.id === pdu.container)
                           ?.name ?? `PDU ${pdu.container}`}
+                      </div>
+                    </div>
+                  )}
+                  {pdu?.multiplexed_parent != null && (
+                    <div className="field span-2">
+                      <span>Multiplexed part of</span>
+                      <div className="sender-inherited">
+                        {snapshot.comm.pdus.find(
+                          (item) => item.id === pdu.multiplexed_parent,
+                        )?.name ?? `PDU ${pdu.multiplexed_parent}`}
                       </div>
                     </div>
                   )}
@@ -992,7 +1072,171 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       })}
                     </>
                   )}
-                  {pdu?.container == null && (
+                  {pduKind === "Multiplexed" && pdu?.container == null && (
+                    <>
+                      <label className="field">
+                        <span>Selector start (bit)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={selectorStart}
+                          onInput={(event) => {
+                            setSelectorStart(
+                              (event.currentTarget as HTMLInputElement).value,
+                            );
+                            setSelectorSignal("");
+                          }}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Selector length (bit)</span>
+                        <input
+                          type="number"
+                          min="1"
+                          max="16"
+                          value={selectorLength}
+                          onInput={(event) => {
+                            setSelectorLength(
+                              (event.currentTarget as HTMLInputElement).value,
+                            );
+                            setSelectorSignal("");
+                          }}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Selector byte order</span>
+                        <select
+                          value={selectorByteOrder}
+                          onChange={(event) =>
+                            setSelectorByteOrder(
+                              (event.currentTarget as HTMLSelectElement)
+                                .value as ByteOrder,
+                            )
+                          }
+                        >
+                          <option value="LeastSignificantFirst">Intel</option>
+                          <option value="MostSignificantFirst">Motorola</option>
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span>Selector signal</span>
+                        <select
+                          value={selectorSignal}
+                          onChange={(event) =>
+                            setSelectorSignal(event.currentTarget.value)
+                          }
+                        >
+                          <option value="">(none)</option>
+                          {selectorCandidates.map((signal) => (
+                            <option value={signal.id} key={signal.id}>
+                              {signal.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="field span-2">
+                        <span>Parts</span>
+                        <Checklist
+                          options={multiplexedOptions.map((item) => ({
+                            id: item.id,
+                            label: item.name,
+                          }))}
+                          selected={multiplexedIds}
+                          onChange={(ids) => {
+                            setMultiplexedParts((current) =>
+                              ids.map((id) => {
+                                const existing = current.find(
+                                  (part) => part.pdu === id,
+                                );
+                                if (existing) return existing;
+                                const code =
+                                  current.reduce(
+                                    (max, part) =>
+                                      Math.max(max, part.selector_code ?? -1),
+                                    -1,
+                                  ) + 1;
+                                return { pdu: id, selector_code: code, initial: false };
+                              }),
+                            );
+                          }}
+                          placeholder="Add signal PDUs…"
+                          empty="No unframed signal PDU is available."
+                        />
+                        <span className="inline-note">
+                          Each part is an I-SIGNAL-I-PDU. A numeric code makes it a
+                          dynamic part; clear the code to make it static. The selector
+                          signal must occupy the selector bits in a dynamic part.
+                        </span>
+                      </div>
+                      {multiplexedParts.map((part) => {
+                        const child = snapshot.comm.pdus.find(
+                          (item) => item.id === part.pdu,
+                        );
+                        return (
+                          <div
+                            className="contained-row multiplexed-row"
+                            key={part.pdu}
+                          >
+                            <span>{child?.name ?? `PDU ${part.pdu}`}</span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={part.selector_code ?? ""}
+                              placeholder="static"
+                              title="Selector code; empty means static part"
+                              onInput={(event) => {
+                                const raw = (
+                                  event.currentTarget as HTMLInputElement
+                                ).value;
+                                const code = raw === "" ? null : Number(raw);
+                                setMultiplexedParts((current) =>
+                                  current.map((item) =>
+                                    item.pdu === part.pdu
+                                      ? { ...item, selector_code: code }
+                                      : item,
+                                  ),
+                                );
+                              }}
+                            />
+                            <label className="check" title="Initial dynamic part">
+                              <input
+                                type="checkbox"
+                                checked={part.initial}
+                                disabled={part.selector_code == null}
+                                onChange={(event) => {
+                                  const initial = (
+                                    event.currentTarget as HTMLInputElement
+                                  ).checked;
+                                  setMultiplexedParts((current) =>
+                                    current.map((item) =>
+                                      item.pdu === part.pdu
+                                        ? { ...item, initial }
+                                        : item,
+                                    ),
+                                  );
+                                }}
+                              />
+                              initial
+                            </label>
+                            <button
+                              type="button"
+                              title="Remove from the multiplexed PDU"
+                              onClick={() =>
+                                setMultiplexedParts((current) =>
+                                  current.filter(
+                                    (item) => item.pdu !== part.pdu,
+                                  ),
+                                )
+                              }
+                            >
+                              ×
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+                  {pdu?.container == null && pdu?.multiplexed_parent == null && (
                   <label className="field">
                     <span>Frame</span>
                     <select
@@ -1244,11 +1488,15 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 >
                   <option value="">(no PDU)</option>
                   {snapshot.comm.pdus
-                    .filter((item) => item.container == null)
+                    .filter(
+                      (item) =>
+                        item.container == null && item.multiplexed_parent == null,
+                    )
                     .map((item) => (
                       <option value={item.id} key={item.id}>
                         {item.name}
                         {item.kind === "Container" ? " (container)" : ""}
+                        {item.kind === "Multiplexed" ? " (multiplexed)" : ""}
                       </option>
                     ))}
                 </select>

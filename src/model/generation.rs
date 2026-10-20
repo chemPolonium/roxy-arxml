@@ -83,10 +83,40 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
     if let Some(line) = grouping_cause(rules, project) {
         lines.push(line);
     }
+    let multiplexed: Vec<&str> = project
+        .comm
+        .pdus
+        .iter()
+        .filter(|pdu| pdu.kind == PduKind::Multiplexed)
+        .map(|pdu| pdu.name.as_str())
+        .collect();
+    if !multiplexed.is_empty() {
+        lines.push(
+            ReportLine::new(
+                ReportKind::Note,
+                "RXA-2215",
+                None,
+                "Multiplexed signals",
+                format!(
+                    "{} multiplexed PDU(s) are exported with every variant as an element; the selector value is not yet applied as a condition. {}",
+                    multiplexed.len(),
+                    multiplexed.iter().take(3).copied().collect::<Vec<_>>().join(", ")
+                ),
+            )
+            .action("Use the selector data element in the component to select the active variant."),
+        );
+    }
 
     for signal in &project.comm.signals {
         let pdu_id = project.comm.pdu_of(signal.id);
-        if pdu_id.is_none_or(|id| !rules.includes(id.get())) {
+        let included = pdu_id.is_some_and(|id| {
+            rules.includes(id.get())
+                && project
+                    .comm
+                    .multiplexed_parent(id)
+                    .is_none_or(|parent| rules.includes(parent.get()))
+        });
+        if !included {
             let pdu = pdu_id
                 .and_then(|id| project.comm.pdu(id))
                 .map(|pdu| pdu.name.clone())

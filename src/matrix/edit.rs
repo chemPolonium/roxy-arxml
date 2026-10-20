@@ -16,6 +16,15 @@ pub struct ContainedPduEdit {
     pub offset: u32,
 }
 
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct MultiplexedPartEdit {
+    pub pdu: u32,
+    #[serde(default)]
+    pub selector_code: Option<u32>,
+    #[serde(default)]
+    pub initial: bool,
+}
+
 /// The fields the matrix form can change. Only the ones the edited kind uses are set,
 /// so one form serves every kind and the model decides what a field means.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -70,6 +79,15 @@ pub struct MatrixEdit {
     pub header_type: Option<ContainerHeaderType>,
     /// The contained signal PDUs of a ContainerIPdu.
     pub contained: Option<Vec<ContainedPduEdit>>,
+    /// Selector start, length and byte order of a MultiplexedIPdu.
+    pub selector_start: Option<u32>,
+    pub selector_length: Option<u32>,
+    pub selector_byte_order: Option<ByteOrder>,
+    /// `Some(None)` clears the selector signal.
+    #[serde(default, deserialize_with = "double_option")]
+    pub selector_signal: Option<Option<u32>>,
+    /// The static and dynamic child PDUs of a MultiplexedIPdu.
+    pub multiplexed_parts: Option<Vec<MultiplexedPartEdit>>,
     /// The complete member list for a signal group. `None` leaves it alone.
     pub signals: Option<Vec<u32>>,
     pub network: Option<u32>,
@@ -444,6 +462,16 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
             "A signal must be mapped into a signal PDU, not directly into a container.".into(),
         );
     }
+    if project
+        .comm
+        .pdu(target)
+        .is_some_and(|pdu| pdu.kind == PduKind::Multiplexed)
+    {
+        return Err(
+            "A signal must be mapped into a static or dynamic child PDU, not the multiplexed PDU."
+                .into(),
+        );
+    }
     if let Some(error) = signal_layout_error(
         project,
         target,
@@ -613,6 +641,34 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
         }
         mapping.update_bit = update_bit;
     }
+    let selector_parent = project
+        .comm
+        .pdus
+        .iter()
+        .find(|pdu| {
+            pdu.selector
+                .as_ref()
+                .is_some_and(|selector| selector.signal == Some(IsignalId(key.id)))
+        })
+        .map(|pdu| pdu.id);
+    if let Some(parent) = selector_parent {
+        let in_dynamic_part = project.comm.multiplexed_parts(parent).iter().any(|part| {
+            part.selector_code.is_some() && part.part == target
+        });
+        if let Some(pdu) = project.comm.pdu_mut(parent)
+            && let Some(selector) = pdu.selector.as_mut()
+        {
+            if in_dynamic_part {
+                selector.start_bit = start_bit;
+                selector.length = length;
+                if let Some(order) = edit.byte_order {
+                    selector.byte_order = order;
+                }
+            } else {
+                selector.signal = None;
+            }
+        }
+    }
     if edit.system_signal.is_some() {
         set_system_signal(project, key.id, system_signal_name.as_deref());
     }
@@ -767,8 +823,12 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
                 .collect()
         });
     let container = project.comm.pdu_container(key.id);
+    let multiplexed_parent = project.comm.multiplexed_parent(key.id);
     if container.is_some() && kind != PduKind::Signal {
         return Err("A contained PDU must stay a signal PDU.".into());
+    }
+    if multiplexed_parent.is_some() && kind != PduKind::Signal {
+        return Err("A multiplexed part must stay a signal PDU.".into());
     }
     if kind == PduKind::Signal && !contained.is_empty() {
         return Err("Only a ContainerIPdu can carry contained PDUs.".into());
@@ -778,9 +838,26 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
             "A container cannot hold signals directly; move them into a signal PDU first.".into(),
         );
     }
+    if kind == PduKind::Multiplexed
+        && !project.comm.pdu_direct_signal_ids(key.id).is_empty()
+    {
+        return Err(
+            "A multiplexed PDU cannot hold signals directly; put them in static or dynamic child PDUs."
+                .into(),
+        );
+    }
+    if kind == PduKind::Multiplexed && !contained.is_empty() {
+        return Err("A multiplexed PDU cannot also be a ContainerIPdu.".into());
+    }
     if container.is_some() && edit.frame.flatten().is_some() {
         return Err(
             "A contained PDU cannot be mapped to a frame; its container is mapped instead.".into(),
+        );
+    }
+    if multiplexed_parent.is_some() && edit.frame.flatten().is_some() {
+        return Err(
+            "A multiplexed part cannot be mapped to a frame; the multiplexed PDU is mapped instead."
+                .into(),
         );
     }
     let length = edit.length.unwrap_or(pdu.length);
@@ -827,6 +904,115 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
             frame.name, frame.length
         ));
     }
+    let multiplexed_parts: Vec<MultiplexedPartEdit> = if kind == PduKind::Multiplexed {
+        edit.multiplexed_parts.clone().unwrap_or_else(|| {
+            project
+                .comm
+                .multiplexed_parts(key.id)
+                .into_iter()
+                .map(|part| MultiplexedPartEdit {
+                    pdu: part.part.get(),
+                    selector_code: part.selector_code,
+                    initial: part.initial,
+                })
+                .collect()
+        })
+    } else {
+        vec![]
+    };
+    let selector = if kind == PduKind::Multiplexed {
+        let old = pdu.selector.clone().unwrap_or(crate::model::SelectorField {
+            start_bit: edit.selector_start.unwrap_or(0),
+            length: edit.selector_length.unwrap_or(0),
+            byte_order: edit
+                .selector_byte_order
+                .unwrap_or(ByteOrder::LeastSignificantFirst),
+            signal: None,
+        });
+        Some(crate::model::SelectorField {
+            start_bit: edit.selector_start.unwrap_or(old.start_bit),
+            length: edit.selector_length.unwrap_or(old.length),
+            byte_order: edit.selector_byte_order.unwrap_or(old.byte_order),
+            signal: match edit.selector_signal {
+                Some(signal) => signal.map(IsignalId),
+                None => old.signal,
+            },
+        })
+    } else {
+        None
+    };
+    if let Some(selector) = &selector {
+        if !(1..=16).contains(&selector.length) {
+            return Err("A selector field is 1 to 16 bits long.".into());
+        }
+        if u64::from(selector.start_bit) + u64::from(selector.length)
+            > u64::from(length) * 8
+        {
+            return Err("The selector field does not fit the PDU length.".into());
+        }
+        let mut child_ids = HashSet::new();
+        let mut codes = HashSet::new();
+        for part in &multiplexed_parts {
+            let child_id = PduId(part.pdu);
+            if child_id == PduId(key.id) {
+                return Err("A multiplexed PDU cannot contain itself.".into());
+            }
+            if !child_ids.insert(child_id) {
+                return Err("A PDU is a multiplexed part more than once.".into());
+            }
+            let Some(child) = project.comm.pdu(child_id).cloned() else {
+                return Err("A multiplexed part is not in the matrix.".into());
+            };
+            if child.kind != PduKind::Signal {
+                return Err("Every multiplexed part must be an I-SIGNAL-I-PDU.".into());
+            }
+            if project
+                .comm
+                .multiplexed_parent(child.id)
+                .is_some_and(|parent| parent != PduId(key.id))
+            {
+                return Err(format!(
+                    "{} already belongs to another multiplexed PDU.",
+                    child.name
+                ));
+            }
+            if project.comm.pdu_container(child.id).is_some()
+                || project.comm.contained_mapping(child.id).is_some()
+            {
+                return Err(format!("{} is contained in a container.", child.name));
+            }
+            if project.comm.pdu_frame(child.id).is_some() {
+                return Err(format!("{} is mapped to a frame.", child.name));
+            }
+            if child.length > length {
+                return Err(format!(
+                    "Multiplexed part {} is longer than its parent PDU.",
+                    child.name
+                ));
+            }
+            if let Some(code) = part.selector_code {
+                if !codes.insert(code) {
+                    return Err(format!("Selector code {code} is used more than once."));
+                }
+            }
+        }
+        if let Some(signal) = selector.signal {
+            let mapped = multiplexed_parts.iter().any(|part| {
+                part.selector_code.is_some()
+                    && project.comm.isignal_pdu_mappings.iter().any(|mapping| {
+                        mapping.pdu == PduId(part.pdu)
+                            && mapping.isignal == signal
+                            && mapping.start_bit == selector.start_bit
+                    })
+            });
+            if !mapped {
+                return Err(
+                    "The selector signal must be mapped at the selector start position in a dynamic part."
+                        .into(),
+                );
+            }
+        }
+    }
     if kind == PduKind::Container {
         if let Some(frame) = frame_id.and_then(|id| project.comm.frame(id))
             && !frame.can_fd
@@ -847,8 +1033,14 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
             if child.id == key.id {
                 return Err("A container cannot contain itself.".into());
             }
-            if child.kind == PduKind::Container {
-                return Err("Nested ContainerIPdus are not supported.".into());
+            if child.kind != PduKind::Signal {
+                return Err("Only signal PDUs can be contained in a container.".into());
+            }
+            if project.comm.multiplexed_parent(child.id).is_some() {
+                return Err(format!(
+                    "{} is part of a multiplexed PDU and cannot also be contained.",
+                    child.name
+                ));
             }
             if project.comm.pdu_frame(child.id).is_some() {
                 return Err(format!(
@@ -987,6 +1179,13 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
     project
         .comm
         .replace_container_pdus(PduId(key.id), &mappings);
+    let multiplexed_mappings: Vec<(PduId, Option<u32>, bool)> = multiplexed_parts
+        .iter()
+        .map(|part| (PduId(part.pdu), part.selector_code, part.initial))
+        .collect();
+    project
+        .comm
+        .replace_multiplexed_parts(PduId(key.id), &multiplexed_mappings);
     for mapping in &contained {
         let child_id = PduId(mapping.pdu);
         project
@@ -998,6 +1197,7 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
         item.length = length;
         item.kind = kind;
         item.header_type = header_type;
+        item.selector = selector;
     }
     project
         .comm
@@ -1158,6 +1358,12 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         if project.comm.pdu_container(pdu.id).is_some() {
             return Err(
                 "A contained PDU cannot be mapped to a frame; its container is mapped instead."
+                    .into(),
+            );
+        }
+        if project.comm.multiplexed_parent(pdu.id).is_some() {
+            return Err(
+                "A multiplexed part cannot be mapped to a frame; the multiplexed PDU is mapped instead."
                     .into(),
             );
         }

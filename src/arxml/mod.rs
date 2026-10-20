@@ -23,8 +23,8 @@ use crate::model::{
     BaseTypeId, ByteOrder, Comm, ContainedPduMapping, ContainedPduMappingId, ContainerHeaderType,
     Diagnostic, Ecu, EcuId, EthernetFrame, Frame, FrameEcuRelation, FrameEcuRelationId, FrameId,
     FramePduMapping, FramePduMappingId, IsignalId, IsignalPduMapping, IsignalPduMappingId, Key,
-    Kind, Network, NetworkId, Pdu, PduId, PduKind, Phase, RelationRole, Severity, Signal,
-    SignalGroup, SignalGroupId, SystemSignal, SystemSignalId,
+    Kind, Network, NetworkId, Pdu, PduId, PduKind, Phase, RelationRole, SelectorField, Severity,
+    Signal, SignalGroup, SignalGroupId, SystemSignal, SystemSignalId,
 };
 
 mod reader;

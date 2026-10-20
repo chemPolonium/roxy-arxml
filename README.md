@@ -167,8 +167,24 @@ PDU 映射；路由写在子 PDU 的 PDU group 上，报告用 `RXA-3309` 说明
 
 当前 PDU 编辑器可以新建 Container PDU、选择 Header type，并从“未映射到 Frame 的 Signal PDU”
 中添加或移除成员；每个成员填写 header ID（或 NO-HEADER 的 offset）。容器只能挂 CAN FD Frame，
-子 PDU 不能直接挂 Frame；删除容器后子 PDU 保留为未挂 Frame 的普通 PDU。嵌套容器和其他 PDU 类型
-（Secured、Multiplexed 等）不在支持范围内。
+子 PDU 不能直接挂 Frame；删除容器后子 PDU 保留为未挂 Frame 的普通 PDU。嵌套容器、Secured PDU
+和其他非 ISignal PDU 类型不在支持范围内。
+
+### Multiplexed I-PDU（CAN / CAN FD）
+
+导入 `MULTIPLEXED-I-PDU` 的 `SELECTOR-FIELD-START-POSITION`、`SELECTOR-FIELD-LENGTH`、
+`SELECTOR-FIELD-BYTE-ORDER`，以及 `DYNAMIC-PARTS` 下每个带 `SELECTOR-FIELD-CODE` 的
+`I-PDU-REF` 和 `STATIC-PARTS`。动态/静态子 PDU 都按普通 `I-SIGNAL-I-PDU` 保存，选择器信号
+由子 PDU 中位于选择器位段的 I-Signal 推导。DBC 的 `M` 信号成为选择器，`mN` 信号按 N 分组为
+动态子 PDU，普通信号进入静态子 PDU；嵌套 `mNM` 会按外层条件展平并提示。
+
+PDU 页把 Multiplexed 父 PDU 和子 PDU 都列出来，子 PDU 的 `Frame / Container` 显示所属父 PDU。
+父 PDU 编辑器可设置选择器起始位、长度、字节序、选择器信号，并添加/移除动态和静态子 PDU、
+填写选择器 code 和 initial 标记。Frame 只映射父 PDU；子 PDU 不能直接映射 Frame，也不能同时
+属于 Container。写回时，选择器信号会在每个动态子布局中重复写出（AUTOSAR 的布局方式），模型里
+仍只保存一份映射。当前只支持一个选择器层级；生成接口时所有分支的数据元素都会生成，`RXA-2215`
+提示选择器条件尚未作为接口门控，需要在 System Composer 组件中按选择器值选择分支。
+Multiple-PDU-to-Container 的动态映射不在支持范围内。
 
 Sender 是分层可多选的：
 
@@ -248,15 +264,17 @@ Units 和 Compu Methods 是与 Signal 同级的独立目录页：
 - `I-SIGNAL/INIT-VALUE` 属于 I-Signal，不属于 PDU 映射；
 - `CONTAINER-I-PDU/CONTAINED-PDU-TRIGGERING-REFS` 由 `ContainedPduMapping` 表示，记录容器、子 PDU
   以及该触发关系上的 Header ID 或 NO-HEADER 偏移；
+- `MULTIPLEXED-I-PDU` 由父 PDU 的 `SelectorField` 和 `MultiplexedPduPart` 关联表表示：静态子 PDU
+  没有 selector code，动态子 PDU 各带一个 code 和 initial 标记；子 PDU 仍是普通 `I-SIGNAL-I-PDU`；
 - 发送者/接收者是关联记录：帧级 `FrameEcuRelation`、PDU 级 `PduEcuRelation`、
   I-Signal 覆盖 `SignalEcuRelation`、信号组共享 `SignalGroupEcuRelation`；实体本身不再保存
   `senders`/`receivers` 向量；
 - ECU 与网络的成员关系保存在 `EcuNetworkRelation`，网络上的 `ecus` 和 ECU 上的 `networks`
   只在 JSON 投影中出现。
 
-PDU 实体只保留自身属性（名称、长度、类型、Header type）；它的信号成员、所在帧和容器归属分别由
-`IsignalPduMapping`、`FramePduMapping` 和 `ContainedPduMapping` 派生，不再在实体上保存
-`signals`、`frame`、`contained` 或 `container` 等反向字段。
+PDU 实体只保留自身属性（名称、长度、类型、Header type、Multiplexed 的 SelectorField）；它的信号成员、
+所在帧和容器归属分别由 `IsignalPduMapping`、`FramePduMapping` 和 `ContainedPduMapping` 派生，
+不再在实体上保存 `signals`、`frame`、`contained` 或 `container` 等反向字段。
 
 `src/model/ids.rs` 为所有实体、映射和类型定义 Newtype ID（`EcuId`、`PduId`、`IsignalId` 等），
 编辑器和查询层共用；serde 使用 transparent，因此 JSON、项目文件和前端仍看到普通数字。
@@ -389,7 +407,7 @@ MAC/VLAN 已支持，但它们分别属于 Ethernet controller 和 physical chan
 | RXA-1122 | 信号组成员指向不存在的信号，该成员被丢弃 |
 | RXA-1123 | I-Signal 引用的 SYSTEM-SIGNAL 不在读取的文件中；该信号按独立逻辑信号保留 |
 | RXA-1130 | DBC 信号位宽或报文长度超出可写范围，对象不导入 |
-| RXA-1131 | DBC 多路复用信号按普通信号导入 |
+| RXA-1131 | DBC 多路复用报文按 Multiplexed-I-PDU 导入；嵌套复用会被展平并提示 |
 | RXA-1132 | DBC 的每信号接收者按 PDU 取并集 |
 | RXA-1133 | DBC 报文/节点注释没有字段可放 |
 | RXA-1134 | 一条 DBC 消息有多个发送节点，取第一个 |
@@ -404,6 +422,7 @@ MAC/VLAN 已支持，但它们分别属于 Ethernet controller 和 physical chan
 | RXA-1143 | 一个 Ethernet cluster 有多个 VLAN；当前模型只取第一个 |
 | RXA-1144 | 一个 COMPU-METHOD 有多个 linear scale；接口类型只能携带一个，取第一个 |
 | RXA-1145 | Frame 的 `PDU-TO-FRAME-MAPPING` 起点不是字节对齐或 PDU 放不进 Frame；按 bit 0 读取 |
+| RXA-1146 | Multiplexed-I-PDU 结构无效：选择器、动态/静态子 PDU、选择器值或选择器信号 |
 
 ### 生成报告
 
@@ -424,6 +443,7 @@ MAC/VLAN 已支持，但它们分别属于 Ethernet controller 和 physical chan
 | RXA-2212 | Needs Review | 当前分组方式这份矩阵无法满足，或帧名重复导致合并 |
 | RXA-2213 | Created | 同一基础类型按不同缩放/单位拆成多个类型 |
 | RXA-2214 | Info | 同名同编码信号在同一接口里再次出现，只生成一个元素 |
+| RXA-2215 | Info | 多路复用 PDU 的所有分支都生成数据元素；选择器条件尚未作为接口门控 |
 
 ### 校验与导出
 

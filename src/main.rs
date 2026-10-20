@@ -400,13 +400,21 @@ fn import_check(files: &[String]) -> i32 {
             .comm
             .pdus
             .iter()
-            .filter(|pdu| import.comm.pdu_relation_senders(pdu.id).is_empty())
+            .filter(|pdu| {
+                import.comm.pdu_relation_senders(pdu.id).is_empty()
+                    && import.comm.contained_mapping(pdu.id).is_none()
+                    && import.comm.multiplexed_parent(pdu.id).is_none()
+            })
             .count(),
         import
             .comm
             .pdus
             .iter()
-            .filter(|pdu| import.comm.pdu_frame(pdu.id).is_none())
+            .filter(|pdu| {
+                import.comm.contained_mapping(pdu.id).is_none()
+                    && import.comm.multiplexed_parent(pdu.id).is_none()
+                    && import.comm.carrying_frame(pdu.id).is_none()
+            })
             .count()
     );
     if std::env::args().any(|arg| arg == "--generate") {
