@@ -185,3 +185,57 @@ pub fn reset_to_rules(project: &mut Project, element_id: u32) -> Option<String> 
     project.touch();
     Some(moved.join(" and "))
 }
+
+/// Hand-edit one generated data element. The status becomes `Modified`, so the
+/// generator keeps the name, type and comment and reports RXA-2205.
+pub fn edit_element(
+    project: &mut Project,
+    id: u32,
+    name: Option<&str>,
+    data_type: Option<u32>,
+    comment: Option<&str>,
+) -> Result<(), String> {
+    let Some(current) = project.model.element(id) else {
+        return Err("That data element is no longer in the model.".into());
+    };
+    let interface_id = current.interface_id;
+    if let Some(name) = name {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("A data element needs a name.".into());
+        }
+        if project.model.elements.iter().any(|other| {
+            other.id != id
+                && other.interface_id == interface_id
+                && other.name.eq_ignore_ascii_case(name)
+        }) {
+            return Err("Another data element in this interface already uses that name.".into());
+        }
+    }
+    if let Some(type_id) = data_type
+        && project.model.data_type(type_id).is_none()
+    {
+        return Err("That data type is not in the model.".into());
+    }
+    let Some(element) = project.model.element_mut(id) else {
+        return Err("That data element is no longer in the model.".into());
+    };
+    if let Some(name) = name {
+        element.name = name.trim().to_string();
+    }
+    if let Some(type_id) = data_type {
+        element.data_type = Some(type_id);
+    }
+    if let Some(comment) = comment {
+        let comment = comment.trim();
+        element.note = if comment.is_empty() {
+            None
+        } else {
+            Some(comment.to_string())
+        };
+    }
+    element.status = GenStatus::Modified;
+    project.dirty = true;
+    project.touch();
+    Ok(())
+}

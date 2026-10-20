@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { CompuMethod, Key, Kind, MatrixEdit, PlanResponse, RuleOptionsResponse, Rules, Snapshot, Unit } from "./types";
+import type { CompuMethod, ElementEdit, Key, Kind, MatrixEdit, PlanResponse, RuleOptionsResponse, Rules, Snapshot, Unit } from "./types";
 import { api, download, readBase64 } from "./api";
 import { DataTable } from "./components/Table";
+import { Checklist } from "./components/Checklist";
 import { Inspector } from "./components/Inspector";
 import { RulesPage } from "./components/RulesPage";
 import { HelpPage } from "./components/HelpPage";
@@ -9,6 +10,7 @@ import { ExportPreview } from "./components/ExportPreview";
 import { MatrixEditor } from "./components/MatrixEditor";
 import { CatalogEditor } from "./components/CatalogEditor";
 import { Reports, reportHeadline, type BottomTab } from "./components/Reports";
+import { CommunicationMatrix } from "./components/CommunicationMatrix";
 import { PAGES, countFor, isCatalogKind, isMatrixKind, kindLabel, nameOf, tableFor, type PageId } from "./pages";
 
 const STAGE_LABEL: Record<Snapshot["stage"], string> = {
@@ -243,6 +245,7 @@ export function App() {
       const next = await api.sample();
       setPage("signals");
       setSelected(null);
+      setBottom("import");
       return next;
     });
 
@@ -261,7 +264,7 @@ export function App() {
       setSnapshot(next);
       setPage("signals");
       setSelected(null);
-      setBottom("problems");
+      setBottom("import");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -352,8 +355,11 @@ export function App() {
     );
   };
 
-  const saveMatrixEdit = async (edit: MatrixEdit): Promise<string | null> => {
-    if (!editor) return "The matrix form is not open.";
+  const saveElement = (id: number, edit: ElementEdit) => {
+    void run(() => api.updateElement(id, edit));
+  };
+
+  const saveMatrixEdit = async (edit: MatrixEdit): Promise<string | null> => {    if (!editor) return "The matrix form is not open.";
     try {
       if (editor.editKey == null) {
         const response = await api.createObject(editor.kind, edit);
@@ -407,7 +413,7 @@ export function App() {
 
   const table = tableFor(snapshot, page);
   const pageInfo = PAGES.find((item) => item.id === page);
-  const tablePage = !["overview", "rules", "help", "export"].includes(page);
+  const tablePage = !["overview", "communication", "rules", "help", "export"].includes(page);
   const focusObject = (key: Key) => {
     setSelected(key);
     const target = PAGES.find((item) => item.kind === key.kind);
@@ -465,19 +471,36 @@ export function App() {
           <button disabled={busy} onClick={() => void loadSample()}>
             Load Sample
           </button>
-          <button className="primary" disabled={busy} onClick={() => void generateNow()}>
+          <button
+            className="primary"
+            disabled={busy || snapshot.counts.signals === 0}
+            title={snapshot.counts.signals === 0 ? "Import a matrix first" : undefined}
+            onClick={() => void generateNow()}
+          >
             Generate Interfaces
           </button>
-          <button disabled={busy} onClick={() => void validate()}>
+          <button
+            disabled={busy || snapshot.counts.elements === 0}
+            title={snapshot.counts.elements === 0 ? "Generate interfaces first" : undefined}
+            onClick={() => void validate()}
+          >
             Validate
           </button>
           <button disabled={busy} onClick={() => setPage("rules")}>
             Rules
           </button>
-          <button disabled={busy || snapshot.counts.elements === 0} onClick={() => void exportArxml()}>
+          <button
+            disabled={busy || snapshot.counts.elements === 0}
+            title={snapshot.counts.elements === 0 ? "Generate interfaces first" : undefined}
+            onClick={() => void exportArxml()}
+          >
             Export ARXML
           </button>
-          <button disabled={busy || snapshot.counts.signals === 0} onClick={() => void saveMatrix()}>
+          <button
+            disabled={busy || snapshot.counts.signals === 0}
+            title={snapshot.counts.signals === 0 ? "Import a matrix first" : undefined}
+            onClick={() => void saveMatrix()}
+          >
             Save Matrix
           </button>
         </div>
@@ -535,7 +558,7 @@ export function App() {
               <h2>{pageInfo?.label ?? "Workbench"}</h2>
               <span className="subtle">{reportHeadline(snapshot)}</span>
             </div>
-            {page !== "overview" && page !== "rules" && page !== "help" && page !== "export" && (
+            {tablePage && (
               <input
                 className="filter"
                 placeholder="Filter rows…"
@@ -575,6 +598,8 @@ export function App() {
                 onGenerate={() => void generateNow()}
                 onExportEcus={(ecus) => void setExportEcus(ecus)}
               />
+            ) : page === "communication" ? (
+              <CommunicationMatrix snapshot={snapshot} onSelect={focusObject} />
             ) : page === "rules" ? (
               <RulesPage
                 snapshot={snapshot}
@@ -616,6 +641,9 @@ export function App() {
           inspect={inspect}
           selected={selected}
           loading={inspectLoading}
+          types={snapshot.model.types.map((type) => ({ id: type.id, name: type.name }))}
+          busy={busy}
+          onElementEdit={saveElement}
           onSelect={focusObject}
           onEdit={(key) => setEditor({ kind: key.kind, editKey: key })}
           onRename={renameSelected}
@@ -669,6 +697,7 @@ function Overview({
 }) {
   const warnings = snapshot.diagnostics.filter((item) => item.severity === "Warning").length;
   const errors = snapshot.diagnostics.filter((item) => item.severity === "Error").length;
+  const [scopeNotice, setScopeNotice] = useState<string | null>(null);
   const allEcus = snapshot.comm.ecus.map((ecu) => ecu.id);
   const selectedEcus =
     snapshot.export_ecus.length === 0 ? new Set(allEcus) : new Set(snapshot.export_ecus);
@@ -692,6 +721,47 @@ function Overview({
           </div>
         ))}
       </div>
+      <section className="panel">
+        <h3>Export scope</h3>
+        {snapshot.comm.ecus.length === 0 ? (
+          <p className="hint">No ECUs loaded.</p>
+        ) : (
+          <>
+            <p className="hint">
+              The dependency closure of the ECUs in scope is written. All ECUs are in
+              scope when none is selected explicitly.
+            </p>
+            {scopeNotice && <p className="note tone-warning">{scopeNotice}</p>}
+            <Checklist
+              options={snapshot.comm.ecus.map((ecu) => ({
+                id: ecu.id,
+                label: ecu.name,
+              }))}
+              selected={allEcus.filter((id) => selectedEcus.has(id))}
+              onChange={(ids) => {
+                const next = allEcus.filter((id) => ids.includes(id));
+                if (next.length === 0) {
+                  setScopeNotice(
+                    "At least one ECU must stay in scope; an empty selection would export every ECU.",
+                  );
+                  return;
+                }
+                setScopeNotice(null);
+                onExportEcus(next.length === allEcus.length ? [] : next);
+              }}
+              placeholder="Select ECUs…"
+              empty="No ECUs loaded."
+              summary={(selected, options) =>
+                selected.length === 0
+                  ? "No ECUs in scope"
+                  : selected.length === options.length
+                    ? `All ${options.length} ECUs`
+                    : `${selected.length} of ${options.length} ECUs`
+              }
+            />
+          </>
+        )}
+      </section>
       <div className="overview-row">
         <section className="panel">
           <h3>Current model</h3>
@@ -714,40 +784,6 @@ function Overview({
           </ol>
         </section>
       </div>
-      <section className="panel">
-        <h3>Export scope</h3>
-        {snapshot.comm.ecus.length === 0 ? (
-          <p className="hint">No ECUs loaded.</p>
-        ) : (
-          <>
-            <p className="hint">
-              The dependency closure of the ticked ECUs is written. All ECUs are in
-              scope when none is selected explicitly.
-            </p>
-            <div className="ecu-list">
-              {snapshot.comm.ecus.map((ecu) => {
-                const checked = selectedEcus.has(ecu.id);
-                return (
-                  <label className="check" key={ecu.id}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => {
-                        const next = new Set(selectedEcus);
-                        if (checked) next.delete(ecu.id);
-                        else next.add(ecu.id);
-                        const ids = allEcus.filter((id) => next.has(id));
-                        onExportEcus(ids.length === allEcus.length ? [] : ids);
-                      }}
-                    />
-                    {ecu.name}
-                  </label>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </section>
     </div>
   );
 }

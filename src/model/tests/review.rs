@@ -111,12 +111,7 @@ fn an_enumerated_type_carries_its_table_into_the_inspector() {
         .model
         .types
         .iter()
-        .find(|data_type| {
-            data_type
-                .values
-                .iter()
-                .any(|(_, label)| label == "Park")
-        })
+        .find(|data_type| data_type.values.iter().any(|(_, label)| label == "Park"))
         .expect("the GearPosition enumerated type");
     assert_eq!(data_type.category, TypeCategory::Implementation);
     assert_eq!(scaling_of(data_type), "text table, 2 values");
@@ -131,10 +126,7 @@ fn an_enumerated_type_carries_its_table_into_the_inspector() {
         matches!(&values.value, Value::Text(text) if text == "0 = Park · 1 = Reverse"),
         "the values row must list the table"
     );
-    assert_eq!(
-        values.tooltip.as_deref(),
-        Some("0 = Park · 1 = Reverse")
-    );
+    assert_eq!(values.tooltip.as_deref(), Some("0 = Park · 1 = Reverse"));
 }
 
 /// The inspector's `Used by` is a list of the data elements, not a count: the
@@ -181,10 +173,7 @@ fn the_type_inspector_lists_the_elements_that_use_it() {
         "the Used by row must be a list of clickable element references, got {:?}",
         row.value
     );
-    assert!(
-        expected.len() > 1,
-        "the row must not be a bare count"
-    );
+    assert!(expected.len() > 1, "the row must not be a bare count");
 }
 
 #[test]

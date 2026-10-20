@@ -153,15 +153,51 @@ fn values_row(values: &[(i64, String)]) -> Option<Row> {
     Some(Row::new("Values", Value::Text(shown)).tip(tip))
 }
 
+/// A list of references, or `Empty` when there is nothing to point at.
+fn refs_value(refs: Vec<(String, Key)>) -> Value {
+    if refs.is_empty() {
+        Value::Empty
+    } else {
+        Value::Refs(refs)
+    }
+}
+
+fn ecu_refs(project: &Project, ids: &[u32]) -> Value {
+    refs_value(
+        ids.iter()
+            .filter_map(|id| project.comm.ecu(*id))
+            .map(|ecu| (ecu.name.clone(), Key::new(Kind::Ecu, ecu.id)))
+            .collect(),
+    )
+}
+
+fn unit_ref(project: &Project, display: Option<&str>) -> Value {
+    let Some(display) = display else {
+        return Value::Empty;
+    };
+    match project
+        .comm
+        .units
+        .iter()
+        .find(|unit| unit.display_name == display)
+    {
+        Some(unit) => Value::Ref {
+            label: display.to_string(),
+            target: Key::new(Kind::Unit, unit.id),
+        },
+        None => Value::Text(display.to_string()),
+    }
+}
+
 fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
     let Some(signal) = project.comm.signal(id) else {
         return vec![];
     };
     let pdu = project.comm.pdu(signal.pdu);
-    let frame = pdu
-        .and_then(|p| p.frame)
+    let frame = project
+        .comm
+        .carrying_frame(signal.pdu)
         .and_then(|f| project.comm.frame(f));
-    let (senders, receivers) = project.comm.peers_of(id);
 
     let general = Group::new(
         "General",
@@ -178,7 +214,10 @@ fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
             Row::new(
                 "Frame",
                 frame
-                    .map(|f| Value::Text(format!("{} (0x{:X})", f.name, f.can_id)))
+                    .map(|f| Value::Ref {
+                        label: f.name.clone(),
+                        target: Key::new(Kind::Frame, f.id),
+                    })
                     .unwrap_or(Value::Empty),
             ),
             Row::new(
@@ -193,8 +232,15 @@ fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
         vec![
             Row::new("Start bit", Value::Text(signal.start_bit.to_string())),
             Row::new("Length", Value::Text(format!("{} bit", signal.length))),
-            Row::new("Senders", Value::Text(join(&senders))),
-            Row::new("Receivers", Value::Text(join(&receivers))),
+            Row::new(
+                "Senders",
+                ecu_refs(project, &project.comm.signal_senders(id)),
+            ),
+            Row::new(
+                "Receivers",
+                ecu_refs(project, &project.comm.signal_receivers(id)),
+            )
+            .tip("A Signal is an ISignal; its receivers come from its PDU."),
             Row::new(
                 "Mapping",
                 Value::Text(signal_map_status(project, id).label().into()),
@@ -224,9 +270,23 @@ fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
             "Range",
             Value::Text(format!("{} … {}", num(signal.min), num(signal.max))),
         ),
+        Row::new("Unit", unit_ref(project, signal.unit.as_deref())),
         Row::new(
-            "Unit",
-            signal.unit.clone().map(Value::Text).unwrap_or(Value::Empty),
+            "Compu method",
+            signal
+                .compu_method
+                .and_then(|id| {
+                    project
+                        .comm
+                        .compu_methods
+                        .iter()
+                        .find(|method| method.id == id)
+                })
+                .map(|method| Value::Ref {
+                    label: method.name.clone(),
+                    target: Key::new(Kind::CompuMethod, method.id),
+                })
+                .unwrap_or(Value::Empty),
         ),
     ];
     if let Some(row) = values_row(&signal.values) {
@@ -256,14 +316,6 @@ fn signal_properties(project: &Project, id: u32) -> Vec<Group> {
     ]
 }
 
-fn join(items: &[String]) -> String {
-    if items.is_empty() {
-        "—".into()
-    } else {
-        items.join(", ")
-    }
-}
-
 fn num(value: f64) -> String {
     if value == value.trunc() && value.abs() < 1e15 {
         format!("{}", value as i64)
@@ -276,67 +328,112 @@ fn pdu_properties(project: &Project, id: u32) -> Vec<Group> {
     let Some(pdu) = project.comm.pdu(id) else {
         return vec![];
     };
-    let frame = pdu.frame.and_then(|f| project.comm.frame(f));
-    vec![
+    let frame = project
+        .comm
+        .carrying_frame(id)
+        .and_then(|f| project.comm.frame(f));
+    let container = pdu.container.and_then(|c| project.comm.pdu(c));
+    let mut mapping = vec![
+        Row::new(
+            "Kind",
+            Value::Text(match pdu.kind {
+                PduKind::Signal => "Signal PDU".into(),
+                PduKind::Container => "Container PDU".into(),
+            }),
+        ),
+        Row::new(
+            "Frame",
+            frame
+                .map(|f| Value::Ref {
+                    label: f.name.clone(),
+                    target: Key::new(Kind::Frame, f.id),
+                })
+                .unwrap_or(Value::Empty),
+        ),
+    ];
+    if let Some(container) = container {
+        mapping.push(Row::new(
+            "Contained in",
+            Value::Ref {
+                label: container.name.clone(),
+                target: Key::new(Kind::Pdu, container.id),
+            },
+        ));
+    }
+    if pdu.kind == PduKind::Container {
+        mapping.push(Row::new(
+            "Header type",
+            Value::Text(match pdu.header_type {
+                ContainerHeaderType::Short => "Short header".into(),
+                ContainerHeaderType::Long => "Long header".into(),
+                ContainerHeaderType::None => "No header".into(),
+            }),
+        ));
+    }
+    mapping.extend([
+        Row::new(
+            "Signals",
+            Value::Text(project.comm.pdu_signal_ids(id).len().to_string()),
+        ),
+        Row::new(
+            "Source",
+            source_path(project, Key::new(Kind::Pdu, id), &pdu.name),
+        ),
+    ]);
+
+    let mut groups = vec![
         Group::new(
             "General",
             vec![
                 Row::new("Name", Value::Text(pdu.name.clone())),
                 Row::new("Length", Value::Text(format!("{} bytes", pdu.length))),
-                Row::new(
-                    "Senders",
-                    {
-                        let ids: Vec<u32> = if !pdu.senders.is_empty() {
-                            pdu.senders.clone()
-                        } else if pdu.sender != u32::MAX {
-                            vec![pdu.sender]
-                        } else {
-                            vec![]
-                        };
-                        let refs: Vec<(String, Key)> = ids
-                            .iter()
-                            .filter_map(|id| project.comm.ecu(*id))
-                            .map(|ecu| (ecu.name.clone(), Key::new(Kind::Ecu, ecu.id)))
-                            .collect();
-                        if refs.is_empty() {
-                            Value::Empty
-                        } else {
-                            Value::Refs(refs)
-                        }
-                    },
-                ),
+                Row::new("Senders", ecu_refs(project, &project.comm.pdu_senders(id))),
                 Row::new(
                     "Receivers",
-                    Value::Text(join(
-                        &pdu.receivers
-                            .iter()
-                            .filter_map(|r| project.comm.ecu(*r))
-                            .map(|e| e.name.clone())
-                            .collect::<Vec<_>>(),
-                    )),
+                    ecu_refs(project, &project.comm.pdu_receivers(id)),
                 ),
             ],
         ),
-        Group::new(
-            "Mapping",
-            vec![
+        Group::new("Mapping", mapping),
+    ];
+
+    if pdu.kind == PduKind::Container {
+        groups.push(Group::new(
+            "Contained PDUs",
+            pdu.contained
+                .iter()
+                .filter_map(|mapping| project.comm.pdu(mapping.pdu))
+                .map(|child| {
+                    Row::new(
+                        "",
+                        Value::Ref {
+                            label: child.name.clone(),
+                            target: Key::new(Kind::Pdu, child.id),
+                        },
+                    )
+                })
+                .collect(),
+        ));
+    }
+    groups.push(Group::new(
+        "Signals",
+        project
+            .comm
+            .pdu_signal_ids(id)
+            .iter()
+            .filter_map(|id| project.comm.signal(*id))
+            .map(|signal| {
                 Row::new(
-                    "Frame",
-                    frame
-                        .map(|f| Value::Ref {
-                            label: f.name.clone(),
-                            target: Key::new(Kind::Frame, f.id),
-                        })
-                        .unwrap_or(Value::Empty),
-                ),
-                Row::new("Signals", Value::Text(pdu.signals.len().to_string())),
-                Row::new(
-                    "Source",
-                    source_path(project, Key::new(Kind::Pdu, id), &pdu.name),
-                ),
-            ],
-        ),
-    ]
+                    "",
+                    Value::Ref {
+                        label: signal.name.clone(),
+                        target: Key::new(Kind::Signal, signal.id),
+                    },
+                )
+            })
+            .collect(),
+    ));
+    groups
 }
 
 fn frame_properties(project: &Project, id: u32) -> Vec<Group> {
@@ -379,33 +476,16 @@ fn frame_properties(project: &Project, id: u32) -> Vec<Group> {
         ));
         general.push(Row::new(
             "CAN FD",
-            Value::Text(
-                if project
-                    .comm
-                    .network(frame.network)
-                    .is_some_and(|network| network.medium.eq_ignore_ascii_case("CAN FD"))
-                {
-                    "yes (network medium)"
-                } else {
-                    "no"
-                }
-                .into(),
-            ),
+            Value::Text(if frame.can_fd { "yes (frame)" } else { "no" }.into()),
         ));
     }
-    let frame_senders: Vec<(String, Key)> = frame
-        .senders
-        .iter()
-        .filter_map(|id| project.comm.ecu(*id))
-        .map(|ecu| (ecu.name.clone(), Key::new(Kind::Ecu, ecu.id)))
-        .collect();
     general.push(Row::new(
         "Senders",
-        if frame_senders.is_empty() {
-            Value::Empty
-        } else {
-            Value::Refs(frame_senders)
-        },
+        ecu_refs(project, &project.comm.frame_senders(id)),
+    ));
+    general.push(Row::new(
+        "Receivers",
+        ecu_refs(project, &project.comm.frame_receivers(id)),
     ));
     general.extend([
         Row::new("Length", Value::Text(format!("{} bytes", frame.length))),
@@ -459,13 +539,13 @@ fn ecu_properties(project: &Project, id: u32) -> Vec<Group> {
             Row::new("Name", Value::Text(ecu.name.clone())),
             Row::new(
                 "Networks",
-                Value::Text(join(
-                    &ecu.networks
+                refs_value(
+                    ecu.networks
                         .iter()
-                        .filter_map(|n| project.comm.network(*n))
-                        .map(|n| n.name.clone())
-                        .collect::<Vec<_>>(),
-                )),
+                        .filter_map(|id| project.comm.network(*id))
+                        .map(|network| (network.name.clone(), Key::new(Kind::Network, network.id)))
+                        .collect(),
+                ),
             ),
             Row::new("Sent PDUs", Value::Text(sent.to_string())),
             Row::new("Received PDUs", Value::Text(received.to_string())),
@@ -499,17 +579,7 @@ fn network_properties(project: &Project, id: u32) -> Vec<Group> {
     } else if let Some(rate) = cluster_rate(&network.cluster) {
         rows.push(Row::new("Link speed", Value::Text(bit_rate(rate))));
     }
-    rows.push(Row::new(
-        "ECUs",
-        Value::Text(join(
-            &network
-                .ecus
-                .iter()
-                .filter_map(|e| project.comm.ecu(*e))
-                .map(|e| e.name.clone())
-                .collect::<Vec<_>>(),
-        )),
-    ));
+    rows.push(Row::new("ECUs", ecu_refs(project, &network.ecus)));
     vec![Group::new("General", rows)]
 }
 
@@ -539,14 +609,13 @@ fn group_properties(project: &Project, id: u32) -> Vec<Group> {
     let Some(group) = project.comm.group(id) else {
         return vec![];
     };
-    vec![Group::new(
-        "General",
-        vec![
-            Row::new("Name", Value::Text(group.name.clone())),
-            Row::new("Signals", Value::Text(group.signals.len().to_string())),
-            Row::new(
-                "Senders",
-                {
+    vec![
+        Group::new(
+            "General",
+            vec![
+                Row::new("Name", Value::Text(group.name.clone())),
+                Row::new("Signals", Value::Text(group.signals.len().to_string())),
+                Row::new("Senders", {
                     let refs: Vec<(String, Key)> = group
                         .senders
                         .iter()
@@ -558,14 +627,31 @@ fn group_properties(project: &Project, id: u32) -> Vec<Group> {
                     } else {
                         Value::Refs(refs)
                     }
-                },
-            ),
-            Row::new(
-                "Source",
-                source_path(project, Key::new(Kind::SignalGroup, id), &group.name),
-            ),
-        ],
-    )]
+                }),
+                Row::new(
+                    "Source",
+                    source_path(project, Key::new(Kind::SignalGroup, id), &group.name),
+                ),
+            ],
+        ),
+        Group::new(
+            "Members",
+            group
+                .signals
+                .iter()
+                .filter_map(|id| project.comm.signal(*id))
+                .map(|signal| {
+                    Row::new(
+                        "",
+                        Value::Ref {
+                            label: signal.name.clone(),
+                            target: Key::new(Kind::Signal, signal.id),
+                        },
+                    )
+                })
+                .collect(),
+        ),
+    ]
 }
 
 fn interface_properties(project: &Project, id: u32) -> Vec<Group> {
@@ -723,12 +809,22 @@ fn type_properties(project: &Project, id: u32) -> Vec<Group> {
         Row::new("Category", Value::Text(data_type.category.label().into())),
         Row::new("Base type", Value::Text(data_type.impl_type.clone())),
         Row::new("Size", Value::Text(format!("{} bit", data_type.size_bits))),
+        Row::new("Unit", unit_ref(project, data_type.unit.as_deref())),
         Row::new(
-            "Unit",
+            "Compu method",
             data_type
-                .unit
-                .clone()
-                .map(Value::Text)
+                .compu_method
+                .and_then(|id| {
+                    project
+                        .comm
+                        .compu_methods
+                        .iter()
+                        .find(|method| method.id == id)
+                })
+                .map(|method| Value::Ref {
+                    label: method.name.clone(),
+                    target: Key::new(Kind::CompuMethod, method.id),
+                })
                 .unwrap_or(Value::Empty),
         ),
         Row::new(
@@ -742,54 +838,85 @@ fn type_properties(project: &Project, id: u32) -> Vec<Group> {
                 )),
             },
         ),
+        Row::new(
+            "Written as",
+            Value::Text(data_type.export_form().label().into()),
+        )
+        .tip("Only an application type needs a DATA-TYPE-MAP in the exported file."),
     ];
     if let Some(row) = values_row(&data_type.values) {
         general.push(row);
     }
-    vec![
-        Group::new("General", general),
-        Group::new("Validation", {
-            let mut rows = vec![
+    let mut derived_ids: Vec<u32> = vec![];
+    for element in &used_by {
+        if let Some(signal) = element.source_signal
+            && !derived_ids.contains(&signal)
+        {
+            derived_ids.push(signal);
+        }
+    }
+    let derived = Group::new(
+        "Derived From",
+        derived_ids
+            .iter()
+            .filter_map(|id| project.comm.signal(*id))
+            .map(|signal| {
                 Row::new(
-                    "Status",
-                    Value::Text(if data_type.needs_review {
-                        Issue::Warning.label().into()
-                    } else {
-                        Issue::Ok.label().into()
-                    }),
-                ),
-                Row::new(
-                    "Used by",
-                    if used_by.is_empty() {
-                        Value::Text("none".into())
-                    } else {
-                        Value::Refs(
-                            used_by
-                                .iter()
-                                .map(|element| {
-                                    (
-                                        element.name.clone(),
-                                        Key::new(Kind::DataElement, element.id),
-                                    )
-                                })
-                                .collect(),
-                        )
+                    "",
+                    Value::Ref {
+                        label: signal.name.clone(),
+                        target: Key::new(Kind::Signal, signal.id),
                     },
-                ),
-            ];
-            if project
-                .confirmed_types
-                .iter()
-                .any(|name| *name == data_type.name)
-            {
-                rows.push(
-                    Row::new("Confirmed by you", Value::Bool(true))
-                        .tip("Generation keeps this flag cleared; clear it from the row menu."),
-                );
-            }
-            rows
-        }),
-    ]
+                )
+            })
+            .collect(),
+    );
+    let mut groups = vec![Group::new("General", general)];
+    if !derived_ids.is_empty() {
+        groups.push(derived);
+    }
+    groups.push(Group::new("Validation", {
+        let mut rows = vec![
+            Row::new(
+                "Status",
+                Value::Text(if data_type.needs_review {
+                    Issue::Warning.label().into()
+                } else {
+                    Issue::Ok.label().into()
+                }),
+            ),
+            Row::new(
+                "Used by",
+                if used_by.is_empty() {
+                    Value::Text("none".into())
+                } else {
+                    Value::Refs(
+                        used_by
+                            .iter()
+                            .map(|element| {
+                                (
+                                    element.name.clone(),
+                                    Key::new(Kind::DataElement, element.id),
+                                )
+                            })
+                            .collect(),
+                    )
+                },
+            ),
+        ];
+        if project
+            .confirmed_types
+            .iter()
+            .any(|name| *name == data_type.name)
+        {
+            rows.push(
+                Row::new("Confirmed by you", Value::Bool(true))
+                    .tip("Generation keeps this flag cleared; clear it from the row menu."),
+            );
+        }
+        rows
+    }));
+    groups
 }
 
 fn unit_properties(project: &Project, id: u32) -> Vec<Group> {
@@ -858,32 +985,30 @@ fn compu_method_properties(project: &Project, id: u32) -> Vec<Group> {
     if let Some(row) = values_row(&method.values) {
         general.push(row);
     }
-    general.push(Row::new(
-        "Used by",
-        {
-            let used: Vec<(String, Key)> = project
-                .comm
-                .signals
-                .iter()
-                .filter(|signal| signal.compu_method == Some(id))
-                .map(|signal| (signal.name.clone(), Key::new(Kind::Signal, signal.id)))
-                .collect();
-            if used.is_empty() {
-                Value::Text("none".into())
-            } else {
-                Value::Refs(used)
-            }
-        },
-    ));
+    general.push(Row::new("Used by", {
+        let used: Vec<(String, Key)> = project
+            .comm
+            .signals
+            .iter()
+            .filter(|signal| signal.compu_method == Some(id))
+            .map(|signal| (signal.name.clone(), Key::new(Kind::Signal, signal.id)))
+            .collect();
+        if used.is_empty() {
+            Value::Text("none".into())
+        } else {
+            Value::Refs(used)
+        }
+    }));
     vec![Group::new("General", general)]
 }
 
 fn rules_properties(project: &Project) -> Vec<Group> {
     let rules = &project.rules;
-    let excluded: Vec<String> = rules
+    let excluded: Vec<(String, Key)> = rules
         .excluded_pdus
         .iter()
-        .filter_map(|id| project.comm.pdu(*id).map(|pdu| pdu.name.clone()))
+        .filter_map(|id| project.comm.pdu(*id))
+        .map(|pdu| (pdu.name.clone(), Key::new(Kind::Pdu, pdu.id)))
         .collect();
     vec![
         Group::new(
@@ -928,7 +1053,7 @@ fn rules_properties(project: &Project) -> Vec<Group> {
                 if excluded.is_empty() {
                     Value::Text("none — every PDU is used".into())
                 } else {
-                    Value::Text(excluded.join(", "))
+                    Value::Refs(excluded)
                 },
             )],
         ),

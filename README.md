@@ -74,7 +74,7 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 ## 使用流程
 
 1. `Import Matrix` 选择 ARXML/DBC（可多选），或 `Load Sample`。
-2. 在左侧页面按 Networks → ECUs → Frames → PDUs → Signal Groups → Signals → Compu Methods → Units 的顺序检查矩阵。
+2. 在左侧页面按 Communication Matrix → Networks → ECUs → Frames → PDUs → Signal Groups → Signals → Compu Methods → Units 的顺序检查矩阵。
 3. 在 `Mapping Rules` 选择分组、命名、类型映射，设置包路径、接口前缀和排除的 PDU。
 4. `Generate Interfaces`：生成 Interface、Data Element、Data Type，并显示逐条报告。
 5. 在 `Interfaces / Data Elements / Data Types` 检查结果；类型是按位宽猜测的会标
@@ -83,20 +83,56 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 7. `Export Preview` 检查将写出的对象和排除原因，然后 `Export ARXML` 下载文件。
 8. `Save Matrix` 把当前内存中的通信矩阵写成新的 ARXML；不会覆盖源文件。
 
+底部 `Import Log` 记录本次读取的文件和对象；`Problems` 只列需要处理的 Error/Warning，
+Info 级事实留在对应的日志里。
+
+`Export Preview` 的导出范围至少保留一个 ECU：取消最后一个勾选会被拒绝并提示原因，
+因为“一个都不选”在工程文件里表示“全部 ECU”。范围摘要同时给出需要数据映射的应用数据类型数量。
+规则输入（包路径或接口前缀）非法时，预览会列出 `RXA-2206` 并禁用导出按钮；即使从工具栏
+发起导出，写出也会被拒绝，不会生成带非法 ARXML 名称的文件。
+
+导出的接口文件只包含绑定 interface 所需的内容：Sender-Receiver Interface 及其数据元素、
+应用/实现数据类型、基础类型、单位、计算方法、数据约束和数据映射集。软件组件、端口和内部行为
+不在这里生成，它们在 Simulink System Composer 中建立；导出报告的信息行 `RXA-3212` 会说明
+这一点，并给出组件需要引用的数据映射集路径。
+
+### 交给 System Composer
+
+- 普通、枚举和只有单位的元素直接引用实现数据类型，不需要映射；带 factor/offset 的元素是应用
+  数据类型，旁边有一条同名实现类型的 `DATA-TYPE-MAP`。
+- 在 System Composer 中建立组件并把 `DATA-TYPE-MAPPING-REF` 指向
+  `<包路径>/DataTypeMappings/RoxyDataTypeMappings`，应用数据类型才能参与代码生成。没有应用
+  数据类型时文件不写映射集，也不需要这条引用。
+- 报告里的 `RXA-3212` 列出本文件没有组件这一事实；出现应用数据类型时还会写明映射集的完整路径。
+
 内置示例矩阵刻意覆盖完整功能面：44 个全局唯一命名的 Signal、10 个 Frame/PDU、6 个 ECU、4 个 Network（CAN、CAN FD、Ethernet）、4 个 Signal Group，以及独立的 Unit / CompuMethod 目录。它同时包含 Standard / Extended CAN ID、24 字节 CAN FD 帧、Ethernet 帧、LINEAR 和 TEXTTABLE 编码，生成时保持 0 warnings。
 
 页面表格支持按列排序和文本过滤；右侧 `PROPERTIES` 显示所选对象的详情，引用项和
-`Used by` 列表均可点击跳转。矩阵对象（ECU、Network、Frame、PDU、Signal、Signal Group）
+`Used by` 列表均可点击跳转，能指向另一个对象的名称也显示为链接。Data Type 的属性面板
+同时列出 Unit、Compu method 和 `Derived From` 的源信号链接。Data Element 的 Name、Type、
+Note 可直接在属性面板编辑；改动标记为 Modified，重新生成时以 Kept 行保留。Sender、Rules 的 PDU
+选择、ECU 导出范围和 Signal Group 成员等多选用下拉按钮加勾选清单，不铺开成大列表。
+ECU 编辑页包含 `Networks` 归属，Network 编辑页也包含 `ECUs` 成员，两边保存时同步更新；
+Signal Group 编辑页先选 `Members`，再选由成员 PDU 推导出的 `Senders`。Signal 编辑页按
+`Placement` / `Encoding` / `Relations` 分组，PDU 的属性面板列出可点击的 `Signals`。
+
+`Communication Matrix` 页按 `Frame_ECU_Relation` 把通信摊成 ECU × ECU 网格：行是发送方，
+列是接收方，蓝色信封格显示该方向上的 Frame 数量。Frame 的接收方来自它承载的 PDU 的接收方
+（当前模型一个 Frame 承载一个 PDU）。选中格子后列出 Frame 及其 PDU、Network、长度、周期和
+信号数，点 Frame 名称进入 Frame 检查器。ECU 发给自己的通信不占格子；缺少发送方或接收方的
+Frame 不会悄悄消失，而是列在页尾 `Frames outside the matrix`，点击同样跳到 Frame。
+矩阵由后端从当前 Frame 的 sender/receiver 推导，页面上的数量与 Frame 页一致。
+矩阵对象（ECU、Network、Frame、PDU、Signal、Signal Group）
 可以直接 `New` 新建，或从属性面板 `Edit` 修改字段、`Rename` 改名、`Delete` 删除。
 Network 的 Cluster 不要求手写字符串：编辑器用 `Medium`（CAN / Ethernet）和 `Nominal bit rate`
 生成速率文本；CAN 勾选 `Supports CAN FD` 后，再单独填写 `CAN FD data bit rate`，
 表格显示为 `500 kbit/s nominal / 2 Mbit/s data`，不再需要数零。只有选择
 “Advanced: raw cluster text”时才直接编辑原文。
 
-Signal 的 `Enumeration / value table` 可以增删值表行：值是原始整数，标签是枚举名。
-非空值表会让生成的 Data Type 成为带 `TEXTTABLE` compu method 的枚举类型；值必须唯一，
-标签不能为空。值表属于信号（矩阵），Data Types 页展示生成结果的 `Values` 行，确认后
-重新生成即可。
+`Compu Methods` 的 `Text Table` 可以增删值表行：值是原始整数，标签是枚举名。
+非空值表会让使用该方法的生成 Data Type 成为带 `TEXTTABLE` compu method 的枚举类型；
+值必须唯一，标签不能为空。值表属于共享的 Compu Method，Data Types 页展示生成结果的
+`Values` 行，确认后重新生成即可。
 
 默认导出把信号位宽向上取到 8/16/32/64 bit 的 AUTOSAR 平台类型，以便兼容通用工具。
 `Mapping Rules` 的 `Preserve exact signal width in numerictype` 开关会改用精确位宽的自定义
@@ -104,9 +140,28 @@ Signal 的 `Enumeration / value table` 可以增删值表行：值是原始整�
 非标准 `numerictype`。该模式面向 Simulink 工作流，默认关闭；启用后应先在目标 AUTOSAR
 导入器中验证。
 
-Frame 编辑器包含名称、网络、CAN ID、Addressing mode（Standard/Extended）、长度、周期、
-PDU 映射和 Sender / Receiver 双侧列表；CAN FD 是 CAN network 的属性，由 `Supports CAN FD`
-和独立的 data-phase bit rate 表示。
+Frame 编辑器按 `Placement` / `Content` / `Sender / Receiver` 排列：名称、网络、CAN ID、
+Addressing mode（Standard/Extended）、长度、周期、PDU 映射和 Sender / Receiver 双侧列表。
+CAN 网络的 `Supports CAN FD` 和 data-phase bit rate 表示总线能力；CAN 帧自己的
+`CAN FD frame` 开关表示该帧使用 FD 数据段。FD 帧 1–64 字节，经典 CAN 帧 1–8 字节；
+Frame 表在 CAN ID 后标 `· FD`，写回时带 `CAN-FD-FRAME-SUPPORT`。
+
+### ContainerIPdu（CAN FD）
+
+导入 `CONTAINER-I-PDU`：`HEADER-TYPE` 可为 `SHORT-HEADER`、`LONG-HEADER` 或 `NO-HEADER`；
+容器通过 `CONTAINED-PDU-TRIGGERING-REFS` 引用子 PDU 的 `PDU-TRIGGERING`，子 PDU 的
+`CONTAINED-I-PDU-PROPS` 给出 header ID（无 Header 时是 offset）。PDU 页用 `Kind` 列区分
+Container / Signal，`Frame / Container` 列显示所属容器；属性面板列出 `Contained PDUs` 和全部
+子 PDU 的信号。Frame 仍然只有一个 PDU，在 CAN FD 下这个 PDU 可以是容器；容器只能放在 CAN FD
+帧上，子 PDU 不能直接映射到 Frame。校验覆盖：子 PDU 必须是单层 Signal PDU、Header ID 唯一且
+符合位宽、NO-HEADER 的 offset 不重叠、Header 与载荷总和不超过容器长度、容器不超过 Frame 长度。
+Save Matrix 写回 `CONTAINER-I-PDU`、`CONTAINED-I-PDU-PROPS`、所需的 PDU-TRIGGERING 和容器的
+PDU 映射；路由写在子 PDU 的 PDU group 上，报告用 `RXA-3309` 说明这一点。
+
+当前 PDU 编辑器可以新建 Container PDU、选择 Header type，并从“未映射到 Frame 的 Signal PDU”
+中添加或移除成员；每个成员填写 header ID（或 NO-HEADER 的 offset）。容器只能挂 CAN FD Frame，
+子 PDU 不能直接挂 Frame；删除容器后子 PDU 保留为未挂 Frame 的普通 PDU。嵌套容器和其他 PDU 类型
+（Secured、Multiplexed 等）不在支持范围内。
 
 Sender 是分层可多选的：
 
@@ -118,14 +173,36 @@ Frame.senders
 ```
 
 属于 Signal Group 的 Signal 不单独选择 Sender，而是继承该组的 Sender。
-Signal 的物理编码放在 `Computation Method` 的 Linear / Text Table / Units 标签页中，
-Scale-Linear 使用同一组 Factor/Offset。PDU 与 Frame 在本模型中是一对一映射。
+本工具里的 Signal 就是 I-Signal：它的接收者严格等于所属 PDU 的接收者，不能单独添加 PDU 之外的
+接收者。要改接收者，在 PDU 编辑页修改；Signal 编辑页只读显示这一列表。DBC 的每信号接收者在导入
+时按 PDU 取并集，差异由 `RXA-1132` 说明；SystemSignal 跨多个 I-Signal/PDU 的扇出不在本模型中。
+Signal 只引用一个 `Compu Method`，编码（Factor/Offset/Unit/文本表）在 `Compu Methods`
+页编辑；Signal 页显示所选方法的只读摘要，不再提供独立的编码编辑。物理量程仍属于
+Signal，作为 `DATA-CONSTR` 与 Compu Method 分开维护。CAN 按 AUTOSAR constr_3036 /
+constr_3516 强制一帧一个 PDU；本模型的 PDU 与 Frame 因此保持一对一映射，Ethernet 也按一帧
+一个 PDU 处理。
+
+Signal 的 `Minimum [physical]` / `Maximum [physical]` 是物理值；写回通信矩阵时按
+factor/offset 换算成原始码值，负 factor 仍按小到大写出上下限。未声明量程的信号不写
+`LOWER-LIMIT` / `UPPER-LIMIT`，保持开区间，避免被当成只允许一个原始值。换算得到的数值按
+15 位有效数字写出，不带二进制浮点尾巴（例如 102.3 不会写成 102.30000000000001）。导出接口时，
+只有使用同一数据类型的每个信号都声明了量程，才把该类型的物理范围连同单位写进
+`DATA-CONSTR`；任一信号没有量程就保持开区间，不把未声明的边界当成事实。
+
+Signal 的布局在新建和编辑时按 AUTOSAR 约束校验：一个 Signal 只映射到一个 PDU；同一 PDU 内
+任意两个信号的比特区间不得重叠（constr_3009）；信号结束位不能越过 PDU 长度（constr_3010）。
+违反时保存被拒绝，错误会指出冲突信号的名字和区间。导入的源文件不做改写；源数据本身如果重叠，
+需要在源数据或 PDU 编辑页修正。CAN 的 Frame↔PDU 一对一来自 constr_3036/constr_3516；CAN FD
+的 ContainerIPdu 打包尚未建模。FlexRay 不在本工具范围内。
 
 Units 和 Compu Methods 是与 Signal 同级的独立目录页：
 
 - `Units` 编辑 Short Name、Long Name、Display Name、Factor SI → Unit、Offset SI → Unit；
-- `Compu Methods` 编辑名称、Category、Unit 引用、Factor/Offset 和文本表；
-- Signal 的 Computation Method 下拉框从目录中选择已有编码，Unit 页从 Unit 目录中选择；
+- `Compu Methods` 编辑名称、Category、Unit 引用和编码；Linear 只显示 Factor/Offset，
+  Text Table 只显示值表，保存时清掉不具有类别意义的字段；
+- Signal 的 `Compu Method` 下拉框只选择目录中的共享方法；编码在 `Compu Methods` 页编辑，
+  Signal 页显示 Factor/Offset/Unit/文本表的只读摘要；
+- Signal 的 Minimum/Maximum 是独立的数据约束，不写进 Compu Method；
 - Signal / Data Type 只保存对 Compu Method 的引用，Unit 又被 Compu Method 引用，避免同一编码和单位被重复定义。
 
 所有改变工程的操作都进入撤销历史，工具栏的 `Undo` / `Redo` 或 `Ctrl+Z` /
@@ -137,7 +214,8 @@ Units 和 Compu Methods 是与 Signal 同级的独立目录页：
 ## 车载以太网
 
 Network 的 `Medium` 可选 `CAN` 或 `Ethernet`。CAN 可以单独勾选 `Supports CAN FD`，
-并填写 data-phase bit rate；Ethernet 的 Cluster 同样是结构化编辑，例如：
+并填写 data-phase bit rate；CAN FD 网络上的每个帧再用 `CAN FD frame` 决定是否使用 FD 数据段，
+经典帧与 FD 帧可以在同一 CAN FD 总线上共存。Ethernet 的 Cluster 同样是结构化编辑，例如：
 
 ```text
 Ethernet, 100000000 bit/s
@@ -228,14 +306,15 @@ Ethernet, 100000000 bit/s
 | RXA-1122 | 信号组成员指向不存在的信号，该成员被丢弃 |
 | RXA-1130 | DBC 信号位宽或报文长度超出可写范围，对象不导入 |
 | RXA-1131 | DBC 多路复用信号按普通信号导入 |
-| RXA-1132 | DBC 的每信号接收者被合并成每 PDU 的并集 |
+| RXA-1132 | DBC 的每信号接收者按 PDU 取并集 |
 | RXA-1133 | DBC 报文/节点注释没有字段可放 |
 | RXA-1134 | 一条 DBC 消息有多个发送节点，取第一个 |
-| RXA-1135 | DBC 说明 CAN FD 但没有 data-phase bit rate，写回只有 nominal CAN cluster |
+| RXA-1135 | DBC 说明 CAN FD 但没写 data-phase bit rate；>8 字节帧标为 CAN FD，需在 Network 设置速率 |
 | RXA-1136 | 同名信号或信号组被改名或取第一个 |
 | RXA-1137 | 扩展帧 ID 写回会变成标准帧 |
 | RXA-1138 | DBC 属性、初始值、环境变量和信号类型不导入 |
 | RXA-1139 | 非 UTF-8 的 DBC 按 GBK/ANSI 或 Windows-1252 读取 |
+| RXA-1140 | ContainerIPdu 结构无效：引用、Header ID、长度、offset 或非 CAN FD 帧 |
 
 ### 生成报告
 
@@ -281,6 +360,7 @@ Ethernet, 100000000 bit/s
 | RXA-3209 | 类型同时有文本表和 factor/offset，只写文本表 |
 | RXA-3210 | 源文件名称被改写以符合命名规则 |
 | RXA-3211 | 保留非标准位宽，写出自定义 SW-BASE-TYPE；确认目标导入器支持 |
+| RXA-3212 | 文件不含应用组件；组件在 System Composer 中建立，带缩放的类型需让组件引用数据映射集 |
 
 ### 矩阵写出
 

@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    Comm, Counts, Diagnostic, ExportPlan, GenerationReport, IfModel, Kind, LogLine, Project,
-    RuleOption, Rules, Stage,
+    Comm, CommunicationMatrix, Counts, Diagnostic, ExportPlan, GenerationReport, IfModel, Kind,
+    LogLine, Project, RuleOption, Rules, Stage,
 };
 
 /// The result of creating a matrix object: the new state and the id the frontend
@@ -67,6 +67,9 @@ pub struct Snapshot {
     pub counts: Counts,
     pub rules: Rules,
     pub comm: Comm,
+    /// The ECU-to-ECU view of `comm`, derived on the server so every client
+    /// reads the same pairs and messages.
+    pub communication_matrix: CommunicationMatrix,
     pub model: IfModel,
     pub diagnostics: Vec<Diagnostic>,
     pub generation: Option<GenerationReport>,
@@ -89,6 +92,7 @@ impl Snapshot {
             can_redo: false,
             counts: project.counts(),
             rules: project.rules.clone(),
+            communication_matrix: project.comm.communication_matrix(),
             comm: project.comm.clone(),
             model: project.model.clone(),
             diagnostics: project.diagnostics.clone(),
@@ -179,6 +183,20 @@ pub struct TypeIdsRequest {
 #[derive(Deserialize)]
 pub struct TypeNameRequest {
     pub name: String,
+}
+
+/// A hand edit of one generated data element. Every field is optional; the
+/// element keeps its source signal and becomes `Modified` so a regeneration
+/// does not overwrite it.
+#[derive(Deserialize)]
+pub struct ElementEdit {
+    pub id: u32,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub data_type: Option<u32>,
+    #[serde(default)]
+    pub comment: Option<String>,
 }
 
 #[derive(Serialize)]

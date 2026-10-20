@@ -14,7 +14,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
-use crate::model::{self, DataType, ExportPlan, Key, Kind, ReportKind, ReportLine};
+use crate::model::{
+    self, DataType, ExportForm, ExportPlan, Key, Kind, ReportKind, ReportLine,
+};
 
 mod check;
 #[cfg(test)]
@@ -47,6 +49,9 @@ impl ExportReport {
             .collect();
         if stops.iter().any(|line| line.code == "RXA-3205") {
             return "Export stopped: no object is reachable from the selected ECUs. Nothing was written.".into();
+        }
+        if stops.iter().any(|line| line.code == "RXA-2206") {
+            return "Export stopped: a rule input is invalid. Nothing was written.".into();
         }
         if !stops.is_empty() {
             return format!(
@@ -109,9 +114,81 @@ fn name_note(
     ));
 }
 
+/// The physical range stated by every exported signal that uses this type.
+/// `None` when any of them states no range (`min == max`) or has no source
+/// signal: a bound inferred from the others would be a claim the matrix never
+/// made.
+fn physical_range(project: &model::Project, plan: &ExportPlan, type_id: u32) -> Option<(f64, f64)> {
+    let mut signals: Vec<u32> = vec![];
+    for item in &plan.elements {
+        let Some(element) = project.model.element(item.key.id) else {
+            continue;
+        };
+        if element.data_type != Some(type_id) {
+            continue;
+        }
+        let Some(signal) = element.source_signal else {
+            return None;
+        };
+        if !signals.contains(&signal) {
+            signals.push(signal);
+        }
+    }
+    if signals.is_empty() {
+        return None;
+    }
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    for id in signals {
+        let Some(signal) = project.comm.signal(id) else {
+            return None;
+        };
+        if !(signal.max > signal.min)
+            || !signal.min.is_finite()
+            || !signal.max.is_finite()
+        {
+            return None;
+        }
+        min = min.min(signal.min);
+        max = max.max(signal.max);
+    }
+    Some((min, max))
+}
+
 /// Build the ARXML text for the objects in `plan`, plus the report of what was
 /// written and what could not be.
 pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportReport) {
+    // A package path or interface prefix is written into references and names.
+    // Generation refuses an invalid one, but a model generated under the old
+    // rules can still be exported after the rules were edited; the file must
+    // not carry a name the schema rejects.
+    let rule_errors = model::rule_errors(&project.rules);
+    if !rule_errors.is_empty() {
+        let lines: Vec<ReportLine> = rule_errors
+            .into_iter()
+            .map(|diagnostic| {
+                ReportLine::new(
+                    ReportKind::Blocked,
+                    &diagnostic.code,
+                    diagnostic.object,
+                    "Export rules",
+                    diagnostic.message,
+                )
+                .action(diagnostic.suggested_action.unwrap_or_default())
+            })
+            .collect();
+        return (
+            String::new(),
+            ExportReport {
+                stamp: crate::stamp(),
+                path: None,
+                interfaces: 0,
+                elements: 0,
+                types: 0,
+                lines,
+            },
+        );
+    }
     let mut writer = Writer::new(project.rules.package.clone());
     let mut lines: Vec<ReportLine> = vec![];
     let mut written_types = 0usize;
@@ -252,27 +329,28 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
         // component whose code generation works: plain, enum and unit-only
         // elements point at implementation types, scaled elements at application
         // types with a mapping.
-        let application =
-            !enumerated && (data_type.factor.is_some() || data_type.offset.is_some());
+        let application = data_type.export_form() == ExportForm::ApplicationWithMapping;
+        // Units and compu methods are settled before the type is written, because
+        // the data constraint references the same unit.
+        let unit_ref = data_type.unit.as_ref().map(|unit| {
+            let short = unit_short(unit);
+            if short.as_str() != unit.as_str() && !noted_units.contains(&unit.as_str()) {
+                noted_units.push(unit);
+                lines.push(ReportLine::new(
+                    ReportKind::Note,
+                    "RXA-3206",
+                    Some(Key::new(Kind::DataType, data_type.id)),
+                    format!("Unit {unit}"),
+                    format!(
+                        "ARXML names use only letters and digits, so this unit is written as {short} \
+                         in the file; the matrix text {unit} stays as its display name."
+                    ),
+                ));
+            }
+            format!("{}/Units/{}", writer.base(), short)
+        });
         if enumerated || scaled {
             let cm = compu_names.unique(&name);
-            let unit_ref = data_type.unit.as_ref().map(|unit| {
-                let short = unit_short(unit);
-                if short.as_str() != unit.as_str() && !noted_units.contains(&unit.as_str()) {
-                    noted_units.push(unit);
-                    lines.push(ReportLine::new(
-                        ReportKind::Note,
-                        "RXA-3206",
-                        Some(Key::new(Kind::DataType, data_type.id)),
-                        format!("Unit {unit}"),
-                        format!(
-                            "ARXML names use only letters and digits, so this unit is written as {short} \
-                             in the file; the matrix text {unit} stays as its display name."
-                        ),
-                    ));
-                }
-                format!("{}/Units/{}", writer.base(), short)
-            });
             let factor = data_type.factor.unwrap_or(1.0);
             let offset = data_type.offset.unwrap_or(0.0);
             if enumerated {
@@ -339,10 +417,27 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
         }
         let constr = if application && !data_type.needs_review {
             let dc = constr_names.unique(&name);
+            let mut limits = match physical_range(project, plan, data_type.id) {
+                Some((min, max)) => format!(
+                    "<LOWER-LIMIT INTERVAL-TYPE=\"CLOSED\">{}</LOWER-LIMIT>\n              <UPPER-LIMIT INTERVAL-TYPE=\"CLOSED\">{}</UPPER-LIMIT>",
+                    number(min),
+                    number(max)
+                ),
+                None => "<LOWER-LIMIT>-INF</LOWER-LIMIT>\n              <UPPER-LIMIT>INF</UPPER-LIMIT>"
+                    .to_string(),
+            };
+            if let Some(path) = &unit_ref {
+                let _ = write!(
+                    limits,
+                    "\n              <UNIT-REF DEST=\"UNIT\">{}</UNIT-REF>",
+                    escape(path)
+                );
+            }
             let _ = write!(
                 data_constrs,
-                "      <DATA-CONSTR>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <DATA-CONSTR-RULES>\n          <DATA-CONSTR-RULE>\n            <PHYS-CONSTRS>\n              <LOWER-LIMIT INTERVAL-TYPE=\"CLOSED\">-INF</LOWER-LIMIT>\n              <UPPER-LIMIT INTERVAL-TYPE=\"CLOSED\">INF</UPPER-LIMIT>\n            </PHYS-CONSTRS>\n          </DATA-CONSTR-RULE>\n        </DATA-CONSTR-RULES>\n      </DATA-CONSTR>",
-                escape(&dc)
+                "      <DATA-CONSTR>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <DATA-CONSTR-RULES>\n          <DATA-CONSTR-RULE>\n            <PHYS-CONSTRS>\n              {}\n            </PHYS-CONSTRS>\n          </DATA-CONSTR-RULE>\n        </DATA-CONSTR-RULES>\n      </DATA-CONSTR>",
+                escape(&dc),
+                limits
             );
             Some(format!("{}/DataConstrs/{}", writer.base(), dc))
         } else {
@@ -629,6 +724,30 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
                 "{unowned} PDU(s) name no sender and no receiver, so no ECU can reach them; \
                  their signals are exported whatever ECUs are ticked."
             ),
+        ));
+    }
+    // The software component is built in System Composer, not here. Say what the
+    // file gives that step, so an operator does not look for a component and an
+    // unmapped application type does not look like a missing map.
+    if written_interfaces > 0 {
+        let mapping_path = format!("{}/DataTypeMappings/RoxyDataTypeMappings", writer.base());
+        lines.push(ReportLine::new(
+            ReportKind::Note,
+            "RXA-3212",
+            None,
+            "Application component",
+            if maps.is_empty() {
+                "The file defines the interfaces and their data types, but no application \
+                 component: build it in Simulink System Composer. No data type mapping is \
+                 needed, because no exported type is an application type."
+                    .to_string()
+            } else {
+                format!(
+                    "The file defines the interfaces, their data types and the data type \
+                     mapping set, but no application component: build it in Simulink System \
+                     Composer and point its data type mapping reference at {mapping_path}."
+                )
+            },
         ));
     }
     let unresolved = check_references(&text);

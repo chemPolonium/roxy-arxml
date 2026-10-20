@@ -7,6 +7,7 @@ import type {
   Snapshot,
   TypeMapping,
 } from "../types";
+import { Checklist } from "./Checklist";
 
 const GROUPINGS: Grouping[] = [
   "PerFrame",
@@ -63,22 +64,44 @@ export function RulesPage({ snapshot, options, busy, onSave }: Props) {
           <input
             value={rules.interface_prefix}
             placeholder="(none)"
+            disabled={busy}
             onInput={(event) =>
               change("interface_prefix", (event.currentTarget as HTMLInputElement).value)
             }
-            onBlur={() => onSave(rules)}
+            onBlur={(event) =>
+              onSave({
+                ...rules,
+                interface_prefix: (event.currentTarget as HTMLInputElement).value,
+              })
+            }
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                (event.currentTarget as HTMLInputElement).blur();
+              }
+            }}
           />
         </label>
         <label className="field">
           <span>Package path</span>
           <input
             value={rules.package}
+            disabled={busy}
             onInput={(event) =>
               change("package", (event.currentTarget as HTMLInputElement).value)
             }
-            onBlur={() => onSave(rules)}
+            onBlur={(event) =>
+              onSave({ ...rules, package: (event.currentTarget as HTMLInputElement).value })
+            }
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                (event.currentTarget as HTMLInputElement).blur();
+              }
+            }}
           />
         </label>
+        <p className="hint">
+          Prefix and package save when the field loses focus or you press Enter.
+        </p>
         <label className="check">
           <input
             type="checkbox"
@@ -117,29 +140,28 @@ export function RulesPage({ snapshot, options, busy, onSave }: Props) {
       <div className="rules-signals">
         <h3>Signal selection</h3>
         <p className="hint">Choose the PDUs that Generate Interfaces should include.</p>
-        <div className="pdu-list">
-          {snapshot.comm.pdus.map((pdu) => {
-            const included = !rules.excluded_pdus.includes(pdu.id);
-            return (
-              <label className="check" key={pdu.id}>
-                <input
-                  type="checkbox"
-                  disabled={busy}
-                  checked={included}
-                  onChange={(event) => {
-                    const checked = (event.currentTarget as HTMLInputElement).checked;
-                    const others = rules.excluded_pdus.filter((id) => id !== pdu.id);
-                    commit({
-                      ...rules,
-                      excluded_pdus: checked ? others : [...others, pdu.id],
-                    });
-                  }}
-                />
-                {pdu.name}
-              </label>
-            );
-          })}
-        </div>
+        <Checklist
+          options={snapshot.comm.pdus.map((pdu) => ({ id: pdu.id, label: pdu.name }))}
+          selected={snapshot.comm.pdus
+            .filter((pdu) => !rules.excluded_pdus.includes(pdu.id))
+            .map((pdu) => pdu.id)}
+          onChange={(ids) => {
+            const excluded = snapshot.comm.pdus
+              .filter((pdu) => !ids.includes(pdu.id))
+              .map((pdu) => pdu.id);
+            commit({ ...rules, excluded_pdus: excluded });
+          }}
+          disabled={busy}
+          placeholder="Select PDUs…"
+          empty="No PDUs in the matrix."
+          summary={(selected, options) =>
+            selected.length === 0
+              ? "No PDUs selected"
+              : selected.length === options.length
+                ? `All ${options.length} PDUs`
+                : `${selected.length} of ${options.length} PDUs`
+          }
+        />
       </div>
 
       <div className="rules-options">

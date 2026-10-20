@@ -235,8 +235,7 @@ fn each_kind_can_be_added_renamed_and_generated_from() {
     let mut project = project();
     let ecu = add_ecu(&mut project, "TrailerController").expect("a fresh name");
     let network = add_network(&mut project, "TrailerBus").expect("a fresh name");
-    let frame =
-        add_frame(&mut project, "TrailerStatus", network).expect("the network is there");
+    let frame = add_frame(&mut project, "TrailerStatus", network).expect("the network is there");
     let pdu = add_pdu(&mut project, "TrailerData").expect("a fresh name");
     let signal = add_signal(&mut project, "TrailerLamp", pdu, 0, 8).expect("the PDU is there");
     let group = add_group(&mut project, "TrailerLamps").expect("a fresh name");
@@ -467,7 +466,7 @@ fn a_new_signal_lands_in_its_pdu_and_generates() {
         &MatrixEdit {
             name: Some("BrakeLamp".into()),
             pdu: Some(pdu),
-            start_bit: Some(0),
+            start_bit: Some(56),
             length: Some(1),
             ..Default::default()
         },
@@ -639,7 +638,10 @@ fn the_pdu_form_replaces_the_receiver_list() {
     .expect("one existing ECU is a valid receiver list");
     let after = project.comm.pdu(pdu.id).expect("the PDU");
     assert_eq!(after.receivers, vec![candidate]);
-    assert_eq!(after.sender, pdu.sender, "receivers must not move the sender");
+    assert_eq!(
+        after.sender, pdu.sender,
+        "receivers must not move the sender"
+    );
 
     let error = apply_edit(
         &mut project,
@@ -806,11 +808,19 @@ fn the_sample_uses_the_documented_naming_conventions() {
         "the sample must carry an Ethernet frame"
     );
     assert!(
-        project.comm.frames.iter().any(|frame| frame.extended && frame.length > 8),
+        project
+            .comm
+            .frames
+            .iter()
+            .any(|frame| frame.extended && frame.length > 8),
         "the sample must carry an extended CAN FD frame"
     );
     assert!(
-        project.comm.signals.iter().any(|signal| !signal.values.is_empty()),
+        project
+            .comm
+            .signals
+            .iter()
+            .any(|signal| !signal.values.is_empty()),
         "the sample must carry text-table encodings"
     );
     assert!(
@@ -835,4 +845,3 @@ fn the_sample_uses_the_documented_naming_conventions() {
         );
     }
 }
-

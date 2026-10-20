@@ -9,10 +9,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use super::{
-    AppState, CatalogId, CompuMethodEdit, CreateRequest, CreateResponse, ExportEcusRequest,
-    FileResponse, ImportRequest, InspectRequest, InspectResponse, ObjectRequest, PlanResponse,
-    RenameRequest, RuleOptionsResponse, RuleSection, RulesRequest, Snapshot, TypeIdsRequest,
-    TypeNameRequest, UnitEdit, UpdateRequest,
+    AppState, CatalogId, CompuMethodEdit, CreateRequest, CreateResponse, ElementEdit,
+    ExportEcusRequest, FileResponse, ImportRequest, InspectRequest, InspectResponse,
+    ObjectRequest, PlanResponse, RenameRequest, RuleOptionsResponse, RuleSection, RulesRequest,
+    Snapshot, TypeIdsRequest, TypeNameRequest, UnitEdit, UpdateRequest,
 };
 use crate::model::{CompuMethod, Diagnostic, Phase, Project, Severity, Stage, Unit};
 use crate::{export, import, matrix, matrix_write, mock, model};
@@ -259,10 +259,11 @@ pub async fn export_plan(State(state): State<AppState>) -> Json<PlanResponse> {
     let project = state.project.read().await;
     let plan = model::plan_export(&project);
     let summary = format!(
-        "{} interfaces · {} data elements · {} data types · {} excluded · {} blocking",
+        "{} interfaces · {} data elements · {} data types · {} data type mappings · {} excluded · {} blocking",
         plan.interfaces.len(),
         plan.elements.len(),
         plan.types.len(),
+        plan.mappings,
         plan.excluded.len(),
         plan.blockers
             .iter()
@@ -366,6 +367,24 @@ pub async fn update_object(
     let key = model::Key::new(request.kind, request.id);
     matrix::apply_edit(&mut project, key, &request.edit).map_err(ApiError::bad)?;
     model::sync_encoding_catalog(&mut project);
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn update_element(
+    State(state): State<AppState>,
+    Json(request): Json<ElementEdit>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    model::edit_element(
+        &mut project,
+        request.id,
+        request.name.as_deref(),
+        request.data_type,
+        request.comment.as_deref(),
+    )
+    .map_err(ApiError::bad)?;
     state.remember(before).await;
     Ok(Json(state.snapshot(&project).await))
 }

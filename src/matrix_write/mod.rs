@@ -10,7 +10,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::export::{enum_label, escape, identifier};
-use crate::model::{ByteOrder, Comm, Key, Kind, Project, ReportKind, ReportLine, Signal};
+use crate::model::{
+    ByteOrder, Comm, ContainerHeaderType, Key, Kind, Pdu, PduKind, Project, ReportKind, ReportLine,
+    Signal,
+};
 
 /// What one matrix write produced.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -158,6 +161,9 @@ struct MatrixWriter<'a> {
     port_names: HashMap<u32, Names>,
     pdu_short: HashMap<u32, String>,
     pdu_paths: HashMap<u32, String>,
+    /// The PDU-TRIGGERING path for a PDU contained in a ContainerIPdu.
+    pdu_trigger_short: HashMap<u32, String>,
+    pdu_trigger_paths: HashMap<u32, String>,
     signal_short: HashMap<u32, String>,
     signal_paths: HashMap<u32, String>,
     system_paths: HashMap<u32, String>,

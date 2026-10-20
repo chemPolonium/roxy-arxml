@@ -17,9 +17,7 @@
 use std::collections::BTreeSet;
 
 pub use crate::model::Key;
-use crate::model::{
-    ByteOrder, Comm, Ecu, Frame, Kind, Network, Pdu, Project, Signal, SignalGroup,
-};
+use crate::model::{ByteOrder, Comm, Ecu, Frame, Kind, Network, Pdu, Project, Signal, SignalGroup};
 
 /// The matrix object kinds, named the way the operator sees them.
 pub fn label(kind: Kind) -> &'static str {
@@ -122,10 +120,7 @@ impl Removal {
             text.push_str(&if self.elements == 1 {
                 " 1 data element loses its source signal.".to_string()
             } else {
-                format!(
-                    " {} data elements lose their source signal.",
-                    self.elements
-                )
+                format!(" {} data elements lose their source signal.", self.elements)
             });
         }
         text
@@ -276,6 +271,11 @@ pub fn repair(project: &mut Project) -> Vec<String> {
     for network in &mut comm.networks {
         network.ecus.retain(|id| ecu_ids.contains(id));
     }
+    let contained_ids: BTreeSet<u32> = comm
+        .pdus
+        .iter()
+        .flat_map(|container| container.contained.iter().map(|mapping| mapping.pdu))
+        .collect();
     for frame in &mut comm.frames {
         if frame.network != u32::MAX && !network_ids.contains(&frame.network) {
             notes.push(format!(
@@ -284,7 +284,7 @@ pub fn repair(project: &mut Project) -> Vec<String> {
             ));
             frame.network = u32::MAX;
         }
-        if !pdu_ids.contains(&frame.pdu) {
+        if !pdu_ids.contains(&frame.pdu) || contained_ids.contains(&frame.pdu) {
             frame.pdu = u32::MAX;
         }
     }
@@ -297,8 +297,46 @@ pub fn repair(project: &mut Project) -> Vec<String> {
             notes.push(format!("PDU {} no longer has a sending ECU", pdu.name));
             pdu.sender = u32::MAX;
         }
+        let before = pdu.contained.len();
+        pdu.contained
+            .retain(|mapping| mapping.pdu != pdu.id && pdu_ids.contains(&mapping.pdu));
+        if pdu.contained.len() != before {
+            notes.push(format!("container {} dropped a missing PDU", pdu.name));
+        }
+        if pdu.container.is_some_and(|id| !pdu_ids.contains(&id)) {
+            notes.push(format!("PDU {} is no longer contained", pdu.name));
+            pdu.container = None;
+        }
+        if pdu.container.is_some() && pdu.frame.is_some() {
+            notes.push(format!(
+                "contained PDU {} lost its direct frame mapping",
+                pdu.name
+            ));
+            pdu.frame = None;
+        }
         pdu.receivers.retain(|id| ecu_ids.contains(id));
         pdu.signals.retain(|id| signal_ids.contains(id));
+    }
+    let listed: BTreeSet<(u32, u32)> = comm
+        .pdus
+        .iter()
+        .flat_map(|container| {
+            container
+                .contained
+                .iter()
+                .map(move |mapping| (container.id, mapping.pdu))
+        })
+        .collect();
+    for pdu in &mut comm.pdus {
+        if let Some(container) = pdu.container
+            && !listed.contains(&(container, pdu.id))
+        {
+            notes.push(format!(
+                "PDU {} no longer belongs to its container",
+                pdu.name
+            ));
+            pdu.container = None;
+        }
     }
     for group in &mut comm.groups {
         let before = group.signals.len();
@@ -396,6 +434,7 @@ pub fn add_frame(project: &mut Project, name: &str, network: u32) -> Option<u32>
         length: 8,
         cycle_ms: None,
         extended: false,
+        can_fd: false,
         ethernet: None,
         senders: vec![],
     });
@@ -418,6 +457,10 @@ pub fn add_pdu(project: &mut Project, name: &str) -> Option<u32> {
         senders: vec![],
         receivers: vec![],
         signals: vec![],
+        kind: Default::default(),
+        header_type: Default::default(),
+        contained: vec![],
+        container: None,
     });
     project.matrix_edited = true;
     project.touch();
@@ -587,4 +630,6 @@ mod edit;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub use edit::ContainedPduEdit;
 pub use edit::{MatrixEdit, apply_edit, create};

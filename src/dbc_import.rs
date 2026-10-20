@@ -10,11 +10,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use can_dbc::{
-    AttributeValue, Dbc, MessageId, MultiplexIndicator, NumericValue,
-    SignalExtendedValueType, ValueType,
+    AttributeValue, Dbc, MessageId, MultiplexIndicator, NumericValue, SignalExtendedValueType,
+    ValueType,
 };
 
-use crate::arxml::{fingerprint, Import, SourceFormat};
+use crate::arxml::{Import, SourceFormat, fingerprint};
 use crate::model::{
     ByteOrder, Comm, Diagnostic, Ecu, Frame, Key, Kind, Network, Pdu, Phase, Severity, Signal,
     SignalGroup,
@@ -50,7 +50,8 @@ pub fn parse_file(path: &Path) -> Result<Import, String> {
 /// shown in every diagnostic; it does not have to exist.
 pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
     let text = text.trim_start_matches('\u{feff}');
-    let dbc = Dbc::try_from(text).map_err(|error| format!("Could not parse {file} as a DBC: {error}"))?;
+    let dbc =
+        Dbc::try_from(text).map_err(|error| format!("Could not parse {file} as a DBC: {error}"))?;
     if dbc.messages.is_empty() {
         return Err(format!(
             "{file} contains no BO_ messages, so it is not a communication matrix."
@@ -131,6 +132,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             length,
             cycle_ms: cycle,
             extended: matches!(message.id, MessageId::Extended(_)),
+            can_fd: can_fd && length > 8,
             ethernet: None,
             senders: vec![],
         });
@@ -143,6 +145,10 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             senders: vec![],
             receivers: vec![],
             signals: vec![],
+            kind: Default::default(),
+            header_type: Default::default(),
+            contained: vec![],
+            container: None,
         });
         pdu_by_message.insert(message.id, pdu_id);
         provenance.insert(key, (file.to_string(), frame_path.clone()));
@@ -307,7 +313,9 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             .collect();
         if let Some(pdu) = comm.pdus.iter_mut().find(|pdu| pdu.id == pdu_id) {
             pdu.sender = sender;
-            pdu.senders = (sender != u32::MAX).then_some(vec![sender]).unwrap_or_default();
+            pdu.senders = (sender != u32::MAX)
+                .then_some(vec![sender])
+                .unwrap_or_default();
             pdu.receivers = receivers;
             pdu.signals = signal_ids;
         }
@@ -442,9 +450,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             Severity::Warning,
             "RXA-1112",
             None,
-            format!(
-                "{senderless} message(s) name no transmitter, so their sender is unknown."
-            ),
+            format!("{senderless} message(s) name no transmitter, so their sender is unknown."),
             Some(file),
             None,
         );
@@ -514,14 +520,19 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
         ));
     }
     if can_fd {
-        diagnostics.push(diagnostic(
+        let mut line = diagnostic(
             Severity::Info,
             "RXA-1135",
             None,
-            "This DBC describes CAN FD, but states no data-phase bit rate; the model keeps CAN FD support and the frame lengths, and Save Matrix writes only the nominal CAN cluster.".to_string(),
+            "This DBC describes CAN FD, but states no data-phase bit rate; messages longer than 8 bytes are marked CAN FD. Set the network's CAN FD data-phase bit rate so Save Matrix writes a CAN FD cluster.".to_string(),
             Some(file),
             None,
-        ));
+        );
+        line.suggested_action = Some(
+            "Edit the CAN network and set its CAN FD data-phase bit rate, then save the matrix."
+                .into(),
+        );
+        diagnostics.push(line);
     }
     if low_extended_ids > 0 {
         diagnostics.push(diagnostic(

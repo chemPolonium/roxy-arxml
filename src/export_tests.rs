@@ -47,6 +47,400 @@ fn a_pdu_with_no_sender_or_receiver_is_exported_whatever_ecus_are_ticked() {
     );
 }
 
+/// The software component is built in Simulink System Composer, not here. The
+/// exported file supplies the interfaces, types and mapping set that binding
+/// needs; a component of its own would take that decision away from the user.
+#[test]
+fn the_export_leaves_the_application_component_to_system_composer() {
+    let project = generated();
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    for tag in [
+        "<APPLICATION-SW-COMPONENT-TYPE",
+        "<P-PORT-PROTOTYPE",
+        "<R-PORT-PROTOTYPE",
+        "<SWC-INTERNAL-BEHAVIOR",
+    ] {
+        assert!(
+            !text.contains(tag),
+            "the export must not define {tag}; the component is built in System Composer"
+        );
+    }
+    let row = report
+        .lines
+        .iter()
+        .find(|line| line.code == "RXA-3212")
+        .expect("the report must say the file holds no application component");
+    assert_eq!(row.severity(), model::Severity::Info);
+    assert!(
+        row.reason.contains("Simulink System Composer"),
+        "the row must say where the component is built: {}",
+        row.reason
+    );
+    assert!(
+        row.reason
+            .contains("DataTypeMappings/RoxyDataTypeMappings"),
+        "with scaled types the row must name the mapping set the component has to reference: {}",
+        row.reason
+    );
+}
+
+/// A component built in System Composer can only map an application type that
+/// has a `DATA-TYPE-MAP`; MATLAB fails code generation otherwise. Every
+/// application type this file writes has to be reachable from the mapping set.
+#[test]
+fn every_application_type_written_is_reachable_from_the_mapping_set() {
+    let project = generated();
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    let base = project.rules.package.trim_end_matches('/');
+    let mut application_types: Vec<String> = vec![];
+    for chunk in text.split("<APPLICATION-PRIMITIVE-DATA-TYPE>").skip(1) {
+        let name = chunk
+            .split("<SHORT-NAME>")
+            .nth(1)
+            .and_then(|rest| rest.split("</SHORT-NAME>").next())
+            .expect("every application type has a short name");
+        application_types.push(name.to_string());
+    }
+    assert!(
+        !application_types.is_empty(),
+        "the sample must exercise scaled application types, or this proves nothing"
+    );
+    assert_eq!(
+        plan.mappings,
+        application_types.len(),
+        "the preview must count exactly the application types the file maps"
+    );
+    for name in &application_types {
+        let path = format!("{base}/ApplDataTypes/{name}");
+        assert!(
+            text.contains(&format!(
+                "<APPLICATION-DATA-TYPE-REF DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\">{path}</APPLICATION-DATA-TYPE-REF>"
+            )),
+            "application type {path} has no DATA-TYPE-MAP"
+        );
+    }
+    assert_eq!(
+        text.matches("<DATA-TYPE-MAP>").count(),
+        application_types.len(),
+        "a mapping that names no application type would be dead weight"
+    );
+}
+
+/// A model whose types all fit an implementation type needs no mapping set, and
+/// the report must say that instead of naming a path that the file does not hold.
+#[test]
+fn a_model_without_application_types_plans_no_mapping() {
+    let mut project = generated();
+    for data_type in &mut project.model.types {
+        data_type.factor = None;
+        data_type.offset = None;
+        data_type.values.clear();
+    }
+    let plan = model::plan_export(&project);
+    assert_eq!(plan.mappings, 0);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(
+        !text.contains("<DATA-TYPE-MAPPING-SET>"),
+        "no application type means no mapping set"
+    );
+    let row = report
+        .lines
+        .iter()
+        .find(|line| line.code == "RXA-3212")
+        .expect("the report must still say the file holds no component");
+    assert!(
+        row.reason.contains("No data type mapping is needed"),
+        "the report must not name a mapping set that was not written: {}",
+        row.reason
+    );
+}
+
+/// A data element's type reference has to take the form the inspector promises:
+/// a scaled type is an application type with a map, an enum or unit-only type
+/// is a local implementation type with a compu method, and a plain type points
+/// straight at the platform. All three forms must be in the sample, or the
+/// check proves nothing.
+#[test]
+fn each_types_export_form_matches_the_written_file() {
+    let project = generated();
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    let base = project.rules.package.trim_end_matches('/');
+    let mut seen = [0usize; 3];
+    for item in &plan.types {
+        let Some(data_type) = project.model.data_type(item.key.id) else {
+            continue;
+        };
+        let element = project
+            .model
+            .elements
+            .iter()
+            .find(|element| {
+                element.data_type == Some(data_type.id)
+                    && plan.elements.iter().any(|item| item.key.id == element.id)
+            })
+            .expect("every planned type is used by a planned element");
+        let element_name = export::identifier(&element.name);
+        let block = text
+            .split("<VARIABLE-DATA-PROTOTYPE>")
+            .skip(1)
+            .find(|block| block.contains(&format!("<SHORT-NAME>{element_name}</SHORT-NAME>")))
+            .unwrap_or_else(|| panic!("data element {element_name}"));
+        let written_type = export::identifier(&data_type.name);
+        match data_type.export_form() {
+            model::ExportForm::ApplicationWithMapping => {
+                let path = format!("{base}/ApplDataTypes/{written_type}");
+                assert!(
+                    block.contains(&format!(
+                        "<TYPE-TREF DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\">{path}</TYPE-TREF>"
+                    )),
+                    "{} must be an application type: {block}",
+                    data_type.name
+                );
+                assert!(
+                    text.contains(&format!(
+                        "<APPLICATION-DATA-TYPE-REF DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\">{path}</APPLICATION-DATA-TYPE-REF>"
+                    )),
+                    "{} has no DATA-TYPE-MAP though the inspector promises one",
+                    data_type.name
+                );
+                seen[0] += 1;
+            }
+            model::ExportForm::ImplementationWithCompu => {
+                let path = format!("{base}/ImplementationDataTypes/{written_type}");
+                assert!(
+                    block.contains(&format!(
+                        "<TYPE-TREF DEST=\"IMPLEMENTATION-DATA-TYPE\">{path}</TYPE-TREF>"
+                    )),
+                    "{} must be a local implementation type: {block}",
+                    data_type.name
+                );
+                assert!(
+                    !text.contains(&format!("{base}/ApplDataTypes/{written_type}")),
+                    "{} is an implementation type, not an application type",
+                    data_type.name
+                );
+                seen[1] += 1;
+            }
+            model::ExportForm::PlatformImplementation => {
+                let base_name = export::identifier(&data_type.impl_type);
+                let path = format!("/AUTOSAR_Platform/ImplementationDataTypes/{base_name}");
+                assert!(
+                    block.contains(&format!(
+                        "<TYPE-TREF DEST=\"IMPLEMENTATION-DATA-TYPE\">{path}</TYPE-TREF>"
+                    )),
+                    "{} must point straight at the platform type: {block}",
+                    data_type.name
+                );
+                assert!(
+                    !text.contains(&format!("{base}/ImplementationDataTypes/{written_type}</TYPE-TREF>")),
+                    "{} needs no local implementation type",
+                    data_type.name
+                );
+                seen[2] += 1;
+            }
+        }
+    }
+    assert!(
+        seen.iter().all(|count| *count > 0),
+        "the sample must exercise all three export forms, got {seen:?}"
+    );
+}
+
+/// The one `DATA-CONSTR` a short name belongs to.
+fn data_constr<'a>(text: &'a str, short: &str) -> &'a str {
+    text.split("<DATA-CONSTR>")
+        .skip(1)
+        .find(|chunk| chunk.contains(&format!("<SHORT-NAME>{short}</SHORT-NAME>")))
+        .unwrap_or_else(|| panic!("no data constraint named {short}"))
+}
+
+/// A scaled type used by at least two signals, preferring one that states a
+/// unit, so the range and unit assertions exercise both branches.
+fn application_type_with_signals(
+    project: &model::Project,
+) -> (u32, String, Option<String>, Vec<u32>) {
+    let mut fallback = None;
+    for data_type in project
+        .model
+        .types
+        .iter()
+        .filter(|data_type| {
+            data_type.export_form() == model::ExportForm::ApplicationWithMapping
+                && !data_type.needs_review
+        })
+    {
+        let mut signals: Vec<u32> = vec![];
+        for element in &project.model.elements {
+            if element.data_type == Some(data_type.id)
+                && let Some(signal) = element.source_signal
+                && !signals.contains(&signal)
+            {
+                signals.push(signal);
+            }
+        }
+        if signals.len() < 2 {
+            continue;
+        }
+        let entry = (
+            data_type.id,
+            data_type.name.clone(),
+            data_type.unit.clone(),
+            signals,
+        );
+        if data_type.unit.is_some() {
+            return entry;
+        }
+        if fallback.is_none() {
+            fallback = Some(entry);
+        }
+    }
+    fallback.expect("the sample has a scaled type used by at least two signals")
+}
+
+/// A stated physical range belongs in the type's `DATA-CONSTR`, together with
+/// the unit; this is the constraint a System Composer model can use for range
+/// checks. The physical values must not be scaled a second time.
+#[test]
+fn a_stated_physical_range_becomes_the_data_constraint() {
+    let mut project = generated();
+    let (_, name, unit, signals) = application_type_with_signals(&project);
+    assert!(!signals.is_empty(), "the sample type must have signals");
+    for id in &signals {
+        let signal = project.comm.signal_mut(*id).expect("signal");
+        signal.min = -40.0;
+        signal.max = 85.0;
+    }
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    let dc = data_constr(&text, &export::identifier(&name));
+    assert!(
+        dc.contains("<LOWER-LIMIT INTERVAL-TYPE=\"CLOSED\">-40</LOWER-LIMIT>"),
+        "the physical lower limit must be written as stated: {dc}"
+    );
+    assert!(
+        dc.contains("<UPPER-LIMIT INTERVAL-TYPE=\"CLOSED\">85</UPPER-LIMIT>"),
+        "the physical upper limit must be written as stated: {dc}"
+    );
+    assert!(
+        !dc.contains("-INF") && !dc.contains(">INF<"),
+        "a stated range must not stay open: {dc}"
+    );
+    if let Some(unit) = unit {
+        let doc = roxmltree::Document::parse(&text).expect("export");
+        let short = doc
+            .descendants()
+            .filter(|node| node.has_tag_name("UNIT"))
+            .find(|node| {
+                node.children().any(|child| {
+                    child.has_tag_name("DISPLAY-NAME") && child.text() == Some(unit.as_str())
+                })
+            })
+            .and_then(|node| node.children().find(|child| child.has_tag_name("SHORT-NAME")))
+            .and_then(|node| node.text())
+            .expect("the unit the type references is written");
+        let path = format!(
+            "{}/Units/{short}",
+            project.rules.package.trim_end_matches('/')
+        );
+        assert!(
+            dc.contains(&format!("<UNIT-REF DEST=\"UNIT\">{path}</UNIT-REF>")),
+            "the constraint must state the unit: {dc}"
+        );
+    }
+}
+
+/// One signal without a stated range leaves the whole type open. Taking the
+/// bound from its siblings would be a claim the matrix never made.
+#[test]
+fn an_unstated_range_keeps_the_data_constraint_open() {
+    let mut project = generated();
+    let (_, name, _, signals) = application_type_with_signals(&project);
+    assert!(
+        signals.len() >= 2,
+        "the sample type must be shared to prove the mixed case"
+    );
+    for (index, id) in signals.iter().enumerate() {
+        let signal = project.comm.signal_mut(*id).expect("signal");
+        if index == 0 {
+            signal.min = 0.0;
+            signal.max = 100.0;
+        } else {
+            signal.min = 0.0;
+            signal.max = 0.0;
+        }
+    }
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    let dc = data_constr(&text, &export::identifier(&name));
+    assert!(
+        dc.contains("<LOWER-LIMIT>-INF</LOWER-LIMIT>"),
+        "an unstated range must stay open: {dc}"
+    );
+    assert!(
+        dc.contains("<UPPER-LIMIT>INF</UPPER-LIMIT>"),
+        "an unstated range must stay open: {dc}"
+    );
+}
+
+/// An invalid rule input is refused by generation, but a model generated under
+/// the old rules could otherwise still be exported with the bad path in every
+/// reference. The export has to stop at the rule, not at the XML.
+#[test]
+fn invalid_rule_inputs_stop_the_export() {
+    let mut project = generated();
+    project.rules.package = "/ApplicationDataTypes/_".into();
+    project.rules.interface_prefix = "_".into();
+    let plan = model::plan_export(&project);
+    assert!(
+        plan.is_blocked() && plan.blockers.iter().any(|line| line.code == "RXA-2206"),
+        "the preview must show the invalid rule before the export is tried: {:?}",
+        plan.blockers
+            .iter()
+            .map(|line| line.code.as_str())
+            .collect::<Vec<_>>()
+    );
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(
+        text.is_empty(),
+        "an invalid rule must not be written into a file: {text}"
+    );
+    assert!(report.blocked(), "{}", report.headline());
+    assert!(
+        report.headline().contains("rule input is invalid"),
+        "the headline must blame the rule, not references: {}",
+        report.headline()
+    );
+    let codes: Vec<&str> = report
+        .lines
+        .iter()
+        .filter(|line| line.kind == ReportKind::Blocked)
+        .map(|line| line.code.as_str())
+        .collect();
+    assert_eq!(
+        codes,
+        vec!["RXA-2206", "RXA-2206"],
+        "each invalid input must be its own row"
+    );
+    assert!(
+        report.lines.iter().all(|line| line.action.is_some()),
+        "a refused export must say what to fix"
+    );
+    assert_eq!(
+        report.interfaces + report.elements + report.types,
+        0,
+        "nothing was written"
+    );
+}
+
 #[test]
 fn the_written_file_resolves_every_reference() {
     let project = generated();

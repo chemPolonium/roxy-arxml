@@ -40,6 +40,30 @@ fn app() -> Router {
     router(AppState::new())
 }
 
+async fn inspect_rows(app: &Router, kind: &str, id: u64) -> Vec<Value> {
+    let (status, body) = call(
+        app,
+        Method::POST,
+        "/api/inspect",
+        json!({"kind": kind, "id": id}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    body["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .flat_map(|group| group["rows"].as_array().into_iter().flatten())
+        .cloned()
+        .collect()
+}
+
+fn inspect_row<'a>(rows: &'a [Value], label: &str) -> &'a Value {
+    rows.iter()
+        .find(|row| row["label"] == label)
+        .unwrap_or_else(|| panic!("{label} row"))
+}
+
 #[test]
 fn a_wildcard_listener_opens_the_loopback_workbench() {
     assert_eq!(
@@ -71,6 +95,376 @@ async fn the_sample_can_be_loaded_and_generated_from_the_api() {
             .iter()
             .all(|line| line["kind"] != "Conflict" && line["kind"] != "Blocked"),
         "the sample must generate without errors"
+    );
+}
+
+#[tokio::test]
+async fn the_communication_matrix_pairs_every_frame_sender_with_every_receiver() {
+    let app = app();
+    let (status, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let ecus = sample["comm"]["ecus"].as_array().expect("ecus");
+    let ecu_id = |name: &str| {
+        ecus.iter().find(|ecu| ecu["name"] == name).expect("ecu")["id"]
+            .as_u64()
+            .expect("id")
+    };
+    let frames = sample["comm"]["frames"].as_array().expect("frames");
+    let frame_name = |id: u64| {
+        frames
+            .iter()
+            .find(|frame| frame["id"] == id)
+            .expect("frame")["name"]
+            .as_str()
+            .expect("name")
+            .to_string()
+    };
+    let links = sample["communication_matrix"]["links"]
+        .as_array()
+        .expect("links");
+    let messages = |sender: u64, receiver: u64| -> Vec<String> {
+        let link = links
+            .iter()
+            .find(|link| {
+                link["sender"].as_u64() == Some(sender)
+                    && link["receiver"].as_u64() == Some(receiver)
+            })
+            .expect("link");
+        link["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .map(|message| frame_name(message["frame"].as_u64().expect("frame")))
+            .collect()
+    };
+
+    assert_eq!(links.len(), 11);
+    assert_eq!(
+        messages(ecu_id("EngineControl"), ecu_id("ClusterDisplay")),
+        ["EngineStatus", "DiagResponse"]
+    );
+    assert_eq!(
+        messages(ecu_id("SafetyController"), ecu_id("ClusterDisplay")),
+        ["WheelSpeed", "HighVoltageStatus"]
+    );
+    assert!(links.iter().all(|link| link["sender"] != link["receiver"]));
+    let camera_frame = frames
+        .iter()
+        .find(|frame| frame["name"] == "CameraStatus")
+        .expect("CameraStatus frame")["id"]
+        .as_u64()
+        .expect("id");
+    let camera_pdu = sample["comm"]["pdus"]
+        .as_array()
+        .expect("pdus")
+        .iter()
+        .find(|pdu| pdu["name"] == "CameraStatus")
+        .expect("CameraStatus PDU")["id"]
+        .as_u64()
+        .expect("id");
+    let camera_message = links
+        .iter()
+        .flat_map(|link| link["messages"].as_array().expect("messages"))
+        .find(|message| message["frame"].as_u64() == Some(camera_frame))
+        .expect("CameraStatus message");
+    assert_eq!(
+        camera_message["pdus"],
+        json!([camera_pdu]),
+        "the frame carries its PDU in the matrix payload"
+    );
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Pdu", "id": camera_pdu, "edit": {"receivers": []}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, updated) = call(&app, Method::GET, "/api/state", Value::Null).await;
+    let lacks_camera = |link: &Value| {
+        !link["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .any(|message| message["frame"].as_u64() == Some(camera_frame))
+    };
+    assert!(
+        updated["communication_matrix"]["links"]
+            .as_array()
+            .expect("links")
+            .iter()
+            .all(lacks_camera),
+        "a frame whose PDU has no receiver must leave the matrix"
+    );
+    assert!(
+        updated["communication_matrix"]["without_receiver"]
+            .as_array()
+            .expect("without_receiver")
+            .iter()
+            .any(|id| id.as_u64() == Some(camera_frame)),
+        "a frame with no receiver must be reported instead of disappearing"
+    );
+}
+
+#[tokio::test]
+async fn a_signal_receives_through_its_pdu_only() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let signal = sample["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["name"] == "EngineTemperature")
+        .expect("EngineTemperature");
+    let signal_id = signal["id"].as_u64().expect("id");
+    let pdu = sample["comm"]["pdus"]
+        .as_array()
+        .expect("pdus")
+        .iter()
+        .find(|pdu| pdu["id"] == signal["pdu"])
+        .expect("EngineStatus");
+    let pdu_id = pdu["id"].as_u64().expect("id");
+    let pdu_receivers: Vec<String> = pdu["receivers"]
+        .as_array()
+        .expect("receivers")
+        .iter()
+        .map(|id| {
+            sample["comm"]["ecus"]
+                .as_array()
+                .expect("ecus")
+                .iter()
+                .find(|ecu| ecu["id"] == *id)
+                .expect("ecu")["name"]
+                .as_str()
+                .expect("name")
+                .to_string()
+        })
+        .collect();
+
+    let rows = inspect_rows(&app, "Signal", signal_id).await;
+    let receiver_names = |rows: &[Value]| -> Vec<String> {
+        inspect_row(rows, "Receivers")["value"]["Refs"]
+            .as_array()
+            .expect("refs")
+            .iter()
+            .map(|item| item[0].as_str().expect("name").to_string())
+            .collect()
+    };
+    assert_eq!(receiver_names(&rows), pdu_receivers);
+    assert!(
+        rows.iter().all(|row| row["label"] != "System receivers"),
+        "a Signal is an ISignal and has no receiver list outside its PDU"
+    );
+
+    let cluster = sample["comm"]["ecus"]
+        .as_array()
+        .expect("ecus")
+        .iter()
+        .find(|ecu| ecu["name"] == "ClusterDisplay")
+        .expect("ClusterDisplay")["id"]
+        .clone();
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Pdu", "id": pdu_id, "edit": {"receivers": [cluster]}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = inspect_rows(&app, "Signal", signal_id).await;
+    assert_eq!(
+        receiver_names(&rows),
+        ["ClusterDisplay"],
+        "editing the PDU changes the ISignal's receivers"
+    );
+}
+
+#[tokio::test]
+async fn signal_layouts_cannot_overlap_or_leave_the_pdu() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let signal = sample["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["name"] == "EngineTemperature")
+        .expect("EngineTemperature");
+    let signal_id = signal["id"].as_u64().expect("id");
+    let pdu_id = signal["pdu"].as_u64().expect("pdu");
+    assert_eq!(signal["start_bit"], 16);
+    assert_eq!(signal["length"], 8);
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Signal", "id": signal_id, "edit": {"start_bit": 8, "length": 8}}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "bits 8..16 overlap EngineSpeed at 0..16"
+    );
+    let (_, after) = call(&app, Method::GET, "/api/state", Value::Null).await;
+    let stored = after["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["id"] == signal_id)
+        .expect("signal");
+    assert_eq!(stored["start_bit"], 16, "a refused edit must not move it");
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Signal", "edit": {
+            "name": "OverlapSignal",
+            "pdu": pdu_id,
+            "start_bit": 0,
+            "length": 8
+        }}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a new signal may not overlap EngineSpeed"
+    );
+    let (_, after) = call(&app, Method::GET, "/api/state", Value::Null).await;
+    assert!(
+        after["comm"]["signals"]
+            .as_array()
+            .expect("signals")
+            .iter()
+            .all(|signal| signal["name"] != "OverlapSignal"),
+        "a refused create must be rolled back"
+    );
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Signal", "edit": {
+            "name": "OverflowSignal",
+            "pdu": pdu_id,
+            "start_bit": 60,
+            "length": 8
+        }}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "bits 60..68 do not fit the 8-byte PDU"
+    );
+
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Signal", "edit": {
+            "name": "TailSignal",
+            "pdu": pdu_id,
+            "start_bit": 56,
+            "length": 8
+        }}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        created["project"]["comm"]["signals"]
+            .as_array()
+            .expect("signals")
+            .iter()
+            .any(|signal| signal["name"] == "TailSignal"),
+        "a non-overlapping signal that fits must be accepted"
+    );
+}
+
+#[tokio::test]
+async fn can_fd_is_a_frame_flag_on_a_can_fd_network() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let frame = sample["comm"]["frames"]
+        .as_array()
+        .expect("frames")
+        .iter()
+        .find(|frame| frame["name"] == "HighVoltageStatus")
+        .expect("HighVoltageStatus");
+    let frame_id = frame["id"].as_u64().expect("id");
+    assert_eq!(frame["length"], 24);
+    assert_eq!(frame["can_fd"], true);
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Frame", "id": frame_id, "edit": {"can_fd": false}}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a 24-byte classic CAN frame is invalid"
+    );
+    let (_, after) = call(&app, Method::GET, "/api/state", Value::Null).await;
+    let stored = after["comm"]["frames"]
+        .as_array()
+        .expect("frames")
+        .iter()
+        .find(|frame| frame["id"] == frame_id)
+        .expect("frame");
+    assert_eq!(stored["can_fd"], true, "a refused edit must not clear FD");
+
+    let (status, updated) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Frame", "id": frame_id, "edit": {"can_fd": true, "length": 24}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let stored = updated["comm"]["frames"]
+        .as_array()
+        .expect("frames")
+        .iter()
+        .find(|frame| frame["id"] == frame_id)
+        .expect("frame");
+    assert_eq!(stored["can_fd"], true);
+
+    let engine = sample["comm"]["frames"]
+        .as_array()
+        .expect("frames")
+        .iter()
+        .find(|frame| frame["name"] == "EngineStatus")
+        .expect("EngineStatus");
+    let engine_id = engine["id"].as_u64().expect("id");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Frame", "id": engine_id, "edit": {"can_fd": true}}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a classic CAN network cannot carry an FD frame"
+    );
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Frame", "id": engine_id, "edit": {"length": 12}}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a classic CAN frame is limited to 8 bytes"
     );
 }
 
@@ -145,7 +539,10 @@ async fn units_and_compu_methods_are_first_class_catalog_entries() {
     let app = app();
     let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
     assert!(
-        !sample["comm"]["units"].as_array().expect("units").is_empty(),
+        !sample["comm"]["units"]
+            .as_array()
+            .expect("units")
+            .is_empty(),
         "the sample's signal encodings must be catalogued"
     );
     assert!(
@@ -193,11 +590,13 @@ async fn units_and_compu_methods_are_first_class_catalog_entries() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(saved["comm"]["compu_methods"]
-        .as_array()
-        .expect("methods")
-        .iter()
-        .any(|method| method["name"] == "RpmTimesTwo" && method["unit"] == unit_id));
+    assert!(
+        saved["comm"]["compu_methods"]
+            .as_array()
+            .expect("methods")
+            .iter()
+            .any(|method| method["name"] == "RpmTimesTwo" && method["unit"] == unit_id)
+    );
 }
 
 #[tokio::test]
@@ -260,7 +659,7 @@ async fn an_enum_value_table_becomes_a_generated_texttable_type() {
             "edit": {
                 "name": "EnumSignal",
                 "pdu": pdu,
-                "start_bit": 0,
+                "start_bit": 56,
                 "length": 8,
                 "factor": 1,
                 "offset": 0,
@@ -507,7 +906,7 @@ async fn an_ethernet_network_and_frame_can_be_created_through_the_api() {
 async fn matrix_objects_can_be_created_and_updated_through_the_api() {
     let app = app();
     let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
-    let pdu = sample["comm"]["pdus"][0]["id"].clone();
+    let pdu = sample["comm"]["pdus"][2]["id"].clone();
 
     let (status, created) = call(
         &app,
@@ -535,7 +934,7 @@ async fn matrix_objects_can_be_created_and_updated_through_the_api() {
             "edit": {
                 "name": "AuxSignal",
                 "pdu": pdu,
-                "start_bit": 0,
+                "start_bit": 16,
                 "length": 8,
                 "factor": 1,
                 "offset": 0,
@@ -556,7 +955,7 @@ async fn matrix_objects_can_be_created_and_updated_through_the_api() {
         json!({
             "kind": "Signal",
             "id": signal_id,
-            "edit": {"name": "AuxSignal2", "start_bit": 8, "length": 16}
+            "edit": {"name": "AuxSignal2", "start_bit": 16, "length": 16}
         }),
     )
     .await;
@@ -568,7 +967,7 @@ async fn matrix_objects_can_be_created_and_updated_through_the_api() {
         .find(|signal| signal["id"] == signal_id)
         .expect("the edited signal");
     assert_eq!(signal["name"], "AuxSignal2");
-    assert_eq!(signal["start_bit"], 8);
+    assert_eq!(signal["start_bit"], 16);
     assert_eq!(signal["length"], 16);
     assert_eq!(signal["unit"], "km/h");
 
@@ -627,6 +1026,406 @@ async fn the_inspector_returns_clickable_used_by_references() {
     assert!(
         used_by["value"]["Refs"].is_array(),
         "Used by must be a list of references: {used_by}"
+    );
+    let compu = rows
+        .iter()
+        .find(|row| row["label"] == "Compu method")
+        .expect("Compu method row");
+    assert_eq!(
+        compu["value"]["Ref"]["target"]["kind"], "CompuMethod",
+        "the compu method name must be a link"
+    );
+    let derived = body["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .find(|group| group["title"] == "Derived From")
+        .expect("Derived From group");
+    assert!(
+        !derived["rows"].as_array().expect("derived rows").is_empty()
+            && derived["rows"]
+                .as_array()
+                .expect("derived rows")
+                .iter()
+                .all(|row| row["value"]["Ref"]["target"]["kind"] == "Signal"),
+        "a type must link back to the signals it was derived from: {derived}"
+    );
+}
+
+#[tokio::test]
+async fn the_inspector_links_names_to_the_objects_they_name() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+
+    let signal = sample["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["name"] == "EngineSpeed")
+        .expect("EngineSpeed");
+    let rows = inspect_rows(&app, "Signal", signal["id"].as_u64().expect("id")).await;
+    assert_eq!(
+        inspect_row(&rows, "Frame")["value"]["Ref"]["target"]["kind"],
+        "Frame",
+        "the frame name must be a link"
+    );
+    assert_eq!(
+        inspect_row(&rows, "Unit")["value"]["Ref"]["target"]["kind"],
+        "Unit",
+        "the unit name must be a link"
+    );
+    assert_eq!(
+        inspect_row(&rows, "Compu method")["value"]["Ref"]["target"]["kind"],
+        "CompuMethod",
+        "the signal's encoding method must be a link"
+    );
+    let senders = &inspect_row(&rows, "Senders")["value"]["Refs"];
+    assert!(
+        senders.is_array(),
+        "Senders must be one link per ECU: {}",
+        inspect_row(&rows, "Senders")["value"]
+    );
+    assert!(
+        senders
+            .as_array()
+            .expect("senders")
+            .iter()
+            .all(|item| item[1]["kind"] == "Ecu")
+    );
+
+    let pdu = sample["comm"]["pdus"]
+        .as_array()
+        .expect("pdus")
+        .iter()
+        .find(|pdu| pdu["name"] == "EngineStatus")
+        .expect("EngineStatus");
+    let rows = inspect_rows(&app, "Pdu", pdu["id"].as_u64().expect("id")).await;
+    let receivers = &inspect_row(&rows, "Receivers")["value"];
+    assert!(
+        receivers["Refs"].is_array() || *receivers == json!("Empty"),
+        "PDU receivers must be links: {receivers}"
+    );
+    if receivers["Refs"].is_array() {
+        assert!(
+            receivers["Refs"]
+                .as_array()
+                .expect("receivers")
+                .iter()
+                .all(|item| item[1]["kind"] == "Ecu")
+        );
+    }
+    assert!(
+        rows.iter()
+            .any(|row| row["value"]["Ref"]["target"]["kind"] == "Signal"),
+        "a PDU's signals must be links"
+    );
+
+    let frame = sample["comm"]["frames"]
+        .as_array()
+        .expect("frames")
+        .iter()
+        .find(|frame| frame["name"] == "EngineStatus")
+        .expect("EngineStatus frame");
+    let rows = inspect_rows(&app, "Frame", frame["id"].as_u64().expect("id")).await;
+    let frame_names = |label: &str| -> Vec<String> {
+        inspect_row(&rows, label)["value"]["Refs"]
+            .as_array()
+            .expect("refs")
+            .iter()
+            .map(|item| item[0].as_str().expect("name").to_string())
+            .collect()
+    };
+    assert_eq!(frame_names("Senders"), ["EngineControl"]);
+    assert_eq!(
+        frame_names("Receivers"),
+        ["TransmissionControl", "ClusterDisplay"],
+        "a frame's receivers are the receivers of its PDU"
+    );
+
+    let ecu = sample["comm"]["ecus"]
+        .as_array()
+        .expect("ecus")
+        .iter()
+        .find(|ecu| ecu["name"] == "EngineControl")
+        .expect("EngineControl");
+    let rows = inspect_rows(&app, "Ecu", ecu["id"].as_u64().expect("id")).await;
+    assert!(
+        inspect_row(&rows, "Networks")["value"]["Refs"].is_array(),
+        "an ECU's networks must be links"
+    );
+
+    let network = &sample["comm"]["networks"].as_array().expect("networks")[0];
+    let rows = inspect_rows(&app, "Network", network["id"].as_u64().expect("id")).await;
+    assert!(
+        inspect_row(&rows, "ECUs")["value"]["Refs"].is_array(),
+        "a network's ECUs must be links"
+    );
+}
+
+#[tokio::test]
+async fn an_ecu_can_be_placed_on_networks() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let ecu = sample["comm"]["ecus"]
+        .as_array()
+        .expect("ecus")
+        .iter()
+        .find(|ecu| ecu["name"] == "EngineControl")
+        .expect("EngineControl");
+    let ecu_id = ecu["id"].as_u64().expect("id");
+    let networks = sample["comm"]["networks"].as_array().expect("networks");
+    let first = networks[0]["id"].as_u64().expect("network id");
+    let second = networks[1]["id"].as_u64().expect("network id");
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Ecu", "id": ecu_id, "edit": {"networks": [first, second]}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let updated = body["comm"]["ecus"]
+        .as_array()
+        .expect("ecus")
+        .iter()
+        .find(|ecu| ecu["id"] == ecu_id)
+        .expect("the ECU");
+    assert_eq!(updated["networks"], json!([first, second]));
+    for id in [first, second] {
+        let network = body["comm"]["networks"]
+            .as_array()
+            .expect("networks")
+            .iter()
+            .find(|network| network["id"] == id)
+            .expect("a network");
+        assert!(
+            network["ecus"]
+                .as_array()
+                .expect("network ECUs")
+                .contains(&json!(ecu_id)),
+            "network {id} must list the ECU it carries"
+        );
+    }
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Ecu", "id": ecu_id, "edit": {"networks": [first]}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let network = body["comm"]["networks"]
+        .as_array()
+        .expect("networks")
+        .iter()
+        .find(|network| network["id"] == second)
+        .expect("the second network");
+    assert!(
+        !network["ecus"]
+            .as_array()
+            .expect("network ECUs")
+            .contains(&json!(ecu_id)),
+        "removing a network from the ECU must remove it from the network too"
+    );
+}
+
+#[tokio::test]
+async fn a_hand_edited_data_element_survives_regeneration() {
+    let app = app();
+    call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let (_, generated) = call(&app, Method::POST, "/api/generate", Value::Null).await;
+    let element = generated["model"]["elements"].as_array().expect("elements")[0].clone();
+    let id = element["id"].as_u64().expect("id");
+    let interface_id = element["interface_id"].as_u64().expect("interface");
+    let current_type = element["data_type"].as_u64();
+    let type_id = generated["model"]["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .map(|data_type| data_type["id"].as_u64().expect("type id"))
+        .find(|candidate| Some(*candidate) != current_type)
+        .expect("a second data type");
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/element/update",
+        json!({
+            "id": id,
+            "name": "HandEditedElement",
+            "data_type": type_id,
+            "comment": "Reviewed by hand"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let updated = body["model"]["elements"]
+        .as_array()
+        .expect("elements")
+        .iter()
+        .find(|candidate| candidate["id"] == id)
+        .expect("the edited element");
+    assert_eq!(updated["name"], "HandEditedElement");
+    assert_eq!(updated["data_type"], json!(type_id));
+    assert_eq!(updated["note"], "Reviewed by hand");
+    assert_eq!(updated["status"], "Modified");
+
+    let (_, regenerated) = call(&app, Method::POST, "/api/generate", Value::Null).await;
+    let kept = regenerated["model"]["elements"]
+        .as_array()
+        .expect("elements")
+        .iter()
+        .find(|candidate| candidate["id"] == id)
+        .expect("the kept element");
+    assert_eq!(kept["name"], "HandEditedElement");
+    assert_eq!(kept["data_type"], json!(type_id));
+    assert_eq!(kept["note"], "Reviewed by hand");
+    assert_eq!(kept["status"], "Modified");
+    assert!(
+        regenerated["generation"]["lines"]
+            .as_array()
+            .expect("report lines")
+            .iter()
+            .any(|line| line["code"] == "RXA-2205"),
+        "regeneration must report the kept hand edit"
+    );
+
+    let sibling = generated["model"]["elements"]
+        .as_array()
+        .expect("elements")
+        .iter()
+        .find(|candidate| candidate["id"] != id && candidate["interface_id"] == interface_id)
+        .expect("another element in the same interface");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/element/update",
+        json!({"id": id, "name": sibling["name"]}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a duplicate data element name in one interface must be refused"
+    );
+}
+
+#[tokio::test]
+async fn selecting_a_compu_method_copies_its_encoding_to_the_signal() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let signal = sample["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["name"] == "EngineSpeed")
+        .expect("EngineSpeed");
+    let signal_id = signal["id"].as_u64().expect("id");
+    let current_method = signal["compu_method"].as_u64();
+    let method = sample["comm"]["compu_methods"]
+        .as_array()
+        .expect("compu methods")
+        .iter()
+        .find(|method| {
+            method["id"].as_u64() != current_method
+                && method["factor"]
+                    .as_f64()
+                    .is_some_and(|factor| factor != 1.0)
+        })
+        .expect("a scaled method");
+    let method_id = method["id"].as_u64().expect("method id");
+    let unit_id = method["unit"].as_u64().expect("the method has a unit");
+    let unit = sample["comm"]["units"]
+        .as_array()
+        .expect("units")
+        .iter()
+        .find(|unit| unit["id"].as_u64() == Some(unit_id))
+        .expect("the unit");
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Signal", "id": signal_id, "edit": {"compu_method": method_id}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let updated = body["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|candidate| candidate["id"] == signal_id)
+        .expect("the signal");
+    assert_eq!(updated["compu_method"], json!(method_id));
+    assert_eq!(updated["factor"], method["factor"]);
+    assert_eq!(updated["offset"], method["offset"]);
+    assert_eq!(updated["unit"], unit["display_name"]);
+    assert_eq!(updated["values"], method["values"]);
+}
+
+#[tokio::test]
+async fn a_network_can_assign_its_ecus() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let network = sample["comm"]["networks"].as_array().expect("networks")[0].clone();
+    let network_id = network["id"].as_u64().expect("id");
+    let ecus = sample["comm"]["ecus"].as_array().expect("ecus");
+    let first = ecus[0]["id"].as_u64().expect("id");
+    let second = ecus[1]["id"].as_u64().expect("id");
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Network", "id": network_id, "edit": {"ecus": [first, second]}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let updated = body["comm"]["networks"]
+        .as_array()
+        .expect("networks")
+        .iter()
+        .find(|network| network["id"] == network_id)
+        .expect("the network");
+    assert_eq!(updated["ecus"], json!([first, second]));
+    for id in [first, second] {
+        let ecu = body["comm"]["ecus"]
+            .as_array()
+            .expect("ecus")
+            .iter()
+            .find(|ecu| ecu["id"] == id)
+            .expect("an ECU");
+        assert!(
+            ecu["networks"]
+                .as_array()
+                .expect("ECU networks")
+                .contains(&json!(network_id)),
+            "ECU {id} must name the network it was assigned to"
+        );
+    }
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Network", "id": network_id, "edit": {"ecus": [first]}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let released = body["comm"]["ecus"]
+        .as_array()
+        .expect("ecus")
+        .iter()
+        .find(|ecu| ecu["id"] == second)
+        .expect("the released ECU");
+    assert!(
+        !released["networks"]
+            .as_array()
+            .expect("ECU networks")
+            .contains(&json!(network_id)),
+        "removing an ECU from the network must remove the network from the ECU too"
     );
 }
 

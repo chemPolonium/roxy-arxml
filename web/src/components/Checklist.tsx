@@ -1,0 +1,88 @@
+import { useEffect, useRef, useState } from "preact/hooks";
+
+export interface ChecklistOption {
+  id: number;
+  label: string;
+}
+
+interface Props {
+  options: ChecklistOption[];
+  selected: number[];
+  onChange: (ids: number[]) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  empty?: string;
+  summary?: (selected: number[], options: ChecklistOption[]) => string;
+}
+
+/**
+ * A compact multi-select: one button with a summary and a dropdown of
+ * checkboxes. Used instead of a wide checkbox+label grid, so a list of 44
+ * signals or many ECUs does not take over the page.
+ */
+export function Checklist({
+  options,
+  selected,
+  onChange,
+  disabled,
+  placeholder = "Select…",
+  empty = "Nothing to choose.",
+  summary,
+}: Props) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => {
+      if (root.current && !root.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+
+  if (options.length === 0) return <span className="inline-note">{empty}</span>;
+  const names = options.filter((option) => selected.includes(option.id)).map((option) => option.label);
+  const text =
+    summary?.(selected, options) ??
+    (names.length === 0 ? placeholder : names.join(", "));
+
+  return (
+    <div className="checklist" ref={root}>
+      <button
+        type="button"
+        className="checklist-select"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className={names.length === 0 ? "placeholder" : ""}>{text}</span>
+        <span className="checklist-caret" />
+      </button>
+      {open && (
+        <div className="checklist-menu" role="listbox" aria-multiselectable="true">
+          {options.map((option) => (
+            <label className="checklist-option" key={option.id}>
+              <input
+                type="checkbox"
+                checked={selected.includes(option.id)}
+                onChange={(event) => {
+                  const checked = (event.currentTarget as HTMLInputElement).checked;
+                  onChange(
+                    checked
+                      ? [...selected, option.id]
+                      : selected.filter((id) => id !== option.id),
+                  );
+                }}
+              />
+              {option.label}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

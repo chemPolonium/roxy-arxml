@@ -7,8 +7,7 @@ use crate::project;
 use std::path::{Path, PathBuf};
 
 fn dir(tag: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("roxy-arxml-reopen-{tag}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("roxy-arxml-reopen-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     dir
 }
@@ -228,28 +227,27 @@ fn a_real_matrix_leaves_no_signal_unexplained() {
     }
     let mut source = project_from(&[path.to_path_buf()], "Comfort");
 
-    let unexplained = |source: &crate::model::Project,
-                       report: &crate::model::GenerationReport|
-     -> Vec<String> {
-        source
-            .comm
-            .signals
-            .iter()
-            .filter(|signal| {
-                !source
-                    .model
-                    .elements
-                    .iter()
-                    .any(|element| element.source_signal == Some(signal.id))
-            })
-            .filter(|signal| {
-                !report.lines.iter().any(|line| {
-                    line.subject.contains(&signal.name) || line.reason.contains(&signal.name)
+    let unexplained =
+        |source: &crate::model::Project, report: &crate::model::GenerationReport| -> Vec<String> {
+            source
+                .comm
+                .signals
+                .iter()
+                .filter(|signal| {
+                    !source
+                        .model
+                        .elements
+                        .iter()
+                        .any(|element| element.source_signal == Some(signal.id))
                 })
-            })
-            .map(|signal| signal.name.clone())
-            .collect()
-    };
+                .filter(|signal| {
+                    !report.lines.iter().any(|line| {
+                        line.subject.contains(&signal.name) || line.reason.contains(&signal.name)
+                    })
+                })
+                .map(|signal| signal.name.clone())
+                .collect()
+        };
 
     let report = source.generation.clone().expect("the generation report");
     assert!(

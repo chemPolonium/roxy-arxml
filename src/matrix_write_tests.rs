@@ -24,7 +24,8 @@ fn read_back(project: &model::Project) -> arxml::Import {
         Vec::<String>::new(),
         "every reference in the written matrix must resolve inside it"
     );
-    arxml::parse_all(&[("written_matrix.arxml".to_string(), text)]).expect("read the written matrix")
+    arxml::parse_all(&[("written_matrix.arxml".to_string(), text)])
+        .expect("read the written matrix")
 }
 
 /// One row per signal: the written matrix must still say the same name, place,
@@ -34,7 +35,9 @@ fn signal_shape(signal: &model::Signal, comm: &model::Comm) -> String {
     format!(
         "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}",
         signal.name,
-        comm.pdu(signal.pdu).map(|pdu| pdu.name.as_str()).unwrap_or("?"),
+        comm.pdu(signal.pdu)
+            .map(|pdu| pdu.name.as_str())
+            .unwrap_or("?"),
         signal.start_bit,
         signal.length,
         signal.byte_order,
@@ -77,6 +80,34 @@ fn sorted_shapes(comm: &model::Comm) -> Vec<String> {
         .collect();
     shapes.sort();
     shapes
+}
+
+#[test]
+fn a_can_fd_frame_writes_its_frame_support() {
+    let project = sample();
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(
+        text.contains("<CAN-FD-FRAME-SUPPORT>true</CAN-FD-FRAME-SUPPORT>"),
+        "a CAN FD frame must state its per-frame support"
+    );
+    let back = read_back(&project);
+    let status = back
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.name == "HighVoltageStatus")
+        .expect("HighVoltageStatus");
+    assert!(status.can_fd, "the CAN FD frame reads back as FD");
+    assert_eq!(status.length, 24);
+    let engine = back
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.name == "EngineStatus")
+        .expect("EngineStatus");
+    assert!(!engine.can_fd, "a classic CAN frame stays classic");
 }
 
 #[test]
@@ -154,11 +185,8 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
             .unwrap_or_else(|| panic!("frame {} missing", frame.name));
         assert_eq!(written.can_id, frame.can_id, "CAN id of {}", frame.name);
         assert_eq!(written.length, frame.length, "length of {}", frame.name);
-        assert_eq!(
-            written.cycle_ms, frame.cycle_ms,
-            "cycle of {}",
-            frame.name
-        );
+        assert_eq!(written.cycle_ms, frame.cycle_ms, "cycle of {}", frame.name);
+        assert_eq!(written.can_fd, frame.can_fd, "CAN FD of {}", frame.name);
         assert_eq!(
             project.comm.network(frame.network).map(|net| &net.name),
             back.comm.network(written.network).map(|net| &net.name),
@@ -225,7 +253,9 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
                 .map(|signal| {
                     format!(
                         "{}.{}",
-                        comm.pdu(signal.pdu).map(|pdu| pdu.name.as_str()).unwrap_or("?"),
+                        comm.pdu(signal.pdu)
+                            .map(|pdu| pdu.name.as_str())
+                            .unwrap_or("?"),
                         signal.name
                     )
                 })
@@ -362,8 +392,16 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     let mut project = model::Project::default();
     project.name = "EthernetDemo".into();
     project.comm.ecus = vec![
-        Ecu { id: 0, name: "Adas".into(), networks: vec![0] },
-        Ecu { id: 1, name: "Gateway".into(), networks: vec![0] },
+        Ecu {
+            id: 0,
+            name: "Adas".into(),
+            networks: vec![0],
+        },
+        Ecu {
+            id: 1,
+            name: "Gateway".into(),
+            networks: vec![0],
+        },
     ];
     project.comm.networks = vec![Network {
         id: 0,
@@ -383,6 +421,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         length: 64,
         cycle_ms: Some(10),
         extended: false,
+        can_fd: false,
         ethernet: Some(EthernetFrame {
             frame_type: "IEEE802.3".into(),
         }),
@@ -397,6 +436,10 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         senders: vec![0],
         receivers: vec![1],
         signals: vec![0],
+        kind: Default::default(),
+        header_type: Default::default(),
+        contained: vec![],
+        container: None,
     }];
     project.comm.signals = vec![Signal {
         id: 0,
@@ -425,10 +468,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     assert!(text.contains("<ETHERNET-CLUSTER>"), "{text}");
     assert!(text.contains("<ETHERNET-FRAME>"), "{text}");
     assert!(text.contains("<ETHERNET-FRAME-TRIGGERING>"), "{text}");
-    assert_eq!(
-        crate::export::check_references(&text),
-        Vec::<String>::new()
-    );
+    assert_eq!(crate::export::check_references(&text), Vec::<String>::new());
 
     let back = arxml::parse_all(&[("ethernet_matrix.arxml".into(), text)]).expect("read back");
     assert_eq!(back.comm.networks[0].medium, "Ethernet");
@@ -521,9 +561,10 @@ fn names_that_differ_only_by_case_get_unique_short_names() {
     let (text, report) = matrix_write::arxml(&project);
     assert!(!text.is_empty(), "{}", report.headline());
     assert!(
-        report.lines.iter().any(|line| {
-            line.code == "RXA-3301" && line.severity() == model::Severity::Info
-        }),
+        report
+            .lines
+            .iter()
+            .any(|line| { line.code == "RXA-3301" && line.severity() == model::Severity::Info }),
         "the case-only collision must be reported as Info"
     );
     assert_eq!(
@@ -541,4 +582,155 @@ fn names_that_differ_only_by_case_get_unique_short_names() {
             ecu.name
         );
     }
+}
+
+/// The `COMPU-METHOD` the written matrix gives one signal, found through the
+/// signal's `SYSTEM-SIGNAL` reference rather than by guessing its short name.
+fn compu_method<'a, 'input>(
+    doc: &'a roxmltree::Document<'input>,
+    signal: &str,
+) -> roxmltree::Node<'a, 'input> {
+    let system = doc
+        .descendants()
+        .find(|node| {
+            node.has_tag_name("SYSTEM-SIGNAL")
+                && node
+                    .children()
+                    .any(|child| child.has_tag_name("SHORT-NAME") && child.text() == Some(signal))
+        })
+        .unwrap_or_else(|| panic!("SYSTEM-SIGNAL {signal}"));
+    let path = system
+        .descendants()
+        .find(|node| node.has_tag_name("COMPU-METHOD-REF"))
+        .and_then(|node| node.text())
+        .unwrap_or_else(|| panic!("{signal} has no compu method"));
+    let short = path.rsplit('/').next().unwrap_or_default();
+    doc.descendants()
+        .find(|node| {
+            node.has_tag_name("COMPU-METHOD")
+                && node
+                    .children()
+                    .any(|child| child.has_tag_name("SHORT-NAME") && child.text() == Some(short))
+        })
+        .unwrap_or_else(|| panic!("COMPU-METHOD {short}"))
+}
+
+/// A signal with no stated range must not be written as a single raw value:
+/// `min == max == 0` is the model's "no range", not a point at physical 0.
+#[test]
+fn an_unstated_range_does_not_become_a_raw_point() {
+    let project = sample();
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    let doc = roxmltree::Document::parse(&text).expect("matrix");
+    let temperature = compu_method(&doc, "EngineTemperature");
+    assert!(
+        !temperature
+            .descendants()
+            .any(|node| node.has_tag_name("LOWER-LIMIT")),
+        "no stated range must leave the scale open"
+    );
+    assert!(
+        !temperature
+            .descendants()
+            .any(|node| node.has_tag_name("UPPER-LIMIT")),
+        "no stated range must leave the scale open"
+    );
+
+    let coolant = compu_method(&doc, "CoolantLevel");
+    let limits: Vec<f64> = coolant
+        .descendants()
+        .filter(|node| node.has_tag_name("LOWER-LIMIT") || node.has_tag_name("UPPER-LIMIT"))
+        .filter_map(|node| node.text()?.trim().parse().ok())
+        .collect();
+    assert_eq!(
+        limits,
+        vec![0.0, 250.0],
+        "physical 0..100 % at factor 0.4 is raw 0..250"
+    );
+}
+
+/// A computed raw limit must not carry binary noise into the file.
+#[test]
+fn computed_raw_limits_lose_binary_noise() {
+    let mut project = sample();
+    {
+        let signal = project
+            .comm
+            .signals
+            .iter_mut()
+            .find(|signal| signal.name == "EngineTemperature")
+            .expect("the temperature signal");
+        signal.factor = 0.1;
+        signal.offset = 0.0;
+        signal.min = 0.0;
+        signal.max = 102.30000000000001;
+    }
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(
+        text.contains("<UPPER-LIMIT>1023</UPPER-LIMIT>"),
+        "a computed raw limit must be written cleanly"
+    );
+    assert!(
+        !text.contains("1023.0000000000001"),
+        "binary noise must not reach the matrix file"
+    );
+}
+
+/// A negative factor reverses the raw limits. The file must keep lower below
+/// upper, and the reader must give back the physical range in the same order.
+#[test]
+fn a_negative_factor_keeps_raw_limits_ordered_and_reads_back() {
+    let mut project = sample();
+    {
+        let signal = project
+            .comm
+            .signals
+            .iter_mut()
+            .find(|signal| signal.name == "EngineTemperature")
+            .expect("the temperature signal");
+        signal.factor = -0.5;
+        signal.offset = 100.0;
+        signal.min = 10.0;
+        signal.max = 50.0;
+    }
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(!report.blocked(), "{}", report.headline());
+    let doc = roxmltree::Document::parse(&text).expect("matrix");
+    let compu = compu_method(&doc, "EngineTemperature");
+    let limit = |name: &str| -> f64 {
+        compu
+            .descendants()
+            .find(|node| node.has_tag_name(name))
+            .and_then(|node| node.text())
+            .unwrap_or_else(|| panic!("{name}"))
+            .trim()
+            .parse()
+            .expect("a number")
+    };
+    let (lower, upper) = (limit("LOWER-LIMIT"), limit("UPPER-LIMIT"));
+    assert!(
+        lower < upper,
+        "a negative factor must not reverse the raw limits: {lower}..{upper}"
+    );
+    assert_eq!((lower, upper), (100.0, 180.0));
+    drop(doc);
+
+    let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");
+    let written = back
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "EngineTemperature")
+        .expect("the temperature signal");
+    assert_eq!(written.factor, -0.5);
+    assert_eq!(written.offset, 100.0);
+    assert!(
+        (written.min - 10.0).abs() < 1e-9 && (written.max - 50.0).abs() < 1e-9,
+        "the physical range must come back in order: {}..{}",
+        written.min,
+        written.max
+    );
 }

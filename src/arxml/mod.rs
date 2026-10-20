@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use roxmltree::{Document, Node};
 
 use crate::model::{
-    ByteOrder, Comm, Diagnostic, Ecu, EthernetFrame, Frame, Key, Kind, Network, Pdu, Phase,
-    Severity, Signal, SignalGroup,
+    ByteOrder, Comm, ContainedPdu, ContainerHeaderType, Diagnostic, Ecu, EthernetFrame, Frame, Key,
+    Kind, Network, Pdu, PduKind, Phase, Severity, Signal, SignalGroup,
 };
 
 mod reader;
@@ -30,9 +30,8 @@ mod xml;
 
 pub(crate) use xml::declared_base;
 pub(super) use xml::{
-    ancestor_cluster, ancestor_ecu, below, character_array, child_text, comment, index,
-    number, reference, references, short_name,
-    unsupported_base_reason,
+    ancestor_cluster, ancestor_ecu, below, character_array, child_text, comment, index, number,
+    reference, references, short_name, unsupported_base_reason,
 };
 
 /// Which file format a read pass came from. The model is the same; only the
@@ -368,7 +367,6 @@ impl<'a> Reader<'a> {
             _ => None,
         }
     }
-
 }
 trait Named {
     fn name_id(&self) -> (&str, u32);

@@ -109,6 +109,7 @@ pub fn router(state: AppState) -> Router {
         .route("/matrix/delete", post(handlers::delete_object))
         .route("/matrix/create", post(handlers::create_object))
         .route("/matrix/update", post(handlers::update_object))
+        .route("/element/update", post(handlers::update_element))
         .route("/units", post(handlers::save_unit))
         .route("/units/delete", post(handlers::delete_unit))
         .route("/compu-methods", post(handlers::save_compu_method))

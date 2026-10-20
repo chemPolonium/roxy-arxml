@@ -3,6 +3,49 @@
 
 use super::*;
 
+fn direct_sender_ids(pdu: &Pdu) -> Vec<u32> {
+    if !pdu.senders.is_empty() {
+        pdu.senders.clone()
+    } else if pdu.sender != u32::MAX {
+        vec![pdu.sender]
+    } else {
+        vec![]
+    }
+}
+
+/// A signal PDU's group routing. A contained signal PDU inherits the routing
+/// of its container, because a container itself is not a member of an
+/// I-SIGNAL-I-PDU group.
+fn routed_senders(comm: &Comm, pdu: &Pdu) -> Vec<u32> {
+    if pdu.kind == PduKind::Container {
+        return vec![];
+    }
+    let mut senders = pdu
+        .container
+        .and_then(|id| comm.pdu(id))
+        .map(direct_sender_ids)
+        .unwrap_or_default();
+    senders.extend(direct_sender_ids(pdu));
+    senders.sort_unstable();
+    senders.dedup();
+    senders
+}
+
+fn routed_receivers(comm: &Comm, pdu: &Pdu) -> Vec<u32> {
+    if pdu.kind == PduKind::Container {
+        return vec![];
+    }
+    let mut receivers = pdu
+        .container
+        .and_then(|id| comm.pdu(id))
+        .map(|container| container.receivers.clone())
+        .unwrap_or_default();
+    receivers.extend(pdu.receivers.clone());
+    receivers.sort_unstable();
+    receivers.dedup();
+    receivers
+}
+
 impl<'a> MatrixWriter<'a> {
     pub(super) fn new(project: &'a Project) -> Self {
         Self {
@@ -27,6 +70,8 @@ impl<'a> MatrixWriter<'a> {
             port_names: HashMap::new(),
             pdu_short: HashMap::new(),
             pdu_paths: HashMap::new(),
+            pdu_trigger_short: HashMap::new(),
+            pdu_trigger_paths: HashMap::new(),
             signal_short: HashMap::new(),
             signal_paths: HashMap::new(),
             system_paths: HashMap::new(),
@@ -51,6 +96,7 @@ impl<'a> MatrixWriter<'a> {
         self.write_clusters();
         self.write_pdu_groups();
         self.write_pdus();
+        self.write_pdu_triggerings();
         self.write_frames();
         self.write_ecus();
         self.write_signals();
@@ -64,7 +110,11 @@ impl<'a> MatrixWriter<'a> {
 
     fn validate(&mut self) {
         if self.comm.signals.is_empty() {
-            self.block(None, "Written matrix", "The matrix has no signals, so there is nothing to write.");
+            self.block(
+                None,
+                "Written matrix",
+                "The matrix has no signals, so there is nothing to write.",
+            );
             return;
         }
         for signal in &self.comm.signals {
@@ -134,12 +184,52 @@ impl<'a> MatrixWriter<'a> {
                     "It carries a PDU that is no longer in the matrix.",
                 );
             }
+            if let Some(pdu) = self.comm.pdu(frame.pdu)
+                && pdu.length > frame.length
+            {
+                self.block(
+                    Some(Key::new(Kind::Frame, frame.id)),
+                    &format!("Frame {}", frame.name),
+                    format!(
+                        "Its PDU {} is {} byte(s) long, which does not fit the {} byte(s) frame.",
+                        pdu.name, pdu.length, frame.length
+                    ),
+                );
+            }
             if self.comm.network(frame.network).is_none() {
                 self.block(
                     Some(Key::new(Kind::Frame, frame.id)),
                     &format!("Frame {}", frame.name),
                     "Its network is not in the matrix, so the frame has no cluster to sit under.",
                 );
+            } else if frame.ethernet.is_some() {
+                if frame.can_fd {
+                    self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        "An Ethernet frame cannot use CAN FD.",
+                    );
+                }
+            } else if let Some(network) = self.comm.network(frame.network) {
+                if frame.can_fd && !network.can_fd {
+                    self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        "It uses CAN FD but its network does not support CAN FD.",
+                    );
+                } else if frame.can_fd && frame.length > 64 {
+                    self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        "A CAN FD frame is limited to 64 bytes.",
+                    );
+                } else if !frame.can_fd && frame.length > 8 {
+                    self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        "A classic CAN frame is limited to 8 bytes; mark it as a CAN FD frame.",
+                    );
+                }
             }
         }
         for group in &self.comm.groups {
@@ -149,6 +239,145 @@ impl<'a> MatrixWriter<'a> {
                         Some(Key::new(Kind::SignalGroup, group.id)),
                         &format!("Signal group {}", group.name),
                         format!("It lists signal #{id}, which no longer exists in the matrix."),
+                    );
+                }
+            }
+        }
+        self.validate_containers();
+    }
+
+    fn validate_containers(&mut self) {
+        for pdu in self.comm.pdus.clone() {
+            if pdu.container.is_some() && pdu.frame.is_some() {
+                self.block(
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("PDU {}", pdu.name),
+                    "It is contained in a ContainerIPdu and cannot also be mapped to a frame.",
+                );
+            }
+            if pdu.kind != PduKind::Container {
+                continue;
+            }
+            if let Some(frame) = pdu.frame.and_then(|id| self.comm.frame(id))
+                && !frame.can_fd
+            {
+                self.block(
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Container {}", pdu.name),
+                    "It is mapped to a frame that is not CAN FD.",
+                );
+            }
+            let header_size = u64::from(pdu.header_type.header_size());
+            let mut used = 0u64;
+            let mut header_ids = HashSet::new();
+            let mut ranges: Vec<(u64, u64, &str)> = vec![];
+            for mapping in &pdu.contained {
+                let Some(child) = self.comm.pdu(mapping.pdu) else {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Container {}", pdu.name),
+                        format!(
+                            "It contains PDU #{}, which is not in the matrix.",
+                            mapping.pdu
+                        ),
+                    );
+                    continue;
+                };
+                if child.kind == PduKind::Container {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Container {}", pdu.name),
+                        format!(
+                            "It contains another container, {}, which is not supported.",
+                            child.name
+                        ),
+                    );
+                    continue;
+                }
+                if child.container != Some(pdu.id) {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Container {}", pdu.name),
+                        format!("{} does not name it as its container.", child.name),
+                    );
+                }
+                if child.frame.is_some() {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Container {}", pdu.name),
+                        format!("{} is also mapped to a frame.", child.name),
+                    );
+                }
+                match pdu.header_type {
+                    ContainerHeaderType::Short => {
+                        if mapping.header_id == 0 || mapping.header_id > 0x00FF_FFFF {
+                            self.block(
+                                Some(Key::new(Kind::Pdu, pdu.id)),
+                                &format!("Container {}", pdu.name),
+                                format!(
+                                    "Header ID {} of {} does not fit the 24-bit short header.",
+                                    mapping.header_id, child.name
+                                ),
+                            );
+                        }
+                    }
+                    ContainerHeaderType::Long => {
+                        if mapping.header_id == 0 {
+                            self.block(
+                                Some(Key::new(Kind::Pdu, pdu.id)),
+                                &format!("Container {}", pdu.name),
+                                format!("{} has no positive long header ID.", child.name),
+                            );
+                        }
+                    }
+                    ContainerHeaderType::None => {
+                        ranges.push((
+                            u64::from(mapping.offset),
+                            u64::from(mapping.offset) + u64::from(child.length),
+                            child.name.as_str(),
+                        ));
+                    }
+                }
+                if pdu.header_type != ContainerHeaderType::None
+                    && !header_ids.insert(mapping.header_id)
+                {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Container {}", pdu.name),
+                        format!("Header ID {} is used more than once.", mapping.header_id),
+                    );
+                }
+                used += header_size + u64::from(child.length);
+            }
+            if used > u64::from(pdu.length) {
+                self.block(
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Container {}", pdu.name),
+                    format!(
+                        "It is {} byte(s) long, but its contained PDUs and headers need {used} byte(s).",
+                        pdu.length
+                    ),
+                );
+            }
+            if pdu.header_type == ContainerHeaderType::None {
+                ranges.sort_by_key(|(start, _, _)| *start);
+                for pair in ranges.windows(2) {
+                    if pair[0].1 > pair[1].0 {
+                        self.block(
+                            Some(Key::new(Kind::Pdu, pdu.id)),
+                            &format!("Container {}", pdu.name),
+                            format!("Contained PDUs {} and {} overlap.", pair[0].2, pair[1].2),
+                        );
+                    }
+                }
+                if ranges
+                    .last()
+                    .is_some_and(|(_, end, _)| *end > u64::from(pdu.length))
+                {
+                    self.block(
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Container {}", pdu.name),
+                        "A contained PDU ends outside the container length.",
                     );
                 }
             }
@@ -163,6 +392,25 @@ impl<'a> MatrixWriter<'a> {
             self.pdu_paths
                 .insert(pdu.id, format!("/Matrix/Pdus/{short}"));
             self.pdu_short.insert(pdu.id, short);
+        }
+        for container in self.comm.pdus.clone() {
+            if container.kind != PduKind::Container {
+                continue;
+            }
+            let Some(container_short) = self.pdu_short.get(&container.id).cloned() else {
+                continue;
+            };
+            for mapping in &container.contained {
+                let Some(child_short) = self.pdu_short.get(&mapping.pdu).cloned() else {
+                    continue;
+                };
+                self.pdu_trigger_short
+                    .insert(mapping.pdu, child_short.clone());
+                self.pdu_trigger_paths.insert(
+                    mapping.pdu,
+                    format!("/Matrix/PduTriggerings/{container_short}/{child_short}"),
+                );
+            }
         }
         for frame in self.comm.frames.clone() {
             let key = Key::new(Kind::Frame, frame.id);
@@ -233,23 +481,23 @@ impl<'a> MatrixWriter<'a> {
             self.ecu_ports.insert(ecu.id, ports);
         }
         for ecu in self.comm.ecus.clone() {
-            let sent = self
-                .comm
-                .pdus
-                .iter()
-                .any(|pdu| pdu.sender == ecu.id || pdu.senders.contains(&ecu.id));
-            let received = self
-                .comm
-                .pdus
-                .iter()
-                .any(|pdu| pdu.receivers.contains(&ecu.id));
+            let sent = self.comm.pdus.iter().any(|pdu| {
+                pdu.kind != PduKind::Container && routed_senders(self.comm, pdu).contains(&ecu.id)
+            });
+            let received = self.comm.pdus.iter().any(|pdu| {
+                pdu.kind != PduKind::Container && routed_receivers(self.comm, pdu).contains(&ecu.id)
+            });
             let tx = sent.then(|| {
-                self.pdu_group_names
-                    .unique(&format!("{}Tx", self.ecu_short[&ecu.id]), &ecu.id.to_string())
+                self.pdu_group_names.unique(
+                    &format!("{}Tx", self.ecu_short[&ecu.id]),
+                    &ecu.id.to_string(),
+                )
             });
             let rx = received.then(|| {
-                self.pdu_group_names
-                    .unique(&format!("{}Rx", self.ecu_short[&ecu.id]), &ecu.id.to_string())
+                self.pdu_group_names.unique(
+                    &format!("{}Rx", self.ecu_short[&ecu.id]),
+                    &ecu.id.to_string(),
+                )
             });
             self.ecu_groups.insert(ecu.id, (tx, rx));
         }
@@ -304,10 +552,7 @@ impl<'a> MatrixWriter<'a> {
                     cluster.push_str(
                         "      <PHYSICAL-CHANNELS>\n        <ETHERNET-PHYSICAL-CHANNEL>\n",
                     );
-                    let _ = writeln!(
-                        cluster,
-                        "          <SHORT-NAME>{short}Channel</SHORT-NAME>"
-                    );
+                    let _ = writeln!(cluster, "          <SHORT-NAME>{short}Channel</SHORT-NAME>");
                     cluster.push_str("          <FRAME-TRIGGERINGS>\n");
                     for triggering in &triggerings {
                         cluster.push_str(&indent_lines(triggering, 12));
@@ -316,13 +561,8 @@ impl<'a> MatrixWriter<'a> {
                         "          </FRAME-TRIGGERINGS>\n        </ETHERNET-PHYSICAL-CHANNEL>\n      </PHYSICAL-CHANNELS>\n",
                     );
                 } else {
-                    cluster.push_str(
-                        "      <PHYSICAL-CHANNELS>\n        <CAN-PHYSICAL-CHANNEL>\n",
-                    );
-                    let _ = writeln!(
-                        cluster,
-                        "          <SHORT-NAME>{short}Channel</SHORT-NAME>"
-                    );
+                    cluster.push_str("      <PHYSICAL-CHANNELS>\n        <CAN-PHYSICAL-CHANNEL>\n");
+                    let _ = writeln!(cluster, "          <SHORT-NAME>{short}Channel</SHORT-NAME>");
                     cluster.push_str("          <FRAME-TRIGGERINGS>\n");
                     for triggering in &triggerings {
                         cluster.push_str(&indent_lines(triggering, 12));
@@ -432,7 +672,7 @@ impl<'a> MatrixWriter<'a> {
         } else {
             let _ = write!(
                 xml,
-                "  <FRAME-REF DEST=\"CAN-FRAME\">{frame_path}</FRAME-REF>\n  <CAN-ADDRESSING-MODE>{}</CAN-ADDRESSING-MODE>\n  <IDENTIFIER>{}</IDENTIFIER>\n</CAN-FRAME-TRIGGERING>",
+                "  <FRAME-REF DEST=\"CAN-FRAME\">{frame_path}</FRAME-REF>\n  <CAN-ADDRESSING-MODE>{}</CAN-ADDRESSING-MODE>\n  <IDENTIFIER>{}</IDENTIFIER>\n",
                 if frame.extended || frame.can_id > 0x7FF {
                     "EXTENDED"
                 } else {
@@ -440,6 +680,18 @@ impl<'a> MatrixWriter<'a> {
                 },
                 frame.can_id
             );
+            if self
+                .comm
+                .network(frame.network)
+                .is_some_and(|network| network.can_fd)
+            {
+                let _ = writeln!(
+                    xml,
+                    "  <CAN-FD-FRAME-SUPPORT>{}</CAN-FD-FRAME-SUPPORT>",
+                    frame.can_fd
+                );
+            }
+            xml.push_str("</CAN-FRAME-TRIGGERING>");
         }
         xml
     }
@@ -447,10 +699,67 @@ impl<'a> MatrixWriter<'a> {
     fn write_pdus(&mut self) {
         for pdu in self.comm.pdus.clone() {
             let short = self.pdu_short[&pdu.id].clone();
+            if pdu.kind == PduKind::Container {
+                let mut xml = format!(
+                    "<CONTAINER-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <LENGTH>{}</LENGTH>\n",
+                    pdu.length
+                );
+                if !pdu.contained.is_empty() {
+                    xml.push_str("  <CONTAINED-PDU-TRIGGERING-REFS>\n");
+                    for mapping in &pdu.contained {
+                        if let Some(path) = self.pdu_trigger_paths.get(&mapping.pdu) {
+                            let _ = writeln!(
+                                xml,
+                                "    <CONTAINED-PDU-TRIGGERING-REF DEST=\"PDU-TRIGGERING\">{path}</CONTAINED-PDU-TRIGGERING-REF>"
+                            );
+                        }
+                    }
+                    xml.push_str("  </CONTAINED-PDU-TRIGGERING-REFS>\n");
+                }
+                let header = match pdu.header_type {
+                    ContainerHeaderType::Short => "SHORT-HEADER",
+                    ContainerHeaderType::Long => "LONG-HEADER",
+                    ContainerHeaderType::None => "NO-HEADER",
+                };
+                let _ = writeln!(xml, "  <HEADER-TYPE>{header}</HEADER-TYPE>");
+                xml.push_str("</CONTAINER-I-PDU>");
+                self.tree.push(&["Matrix", "Pdus"], xml);
+                continue;
+            }
             let mut xml = format!(
                 "<I-SIGNAL-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <LENGTH>{}</LENGTH>\n",
                 pdu.length
             );
+            if let Some(container) = pdu.container.and_then(|id| self.comm.pdu(id))
+                && let Some(mapping) = container
+                    .contained
+                    .iter()
+                    .find(|mapping| mapping.pdu == pdu.id)
+            {
+                match container.header_type {
+                    ContainerHeaderType::Short => {
+                        let _ = write!(
+                            xml,
+                            "  <CONTAINED-I-PDU-PROPS>\n    <HEADER-ID-SHORT-HEADER>{}</HEADER-ID-SHORT-HEADER>\n  </CONTAINED-I-PDU-PROPS>\n",
+                            mapping.header_id
+                        );
+                    }
+                    ContainerHeaderType::Long => {
+                        let _ = write!(
+                            xml,
+                            "  <CONTAINED-I-PDU-PROPS>\n    <HEADER-ID-LONG-HEADER>{}</HEADER-ID-LONG-HEADER>\n  </CONTAINED-I-PDU-PROPS>\n",
+                            mapping.header_id
+                        );
+                    }
+                    ContainerHeaderType::None => {
+                        let _ = write!(
+                            xml,
+                            "  <CONTAINED-I-PDU-PROPS>\n    <OFFSET>{}</OFFSET>\n  </CONTAINED-I-PDU-PROPS>\n",
+                            mapping.offset
+                        );
+                    }
+                }
+            }
             if let Some(cycle) = self
                 .comm
                 .frames
@@ -489,6 +798,30 @@ impl<'a> MatrixWriter<'a> {
         }
     }
 
+    fn write_pdu_triggerings(&mut self) {
+        for container in self.comm.pdus.clone() {
+            if container.kind != PduKind::Container {
+                continue;
+            }
+            let Some(container_short) = self.pdu_short.get(&container.id).cloned() else {
+                continue;
+            };
+            for mapping in &container.contained {
+                let Some(child_path) = self.pdu_paths.get(&mapping.pdu).cloned() else {
+                    continue;
+                };
+                let Some(short) = self.pdu_trigger_short.get(&mapping.pdu).cloned() else {
+                    continue;
+                };
+                let xml = format!(
+                    "<PDU-TRIGGERING>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <I-PDU-REF DEST=\"I-SIGNAL-I-PDU\">{child_path}</I-PDU-REF>\n</PDU-TRIGGERING>"
+                );
+                self.tree
+                    .push(&["Matrix", "PduTriggerings", &container_short], xml);
+            }
+        }
+    }
+
     fn write_frames(&mut self) {
         for frame in self.comm.frames.clone() {
             let short = self.frame_short[&frame.id].clone();
@@ -518,9 +851,18 @@ impl<'a> MatrixWriter<'a> {
                 && let Some(pdu_path) = self.pdu_paths.get(&frame.pdu)
             {
                 let pdu_short = &self.pdu_short[&frame.pdu];
+                let dest = if self
+                    .comm
+                    .pdu(frame.pdu)
+                    .is_some_and(|pdu| pdu.kind == PduKind::Container)
+                {
+                    "CONTAINER-I-PDU"
+                } else {
+                    "I-SIGNAL-I-PDU"
+                };
                 let _ = write!(
                     xml,
-                    "  <PDU-TO-FRAME-MAPPINGS>\n    <PDU-TO-FRAME-MAPPING>\n      <SHORT-NAME>{pdu_short}</SHORT-NAME>\n      <PDU-REF DEST=\"I-SIGNAL-I-PDU\">{pdu_path}</PDU-REF>\n    </PDU-TO-FRAME-MAPPING>\n  </PDU-TO-FRAME-MAPPINGS>\n"
+                    "  <PDU-TO-FRAME-MAPPINGS>\n    <PDU-TO-FRAME-MAPPING>\n      <SHORT-NAME>{pdu_short}</SHORT-NAME>\n      <PDU-REF DEST=\"{dest}\">{pdu_path}</PDU-REF>\n    </PDU-TO-FRAME-MAPPING>\n  </PDU-TO-FRAME-MAPPINGS>\n"
                 );
             } else {
                 self.lines.push(
@@ -557,22 +899,16 @@ impl<'a> MatrixWriter<'a> {
                     .network(*id)
                     .is_some_and(|network| !network.medium.eq_ignore_ascii_case("Ethernet"))
             }) || !has_ethernet;
-            let ports: Vec<(u32, String)> = self
-                .ecu_ports
-                .get(&ecu.id)
-                .cloned()
-                .unwrap_or_default();
+            let ports: Vec<(u32, String)> =
+                self.ecu_ports.get(&ecu.id).cloned().unwrap_or_default();
             let ethernet_ports: Vec<_> = ports
                 .iter()
                 .filter(|(frame_id, _)| {
                     self.comm.frame(*frame_id).is_some_and(|frame| {
                         frame.ethernet.is_some()
-                            || self
-                                .comm
-                                .network(frame.network)
-                                .is_some_and(|network| {
-                                    network.medium.eq_ignore_ascii_case("Ethernet")
-                                })
+                            || self.comm.network(frame.network).is_some_and(|network| {
+                                network.medium.eq_ignore_ascii_case("Ethernet")
+                            })
                     })
                 })
                 .cloned()
@@ -638,8 +974,8 @@ impl<'a> MatrixWriter<'a> {
             let direction = self
                 .comm
                 .frame(*frame_id)
-                .and_then(|frame| self.comm.pdu(frame.pdu))
-                .is_some_and(|pdu| pdu.sender == ecu.id || pdu.senders.contains(&ecu.id));
+                .map(|frame| self.comm.pdu_senders(frame.pdu).contains(&ecu.id))
+                .unwrap_or(false);
             let _ = write!(
                 xml,
                 "        <FRAME-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n        </FRAME-PORT>\n",
@@ -660,9 +996,12 @@ impl<'a> MatrixWriter<'a> {
                     .comm
                     .pdus
                     .iter()
-                    .filter(|pdu| match direction {
-                        "OUT" => pdu.sender == ecu.id || pdu.senders.contains(&ecu.id),
-                        _ => pdu.receivers.contains(&ecu.id),
+                    .filter(|pdu| {
+                        pdu.kind != PduKind::Container
+                            && match direction {
+                                "OUT" => routed_senders(self.comm, pdu).contains(&ecu.id),
+                                _ => routed_receivers(self.comm, pdu).contains(&ecu.id),
+                            }
                     })
                     .map(|pdu| pdu.id)
                     .collect();

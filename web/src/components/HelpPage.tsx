@@ -1,6 +1,61 @@
 export function HelpPage() {
   return (
     <div className="help-page">
+      <h2>What Roxy ARXML does</h2>
+      <p>
+        Roxy reads a communication matrix (AUTOSAR ARXML or DBC), lets you review
+        and edit it, then generates the sender-receiver interfaces, data elements
+        and data types that a system model binds to. The application component,
+        its ports and behavior are built in Simulink System Composer.
+      </p>
+      <h3>AUTOSAR layers</h3>
+      <table className="help-table">
+        <thead>
+          <tr><th>Layer</th><th>Objects</th><th>Where they are</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Communication</td>
+            <td>Frame, PDU, I-Signal, Base Type, Compu Method</td>
+            <td>Networks … Signals pages; Save Matrix writes them</td>
+          </tr>
+          <tr>
+            <td>System mapping</td>
+            <td>System Signal, Data Type Mapping Set</td>
+            <td>Save Matrix writes system signals; export writes the mapping set</td>
+          </tr>
+          <tr>
+            <td>Software application</td>
+            <td>Sender-Receiver Interface, Data Element, ADT, IDT</td>
+            <td>Interface / Data Elements / Data Types pages; export writes them</td>
+          </tr>
+          <tr>
+            <td>Base definitions</td>
+            <td>Unit, Compu Method, Base Type, Data Constraint</td>
+            <td>Units / Compu Methods pages; export writes the used ones</td>
+          </tr>
+        </tbody>
+      </table>
+      <p className="hint">
+        A Signal is an I-Signal: its receivers are exactly the ECUs its PDU reaches.
+        Edit receivers on the PDU page; SystemSignal fan-out across several PDUs is not
+        modeled here. Signals in one PDU cannot overlap and must fit the PDU length.
+        A CAN FD ContainerIPdu appears on the PDUs page with Kind = Container; Properties
+        lists the contained signal PDUs and all of their signals. The PDU editor creates a
+        container from unframed signal PDUs and edits their header IDs or offsets.
+      </p>
+      <h3>What the export contains</h3>
+      <ul>
+        <li>Sender-receiver interfaces with their data elements.</li>
+        <li>Application and implementation data types, units, compu methods and data constraints.</li>
+        <li>The data type mapping set; only types with factor/offset are application types and need a map.</li>
+        <li>No software component, ports or internal behavior: build those in System Composer and point the component's data type mapping reference at <code>&lt;package&gt;/DataTypeMappings/RoxyDataTypeMappings</code>.</li>
+      </ul>
+      <p className="hint">
+        The data element's Name, Type and Note can be edited in Properties; a hand
+        edit is kept across Generate and reported as RXA-2205.
+      </p>
+
       <h2>AUTOSAR naming guide</h2>
       <p>
         Names are English CamelCase. The schema allows{" "}

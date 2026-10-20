@@ -98,12 +98,22 @@ pub(super) fn indent_lines(text: &str, spaces: usize) -> String {
 }
 
 pub(super) fn number(value: f64) -> String {
-    if value == 0.0 {
-        "0".to_string()
-    } else if value.fract() == 0.0 && value.abs() < 1e15 {
-        format!("{}", value as i64)
+    if !value.is_finite() {
+        return if value.is_nan() {
+            "NaN".to_string()
+        } else if value.is_sign_negative() {
+            "-INF".to_string()
+        } else {
+            "INF".to_string()
+        };
+    }
+    // 15 significant digits remove binary noise such as 102.30000000000001
+    // while keeping every engineering value a matrix can state.
+    let rounded: f64 = format!("{value:.14e}").parse().unwrap_or(value);
+    if (rounded - rounded.round()).abs() < f64::EPSILON && rounded.abs() < 1e15 {
+        format!("{}", rounded as i64)
     } else {
-        format!("{value}")
+        format!("{rounded}")
     }
 }
 

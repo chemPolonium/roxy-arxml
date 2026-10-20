@@ -11,11 +11,18 @@ use super::*;
 /// page example both ask this, so the example cannot name an interface the
 /// generator would not have written.
 pub(crate) fn group_key(rules: &Rules, project: &Project, signal: &Signal, pdu: &Pdu) -> String {
-    let sender = pdu.sender;
+    let frame = project
+        .comm
+        .carrying_frame(pdu.id)
+        .and_then(|id| project.comm.frame(id));
+    let sender = project
+        .comm
+        .pdu_senders(pdu.id)
+        .first()
+        .copied()
+        .unwrap_or(u32::MAX);
     match rules.grouping {
-        Grouping::PerFrame => pdu
-            .frame
-            .and_then(|id| project.comm.frame(id))
+        Grouping::PerFrame => frame
             .map(|frame| frame.name.clone())
             .unwrap_or_else(|| "Unframed".into()),
         Grouping::PerSendingEcu if sender == u32::MAX => "Unassigned".into(),
@@ -24,9 +31,7 @@ pub(crate) fn group_key(rules: &Rules, project: &Project, signal: &Signal, pdu: 
             .ecu(sender)
             .map(|e| e.name.clone())
             .unwrap_or_else(|| format!("Ecu{sender}")),
-        Grouping::PerNetwork => pdu
-            .frame
-            .and_then(|id| project.comm.frame(id))
+        Grouping::PerNetwork => frame
             .and_then(|frame| project.comm.network(frame.network))
             .map(|network| network.name.clone())
             .unwrap_or_else(|| "Unassigned".into()),
@@ -152,8 +157,7 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
             describe_grouping(rules.grouping),
         );
 
-        let (type_name, size_bits, declared) =
-            candidate_type(signal, rules.preserve_signal_width);
+        let (type_name, size_bits, declared) = candidate_type(signal, rules.preserve_signal_width);
         let review = !declared && rules.type_mapping == TypeMapping::Conservative;
         let type_id = build.data_type(&type_name, size_bits, review, signal);
 
@@ -364,7 +368,11 @@ fn grouping_cause(rules: &Rules, project: &Project) -> Option<ReportLine> {
     let (reason, action): (String, String) = match rules.grouping {
         Grouping::PerFrame
             if project.comm.frames.is_empty()
-                || project.comm.pdus.iter().all(|pdu| pdu.frame.is_none()) =>
+                || project
+                    .comm
+                    .pdus
+                    .iter()
+                    .all(|pdu| project.comm.carrying_frame(pdu.id).is_none()) =>
         {
             (
                 "No PDU in this matrix is mapped to a frame, so grouping by frame cannot place any \
@@ -398,7 +406,13 @@ fn grouping_cause(rules: &Rules, project: &Project) -> Option<ReportLine> {
                 .into(),
             "Choose another grouping, or import a matrix that declares signal groups.".into(),
         ),
-        Grouping::PerNetwork if project.comm.pdus.iter().all(|pdu| pdu.frame.is_none()) => (
+        Grouping::PerNetwork
+            if project
+                .comm
+                .pdus
+                .iter()
+                .all(|pdu| project.comm.carrying_frame(pdu.id).is_none()) =>
+        (
             "No PDU in this matrix is mapped to a frame, so grouping by network cannot place any signal."
                 .into(),
             "Group by sending ECU instead, or import the part of the matrix that maps PDUs to frames."
@@ -429,20 +443,26 @@ fn grouping_note(
     group: &str,
     project: &Project,
 ) -> Option<ReportLine> {
+    let sender = project
+        .comm
+        .pdu_senders(pdu.id)
+        .first()
+        .copied()
+        .unwrap_or(u32::MAX);
     let (missing, hint) = match rules.grouping {
-        Grouping::PerFrame if pdu.frame.is_none() => (
+        Grouping::PerFrame if project.comm.carrying_frame(pdu.id).is_none() => (
             "This PDU is not mapped to a frame, so it has no frame to group by".into(),
             "Map the PDU to a frame in the matrix, or group by sending ECU instead.",
         ),
-        Grouping::PerSendingEcu if pdu.sender == u32::MAX => (
+        Grouping::PerSendingEcu if sender == u32::MAX => (
             "No ECU sends this PDU in the matrix".into(),
             "Check the ECU list from the import; the sender cannot be guessed.",
         ),
-        Grouping::PerSendingEcu if project.comm.ecu(pdu.sender).is_none() => (
-            format!("Sender ECU #{} is not in the matrix", pdu.sender),
+        Grouping::PerSendingEcu if project.comm.ecu(sender).is_none() => (
+            format!("Sender ECU #{sender} is not in the matrix"),
             "Check the ECU list from the import.",
         ),
-        Grouping::PerNetwork if pdu.frame.is_none() => (
+        Grouping::PerNetwork if project.comm.carrying_frame(pdu.id).is_none() => (
             "This PDU is not mapped to a frame, so it has no network".into(),
             "Map the PDU to a frame, or group by sending ECU instead.",
         ),
@@ -472,7 +492,6 @@ fn grouping_note(
     )
 }
 
-
 /// The name a type carries: its base type, plus what sets it apart from the other
 /// types built on that base - the unit, or the signal whose text table or
 /// unstated scaling gives the type its meaning. A raw `X0001` scaling suffix is
@@ -481,9 +500,11 @@ fn type_display(name: &str, signal: &Signal) -> String {
     if !signal.values.is_empty() {
         return format!("{name}{}", upper_camel(&signal.name));
     }
-    match signal.unit.as_deref().map(|unit| {
-        upper_camel(&crate::export::identifier(unit))
-    }) {
+    match signal
+        .unit
+        .as_deref()
+        .map(|unit| upper_camel(&crate::export::identifier(unit)))
+    {
         Some(unit) if !unit.is_empty() => format!("{name}{unit}"),
         _ => format!("{name}{}", upper_camel(&signal.name)),
     }
@@ -600,7 +621,6 @@ fn candidate_type(signal: &Signal, preserve_width: bool) -> (String, u32, bool) 
     (name.to_string(), name_bits(name), false)
 }
 
-
 fn name_bits(name: &str) -> u32 {
     match name {
         "boolean" => 1,
@@ -681,8 +701,7 @@ impl Builder {
         // An enum or a unit-only type is written as an implementation type with a
         // compu method; only a type with a physical scale needs an application
         // type and a data type mapping in the exported interface.
-        let physical =
-            signal.values.is_empty() && (signal.factor != 1.0 || signal.offset != 0.0);
+        let physical = signal.values.is_empty() && (signal.factor != 1.0 || signal.offset != 0.0);
         let id = self.types.len() as u32;
         self.type_index.insert(key, id as usize);
         self.types.push(DataType {

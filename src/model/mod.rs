@@ -16,7 +16,7 @@
 //! - `properties` builds the inspector's rows.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -53,12 +53,7 @@ impl Kind {
     pub fn is_matrix(self) -> bool {
         matches!(
             self,
-            Kind::Ecu
-                | Kind::Network
-                | Kind::Frame
-                | Kind::Pdu
-                | Kind::Signal
-                | Kind::SignalGroup
+            Kind::Ecu | Kind::Network | Kind::Frame | Kind::Pdu | Kind::Signal | Kind::SignalGroup
         )
     }
 }
@@ -159,6 +154,16 @@ fn find<T>(items: &[T], id: u32, get: impl Fn(&T) -> u32) -> Option<&T> {
     items.iter().find(|item| get(*item) == id)
 }
 
+fn direct_senders(pdu: &Pdu) -> Vec<u32> {
+    if !pdu.senders.is_empty() {
+        pdu.senders.clone()
+    } else if pdu.sender != u32::MAX {
+        vec![pdu.sender]
+    } else {
+        vec![]
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ecu {
     pub id: u32,
@@ -195,12 +200,18 @@ pub struct Frame {
     pub name: String,
     pub can_id: u32,
     pub network: u32,
+    /// The one PDU this CAN/Ethernet frame carries. AUTOSAR constr_3036 and
+    /// constr_3516 allow only one PDU per CAN frame; ContainerIPdu is not modeled.
     pub pdu: u32,
     pub length: u32,
     pub cycle_ms: Option<u32>,
     /// True for a 29-bit extended CAN identifier.
     #[serde(default)]
     pub extended: bool,
+    /// True when this CAN frame uses the CAN FD data phase. Only valid on a
+    /// network with `can_fd`; written as `CAN-FD-FRAME-SUPPORT`.
+    #[serde(default)]
+    pub can_fd: bool,
     /// Present when the frame belongs to an Ethernet network. CAN frames keep
     /// `None`; `can_id` is ignored for Ethernet frames.
     #[serde(default)]
@@ -208,6 +219,44 @@ pub struct Frame {
     /// ECUs that transmit this frame. A PDU's senders are a subset of these.
     #[serde(default)]
     pub senders: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PduKind {
+    #[default]
+    Signal,
+    Container,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContainerHeaderType {
+    #[default]
+    Short,
+    Long,
+    None,
+}
+
+impl ContainerHeaderType {
+    /// Short header: 24-bit ID + 8-bit length; long header: 32-bit ID +
+    /// 32-bit length; a no-header container places its PDUs at fixed offsets.
+    pub fn header_size(self) -> u32 {
+        match self {
+            ContainerHeaderType::Short => 4,
+            ContainerHeaderType::Long => 8,
+            ContainerHeaderType::None => 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ContainedPdu {
+    pub pdu: u32,
+    /// Header ID for a short/long header container.
+    #[serde(default)]
+    pub header_id: u32,
+    /// Byte offset for a no-header container.
+    #[serde(default)]
+    pub offset: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -223,6 +272,18 @@ pub struct Pdu {
     pub senders: Vec<u32>,
     pub receivers: Vec<u32>,
     pub signals: Vec<u32>,
+    /// A signal PDU or a ContainerIPdu.
+    #[serde(default)]
+    pub kind: PduKind,
+    /// Header type for a ContainerIPdu.
+    #[serde(default)]
+    pub header_type: ContainerHeaderType,
+    /// The signal PDUs carried by a ContainerIPdu.
+    #[serde(default)]
+    pub contained: Vec<ContainedPdu>,
+    /// The ContainerIPdu this PDU is carried by, when it is contained.
+    #[serde(default)]
+    pub container: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -268,6 +329,34 @@ pub struct SignalGroup {
     /// Sender ECUs shared by every member that does not override them.
     #[serde(default)]
     pub senders: Vec<u32>,
+}
+
+/// One frame a sender ECU addresses to a receiver ECU.
+#[derive(Clone, Debug, Serialize)]
+pub struct MatrixMessage {
+    pub frame: u32,
+    pub network: Option<u32>,
+    /// The PDUs the frame carries. The current one-to-one mapping has one;
+    /// the list keeps the client shape when a frame carries several.
+    pub pdus: Vec<u32>,
+    pub signals: u32,
+}
+
+/// The frames one ECU sends to another. The diagonal is never a link.
+#[derive(Clone, Debug, Serialize)]
+pub struct MatrixLink {
+    pub sender: u32,
+    pub receiver: u32,
+    pub messages: Vec<MatrixMessage>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct CommunicationMatrix {
+    pub links: Vec<MatrixLink>,
+    /// Frames that name no sender, so they cannot be placed in a cell.
+    pub without_sender: Vec<u32>,
+    /// Frames that name no receiver, so they cannot be placed in a cell.
+    pub without_receiver: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -351,31 +440,250 @@ impl Comm {
         self.signal(signal_id).map(|s| s.pdu)
     }
 
-    /// ECUs that send / receive this signal, resolved through its PDU.
-    pub fn peers_of(&self, signal_id: u32) -> (Vec<String>, Vec<String>) {
-        let Some(pdu) = self.pdu_of(signal_id).and_then(|id| self.pdu(id)) else {
-            return (vec![], vec![]);
+    /// The frame a PDU travels in: its own frame, or the frame its container is
+    /// mapped to. A contained PDU has no frame of its own.
+    pub fn carrying_frame(&self, pdu_id: u32) -> Option<u32> {
+        let pdu = self.pdu(pdu_id)?;
+        pdu.frame.or_else(|| {
+            pdu.container
+                .and_then(|id| self.pdu(id))
+                .and_then(|container| container.frame)
+        })
+    }
+
+    /// The signal PDUs a container carries, in its declared order.
+    pub fn container_pdus(&self, container_id: u32) -> Vec<&Pdu> {
+        self.pdu(container_id)
+            .map(|container| {
+                container
+                    .contained
+                    .iter()
+                    .filter_map(|mapping| self.pdu(mapping.pdu))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Every signal a PDU carries. A container sums its contained signal PDUs.
+    pub fn pdu_signal_ids(&self, pdu_id: u32) -> Vec<u32> {
+        let Some(pdu) = self.pdu(pdu_id) else {
+            return vec![];
         };
-        let name = |id: u32| self.ecu(id).map(|e| e.name.clone()).unwrap_or_default();
+        let mut signals = pdu.signals.clone();
+        if pdu.kind == PduKind::Container {
+            for child in self.container_pdus(pdu_id) {
+                signals.extend(child.signals.iter().copied());
+            }
+        }
+        signals
+    }
+
+    /// The PDUs a frame carries. `Frame::pdu` is the canonical link in this
+    /// one-to-one model; the back-reference covers imports that set one side.
+    pub fn frame_pdus(&self, frame_id: u32) -> Vec<&Pdu> {
+        let mut ids: Vec<u32> = self
+            .pdus
+            .iter()
+            .filter(|pdu| pdu.frame == Some(frame_id))
+            .map(|pdu| pdu.id)
+            .collect();
+        if let Some(frame) = self.frame(frame_id)
+            && frame.pdu != u32::MAX
+            && !ids.contains(&frame.pdu)
+        {
+            ids.push(frame.pdu);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter().filter_map(|id| self.pdu(id)).collect()
+    }
+
+    /// ECUs that transmit a frame. An explicit frame relation wins; otherwise
+    /// the senders of its PDUs define the frame's senders.
+    pub fn frame_senders(&self, frame_id: u32) -> Vec<u32> {
+        let mut senders = self
+            .frame(frame_id)
+            .map(|frame| frame.senders.clone())
+            .unwrap_or_default();
+        if senders.is_empty() {
+            senders = self
+                .frame_pdus(frame_id)
+                .into_iter()
+                .flat_map(|pdu| self.pdu_senders(pdu.id))
+                .collect();
+        }
+        senders.sort_unstable();
+        senders.dedup();
+        senders
+    }
+
+    /// ECUs that receive a frame: the union of its PDUs' receivers. A container
+    /// contributes its own receivers and those of its contained PDUs.
+    pub fn frame_receivers(&self, frame_id: u32) -> Vec<u32> {
+        let mut receivers: Vec<u32> = self
+            .frame_pdus(frame_id)
+            .into_iter()
+            .flat_map(|pdu| self.pdu_receivers(pdu.id))
+            .collect();
+        receivers.sort_unstable();
+        receivers.dedup();
+        receivers
+    }
+
+    /// ECUs that transmit a PDU. The explicit sender list wins; a single
+    /// primary sender is the fallback for older imports. A contained PDU falls
+    /// back to its container, and a container adds its contained PDUs' senders.
+    pub fn pdu_senders(&self, pdu_id: u32) -> Vec<u32> {
+        let Some(pdu) = self.pdu(pdu_id) else {
+            return vec![];
+        };
+        let mut senders = direct_senders(pdu);
+        if pdu.kind == PduKind::Container {
+            for child in self.container_pdus(pdu_id) {
+                senders.extend(direct_senders(child));
+            }
+        }
+        if senders.is_empty()
+            && let Some(container) = pdu.container.and_then(|id| self.pdu(id))
+        {
+            senders = direct_senders(container);
+            for child in self.container_pdus(container.id) {
+                senders.extend(direct_senders(child));
+            }
+        }
+        senders.sort_unstable();
+        senders.dedup();
+        senders
+    }
+
+    /// ECUs that receive a PDU. A contained PDU with no list falls back to its
+    /// container; a container unions its own receivers with those of its PDUs.
+    pub fn pdu_receivers(&self, pdu_id: u32) -> Vec<u32> {
+        let Some(pdu) = self.pdu(pdu_id) else {
+            return vec![];
+        };
+        let mut receivers = pdu.receivers.clone();
+        if pdu.kind == PduKind::Container {
+            for child in self.container_pdus(pdu_id) {
+                receivers.extend(child.receivers.clone());
+            }
+        }
+        if receivers.is_empty()
+            && let Some(container) = pdu.container.and_then(|id| self.pdu(id))
+        {
+            receivers = container.receivers.clone();
+            for child in self.container_pdus(container.id) {
+                receivers.extend(child.receivers.clone());
+            }
+        }
+        receivers.sort_unstable();
+        receivers.dedup();
+        receivers
+    }
+
+    /// The ECU-to-ECU communication matrix, one message per frame
+    /// (`Frame_ECU_Relation`). A sender does not address itself, and frames
+    /// missing a side are reported instead of being hidden.
+    pub fn communication_matrix(&self) -> CommunicationMatrix {
+        let mut links: BTreeMap<(u32, u32), Vec<MatrixMessage>> = BTreeMap::new();
+        let mut matrix = CommunicationMatrix::default();
+        for frame in &self.frames {
+            let senders = self.frame_senders(frame.id);
+            let receivers = self.frame_receivers(frame.id);
+            if senders.is_empty() {
+                matrix.without_sender.push(frame.id);
+            }
+            if receivers.is_empty() {
+                matrix.without_receiver.push(frame.id);
+            }
+            let pdus = self.frame_pdus(frame.id);
+            let mut payload = vec![];
+            let mut signals = 0u32;
+            for pdu in &pdus {
+                payload.push(pdu.id);
+                if pdu.kind == PduKind::Container {
+                    for child in self.container_pdus(pdu.id) {
+                        payload.push(child.id);
+                    }
+                }
+                signals += self.pdu_signal_ids(pdu.id).len() as u32;
+            }
+            payload.sort_unstable();
+            payload.dedup();
+            let message = MatrixMessage {
+                frame: frame.id,
+                network: self.network(frame.network).map(|network| network.id),
+                pdus: payload,
+                signals,
+            };
+            for &sender in &senders {
+                if self.ecu(sender).is_none() {
+                    continue;
+                }
+                for &receiver in &receivers {
+                    if sender == receiver || self.ecu(receiver).is_none() {
+                        continue;
+                    }
+                    let messages = links.entry((sender, receiver)).or_default();
+                    if !messages.iter().any(|item| item.frame == frame.id) {
+                        messages.push(message.clone());
+                    }
+                }
+            }
+        }
+        matrix.links = links
+            .into_iter()
+            .map(|((sender, receiver), messages)| MatrixLink {
+                sender,
+                receiver,
+                messages,
+            })
+            .collect();
+        matrix
+    }
+
+    /// ECUs that transmit this signal. A grouped signal inherits its group's
+    /// senders; otherwise the signal's own selection wins, then the PDU's.
+    pub fn signal_senders(&self, signal_id: u32) -> Vec<u32> {
+        let Some(pdu) = self.pdu_of(signal_id).and_then(|id| self.pdu(id)) else {
+            return vec![];
+        };
         let signal = self.signal(signal_id);
         let group = self
             .groups
             .iter()
             .find(|group| group.signals.contains(&signal_id));
-        let senders: Vec<u32> = if let Some(group) = group {
+        if let Some(group) = group {
             group.senders.clone()
         } else if signal.is_some_and(|signal| !signal.senders.is_empty()) {
-            signal.map(|signal| signal.senders.clone()).unwrap_or_default()
-        } else if !pdu.senders.is_empty() {
-            pdu.senders.clone()
-        } else if pdu.sender != u32::MAX {
-            vec![pdu.sender]
+            signal
+                .map(|signal| signal.senders.clone())
+                .unwrap_or_default()
         } else {
-            vec![]
-        };
+            self.pdu_senders(pdu.id)
+        }
+    }
+
+    /// ECUs that receive this ISignal: its PDU decides them. A contained PDU
+    /// falls back to its container; SystemSignal fan-out is not modeled here.
+    pub fn signal_receivers(&self, signal_id: u32) -> Vec<u32> {
+        self.pdu_of(signal_id)
+            .map(|pdu| self.pdu_receivers(pdu))
+            .unwrap_or_default()
+    }
+
+    /// ECUs that send / receive this signal, resolved through its PDU.
+    pub fn peers_of(&self, signal_id: u32) -> (Vec<String>, Vec<String>) {
+        let name = |id: u32| self.ecu(id).map(|e| e.name.clone()).unwrap_or_default();
         (
-            senders.into_iter().map(name).collect(),
-            pdu.receivers.iter().map(|id| name(*id)).collect(),
+            self.signal_senders(signal_id)
+                .into_iter()
+                .map(name)
+                .collect(),
+            self.signal_receivers(signal_id)
+                .into_iter()
+                .map(name)
+                .collect(),
         )
     }
 }
@@ -457,6 +765,49 @@ pub struct DataType {
     pub offset: Option<f64>,
     /// True when the type is only a guess from bit length and needs a decision.
     pub needs_review: bool,
+}
+
+impl DataType {
+    /// Whether the exporter writes this type as an application type and
+    /// therefore owes a `DATA-TYPE-MAP`. The writer, the export preview and the
+    /// inspector all ask this, so they cannot promise different files.
+    pub fn needs_mapping(&self) -> bool {
+        self.values.is_empty() && (self.factor.is_some() || self.offset.is_some())
+    }
+
+    /// The AUTOSAR object the interface export writes for this type.
+    pub fn export_form(&self) -> ExportForm {
+        if self.needs_mapping() {
+            ExportForm::ApplicationWithMapping
+        } else if !self.values.is_empty()
+            || self.unit.is_some()
+            || self.factor.is_some()
+            || self.offset.is_some()
+        {
+            ExportForm::ImplementationWithCompu
+        } else {
+            ExportForm::PlatformImplementation
+        }
+    }
+}
+
+/// What the interface export writes for one data type. The mapping set only
+/// carries application types; a plain type points straight at a platform type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportForm {
+    ApplicationWithMapping,
+    ImplementationWithCompu,
+    PlatformImplementation,
+}
+
+impl ExportForm {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ApplicationWithMapping => "Application type with a DATA-TYPE-MAP",
+            Self::ImplementationWithCompu => "Implementation type with a compu method",
+            Self::PlatformImplementation => "Platform implementation type",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -714,7 +1065,8 @@ impl Project {
     /// keeps the original, so `Reset` still goes back to what the file said.
     pub fn note_origin(&mut self, key: Key, name: &str) {
         if self.origin_name(key).is_none() {
-            self.matrix_origin.push((key.kind, key.id, name.to_string()));
+            self.matrix_origin
+                .push((key.kind, key.id, name.to_string()));
         }
         self.matrix_edited = true;
     }
@@ -875,19 +1227,19 @@ mod rules;
 mod tests;
 mod validate;
 
-pub use build::build_generation;
-pub use catalog::sync as sync_encoding_catalog;
-pub use export::{ExportPlan, plan_export};
-pub use properties::{Group, properties};
-#[cfg(test)]
-pub use properties::Value;
-pub(crate) use build::known_base;
 pub use apply::{
-    apply_generation, clear_type_confirmation, confirm_data_types, reviewable_types,
+    apply_generation, clear_type_confirmation, confirm_data_types, edit_element, reviewable_types,
 };
 #[cfg(test)]
 pub use apply::{preview_generation, reset_to_rules, review_queue};
+pub use build::build_generation;
+pub(crate) use build::known_base;
+pub use catalog::sync as sync_encoding_catalog;
+pub use export::{ExportPlan, plan_export};
 pub use generation::plan_generation;
+#[cfg(test)]
+pub use properties::Value;
+pub use properties::{Group, properties};
 pub use report::{Fix, GenerationReport, ReportKind, ReportLine};
 pub use rules::RuleOption;
 pub use rules::{

@@ -18,6 +18,9 @@ pub struct ExportPlan {
     pub interfaces: Vec<ExportItem>,
     pub elements: Vec<ExportItem>,
     pub types: Vec<ExportItem>,
+    /// How many of `types` need an application type and a `DATA-TYPE-MAP`.
+    /// Zero means the file carries no data type mapping set.
+    pub mappings: usize,
     /// `(key, name, why it is out, what to do about it)`. Every model object that is
     /// not written has to appear here, so the export accounts for the whole model.
     pub excluded: Vec<(Key, String, String, String)>,
@@ -39,6 +42,13 @@ impl ExportPlan {
 pub fn plan_export(project: &Project) -> ExportPlan {
     let mut plan = ExportPlan::default();
 
+    // A model generated under the old rules can outlive a later rule edit. The
+    // export must show the invalid input before the operator tries it, not only
+    // when the writer refuses.
+    for diagnostic in rule_errors(&project.rules) {
+        plan.blockers.push(diagnostic);
+    }
+
     let selected: Vec<u32> = if project.export_ecus.is_empty() {
         project.comm.ecus.iter().map(|e| e.id).collect()
     } else {
@@ -51,12 +61,9 @@ pub fn plan_export(project: &Project) -> ExportPlan {
     // write the relation, and dropping its signals would make the file depend on a
     // field the source never had. Interfaces are grouped by frame, not by ECU.
     for signal in &project.comm.signals {
-        let unowned = project
-            .comm
-            .pdu(signal.pdu)
-            .is_some_and(|pdu| {
-                pdu.sender == u32::MAX && pdu.senders.is_empty() && pdu.receivers.is_empty()
-            });
+        let unowned = project.comm.pdu(signal.pdu).is_some_and(|pdu| {
+            pdu.sender == u32::MAX && pdu.senders.is_empty() && pdu.receivers.is_empty()
+        });
         if unowned && !wanted_signals.contains(&signal.id) {
             wanted_signals.push(signal.id);
         }
@@ -66,9 +73,8 @@ pub fn plan_export(project: &Project) -> ExportPlan {
             let Some(pdu) = project.comm.pdu(signal.pdu) else {
                 continue;
             };
-            let touches = pdu.sender == *ecu
-                || pdu.senders.contains(ecu)
-                || pdu.receivers.contains(ecu);
+            let touches =
+                pdu.sender == *ecu || pdu.senders.contains(ecu) || pdu.receivers.contains(ecu);
             if touches && !wanted_signals.contains(&signal.id) {
                 wanted_signals.push(signal.id);
             }
@@ -154,6 +160,16 @@ pub fn plan_export(project: &Project) -> ExportPlan {
             ));
         }
     }
+    plan.mappings = plan
+        .types
+        .iter()
+        .filter(|item| {
+            project
+                .model
+                .data_type(item.key.id)
+                .is_some_and(|data_type| data_type.needs_mapping())
+        })
+        .count();
 
     // One row per unconfirmed type, not one per element that uses it: the decision is
     // per type, so an element row per user would repeat the same question.

@@ -238,6 +238,11 @@ impl<'a> Reader<'a> {
                     .iter()
                     .find(|item| item.name == name)
                     .map(|item| Key::new(Kind::Pdu, item.id)),
+                "CONTAINER-I-PDU" => comm
+                    .pdus
+                    .iter()
+                    .find(|item| item.name == name)
+                    .map(|item| Key::new(Kind::Pdu, item.id)),
                 "I-SIGNAL" => comm
                     .signals
                     .iter()
@@ -300,13 +305,9 @@ impl<'a> Reader<'a> {
             .unwrap_or(1.0);
         let offset = numerator.first().copied().unwrap_or_default() / denominator;
         let factor = numerator.get(1).copied().unwrap_or(1.0) / denominator;
-        (
-            factor,
-            offset,
-            unit,
-            offset + factor * lower,
-            offset + factor * upper,
-        )
+        let a = offset + factor * lower;
+        let b = offset + factor * upper;
+        (factor, offset, unit, a.min(b), a.max(b))
     }
 
     /// The value→text pairs of a TEXTTABLE compu method, in the matrix's order.
@@ -315,8 +316,8 @@ impl<'a> Reader<'a> {
             .filter(|scale| scale.has_tag_name("COMPU-SCALE"))
             .filter_map(|scale| {
                 let value = number(scale, "LOWER-LIMIT")?;
-                let text = below(scale, "COMPU-CONST")
-                    .and_then(|constant| child_text(constant, "VT"))?;
+                let text =
+                    below(scale, "COMPU-CONST").and_then(|constant| child_text(constant, "VT"))?;
                 let text = text.trim();
                 if text.is_empty() {
                     return None;
@@ -416,11 +417,11 @@ impl<'a> Reader<'a> {
             if pdu.sender != u32::MAX {
                 continue;
             }
-            let Some(first) = pdu.senders.first().or_else(|| {
-                out_by_pdu
-                    .get(&pdu.id)
-                    .and_then(|senders| senders.first())
-            }) else {
+            let Some(first) = pdu
+                .senders
+                .first()
+                .or_else(|| out_by_pdu.get(&pdu.id).and_then(|senders| senders.first()))
+            else {
                 continue;
             };
             pdu.sender = *first;
@@ -524,7 +525,9 @@ impl<'a> Reader<'a> {
         let senderless = comm
             .pdus
             .iter()
-            .filter(|pdu| pdu.sender == u32::MAX)
+            .filter(|pdu| {
+                pdu.sender == u32::MAX && pdu.senders.is_empty() && pdu.container.is_none()
+            })
             .count();
         if senderless > 0 {
             self.report_action(

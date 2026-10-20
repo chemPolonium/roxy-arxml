@@ -237,8 +237,14 @@ fn a_scaling_stated_on_the_system_signal_is_read() {
         .iter()
         .find(|signal| signal.name == "S")
         .expect("the signal must be read");
-    assert_eq!(signal.factor, 1.0, "factor from the system signal's compu method");
-    assert_eq!(signal.offset, -100.0, "offset from the system signal's compu method");
+    assert_eq!(
+        signal.factor, 1.0,
+        "factor from the system signal's compu method"
+    );
+    assert_eq!(
+        signal.offset, -100.0,
+        "offset from the system signal's compu method"
+    );
     assert_eq!(signal.min, -100.0, "physical minimum");
     assert_eq!(signal.max, 100.0, "physical maximum");
     let _ = std::fs::remove_dir_all(&dir);
@@ -292,8 +298,20 @@ fn a_pdu_takes_its_sender_and_receivers_from_the_signal_ports() {
     let path = dir.join("ports.arxml");
     std::fs::write(&path, text).expect("write the matrix");
     let import = parse_files(&[path]).expect("read the matrix");
-    let a = import.comm.ecus.iter().find(|ecu| ecu.name == "A").expect("ECU A").id;
-    let b = import.comm.ecus.iter().find(|ecu| ecu.name == "B").expect("ECU B").id;
+    let a = import
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "A")
+        .expect("ECU A")
+        .id;
+    let b = import
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "B")
+        .expect("ECU B")
+        .id;
     let pdu = import
         .comm
         .pdus
@@ -303,7 +321,10 @@ fn a_pdu_takes_its_sender_and_receivers_from_the_signal_ports() {
     assert_eq!(pdu.sender, a, "the OUT port names the sender");
     assert!(pdu.receivers.contains(&b), "the IN port names the receiver");
     assert!(
-        import.diagnostics.iter().any(|diagnostic| diagnostic.code == "RXA-1119"),
+        import
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "RXA-1119"),
         "the inference must be reported"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -361,7 +382,10 @@ fn a_nested_triggering_and_pdu_cycle_reach_the_frame() {
         .iter()
         .find(|frame| frame.name == "F")
         .expect("the frame");
-    assert_eq!(frame.can_id, 784, "IDENTIFIER from the nested frame triggering");
+    assert_eq!(
+        frame.can_id, 784,
+        "IDENTIFIER from the nested frame triggering"
+    );
     assert_eq!(
         frame.cycle_ms,
         Some(100),
@@ -554,5 +578,4 @@ fn a_signal_group_is_read_as_membership() {
     assert!(missing.message.contains("Missing"));
     assert!(missing.suggested_action.is_some());
 }
-
 

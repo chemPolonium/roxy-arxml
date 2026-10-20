@@ -77,6 +77,7 @@ fn codes(import: &crate::arxml::Import) -> Vec<(String, String)> {
         .collect()
 }
 
+mod container;
 mod manual;
 mod parse;
 mod real;

@@ -53,8 +53,18 @@ export interface Frame {
   length: number;
   cycle_ms: number | null;
   extended: boolean;
+  can_fd: boolean;
   ethernet: EthernetFrame | null;
   senders: number[];
+}
+
+export type PduKind = "Signal" | "Container";
+export type ContainerHeaderType = "Short" | "Long" | "None";
+
+export interface ContainedPdu {
+  pdu: number;
+  header_id: number;
+  offset: number;
 }
 
 export interface Pdu {
@@ -66,6 +76,10 @@ export interface Pdu {
   senders: number[];
   receivers: number[];
   signals: number[];
+  kind: PduKind;
+  header_type: ContainerHeaderType;
+  contained: ContainedPdu[];
+  container: number | null;
 }
 
 export interface Signal {
@@ -105,6 +119,25 @@ export interface Comm {
   groups: SignalGroup[];
   units: Unit[];
   compu_methods: CompuMethod[];
+}
+
+export interface MatrixMessage {
+  frame: number;
+  network: number | null;
+  pdus: number[];
+  signals: number;
+}
+
+export interface MatrixLink {
+  sender: number;
+  receiver: number;
+  messages: MatrixMessage[];
+}
+
+export interface CommunicationMatrix {
+  links: MatrixLink[];
+  without_sender: number[];
+  without_receiver: number[];
 }
 
 export interface DataType {
@@ -184,8 +217,14 @@ export interface Rules {
 
 /// The patch accepted by the matrix editor. A missing field means "leave it
 /// alone"; `null` clears an optional value.
-export interface MatrixEdit {
+/// A hand edit of one generated data element.
+export interface ElementEdit {
   name?: string;
+  data_type?: number;
+  comment?: string;
+}
+
+export interface MatrixEdit {  name?: string;
   pdu?: number;
   start_bit?: number;
   length?: number;
@@ -202,8 +241,13 @@ export interface MatrixEdit {
   sender?: number;
   senders?: number[];
   receivers?: number[];
+  pdu_kind?: PduKind;
+  header_type?: ContainerHeaderType;
+  contained?: ContainedPdu[];
   signals?: number[];
   network?: number;
+  networks?: number[];
+  ecus?: number[];
   can_id?: number;
   extended?: boolean;
   can_fd?: boolean;
@@ -316,6 +360,7 @@ export interface Snapshot {
   counts: Counts;
   rules: Rules;
   comm: Comm;
+  communication_matrix: CommunicationMatrix;
   model: IfModel;
   diagnostics: Diagnostic[];
   generation: GenerationReport | null;
@@ -383,6 +428,7 @@ export interface ExportPlan {
   interfaces: ExportItem[];
   elements: ExportItem[];
   types: ExportItem[];
+  mappings: number;
   excluded: [Key, string, string, string][];
   blockers: Diagnostic[];
 }

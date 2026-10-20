@@ -1,10 +1,13 @@
-import type { InspectResponse, Key, Row, Value } from "../types";
+import type { ElementEdit, InspectResponse, Key, Row, Value } from "../types";
 import { isCatalogKind, isMatrixKind } from "../pages";
 
 interface Props {
   inspect: InspectResponse | null;
   selected: Key | null;
   loading: boolean;
+  types: { id: number; name: string }[];
+  busy: boolean;
+  onElementEdit: (id: number, edit: ElementEdit) => void;
   onSelect: (key: Key) => void;
   onEdit: (key: Key) => void;
   onRename: (key: Key) => void;
@@ -15,6 +18,9 @@ export function Inspector({
   inspect,
   selected,
   loading,
+  types,
+  busy,
+  onElementEdit,
   onSelect,
   onEdit,
   onRename,
@@ -63,7 +69,13 @@ export function Inspector({
             <div className="inspector-row" key={`${group.title}-${index}`}>
               <div className="inspector-label">{row.label}</div>
               <div className="inspector-value">
-                <ValueView value={row.value} onSelect={onSelect} />
+                <FieldValue
+                  row={row}
+                  types={types}
+                  busy={busy}
+                  onElementEdit={onElementEdit}
+                  onSelect={onSelect}
+                />
               </div>
             </div>
           ))}
@@ -81,6 +93,88 @@ export function Inspector({
       )}
     </aside>
   );
+}
+
+function FieldValue({
+  row,
+  types,
+  busy,
+  onElementEdit,
+  onSelect,
+}: {
+  row: Row;
+  types: { id: number; name: string }[];
+  busy: boolean;
+  onElementEdit: (id: number, edit: ElementEdit) => void;
+  onSelect: (key: Key) => void;
+}) {
+  if (row.editable === "None") {
+    return <ValueView value={row.value} onSelect={onSelect} />;
+  }
+  if ("ElementName" in row.editable) {
+    const id = row.editable.ElementName;
+    const text = rowValueText(row);
+    return (
+      <input
+        className="inline-edit"
+        key={`name-${id}-${text}`}
+        defaultValue={text}
+        disabled={busy}
+        onBlur={(event) => {
+          const value = event.currentTarget.value.trim();
+          if (value !== "" && value !== text) onElementEdit(id, { name: value });
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") (event.currentTarget as HTMLInputElement).blur();
+        }}
+      />
+    );
+  }
+  if ("ElementType" in row.editable) {
+    const id = row.editable.ElementType;
+    const current =
+      typeof row.value === "object" && row.value !== null && "Ref" in row.value
+        ? String(row.value.Ref.target.id)
+        : "";
+    return (
+      <select
+        className="inline-edit"
+        value={current}
+        disabled={busy}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          if (value !== "") onElementEdit(id, { data_type: Number(value) });
+        }}
+      >
+        {current === "" && <option value="">(none)</option>}
+        {types.map((type) => (
+          <option value={type.id} key={type.id}>
+            {type.name}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  if ("ElementComment" in row.editable) {
+    const id = row.editable.ElementComment;
+    const text = rowValueText(row);
+    return (
+      <input
+        className="inline-edit"
+        key={`comment-${id}-${text}`}
+        defaultValue={text}
+        disabled={busy}
+        onBlur={(event) => {
+          const value = event.currentTarget.value.trim();
+          if (value !== text) onElementEdit(id, { comment: value });
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") (event.currentTarget as HTMLInputElement).blur();
+        }}
+      />
+    );
+  }
+  return <ValueView value={row.value} onSelect={onSelect} />;
 }
 
 function ValueView({ value, onSelect }: { value: Value; onSelect: (key: Key) => void }) {

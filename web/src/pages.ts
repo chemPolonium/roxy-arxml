@@ -12,6 +12,7 @@ import type {
 
 export type PageId =
   | "overview"
+  | "communication"
   | "ecus"
   | "networks"
   | "frames"
@@ -29,6 +30,7 @@ export type PageId =
 
 export const PAGES: { id: PageId; label: string; kind?: Kind }[] = [
   { id: "overview", label: "Overview" },
+  { id: "communication", label: "Communication Matrix" },
   { id: "networks", label: "Networks", kind: "Network" },
   { id: "ecus", label: "ECUs", kind: "Ecu" },
   { id: "frames", label: "Frames", kind: "Frame" },
@@ -129,6 +131,8 @@ export function countFor(snapshot: Snapshot, page: PageId): number {
       return snapshot.comm.compu_methods.length;
     case "overview":
       return counts.signals + counts.pdus + counts.frames + counts.ecus;
+    case "communication":
+      return snapshot.communication_matrix.links.length;
     default:
       return 0;
   }
@@ -223,7 +227,7 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
               {
                 text: ethernet
                   ? `${frame.ethernet?.frame_type || "IEEE802.3"} · Ethernet`
-                  : `0x${frame.can_id.toString(16).toUpperCase()}${frame.extended ? " ext" : ""}`,
+                  : `0x${frame.can_id.toString(16).toUpperCase()}${frame.extended ? " ext" : ""}${frame.can_fd ? " · FD" : ""}`,
                 mono: true,
                 tone: ethernet ? "accent" : undefined,
               },
@@ -237,23 +241,61 @@ export function tableFor(snapshot: Snapshot, page: PageId): TableModel {
       return {
         columns: [
           { label: "Name" },
-          { label: "Frame" },
-            { label: "Senders" },
+          { label: "Kind" },
+          { label: "Frame / Container" },
+          { label: "Senders" },
           { label: "Receivers" },
           { label: "Signals" },
           { label: "Length" },
         ],
-        rows: comm.pdus.map((pdu) => ({
-          key: { kind: "Pdu", id: pdu.id },
-          cells: [
-            { text: pdu.name },
-            { text: frameName(pdu.frame), tone: "muted" },
-            pduSenderCell(pdu),
-            { text: names(pdu.receivers, ecuName), tone: "muted" },
-            { text: `${pdu.signals.length}`, right: true },
-            { text: `${pdu.length} B`, right: true },
-          ],
-        })),
+        rows: comm.pdus.map((pdu) => {
+          const carriedBy =
+            pdu.container == null
+              ? null
+              : comm.pdus.find((item) => item.id === pdu.container) ?? null;
+          const route = carriedBy ?? pdu;
+          const senderIds = Array.from(
+            new Set([
+              ...route.senders,
+              ...(route.sender === 0xffffffff ? [] : [route.sender]),
+              ...pdu.senders,
+              ...(pdu.sender === 0xffffffff ? [] : [pdu.sender]),
+            ]),
+          );
+          const receiverIds = Array.from(
+            new Set([...route.receivers, ...pdu.receivers]),
+          );
+          const signalCount =
+            pdu.kind === "Container"
+              ? pdu.contained.reduce(
+                  (sum, mapping) =>
+                    sum +
+                    (comm.pdus.find((item) => item.id === mapping.pdu)?.signals.length ?? 0),
+                  0,
+                )
+              : pdu.signals.length;
+          return {
+            key: { kind: "Pdu", id: pdu.id },
+            cells: [
+              { text: pdu.name },
+              {
+                text: pdu.kind === "Container" ? "Container" : "Signal",
+                tone: pdu.kind === "Container" ? "accent" : "muted",
+              },
+              carriedBy
+                ? {
+                    text: `in ${carriedBy.name}`,
+                    ref: { kind: "Pdu", id: carriedBy.id },
+                    tone: "muted",
+                  }
+                : { text: frameName(pdu.frame), tone: "muted" },
+              pduSenderCell({ ...pdu, senders: senderIds, sender: 0xffffffff }),
+              { text: names(receiverIds, ecuName), tone: "muted" },
+              { text: `${signalCount}`, right: true },
+              { text: `${pdu.length} B`, right: true },
+            ],
+          };
+        }),
       };
     case "signals":
       return {

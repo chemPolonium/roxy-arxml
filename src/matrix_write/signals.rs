@@ -39,12 +39,9 @@ impl<'a> MatrixWriter<'a> {
                 xml,
                 "  <SYSTEM-SIGNAL-REF DEST=\"SYSTEM-SIGNAL\">{system_path}</SYSTEM-SIGNAL-REF>\n</I-SIGNAL>"
             );
-            self.tree
-                .push(&["Matrix", "Signals", &pdu_short], xml);
+            self.tree.push(&["Matrix", "Signals", &pdu_short], xml);
 
-            let mut system = format!(
-                "<SYSTEM-SIGNAL>\n  <SHORT-NAME>{short}</SHORT-NAME>\n"
-            );
+            let mut system = format!("<SYSTEM-SIGNAL>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
             if let Some(path) = compu {
                 let _ = write!(
                     system,
@@ -84,16 +81,11 @@ impl<'a> MatrixWriter<'a> {
             .as_deref()
             .filter(|unit| !unit.is_empty())
             .map(|unit| self.unit(unit));
-        let mut xml = format!(
-            "<COMPU-METHOD>\n  <SHORT-NAME>{name}</SHORT-NAME>\n"
-        );
+        let mut xml = format!("<COMPU-METHOD>\n  <SHORT-NAME>{name}</SHORT-NAME>\n");
         if !signal.values.is_empty() {
             let _ = writeln!(xml, "  <CATEGORY>TEXTTABLE</CATEGORY>");
             if let Some(path) = &unit {
-                let _ = writeln!(
-                    xml,
-                    "  <UNIT-REF DEST=\"UNIT\">{path}</UNIT-REF>"
-                );
+                let _ = writeln!(xml, "  <UNIT-REF DEST=\"UNIT\">{path}</UNIT-REF>");
             }
             xml.push_str("  <COMPU-INTERNAL-TO-PHYS>\n    <COMPU-SCALES>\n");
             let mut labels = BTreeSet::new();
@@ -125,24 +117,34 @@ impl<'a> MatrixWriter<'a> {
         } else {
             let _ = writeln!(xml, "  <CATEGORY>LINEAR</CATEGORY>");
             if let Some(path) = &unit {
-                let _ = writeln!(
-                    xml,
-                    "  <UNIT-REF DEST=\"UNIT\">{path}</UNIT-REF>"
-                );
+                let _ = writeln!(xml, "  <UNIT-REF DEST=\"UNIT\">{path}</UNIT-REF>");
             }
-            let (lower, upper) = if signal.factor != 0.0 {
-                (
-                    (signal.min - signal.offset) / signal.factor,
-                    (signal.max - signal.offset) / signal.factor,
-                )
+            let limits = if signal.min == signal.max {
+                // No stated range: leave the scale open. Writing the raw value
+                // that happens to map physical 0 would claim it is the only one.
+                String::new()
             } else {
-                (signal.min, signal.max)
+                let (mut lower, mut upper) = if signal.factor != 0.0 {
+                    (
+                        (signal.min - signal.offset) / signal.factor,
+                        (signal.max - signal.offset) / signal.factor,
+                    )
+                } else {
+                    (signal.min, signal.max)
+                };
+                if lower > upper {
+                    std::mem::swap(&mut lower, &mut upper);
+                }
+                format!(
+                    "        <LOWER-LIMIT>{}</LOWER-LIMIT>\n        <UPPER-LIMIT>{}</UPPER-LIMIT>\n",
+                    number(lower),
+                    number(upper)
+                )
             };
             let _ = write!(
                 xml,
-                "  <COMPU-INTERNAL-TO-PHYS>\n    <COMPU-SCALES>\n      <COMPU-SCALE>\n        <LOWER-LIMIT>{}</LOWER-LIMIT>\n        <UPPER-LIMIT>{}</UPPER-LIMIT>\n        <COMPU-RATIONAL-COEFFS>\n          <COMPU-NUMERATOR>\n            <V>{}</V>\n            <V>{}</V>\n          </COMPU-NUMERATOR>\n          <COMPU-DENOMINATOR>\n            <V>1</V>\n          </COMPU-DENOMINATOR>\n        </COMPU-RATIONAL-COEFFS>\n      </COMPU-SCALE>\n    </COMPU-SCALES>\n  </COMPU-INTERNAL-TO-PHYS>\n",
-                number(lower),
-                number(upper),
+                "  <COMPU-INTERNAL-TO-PHYS>\n    <COMPU-SCALES>\n      <COMPU-SCALE>\n{}        <COMPU-RATIONAL-COEFFS>\n          <COMPU-NUMERATOR>\n            <V>{}</V>\n            <V>{}</V>\n          </COMPU-NUMERATOR>\n          <COMPU-DENOMINATOR>\n            <V>1</V>\n          </COMPU-DENOMINATOR>\n        </COMPU-RATIONAL-COEFFS>\n      </COMPU-SCALE>\n    </COMPU-SCALES>\n  </COMPU-INTERNAL-TO-PHYS>\n",
+                limits,
                 number(signal.offset),
                 number(signal.factor)
             );
@@ -156,7 +158,11 @@ impl<'a> MatrixWriter<'a> {
         if let Some(short) = self.units.get(unit) {
             return format!("/Matrix/Units/{short}");
         }
-        let catalog = self.comm.units.iter().find(|item| item.display_name == unit);
+        let catalog = self
+            .comm
+            .units
+            .iter()
+            .find(|item| item.display_name == unit);
         let short = catalog
             .map(|item| item.short_name.clone())
             .unwrap_or_else(|| self.unit_names.unique(unit, "u"));
@@ -236,6 +242,20 @@ impl<'a> MatrixWriter<'a> {
             "Written matrix",
             "Only the communication matrix is written: SWCs, ECUC configuration, UUIDs, original package paths, initial values, data constraints, transfer properties and vendor extensions are not carried over.",
         ));
+        if self
+            .comm
+            .pdus
+            .iter()
+            .any(|pdu| pdu.kind == crate::model::PduKind::Container)
+        {
+            self.lines.push(ReportLine::new(
+                ReportKind::Note,
+                "RXA-3309",
+                None,
+                "Container PDUs",
+                "A ContainerIPdu is written with its contained PDU triggerings. Group routing is written on the contained I-SIGNAL-I-PDUs, because a container is not a member of an I-SIGNAL-I-PDU group.",
+            ));
+        }
         self.lines.push(ReportLine::new(
             ReportKind::Note,
             "RXA-3309",

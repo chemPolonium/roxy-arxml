@@ -24,7 +24,9 @@ pub(crate) fn index<'a>(
             } else {
                 format!("{package}/{name}")
             };
-            index(child, &path, false, file, out, file_of, nested, packages, clashes);
+            index(
+                child, &path, false, file, out, file_of, nested, packages, clashes,
+            );
             continue;
         }
         if !inside_object && !name.is_empty() {
@@ -45,7 +47,10 @@ pub(crate) fn index<'a>(
             && !name.is_empty()
             && matches!(
                 child.tag_name().name(),
-                "I-SIGNAL-PORT" | "I-SIGNAL-TRIGGERING" | "PDU-TRIGGERING" | "CAN-FRAME-TRIGGERING"
+                "I-SIGNAL-PORT"
+                    | "I-SIGNAL-TRIGGERING"
+                    | "PDU-TRIGGERING"
+                    | "CAN-FRAME-TRIGGERING"
                     | "ETHERNET-FRAME-TRIGGERING"
             )
         {
@@ -131,8 +136,7 @@ pub(crate) fn is_character_encoding(encoding: &str) -> bool {
 }
 
 pub(crate) fn character_array(node: Node) -> bool {
-    child_text(node, "BASE-TYPE-ENCODING")
-        .is_some_and(|encoding| is_character_encoding(&encoding))
+    child_text(node, "BASE-TYPE-ENCODING").is_some_and(|encoding| is_character_encoding(&encoding))
 }
 
 /// Why a declared base type did not become a platform type, in the matrix's own
@@ -216,5 +220,3 @@ pub(crate) fn comment(node: Node) -> Option<String> {
         })
         .filter(|text| !text.is_empty())
 }
-
-

@@ -1,6 +1,7 @@
 import type {
   CompuMethod,
   CreateResponse,
+  ElementEdit,
   FileResponse,
   ExportReport,
   InspectResponse,
@@ -57,6 +58,8 @@ export const api = {
     post<CreateResponse>("/api/matrix/create", { kind, edit }),
   updateObject: (kind: Kind, id: number, edit: MatrixEdit) =>
     post<Snapshot>("/api/matrix/update", { kind, id, edit }),
+  updateElement: (id: number, edit: ElementEdit) =>
+    post<Snapshot>("/api/element/update", { id, ...edit }),
   deleteObject: (kind: Kind, id: number) =>
     post<Snapshot>("/api/matrix/delete", { kind, id }),
   saveUnit: (unit: Omit<Unit, "id"> & { id?: number }) =>

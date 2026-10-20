@@ -58,14 +58,15 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
           if (row.value.trim() === "" && row.label.trim() === "") continue;
           table.push([Number(row.value), row.label.trim()]);
         }
+        const textTable = category === "TextTable";
         const message = await onSave({
           ...(method ? { id: method.id } : {}),
           name: name.trim(),
           category,
           unit: unitId === "" ? null : Number(unitId),
-          factor: Number(factor) || 0,
-          offset: Number(offset) || 0,
-          values: table,
+          factor: textTable ? 1 : Number(factor) || 0,
+          offset: textTable ? 0 : Number(offset) || 0,
+          values: textTable ? table : [],
         });
         if (message) setError(message);
         else onClose();
@@ -127,37 +128,44 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
                 ))}
               </select>
             </label>
-            <label className="field">
-              <span>Factor</span>
-              <input type="number" step="any" value={factor} onInput={(e) => setFactor((e.currentTarget as HTMLInputElement).value)} />
-            </label>
-            <label className="field">
-              <span>Offset</span>
-              <input type="number" step="any" value={offset} onInput={(e) => setOffset((e.currentTarget as HTMLInputElement).value)} />
-            </label>
-            <div className="field span-2">
-              <span>Text table</span>
-              <div className="value-rows">
-                {values.map((row, index) => (
-                  <div className="value-row" key={index}>
-                    <input className="value-code" type="number" value={row.value} onInput={(e) => {
-                      const value = (e.currentTarget as HTMLInputElement).value;
-                      setValues((rows) => rows.map((item, at) => at === index ? { ...item, value } : item));
-                    }} />
-                    <input className="value-label" value={row.label} onInput={(e) => {
-                      const label = (e.currentTarget as HTMLInputElement).value;
-                      setValues((rows) => rows.map((item, at) => at === index ? { ...item, label } : item));
-                    }} />
-                    <button type="button" className="row-button" onClick={() => setValues((rows) => rows.filter((_, at) => at !== index))}>×</button>
-                  </div>
-                ))}
+            {category === "Linear" ? (
+              <>
+                <label className="field">
+                  <span>Factor</span>
+                  <input type="number" step="any" value={factor} onInput={(e) => setFactor((e.currentTarget as HTMLInputElement).value)} />
+                </label>
+                <label className="field">
+                  <span>Offset</span>
+                  <input type="number" step="any" value={offset} onInput={(e) => setOffset((e.currentTarget as HTMLInputElement).value)} />
+                </label>
+                <p className="hint span-2">Physical value = raw value × factor + offset.</p>
+              </>
+            ) : (
+              <div className="field span-2">
+                <span>Text table</span>
+                <div className="value-rows">
+                  {values.map((row, index) => (
+                    <div className="value-row" key={index}>
+                      <input className="value-code" type="number" value={row.value} onInput={(e) => {
+                        const value = (e.currentTarget as HTMLInputElement).value;
+                        setValues((rows) => rows.map((item, at) => at === index ? { ...item, value } : item));
+                      }} />
+                      <input className="value-label" value={row.label} onInput={(e) => {
+                        const label = (e.currentTarget as HTMLInputElement).value;
+                        setValues((rows) => rows.map((item, at) => at === index ? { ...item, label } : item));
+                      }} />
+                      <button type="button" className="row-button" onClick={() => setValues((rows) => rows.filter((_, at) => at !== index))}>×</button>
+                    </div>
+                  ))}
+                </div>
+                <div className="value-actions">
+                  <button type="button" onClick={() => setValues((rows) => [...rows, { value: String(rows.length), label: "" }])}>
+                    Add value
+                  </button>
+                </div>
+                <p className="hint">Raw integers map to these labels; factor and offset do not apply.</p>
               </div>
-              <div className="value-actions">
-                <button type="button" onClick={() => setValues((rows) => [...rows, { value: String(rows.length), label: "" }])}>
-                  Add value
-                </button>
-              </div>
-            </div>
+            )}
           </div>
         )}
         {error && <div className="form-error">{error}</div>}

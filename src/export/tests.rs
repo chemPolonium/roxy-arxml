@@ -263,3 +263,13 @@ fn every_model_object_is_written_or_listed_as_excluded() {
     );
 }
 
+/// Binary noise in a computed limit must not reach the file.
+#[test]
+fn computed_numbers_lose_binary_noise() {
+    assert_eq!(number(102.30000000000001), "102.3");
+    assert_eq!(number(0.30000000000000004), "0.3");
+    assert_eq!(number(1.0), "1");
+    assert_eq!(number(-40.0), "-40");
+    assert_eq!(number(0.0), "0");
+}
+

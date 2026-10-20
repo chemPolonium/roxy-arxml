@@ -430,8 +430,11 @@ fn resetting_a_hand_edit_writes_back_what_the_rules_produce() {
 
     let report = apply_generation(&mut project);
     assert!(
-        !report.lines.iter().any(|line| line.code == "RXA-2205"
-            && line.subject == format!("Data element {rule_name}")),
+        !report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-2205"
+                && line.subject == format!("Data element {rule_name}")),
         "a reset element must not come back asking for the same decision"
     );
 }

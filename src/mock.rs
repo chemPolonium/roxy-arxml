@@ -130,9 +130,12 @@ const SIGNALS: &[Raw<'_>] = &[
         .scale(0.2, 0.0)
         .unit("bar"),
     // GearboxStatus, sent by TransmissionControl
-    sig("GearPosition", 1, 0, 4)
-        .base("uint8")
-        .values(&[(0, "Park"), (1, "Reverse"), (2, "Neutral"), (3, "Drive")]),
+    sig("GearPosition", 1, 0, 4).base("uint8").values(&[
+        (0, "Park"),
+        (1, "Reverse"),
+        (2, "Neutral"),
+        (3, "Drive"),
+    ]),
     sig("GearRatio", 1, 4, 16)
         .base("uint16")
         .intel()
@@ -142,9 +145,12 @@ const SIGNALS: &[Raw<'_>] = &[
         .signed()
         .scale(0.1, 0.0)
         .unit("rpm"),
-    sig("TransmissionMode", 1, 36, 2)
-        .base("uint8")
-        .values(&[(0, "Comfort"), (1, "Sport"), (2, "Eco"), (3, "Manual")]),
+    sig("TransmissionMode", 1, 36, 2).base("uint8").values(&[
+        (0, "Comfort"),
+        (1, "Sport"),
+        (2, "Eco"),
+        (3, "Manual"),
+    ]),
     sig("TransmissionOverTemp", 1, 38, 1).base("boolean"),
     // TorqueDriverRequest, sent by ClusterDisplay (driver input)
     sig("AcceleratorPedal", 2, 0, 8)
@@ -159,12 +165,16 @@ const SIGNALS: &[Raw<'_>] = &[
     sig("BonnetOpen", 3, 4, 1).base("boolean"),
     sig("TrunkOpen", 3, 5, 1).base("boolean"),
     // LockStatus, also sent by BodyControl on the body CAN
-    sig("CentralLockState", 4, 0, 2)
-        .base("uint8")
-        .values(&[(0, "Unlocked"), (1, "Locked"), (2, "DoubleLocked")]),
-    sig("DoorLockState", 4, 2, 2)
-        .base("uint8")
-        .values(&[(0, "Unlocked"), (1, "Locked"), (2, "ChildLock")]),
+    sig("CentralLockState", 4, 0, 2).base("uint8").values(&[
+        (0, "Unlocked"),
+        (1, "Locked"),
+        (2, "DoubleLocked"),
+    ]),
+    sig("DoorLockState", 4, 2, 2).base("uint8").values(&[
+        (0, "Unlocked"),
+        (1, "Locked"),
+        (2, "ChildLock"),
+    ]),
     // TelltaleAggregate, sent by ClusterDisplay
     sig("TelltaleEngine", 5, 0, 2)
         .base("uint8")
@@ -249,15 +259,13 @@ const SIGNALS: &[Raw<'_>] = &[
         .scale(0.4, 0.0)
         .unit("%"),
     sig("ObjectId", 9, 40, 8).base("uint8"),
-    sig("ObjectClass", 9, 48, 3)
-        .base("uint8")
-        .values(&[
-            (0, "Unknown"),
-            (1, "Car"),
-            (2, "Truck"),
-            (3, "Pedestrian"),
-            (4, "Cyclist"),
-        ]),
+    sig("ObjectClass", 9, 48, 3).base("uint8").values(&[
+        (0, "Unknown"),
+        (1, "Car"),
+        (2, "Truck"),
+        (3, "Pedestrian"),
+        (4, "Cyclist"),
+    ]),
     sig("CameraFrameValid", 9, 51, 1).base("boolean"),
 ];
 
@@ -288,14 +296,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             None,
             vec![0, 1, 3],
         ),
-        (
-            "CanBd",
-            "CAN, 125000 bit/s",
-            "CAN",
-            false,
-            None,
-            vec![2, 3],
-        ),
+        ("CanBd", "CAN, 125000 bit/s", "CAN", false, None, vec![2, 3]),
         (
             "CanFd",
             "CAN, 500000 bit/s",
@@ -315,15 +316,17 @@ pub fn sample(source_file: Option<String>) -> Project {
     ]
     .iter()
     .enumerate()
-    .map(|(id, (name, cluster, medium, can_fd, data_rate, ecus))| Network {
-        id: id as u32,
-        name: (*name).into(),
-        cluster: (*cluster).into(),
-        medium: (*medium).into(),
-        can_fd: *can_fd,
-        data_rate: *data_rate,
-        ecus: ecus.clone(),
-    })
+    .map(
+        |(id, (name, cluster, medium, can_fd, data_rate, ecus))| Network {
+            id: id as u32,
+            name: (*name).into(),
+            cluster: (*cluster).into(),
+            medium: (*medium).into(),
+            can_fd: *can_fd,
+            data_rate: *data_rate,
+            ecus: ecus.clone(),
+        },
+    )
     .collect();
 
     // `(frame name, can-id, network, pdu name, length, cycle, sender, receivers)`.
@@ -360,26 +363,8 @@ pub fn sample(source_file: Option<String>) -> Project {
             3,
             &[0],
         ),
-        (
-            "DoorLayout",
-            0x310,
-            1,
-            "DoorLayout",
-            8,
-            Some(100),
-            2,
-            &[3],
-        ),
-        (
-            "LockStatus",
-            0x318,
-            1,
-            "LockStatus",
-            2,
-            Some(100),
-            2,
-            &[3],
-        ),
+        ("DoorLayout", 0x310, 1, "DoorLayout", 8, Some(100), 2, &[3]),
+        ("LockStatus", 0x318, 1, "LockStatus", 2, Some(100), 2, &[3]),
         (
             "TelltaleAggregate",
             0x410,
@@ -390,16 +375,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             3,
             &[2],
         ),
-        (
-            "WheelSpeed",
-            0x260,
-            0,
-            "WheelSpeed",
-            8,
-            Some(20),
-            1,
-            &[3],
-        ),
+        ("WheelSpeed", 0x260, 0, "WheelSpeed", 8, Some(20), 1, &[3]),
         (
             "DiagResponse",
             0x18DAF110,
@@ -420,16 +396,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             4,
             &[0, 3],
         ),
-        (
-            "CameraStatus",
-            0,
-            3,
-            "CameraStatus",
-            64,
-            Some(10),
-            5,
-            &[3],
-        ),
+        ("CameraStatus", 0, 3, "CameraStatus", 64, Some(10), 5, &[3]),
     ];
 
     let mut frames = vec![];
@@ -448,6 +415,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             length: *length,
             cycle_ms: *cycle,
             extended: !ethernet && *can_id > 0x7FF,
+            can_fd: !ethernet && networks[*network as usize].can_fd && *length > 8,
             ethernet: ethernet.then(|| EthernetFrame {
                 frame_type: "IEEE802.3".into(),
             }),
@@ -462,6 +430,10 @@ pub fn sample(source_file: Option<String>) -> Project {
             senders: vec![*sender],
             receivers: receivers.to_vec(),
             signals: vec![],
+            kind: Default::default(),
+            header_type: Default::default(),
+            contained: vec![],
+            container: None,
         });
     }
     // A frame may be sent by more than one ECU, and a PDU may name a subset of
@@ -597,14 +569,16 @@ pub fn sample(source_file: Option<String>) -> Project {
     ]
     .iter()
     .enumerate()
-    .map(|(id, (short_name, long_name, display_name, factor, offset))| Unit {
-        id: id as u32,
-        short_name: (*short_name).into(),
-        long_name: (*long_name).into(),
-        display_name: (*display_name).into(),
-        factor_si_to_unit: *factor,
-        offset_si_to_unit: *offset,
-    })
+    .map(
+        |(id, (short_name, long_name, display_name, factor, offset))| Unit {
+            id: id as u32,
+            short_name: (*short_name).into(),
+            long_name: (*long_name).into(),
+            display_name: (*display_name).into(),
+            factor_si_to_unit: *factor,
+            offset_si_to_unit: *offset,
+        },
+    )
     .collect();
 
     let mut project = Project {

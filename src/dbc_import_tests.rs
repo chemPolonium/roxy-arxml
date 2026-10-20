@@ -90,7 +90,10 @@ fn a_dbc_becomes_frames_pdus_and_signals() {
     assert_eq!(speed.factor, 1.0);
     assert_eq!(speed.unit.as_deref(), Some("rpm"));
     assert_eq!(speed.comment.as_deref(), Some("Crank speed."));
-    assert_eq!(speed.base_type, None, "an integer DBC signal states no storage type");
+    assert_eq!(
+        speed.base_type, None,
+        "an integer DBC signal states no storage type"
+    );
 
     let temperature = comm
         .signals
@@ -144,10 +147,10 @@ fn a_dbc_becomes_frames_pdus_and_signals() {
     assert_eq!(members, vec!["EngineSpeed", "EngineRunning"]);
 }
 
-/// DBC receivers are per signal; the model has one list per PDU. The union is
-/// used, and the import says so.
+/// DBC receivers are per signal; a Signal is an ISignal here, so the PDU's
+/// union is the receiver list and the import says so.
 #[test]
-fn a_dbc_with_different_signal_receivers_reports_the_union() {
+fn a_dbc_reports_the_receiver_union() {
     let import = read();
     assert!(
         import
@@ -155,6 +158,42 @@ fn a_dbc_with_different_signal_receivers_reports_the_union() {
             .iter()
             .any(|line| line.code == "RXA-1132" && line.severity == Severity::Info),
         "the receiver union must be stated"
+    );
+    let comm = &import.comm;
+    let pdu = comm
+        .pdus
+        .iter()
+        .find(|pdu| pdu.name == "EngineStatus")
+        .expect("EngineStatus");
+    let receivers: Vec<&str> = pdu
+        .receivers
+        .iter()
+        .filter_map(|id| comm.ecu(*id).map(|ecu| ecu.name.as_str()))
+        .collect();
+    assert_eq!(receivers, ["BodyControl", "Display"]);
+}
+
+/// A CAN FD DBC whose message is longer than 8 bytes marks that frame FD and
+/// asks for the data-phase rate that a DBC cannot state.
+#[test]
+fn a_can_fd_dbc_marks_long_frames_and_asks_for_the_data_rate() {
+    let text = r#"VERSION ""
+BU_: ECU_A ECU_B
+BO_ 100 Big: 12 ECU_A
+ SG_ Payload : 0|32@1+ (1,0) [0|0] "" ECU_B
+"#;
+    let import = dbc_import::parse_text("Big.dbc", text).expect("parse the DBC");
+    let network = &import.comm.networks[0];
+    assert!(network.can_fd, "a >8-byte message implies CAN FD");
+    assert_eq!(network.data_rate, None);
+    let frame = &import.comm.frames[0];
+    assert_eq!(frame.length, 12);
+    assert!(frame.can_fd, "a >8-byte frame must be marked CAN FD");
+    assert!(
+        import
+            .diagnostics
+            .iter()
+            .any(|line| { line.code == "RXA-1135" && line.suggested_action.as_deref().is_some() })
     );
 }
 
@@ -248,16 +287,13 @@ fn a_dbc_feeds_both_exports() {
     let plan = crate::model::plan_export(&project);
     let (text, report) = crate::export::arxml(&project, &plan);
     assert!(!text.is_empty(), "{}", report.headline());
-    assert_eq!(
-        crate::export::check_references(&text),
-        Vec::<String>::new()
-    );
+    assert_eq!(crate::export::check_references(&text), Vec::<String>::new());
 
     let (matrix, report) = crate::matrix_write::arxml(&project);
     assert!(!matrix.is_empty(), "{}", report.headline());
     assert!(!report.blocked(), "{}", report.headline());
-    let back =
-        crate::arxml::parse_all(&[("from_dbc.arxml".into(), matrix)]).expect("read the matrix back");
+    let back = crate::arxml::parse_all(&[("from_dbc.arxml".into(), matrix)])
+        .expect("read the matrix back");
     assert_eq!(back.comm.frames.len(), 2);
     assert_eq!(back.comm.signals.len(), 6);
     assert_eq!(back.comm.networks[0].name, "TestProtocol");
@@ -310,10 +346,7 @@ fn a_gbk_dbc_is_read_with_its_comments() {
     std::fs::write(&path, bytes).expect("write the GBK file");
     let import = crate::import::parse_files(&[path]).expect("read the GBK DBC");
     assert_eq!(import.comm.signals.len(), 1);
-    assert_eq!(
-        import.comm.signals[0].comment.as_deref(),
-        Some("中文注释")
-    );
+    assert_eq!(import.comm.signals[0].comment.as_deref(), Some("中文注释"));
     assert!(
         import
             .diagnostics

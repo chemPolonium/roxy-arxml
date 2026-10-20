@@ -1,6 +1,6 @@
 import type { Diagnostic, Key, ReportKind, ReportLine, Snapshot } from "../types";
 
-export type BottomTab = "problems" | "generation" | "export" | "matrix";
+export type BottomTab = "problems" | "import" | "generation" | "export" | "matrix";
 
 interface Props {
   snapshot: Snapshot;
@@ -14,6 +14,7 @@ interface Props {
 
 const TABS: { id: BottomTab; label: string }[] = [
   { id: "problems", label: "Problems" },
+  { id: "import", label: "Import Log" },
   { id: "generation", label: "Generation Log" },
   { id: "export", label: "Export Log" },
   { id: "matrix", label: "Matrix Log" },
@@ -68,6 +69,10 @@ export function Reports({
   onResizeStart,
   onResetLayout,
 }: Props) {
+  // Info is a fact, not a problem: it belongs to the log of the phase that
+  // stated it. The Problems tab carries only what an operator has to act on.
+  const problems = snapshot.diagnostics.filter((item) => item.severity !== "Info");
+  const imports = snapshot.diagnostics.filter((item) => item.phase === "Import");
   return (
     <section className="bottom" style={{ height: `${height}px` }}>
       <div
@@ -79,22 +84,39 @@ export function Reports({
         onDblClick={onResetLayout}
       />
       <div className="tabs">
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            className={tab === item.id ? "tab active" : "tab"}
-            onClick={() => onTab(item.id)}
-          >
-            {item.label}
-            {item.id === "problems" && snapshot.diagnostics.length > 0
-              ? ` (${snapshot.diagnostics.length})`
-              : ""}
-          </button>
-        ))}
+        {TABS.map((item) => {
+          const count =
+            item.id === "problems"
+              ? problems.length
+              : item.id === "import"
+                ? imports.length
+                : 0;
+          return (
+            <button
+              key={item.id}
+              className={tab === item.id ? "tab active" : "tab"}
+              onClick={() => onTab(item.id)}
+            >
+              {item.label}
+              {count > 0 ? ` (${count})` : ""}
+            </button>
+          );
+        })}
       </div>
       <div className="bottom-body">
         {tab === "problems" && (
-          <Problems diagnostics={snapshot.diagnostics} onSelect={onSelect} />
+          <Problems
+            diagnostics={problems}
+            empty="No problems."
+            onSelect={onSelect}
+          />
+        )}
+        {tab === "import" && (
+          <Problems
+            diagnostics={imports}
+            empty="No import messages."
+            onSelect={onSelect}
+          />
         )}
         {tab === "generation" && (
           <ReportView
@@ -136,12 +158,14 @@ export function Reports({
 
 function Problems({
   diagnostics,
+  empty,
   onSelect,
 }: {
   diagnostics: Diagnostic[];
+  empty: string;
   onSelect: (key: Key) => void;
 }) {
-  if (diagnostics.length === 0) return <div className="empty">No problems.</div>;
+  if (diagnostics.length === 0) return <div className="empty">{empty}</div>;
   return (
     <div className="table-wrap compact">
       <table>

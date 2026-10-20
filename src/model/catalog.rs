@@ -52,7 +52,12 @@ pub fn sync(project: &mut Project) {
             data_type.offset.unwrap_or(0.0),
             &data_type.values,
         );
-        if let Some(item) = project.model.types.iter_mut().find(|item| item.id == data_type.id) {
+        if let Some(item) = project
+            .model
+            .types
+            .iter_mut()
+            .find(|item| item.id == data_type.id)
+        {
             item.compu_method = Some(id);
         }
     }
@@ -60,11 +65,7 @@ pub fn sync(project: &mut Project) {
 
 fn ensure_unit(comm: &mut Comm, display: &str) -> u32 {
     let display = display.trim();
-    if let Some(unit) = comm
-        .units
-        .iter()
-        .find(|unit| unit.display_name == display)
-    {
+    if let Some(unit) = comm.units.iter().find(|unit| unit.display_name == display) {
         return unit.id;
     }
     let id = comm.units.iter().map(|unit| unit.id).max().unwrap_or(0) + 1;

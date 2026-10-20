@@ -1,5 +1,15 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import type { ByteOrder, Ecu, Key, Kind, MatrixEdit, Snapshot } from "../types";
+import { useState } from "preact/hooks";
+import type {
+  ByteOrder,
+  ContainedPdu,
+  ContainerHeaderType,
+  Key,
+  Kind,
+  MatrixEdit,
+  PduKind,
+  Snapshot,
+} from "../types";
+import { Checklist } from "./Checklist";
 import { formatBitRate } from "../pages";
 
 interface Props {
@@ -50,78 +60,6 @@ function sendersOf(senders: number[] | undefined, primary: number): number[] {
   return primary === NO_ECU ? [] : [primary];
 }
 
-function SenderChecks({
-  options,
-  selected,
-  disabled,
-  onChange,
-  empty,
-}: {
-  options: Ecu[];
-  selected: number[];
-  disabled?: boolean;
-  onChange: (ids: number[]) => void;
-  empty: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => {
-      if (root.current && !root.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [open]);
-
-  if (options.length === 0) return <span className="inline-note">{empty}</span>;
-  const selectedNames = options
-    .filter((ecu) => selected.includes(ecu.id))
-    .map((ecu) => ecu.name);
-
-  return (
-    <div className="sender-multiselect" ref={root}>
-      <button
-        type="button"
-        className="sender-select"
-        disabled={disabled}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <span className={selectedNames.length === 0 ? "placeholder" : ""}>
-          {selectedNames.length === 0 ? "Select ECUs…" : selectedNames.join(", ")}
-        </span>
-        <span className="sender-caret">▾</span>
-      </button>
-      {open && (
-        <div className="sender-menu" role="listbox" aria-multiselectable="true">
-          {options.map((ecu) => (
-            <label className="sender-option" key={ecu.id}>
-              <input
-                type="checkbox"
-                checked={selected.includes(ecu.id)}
-                onChange={(event) => {
-                  const checked = (event.currentTarget as HTMLInputElement).checked;
-                  onChange(
-                    checked
-                      ? [...selected, ecu.id]
-                      : selected.filter((id) => id !== ecu.id),
-                  );
-                }}
-              />
-              {ecu.name}
-            </label>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props) {
   const signal =
     kind === "Signal"
@@ -165,24 +103,17 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [length, setLength] = useState(
     String(signal?.length ?? pdu?.length ?? frame?.length ?? 8),
   );
+  const [pduKind, setPduKind] = useState<PduKind>(pdu?.kind ?? "Signal");
+  const [headerType, setHeaderType] = useState<ContainerHeaderType>(
+    pdu?.header_type ?? "Short",
+  );
+  const [contained, setContained] = useState<ContainedPdu[]>(pdu?.contained ?? []);
   const [signed, setSigned] = useState(signal?.signed ?? false);
   const [byteOrder, setByteOrder] = useState<ByteOrder>(
     signal?.byte_order ?? "LeastSignificantFirst",
   );
-  const [factor, setFactor] = useState(String(signal?.factor ?? 1));
-  const [offset, setOffset] = useState(String(signal?.offset ?? 0));
   const [min, setMin] = useState(String(signal?.min ?? 0));
   const [max, setMax] = useState(String(signal?.max ?? 0));
-  const [unit, setUnit] = useState(signal?.unit ?? "");
-  const [valueRows, setValueRows] = useState<{ value: string; label: string }[]>(
-    signal?.values.map(([value, label]) => ({
-      value: String(value),
-      label,
-    })) ?? [],
-  );
-  const [encodingTab, setEncodingTab] = useState<"linear" | "table" | "scale" | "units">(
-    signal?.values.length ? "table" : "linear",
-  );
   const [compuMethodId, setCompuMethodId] = useState(
     signal?.compu_method != null ? String(signal.compu_method) : "",
   );
@@ -195,6 +126,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     frame ? `0x${frame.can_id.toString(16).toUpperCase()}` : "0x100",
   );
   const [extended, setExtended] = useState(frame?.extended ? "EXTENDED" : "STANDARD");
+  const [frameCanFd, setFrameCanFd] = useState(frame?.can_fd ?? false);
   const [framePduId, setFramePduId] = useState(
     frame?.pdu != null && frame.pdu !== NO_ECU ? String(frame.pdu) : "",
   );
@@ -230,6 +162,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [rightPick, setRightPick] = useState("");
   const [frameId, setFrameId] = useState(pdu?.frame != null ? String(pdu.frame) : "");
   const [members, setMembers] = useState<number[]>(group?.signals ?? []);
+  const [ecuNetworks, setEcuNetworks] = useState<number[]>(ecu?.networks ?? []);
+  const [networkEcus, setNetworkEcus] = useState<number[]>(network?.ecus ?? []);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -239,9 +173,23 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   );
   const ethernetNetwork = selectedNetwork?.medium.toLowerCase() === "ethernet";
   const selectedPdu = snapshot.comm.pdus.find((item) => item.id === Number(framePduId));
+  const containedIds = contained.map((mapping) => mapping.pdu);
+  const containedOptions = snapshot.comm.pdus.filter(
+    (item) =>
+      item.kind === "Signal" &&
+      item.id !== pdu?.id &&
+      (item.frame == null || containedIds.includes(item.id)) &&
+      (item.container == null ||
+        item.container === pdu?.id ||
+        containedIds.includes(item.id)),
+  );
   const chosenMethod = snapshot.comm.compu_methods.find(
     (item) => item.id === Number(compuMethodId),
   );
+  const chosenUnit =
+    chosenMethod?.unit != null
+      ? snapshot.comm.units.find((unit) => unit.id === chosenMethod.unit)?.display_name
+      : undefined;
   const receiverSet = new Set(receivers);
   const relationSenders = relationPdu
     ? sendersOf(relationPdu.senders, relationPdu.sender)
@@ -341,46 +289,28 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.pdu = num(pduId, "PDU");
       edit.start_bit = num(startBit, "Start bit");
       edit.length = num(length, "Length");
-      edit.factor = num(factor, "Factor");
-      edit.offset = num(offset, "Offset");
       edit.min = num(min, "Minimum");
       edit.max = num(max, "Maximum");
       edit.signed = signed;
       edit.byte_order = byteOrder;
-      edit.unit = unit.trim() === "" ? null : unit.trim();
-      const table: [number, string][] = [];
-      const seenValues = new Set<number>();
-      for (const row of valueRows) {
-        const value = Number(row.value);
-        const label = row.label.trim();
-        if (row.label.trim() === "" && row.value.trim() === "") continue;
-        if (row.value.trim() === "") {
-          problem = "Every enumeration row needs a value.";
-          break;
-        }
-        if (!Number.isInteger(value)) {
-          problem = "Every enumeration value must be an integer.";
-          break;
-        }
-        if (label === "") {
-          problem = `Enumeration value ${row.value} needs a label.`;
-          break;
-        }
-        if (seenValues.has(value)) {
-          problem = `Enumeration value ${value} is used more than once.`;
-          break;
-        }
-        seenValues.add(value);
-        table.push([value, label]);
+      if (compuMethodId === "") {
+        // Raw encoding: reset the cache explicitly. Sync then links a raw method.
+        edit.factor = 1;
+        edit.offset = 0;
+        edit.unit = null;
+        edit.values = [];
+      } else {
+        edit.compu_method = Number(compuMethodId);
       }
-      edit.values = table;
-      edit.compu_method = compuMethodId === "" ? null : Number(compuMethodId);
       if (!signalGroup) edit.senders = signalSenders;
     } else if (kind === "Pdu") {
       edit.length = num(length, "Length");
       edit.senders = pduSenders;
       edit.receivers = receivers;
       edit.frame = frameId === "" ? null : Number(frameId);
+      edit.pdu_kind = pduKind;
+      edit.header_type = headerType;
+      edit.contained = pduKind === "Container" ? contained : [];
     } else if (kind === "Frame") {
       edit.network = num(networkId, "Network");
       const selectedNetwork = snapshot.comm.networks.find(
@@ -400,6 +330,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         edit.length = num(length, "Length");
         edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "Cycle time");
         edit.extended = extended === "EXTENDED";
+        edit.can_fd = frameCanFd;
       }
       edit.frame_pdu = framePduId === "" ? null : Number(framePduId);
       edit.senders = frameSenders;
@@ -422,12 +353,15 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.medium = ethernetMedium ? "Ethernet" : "CAN";
       edit.can_fd = !ethernetMedium && canFd;
       edit.data_rate = !ethernetMedium && canFd ? Number(dataRate) : null;
+      edit.ecus = networkEcus;
       if (!ethernetMedium && canFd) {
         const rate = Number(dataRate);
         if (!Number.isFinite(rate) || rate <= 0) {
           problem = "A CAN FD network needs a data-phase bit rate.";
         }
       }
+    } else if (kind === "Ecu") {
+      edit.networks = ecuNetworks;
     } else if (kind === "SignalGroup") {
       edit.signals = members;
       edit.senders = groupSenders;
@@ -446,25 +380,6 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     } finally {
       setSaving(false);
     }
-  };
-
-  const addValue = () => {
-    const used = new Set(valueRows.map((row) => Number(row.value)).filter(Number.isInteger));
-    let next = 0;
-    while (used.has(next)) next += 1;
-    setValueRows((rows) => [...rows, { value: String(next), label: "" }]);
-  };
-
-  const chooseCompuMethod = (value: string) => {
-    setCompuMethodId(value);
-    const method = snapshot.comm.compu_methods.find((item) => item.id === Number(value));
-    if (!method) return;
-    setFactor(String(method.factor));
-    setOffset(String(method.offset));
-    setValueRows(method.values.map(([code, label]) => ({ value: String(code), label })));
-    setEncodingTab(method.values.length > 0 ? "table" : "linear");
-    const unit = snapshot.comm.units.find((item) => item.id === method.unit);
-    setUnit(unit?.display_name ?? "");
   };
 
   return (
@@ -503,8 +418,25 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
             />
           </label>
 
+          {kind === "Ecu" && (
+            <div className="field span-2">
+              <span>Networks</span>
+              <Checklist
+                options={snapshot.comm.networks.map((network) => ({
+                  id: network.id,
+                  label: network.name,
+                }))}
+                selected={ecuNetworks}
+                onChange={setEcuNetworks}
+                placeholder="Select networks…"
+                empty="No networks in the matrix."
+              />
+            </div>
+          )}
+
           {kind === "Signal" && (
             <>
+              <h3 className="frame-section-title span-2">Placement</h3>
               <label className="field">
                 <span>PDU</span>
                 <select
@@ -523,11 +455,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     );
                   }}
                 >
-                  {snapshot.comm.pdus.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
+                  {snapshot.comm.pdus
+                    .filter((item) => item.kind !== "Container")
+                    .map((item) => (
+                      <option value={item.id} key={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
                 </select>
               </label>
               <label className="field">
@@ -567,6 +501,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }
                 />
               </label>
+              <h3 className="frame-section-title span-2">Encoding</h3>
               <label className="check">
                 <input
                   type="checkbox"
@@ -577,6 +512,64 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 />
                 Signed
               </label>
+              <div className="field span-2">
+                <span>Compu method</span>
+                <select
+                  value={compuMethodId}
+                  onChange={(event) => setCompuMethodId(event.currentTarget.value)}
+                >
+                  <option value="">Raw (factor 1, offset 0)</option>
+                  {snapshot.comm.compu_methods.map((method) => (
+                    <option value={method.id} key={method.id}>
+                      {method.name} · {method.category}
+                    </option>
+                  ))}
+                </select>
+                {chosenMethod ? (
+                  <div className="mapping-summary">
+                    <strong>{chosenMethod.name}</strong>
+                    <span>{chosenMethod.category === "TextTable" ? "Text Table" : "Linear"}</span>
+                    <span>factor {chosenMethod.factor}</span>
+                    <span>offset {chosenMethod.offset}</span>
+                    {chosenUnit && <span>unit {chosenUnit}</span>}
+                    {chosenMethod.values.length > 0 && (
+                      <span>{chosenMethod.values.length} values</span>
+                    )}
+                  </div>
+                ) : (
+                  <span className="inline-note">
+                    Raw encoding: factor 1, offset 0, no unit and no text table.
+                  </span>
+                )}
+                <p className="hint">
+                  The encoding belongs to the selected Compu Method. Edit it on the
+                  Compu Methods page; the signal only references it.
+                </p>
+              </div>
+              <h3 className="frame-section-title span-2">Data constraint</h3>
+              <label className="field">
+                <span>Minimum [physical]</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={min}
+                  onInput={(event) => setMin((event.currentTarget as HTMLInputElement).value)}
+                />
+              </label>
+              <label className="field">
+                <span>Maximum [physical]</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={max}
+                  onInput={(event) => setMax((event.currentTarget as HTMLInputElement).value)}
+                />
+              </label>
+              <p className="hint span-2">
+                The physical range is written as the type's DATA-CONSTR; it is not part
+                of the Compu Method.
+              </p>
+              <h3 className="frame-section-title span-2">Relations</h3>
               {signalGroup ? (
                 <div className="field span-2">
                   <span>Sender (inherited)</span>
@@ -596,209 +589,34 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               ) : (
                 <div className="field span-2">
                   <span>Senders</span>
-                  <SenderChecks
-                    options={snapshot.comm.ecus.filter((ecu) =>
-                      signalPduSenders.includes(ecu.id),
-                    )}
+                  <Checklist
+                    options={snapshot.comm.ecus
+                      .filter((ecu) => signalPduSenders.includes(ecu.id))
+                      .map((ecu) => ({ id: ecu.id, label: ecu.name }))}
                     selected={signalSenders}
                     onChange={setSignalSenders}
+                    placeholder="Select ECUs…"
                     empty="Select senders on the signal's PDU first."
                   />
                 </div>
               )}
-              <div className="field span-2 computation">
-                <div className="computation-head">
-                  <div className="computation-method">
-                    <span className="relation-label">Computation Method</span>
-                    <select
-                      value={compuMethodId}
-                      onChange={(event) =>
-                        chooseCompuMethod((event.currentTarget as HTMLSelectElement).value)
-                      }
-                    >
-                      <option value="">(implicit / new)</option>
-                      {snapshot.comm.compu_methods.map((method) => (
-                        <option value={method.id} key={method.id}>
-                          {method.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <span className="inline-note">
-                    Category:{" "}
-                    {chosenMethod?.category === "TextTable"
-                      ? "Text Table"
-                      : chosenMethod?.category ?? "None"}
-                  </span>
+              <div className="field span-2">
+                <span>Receivers</span>
+                <div className="sender-inherited">
+                  {pduForSignal && pduForSignal.receivers.length > 0
+                    ? pduForSignal.receivers
+                        .map(
+                          (id) =>
+                            snapshot.comm.ecus.find((ecu) => ecu.id === id)?.name ??
+                            `ECU ${id}`,
+                        )
+                        .join(", ")
+                    : "No receivers on the PDU."}
                 </div>
-                <div className="encoding-tabs">
-                  {(
-                    [
-                      ["linear", "Linear"],
-                      ["table", "Text Table"],
-                      ["scale", "Scale-Linear"],
-                      ["units", "Units"],
-                    ] as const
-                  ).map(([id, title]) => (
-                    <button
-                      type="button"
-                      key={id}
-                      className={encodingTab === id ? "tab active" : "tab"}
-                      onClick={() => setEncodingTab(id)}
-                    >
-                      {title}
-                    </button>
-                  ))}
-                </div>
-                {encodingTab === "linear" && (
-                  <div className="encoding-grid">
-                    <label className="field">
-                      <span>Minimum [raw]</span>
-                      <input
-                        type="number"
-                        step="any"
-                        value={min}
-                        onInput={(event) =>
-                          setMin((event.currentTarget as HTMLInputElement).value)
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span>Maximum [raw]</span>
-                      <input
-                        type="number"
-                        step="any"
-                        value={max}
-                        onInput={(event) =>
-                          setMax((event.currentTarget as HTMLInputElement).value)
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span>Factor</span>
-                      <input
-                        type="number"
-                        step="any"
-                        value={factor}
-                        onInput={(event) =>
-                          setFactor((event.currentTarget as HTMLInputElement).value)
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span>Offset</span>
-                      <input
-                        type="number"
-                        step="any"
-                        value={offset}
-                        onInput={(event) =>
-                          setOffset((event.currentTarget as HTMLInputElement).value)
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span>Denominator</span>
-                      <input value="1" disabled />
-                    </label>
-                  </div>
-                )}
-                {encodingTab === "table" && (
-                  <div>
-                    <div className="value-rows">
-                      {valueRows.map((row, index) => (
-                        <div className="value-row" key={index}>
-                          <input
-                            className="value-code"
-                            type="number"
-                            step="1"
-                            placeholder="0"
-                            value={row.value}
-                            onInput={(event) => {
-                              const value = (event.currentTarget as HTMLInputElement).value;
-                              setValueRows((rows) =>
-                                rows.map((item, at) =>
-                                  at === index ? { ...item, value } : item,
-                                ),
-                              );
-                            }}
-                          />
-                          <input
-                            className="value-label"
-                            placeholder="Park, Drive, Fault…"
-                            value={row.label}
-                            onInput={(event) => {
-                              const label = (event.currentTarget as HTMLInputElement).value;
-                              setValueRows((rows) =>
-                                rows.map((item, at) =>
-                                  at === index ? { ...item, label } : item,
-                                ),
-                              );
-                            }}
-                          />
-                          <button
-                            type="button"
-                            className="row-button"
-                            title="Remove this value"
-                            onClick={() =>
-                              setValueRows((rows) => rows.filter((_, at) => at !== index))
-                            }
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="value-actions">
-                      <button type="button" onClick={addValue}>
-                        Add value
-                      </button>
-                      {valueRows.length > 0 && (
-                        <button
-                          type="button"
-                          className="link"
-                          onClick={() => setValueRows([])}
-                        >
-                          Clear table
-                        </button>
-                      )}
-                    </div>
-                    <span className="inline-note">
-                      A non-empty table makes this signal a TEXTTABLE enumeration. Values
-                      are raw integers; labels are the enumeration names. A TEXTTABLE
-                      cannot carry factor/offset, so the export reports RXA-3209 if they
-                      are not 1/0.
-                    </span>
-                  </div>
-                )}
-                {encodingTab === "scale" && (
-                  <span className="inline-note">
-                    Scale-linear is represented by the same Factor and Offset fields as
-                    Linear; Roxy stores one physical mapping per signal. Edit those values
-                    in the Linear tab.
-                  </span>
-                )}
-                {encodingTab === "units" && (
-                  <label className="field">
-                    <span>Unit</span>
-                    <select
-                      value={unit}
-                      onChange={(event) =>
-                        setUnit((event.currentTarget as HTMLSelectElement).value)
-                      }
-                    >
-                      <option value="">(none)</option>
-                      {snapshot.comm.units.map((item) => (
-                        <option value={item.display_name} key={item.id}>
-                          {item.display_name} ({item.short_name})
-                        </option>
-                      ))}
-                      {unit !== "" &&
-                        !snapshot.comm.units.some((item) => item.display_name === unit) && (
-                          <option value={unit}>{unit}</option>
-                        )}
-                    </select>
-                  </label>
-                )}
+                <span className="inline-note">
+                  A Signal is an ISignal; its receivers come from its PDU. Edit them
+                  on the PDU page.
+                </span>
               </div>
             </>
           )}
@@ -819,6 +637,189 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       }
                     />
                   </label>
+                  {pdu?.container == null && (
+                    <label className="field">
+                      <span>Kind</span>
+                      <select
+                        value={pduKind}
+                        onChange={(event) => {
+                          const next = (event.currentTarget as HTMLSelectElement)
+                            .value as PduKind;
+                          setPduKind(next);
+                          if (next === "Container") {
+                            const current = snapshot.comm.frames.find(
+                              (item) => item.id === Number(frameId),
+                            );
+                            if (current != null && !current.can_fd) setFrameId("");
+                          } else {
+                            setContained([]);
+                          }
+                        }}
+                      >
+                        <option
+                          value="Signal"
+                          disabled={pduKind === "Container" && contained.length > 0}
+                        >
+                          Signal PDU
+                        </option>
+                        <option
+                          value="Container"
+                          disabled={(pdu?.signals.length ?? 0) > 0}
+                        >
+                          Container PDU
+                        </option>
+                      </select>
+                    </label>
+                  )}
+                  {pdu?.container != null && (
+                    <div className="field span-2">
+                      <span>Contained in</span>
+                      <div className="sender-inherited">
+                        {snapshot.comm.pdus.find((item) => item.id === pdu.container)
+                          ?.name ?? `PDU ${pdu.container}`}
+                      </div>
+                    </div>
+                  )}
+                  {pduKind === "Container" && pdu?.container == null && (
+                    <>
+                      <label className="field">
+                        <span>Header type</span>
+                        <select
+                          value={headerType}
+                          onChange={(event) => {
+                            const next = (event.currentTarget as HTMLSelectElement)
+                              .value as ContainerHeaderType;
+                            setHeaderType(next);
+                            if (next === "None") {
+                              let offset = 0;
+                              setContained((current) =>
+                                current.map((mapping) => {
+                                  const child = snapshot.comm.pdus.find(
+                                    (item) => item.id === mapping.pdu,
+                                  );
+                                  const row = { ...mapping, offset };
+                                  offset += child?.length ?? 0;
+                                  return row;
+                                }),
+                              );
+                            } else {
+                              setContained((current) =>
+                                current.map((mapping, index) =>
+                                  mapping.header_id > 0
+                                    ? mapping
+                                    : { ...mapping, header_id: index + 1 },
+                                ),
+                              );
+                            }
+                          }}
+                        >
+                          <option value="Short">Short header</option>
+                          <option value="Long">Long header</option>
+                          <option value="None">No header</option>
+                        </select>
+                      </label>
+                      <div className="field span-2">
+                        <span>Contained PDUs</span>
+                        <Checklist
+                          options={containedOptions.map((item) => ({
+                            id: item.id,
+                            label: item.name,
+                          }))}
+                          selected={containedIds}
+                          onChange={(ids) => {
+                            setContained((current) => {
+                              return ids.map((id) => {
+                                const existing = current.find(
+                                  (mapping) => mapping.pdu === id,
+                                );
+                                if (existing) return existing;
+                                const headerId =
+                                  current.reduce(
+                                    (max, mapping) =>
+                                      Math.max(max, mapping.header_id),
+                                    0,
+                                  ) + 1;
+                                const offset = current.reduce((max, mapping) => {
+                                  const carried = snapshot.comm.pdus.find(
+                                    (item) => item.id === mapping.pdu,
+                                  );
+                                  return Math.max(
+                                    max,
+                                    mapping.offset + (carried?.length ?? 0),
+                                  );
+                                }, 0);
+                                return {
+                                  pdu: id,
+                                  header_id:
+                                    headerType === "None" ? 0 : headerId,
+                                  offset: headerType === "None" ? offset : 0,
+                                };
+                              });
+                            });
+                          }}
+                          placeholder="Add signal PDUs…"
+                          empty="No unframed signal PDU is available."
+                        />
+                        <span className="inline-note">
+                          Contained PDUs must be signal PDUs that are not mapped to a
+                          frame. Create them with Frame = (none) first.
+                        </span>
+                      </div>
+                      {contained.map((mapping) => {
+                        const child = snapshot.comm.pdus.find(
+                          (item) => item.id === mapping.pdu,
+                        );
+                        return (
+                          <div className="contained-row span-2" key={mapping.pdu}>
+                            <span>{child?.name ?? `PDU ${mapping.pdu}`}</span>
+                            <input
+                              type="number"
+                              min={headerType === "None" ? 0 : 1}
+                              max={headerType === "Short" ? 0xFFFFFF : undefined}
+                              value={
+                                headerType === "None"
+                                  ? mapping.offset
+                                  : mapping.header_id
+                              }
+                              title={
+                                headerType === "None"
+                                  ? "Byte offset in the container"
+                                  : "Header ID"
+                              }
+                              onInput={(event) => {
+                                const value = Number(
+                                  (event.currentTarget as HTMLInputElement).value,
+                                );
+                                setContained((current) =>
+                                  current.map((item) =>
+                                    item.pdu === mapping.pdu
+                                      ? headerType === "None"
+                                        ? { ...item, offset: value }
+                                        : { ...item, header_id: value }
+                                      : item,
+                                  ),
+                                );
+                              }}
+                            />
+                            <button
+                              type="button"
+                              title="Remove from the container"
+                              onClick={() =>
+                                setContained((current) =>
+                                  current.filter(
+                                    (item) => item.pdu !== mapping.pdu,
+                                  ),
+                                )
+                              }
+                            >
+                              ×
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+                  {pdu?.container == null && (
                   <label className="field">
                     <span>Frame</span>
                     <select
@@ -836,21 +837,29 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       }}
                     >
                       <option value="">(none)</option>
-                      {snapshot.comm.frames.map((item) => (
-                        <option value={item.id} key={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
+                      {snapshot.comm.frames
+                        .filter((item) => pduKind !== "Container" || item.can_fd)
+                        .map((item) => (
+                          <option value={item.id} key={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
                     </select>
+                    {pduKind === "Container" && (
+                      <span className="inline-note">
+                        A ContainerIPdu needs a CAN FD frame.
+                      </span>
+                    )}
                   </label>
+                  )}
                 </div>
                 <div className="frame-column frame-relations">
                   <div className="field sender-field">
                     <span>Senders</span>
-                    <SenderChecks
-                      options={snapshot.comm.ecus.filter((ecu) =>
-                        pduSenderOptions.includes(ecu.id),
-                      )}
+                    <Checklist
+                      options={snapshot.comm.ecus
+                        .filter((ecu) => pduSenderOptions.includes(ecu.id))
+                        .map((ecu) => ({ id: ecu.id, label: ecu.name }))}
                       selected={pduSenders}
                       onChange={(ids) => {
                         setPduSenders(ids);
@@ -858,6 +867,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                           current.filter((id) => !ids.includes(id)),
                         );
                       }}
+                      placeholder="Select ECUs…"
                       empty="Select senders on the parent frame first."
                     />
                   </div>
@@ -946,13 +956,22 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
             <>
               <div className="frame-columns span-2">
                 <div className="frame-column">
+              <h3 className="frame-section-title">Placement</h3>
               <label className="field">
                 <span>Network</span>
                 <select
                   value={networkId}
-                  onChange={(event) =>
-                    setNetworkId((event.currentTarget as HTMLSelectElement).value)
-                  }
+                  onChange={(event) => {
+                    const value = (event.currentTarget as HTMLSelectElement).value;
+                    setNetworkId(value);
+                    const next = snapshot.comm.networks.find(
+                      (item) => item.id === Number(value),
+                    );
+                    if (next?.medium.toLowerCase() !== "ethernet" && !next?.can_fd) {
+                      setFrameCanFd(false);
+                      if (Number(length) > 8) setLength("8");
+                    }
+                  }}
                 >
                   {snapshot.comm.networks.map((item) => (
                     <option value={item.id} key={item.id}>
@@ -961,6 +980,20 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   ))}
                 </select>
               </label>
+              {!ethernetNetwork && selectedNetwork?.can_fd && (
+                <label className="check span-2">
+                  <input
+                    type="checkbox"
+                    checked={frameCanFd}
+                    onChange={(event) => {
+                      const checked = (event.currentTarget as HTMLInputElement).checked;
+                      setFrameCanFd(checked);
+                      if (!checked && Number(length) > 8) setLength("8");
+                    }}
+                  />
+                  CAN FD frame
+                </label>
+              )}
               {!ethernetNetwork && (
                 <label className="field">
                   <span>CAN ID</span>
@@ -992,7 +1025,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 <input
                   type="number"
                   min="1"
-                  max={ethernetNetwork ? 9000 : selectedNetwork?.can_fd ? 64 : 8}
+                  max={ethernetNetwork ? 9000 : frameCanFd ? 64 : 8}
                   value={length}
                   onInput={(event) =>
                     setLength((event.currentTarget as HTMLInputElement).value)
@@ -1011,16 +1044,6 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }
                 />
               </label>
-              {!ethernetNetwork && (
-                <label className="check span-2">
-                  <input
-                    type="checkbox"
-                    checked={selectedNetwork?.can_fd ?? false}
-                    disabled
-                  />
-                  CAN FD supported by the network
-                </label>
-              )}
               {ethernetNetwork && (
                 <div className="field span-2">
                   <span className="inline-note">
@@ -1030,6 +1053,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   </span>
                 </div>
               )}
+              <h3 className="frame-section-title">Content</h3>
               <div className="field span-2">
                 <span>PDU / Frame Mapping</span>
                 <select
@@ -1046,11 +1070,14 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }}
                 >
                   <option value="">(no PDU)</option>
-                  {snapshot.comm.pdus.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
+                  {snapshot.comm.pdus
+                    .filter((item) => item.container == null)
+                    .map((item) => (
+                      <option value={item.id} key={item.id}>
+                        {item.name}
+                        {item.kind === "Container" ? " (container)" : ""}
+                      </option>
+                    ))}
                 </select>
                 {selectedPdu ? (
                   <div className="mapping-summary">
@@ -1062,11 +1089,23 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         : snapshot.comm.ecus.find((ecu) => ecu.id === selectedPdu.sender)
                             ?.name ?? "sender missing"}
                     </span>
-                    <span>{selectedPdu.signals.length} signals</span>
+                    <span>
+                      {selectedPdu.kind === "Container"
+                        ? `${selectedPdu.contained.reduce(
+                            (sum, mapping) =>
+                              sum +
+                              (snapshot.comm.pdus.find(
+                                (item) => item.id === mapping.pdu,
+                              )?.signals.length ?? 0),
+                            0,
+                          )} signals`
+                        : `${selectedPdu.signals.length} signals`}
+                    </span>
                   </div>
                 ) : (
                   <span className="inline-note">
-                    Frames carry at most one I-SIGNAL-I-PDU in this model.
+                    A CAN frame carries one I-SIGNAL-I-PDU (constr_3036); ContainerIPdu
+                    is not modeled.
                   </span>
                 )}
               </div>
@@ -1075,13 +1114,14 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 <h3 className="frame-section-title">Sender / Receiver</h3>
               <div className="field sender-field">
                 <span>Frame senders</span>
-                <SenderChecks
-                  options={snapshot.comm.ecus}
+                <Checklist
+                  options={snapshot.comm.ecus.map((ecu) => ({ id: ecu.id, label: ecu.name }))}
                   selected={frameSenders}
                   onChange={(ids) => {
                     setFrameSenders(ids);
                     setReceivers((current) => current.filter((id) => !ids.includes(id)));
                   }}
+                  placeholder="Select ECUs…"
                   empty="Add ECUs to the matrix first."
                 />
               </div>
@@ -1299,43 +1339,60 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       : "The writer expects CAN, <nominal bit rate> bit/s."}
                 </span>
               </div>
+              <div className="field span-2">
+                <span>ECUs</span>
+                <Checklist
+                  options={snapshot.comm.ecus.map((ecu) => ({
+                    id: ecu.id,
+                    label: ecu.name,
+                  }))}
+                  selected={networkEcus}
+                  onChange={setNetworkEcus}
+                  placeholder="Select ECUs…"
+                  empty="No ECUs in the matrix."
+                  summary={(selected, options) =>
+                    selected.length === 0
+                      ? "No ECUs"
+                      : selected.length === options.length
+                        ? `All ${options.length} ECUs`
+                        : `${selected.length} of ${options.length} ECUs`
+                  }
+                />
+              </div>
             </>
           )}
 
           {kind === "SignalGroup" && (
             <>
               <div className="field span-2">
-                <span>Senders</span>
-                <SenderChecks
-                  options={snapshot.comm.ecus.filter((ecu) =>
-                    groupAllowedSenderIds.has(ecu.id),
-                  )}
-                  selected={groupSenders}
-                  onChange={setGroupSenders}
-                  empty="Select group members whose PDUs have senders first."
+                <span>Members</span>
+                <Checklist
+                  options={snapshot.comm.signals.map((item) => ({
+                    id: item.id,
+                    label: item.name,
+                  }))}
+                  selected={members}
+                  onChange={setMembers}
+                  placeholder="Select signals…"
+                  empty="No signals in the matrix."
+                  summary={(selected, options) =>
+                    selected.length === 0
+                      ? "Select signals…"
+                      : `${selected.length} of ${options.length} signals`
+                  }
                 />
               </div>
               <div className="field span-2">
-                <span>Members</span>
-                <div className="checks scroll">
-                  {snapshot.comm.signals.map((item) => (
-                    <label className="check" key={item.id}>
-                      <input
-                        type="checkbox"
-                        checked={members.includes(item.id)}
-                        onChange={(event) => {
-                          const checked = (event.currentTarget as HTMLInputElement).checked;
-                          setMembers((current) =>
-                            checked
-                              ? [...current, item.id]
-                              : current.filter((id) => id !== item.id),
-                          );
-                        }}
-                      />
-                      {item.name}
-                    </label>
-                  ))}
-                </div>
+                <span>Senders</span>
+                <Checklist
+                  options={snapshot.comm.ecus
+                    .filter((ecu) => groupAllowedSenderIds.has(ecu.id))
+                    .map((ecu) => ({ id: ecu.id, label: ecu.name }))}
+                  selected={groupSenders}
+                  onChange={setGroupSenders}
+                  placeholder="Select ECUs…"
+                  empty="Select members whose PDUs have senders first."
+                />
               </div>
             </>
           )}

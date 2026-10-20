@@ -24,10 +24,8 @@ fn sample() -> Project {
 fn sample_with_guess() -> Project {
     let mut project = sample();
     for signal in project.comm.signals.iter_mut() {
-        if matches!(
-            signal.name.as_str(),
-            "EngineSpeed" | "OilPressure"
-        ) && signal.duplicate_of.is_none()
+        if matches!(signal.name.as_str(), "EngineSpeed" | "OilPressure")
+            && signal.duplicate_of.is_none()
         {
             signal.base_type = None;
         }
@@ -63,4 +61,3 @@ fn press_fix(project: &mut Project, fix: Fix) {
     }
     apply_generation(project);
 }
-

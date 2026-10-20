@@ -70,6 +70,7 @@ impl<'a> Reader<'a> {
                 length: number(*node, "FRAME-LENGTH").unwrap_or_default() as u32,
                 cycle_ms: None,
                 extended: false,
+                can_fd: false,
                 ethernet: is_ethernet.then(|| Self::read_ethernet_frame(*node)),
                 senders: vec![],
             });
@@ -84,6 +85,32 @@ impl<'a> Reader<'a> {
                 senders: vec![],
                 receivers: vec![],
                 signals: vec![],
+                kind: PduKind::Signal,
+                header_type: ContainerHeaderType::Short,
+                contained: vec![],
+                container: None,
+            });
+        }
+        let containers = self.nodes("CONTAINER-I-PDU");
+        for (_, node) in &containers {
+            let header_type = match child_text(*node, "HEADER-TYPE").as_deref() {
+                Some("LONG-HEADER") => ContainerHeaderType::Long,
+                Some("NO-HEADER") => ContainerHeaderType::None,
+                _ => ContainerHeaderType::Short,
+            };
+            comm.pdus.push(Pdu {
+                id: comm.pdus.len() as u32,
+                name: short_name(*node),
+                length: number(*node, "LENGTH").unwrap_or_default() as u32,
+                frame: None,
+                sender: u32::MAX,
+                senders: vec![],
+                receivers: vec![],
+                signals: vec![],
+                kind: PduKind::Container,
+                header_type,
+                contained: vec![],
+                container: None,
             });
         }
 
@@ -94,13 +121,17 @@ impl<'a> Reader<'a> {
             .enumerate()
             .map(|(index, (path, _))| (path.clone(), index as u32))
             .collect();
-        let pdu_ids: HashMap<String, u32> = self
-            .nodes("I-SIGNAL-I-PDU")
-            .into_iter()
+        let signal_pdus = self.nodes("I-SIGNAL-I-PDU");
+        let mut pdu_ids: HashMap<String, u32> = signal_pdus
+            .iter()
             .enumerate()
-            .map(|(index, (path, _))| (path, index as u32))
+            .map(|(index, (path, _))| (path.clone(), index as u32))
             .collect();
+        for (index, (path, _)) in containers.iter().enumerate() {
+            pdu_ids.insert(path.clone(), (signal_pdus.len() + index) as u32);
+        }
 
+        self.read_containers(&mut comm, &pdu_ids);
         self.read_triggerings(&mut comm, &frame_ids, &network_ids, &ecu_ids);
         // The frame→PDU link has to exist before a PDU cycle is copied onto its frame.
         self.read_frame_pdus(&mut comm, &frame_ids, &pdu_ids);
@@ -188,6 +219,222 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Resolve the signal PDUs a ContainerIPdu carries. The container references
+    /// PDU triggerings; each triggering names the contained PDU, whose
+    /// CONTAINED-I-PDU-PROPS carries the header ID (or offset for NO-HEADER).
+    fn read_containers(&mut self, comm: &mut Comm, pdu_ids: &HashMap<String, u32>) {
+        for (path, node) in self.nodes("CONTAINER-I-PDU") {
+            let Some(&container_id) = pdu_ids.get(&path) else {
+                continue;
+            };
+            let Some(container) = comm.pdu(container_id).cloned() else {
+                continue;
+            };
+            let header_type = container.header_type;
+            let header_size = u64::from(header_type.header_size());
+            let mut contained: Vec<ContainedPdu> = vec![];
+            for trigger_path in references(node, "CONTAINED-PDU-TRIGGERING-REF") {
+                let Some(trigger) = self.objects.get(&trigger_path).copied() else {
+                    self.report_action(
+                        Severity::Error,
+                        "RXA-1140",
+                        format!(
+                            "Container {} refers to PDU triggering {trigger_path}, which is not defined by the files read.",
+                            container.name
+                        ),
+                        &path,
+                        "Add the file that defines the triggering, or fix the reference.",
+                    );
+                    continue;
+                };
+                let Some(pdu_path) = reference(trigger, "I-PDU-REF") else {
+                    self.report_action(
+                        Severity::Error,
+                        "RXA-1140",
+                        format!(
+                            "A contained PDU triggering in container {} names no I-PDU.",
+                            container.name
+                        ),
+                        &path,
+                        "Add an I-PDU-REF to the triggering.",
+                    );
+                    continue;
+                };
+                let Some(&child_id) = pdu_ids.get(&pdu_path) else {
+                    self.report_action(
+                        Severity::Error,
+                        "RXA-1140",
+                        format!(
+                            "Container {} refers to {pdu_path}, which is not an I-SIGNAL-I-PDU in the files read.",
+                            container.name
+                        ),
+                        &path,
+                        "Add the file that defines the contained PDU, or fix the reference.",
+                    );
+                    continue;
+                };
+                if child_id == container_id {
+                    continue;
+                }
+                let Some(child) = comm.pdu(child_id).cloned() else {
+                    continue;
+                };
+                if child.kind == PduKind::Container {
+                    self.report(
+                        Severity::Warning,
+                        "RXA-1140",
+                        format!(
+                            "Container {} carries another container {}; nested containers are not modeled, so it is skipped.",
+                            container.name, child.name
+                        ),
+                        &path,
+                    );
+                    continue;
+                }
+                if contained.iter().any(|mapping| mapping.pdu == child_id) {
+                    continue;
+                }
+                let props = self
+                    .objects
+                    .get(&pdu_path)
+                    .copied()
+                    .and_then(|node| below(node, "CONTAINED-I-PDU-PROPS"))
+                    .or_else(|| below(trigger, "CONTAINED-I-PDU-PROPS"));
+                let header_id = match header_type {
+                    ContainerHeaderType::Short => {
+                        props.and_then(|props| number(props, "HEADER-ID-SHORT-HEADER"))
+                    }
+                    ContainerHeaderType::Long => {
+                        props.and_then(|props| number(props, "HEADER-ID-LONG-HEADER"))
+                    }
+                    ContainerHeaderType::None => None,
+                };
+                let header_id = match header_id {
+                    Some(id) if id > 0.0 => id as u32,
+                    _ => {
+                        if header_type != ContainerHeaderType::None {
+                            self.report_action(
+                                Severity::Error,
+                                "RXA-1140",
+                                format!(
+                                    "Contained PDU {} in container {} states no positive header ID.",
+                                    child.name, container.name
+                                ),
+                                &path,
+                                "Add CONTAINED-I-PDU-PROPS with the header ID used by the sender.",
+                            );
+                        }
+                        0
+                    }
+                };
+                if header_type == ContainerHeaderType::Short && header_id > 0x00FF_FFFF {
+                    self.report(
+                        Severity::Error,
+                        "RXA-1140",
+                        format!(
+                            "Header ID {header_id} of {} does not fit the 24-bit short header in container {}.",
+                            child.name, container.name
+                        ),
+                        &path,
+                    );
+                    continue;
+                }
+                if header_type != ContainerHeaderType::None
+                    && contained
+                        .iter()
+                        .any(|mapping| mapping.header_id == header_id)
+                {
+                    self.report(
+                        Severity::Error,
+                        "RXA-1140",
+                        format!(
+                            "Header ID {header_id} is used twice in container {}.",
+                            container.name
+                        ),
+                        &path,
+                    );
+                    continue;
+                }
+                let offset = props
+                    .and_then(|props| number(props, "OFFSET"))
+                    .map(|offset| offset.max(0.0) as u32)
+                    .unwrap_or_default();
+                contained.push(ContainedPdu {
+                    pdu: child_id,
+                    header_id,
+                    offset,
+                });
+                if let Some(child) = comm.pdu_mut(child_id) {
+                    child.container = Some(container_id);
+                    child.frame = None;
+                }
+            }
+
+            let used: u64 = contained
+                .iter()
+                .filter_map(|mapping| comm.pdu(mapping.pdu))
+                .map(|pdu| header_size + u64::from(pdu.length))
+                .sum();
+            if used > u64::from(container.length) {
+                self.report_action(
+                    Severity::Error,
+                    "RXA-1140",
+                    format!(
+                        "Container {} is {} byte(s) long, but its contained PDUs and headers need {used} byte(s).",
+                        container.name, container.length
+                    ),
+                    &path,
+                    "Shorten the contained PDUs or enlarge the container.",
+                );
+            }
+            if header_type == ContainerHeaderType::None {
+                let mut ranges: Vec<(u64, u64, &str)> = contained
+                    .iter()
+                    .filter_map(|mapping| {
+                        comm.pdu(mapping.pdu).map(|pdu| {
+                            (
+                                u64::from(mapping.offset),
+                                u64::from(mapping.offset) + u64::from(pdu.length),
+                                pdu.name.as_str(),
+                            )
+                        })
+                    })
+                    .collect();
+                ranges.sort_by_key(|(start, _, _)| *start);
+                for pair in ranges.windows(2) {
+                    if pair[0].1 > pair[1].0 {
+                        self.report(
+                            Severity::Error,
+                            "RXA-1140",
+                            format!(
+                                "Contained PDUs {} and {} overlap in container {}.",
+                                pair[0].2, pair[1].2, container.name
+                            ),
+                            &path,
+                        );
+                    }
+                }
+                if ranges
+                    .last()
+                    .is_some_and(|(_, end, _)| *end > u64::from(container.length))
+                {
+                    self.report(
+                        Severity::Error,
+                        "RXA-1140",
+                        format!(
+                            "A contained PDU ends outside container {} ({} byte(s)).",
+                            container.name, container.length
+                        ),
+                        &path,
+                    );
+                }
+            }
+            if let Some(container) = comm.pdu_mut(container_id) {
+                container.contained = contained;
+            }
+        }
+    }
+
     /// Identifier, network and the ECUs on the bus all come from the triggerings.
     fn read_triggerings(
         &mut self,
@@ -198,6 +445,7 @@ impl<'a> Reader<'a> {
     ) {
         let mut triggerings = self.nodes("CAN-FRAME-TRIGGERING");
         triggerings.extend(self.nodes("ETHERNET-FRAME-TRIGGERING"));
+        let fd_networks: Vec<bool> = comm.networks.iter().map(|network| network.can_fd).collect();
         triggerings.extend(
             self.nested_nodes("CAN-FRAME-TRIGGERING")
                 .into_iter()
@@ -230,6 +478,8 @@ impl<'a> Reader<'a> {
                 continue;
             };
             let frame = &mut comm.frames[frame_id as usize];
+            let explicit_fd = child_text(node, "CAN-FD-FRAME-SUPPORT")
+                .map(|value| value.trim().eq_ignore_ascii_case("true"));
             if !is_ethernet {
                 frame.can_id = number(node, "IDENTIFIER").unwrap_or_default() as u32;
                 frame.extended = child_text(node, "CAN-ADDRESSING-MODE")
@@ -257,6 +507,13 @@ impl<'a> Reader<'a> {
                     ),
                     &path,
                 ),
+            }
+            if !is_ethernet {
+                let can_fd_network = network
+                    .and_then(|id| fd_networks.get(id as usize).copied())
+                    .unwrap_or(false);
+                frame.can_fd = explicit_fd.unwrap_or(false) && can_fd_network
+                    || can_fd_network && frame.length > 8;
             }
             for port in references(node, "FRAME-PORT-REF") {
                 if let (Some(ecu), Some(network)) = (
@@ -344,6 +601,34 @@ impl<'a> Reader<'a> {
             let frame_id = frame_ids.get(&path).copied().unwrap_or_default();
             match pdu_path.as_deref().and_then(|pdu| pdu_ids.get(pdu)) {
                 Some(pdu_id) => {
+                    let pdu = comm.pdu(*pdu_id).cloned();
+                    if pdu.as_ref().is_some_and(|pdu| pdu.container.is_some()) {
+                        self.report(
+                            Severity::Error,
+                            "RXA-1140",
+                            format!(
+                                "PDU {} is contained in a container and cannot also be mapped directly to frame {}.",
+                                pdu.as_ref().map(|pdu| pdu.name.as_str()).unwrap_or("?"),
+                                short_name(frame)
+                            ),
+                            &path,
+                        );
+                        continue;
+                    }
+                    if pdu.as_ref().is_some_and(|pdu| pdu.kind == PduKind::Container)
+                        && !comm.frames[frame_id as usize].can_fd
+                    {
+                        self.report(
+                            Severity::Error,
+                            "RXA-1140",
+                            format!(
+                                "Container {} is mapped to frame {}, which is not a CAN FD frame.",
+                                pdu.as_ref().map(|pdu| pdu.name.as_str()).unwrap_or("?"),
+                                short_name(frame)
+                            ),
+                            &path,
+                        );
+                    }
                     comm.pdus[*pdu_id as usize].frame = Some(frame_id);
                     comm.frames[frame_id as usize].pdu = *pdu_id;
                 }

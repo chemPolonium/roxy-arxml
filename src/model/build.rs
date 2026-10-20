@@ -202,8 +202,6 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
     (Some(fresh), report)
 }
 
-
-
 /// What the rules now write differently about an object that already existed,
 /// matched by its source signal. A rule edit that silently renames or re-types
 /// the model is the thing an engineer must not have to discover by eye.
@@ -271,8 +269,6 @@ fn report_changes(previous: &IfModel, fresh: &IfModel, lines: &mut Vec<ReportLin
     }
 }
 
-
-
 /// The base types the exporter can write as a platform `SW-BASE-TYPE`.
 pub(crate) fn known_base(name: &str) -> bool {
     matches!(
@@ -290,4 +286,3 @@ pub(crate) fn known_base(name: &str) -> bool {
             | "float64"
     )
 }
-

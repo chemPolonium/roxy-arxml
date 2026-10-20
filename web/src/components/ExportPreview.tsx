@@ -10,6 +10,14 @@ interface Props {
 
 export function ExportPreview({ plan, summary, busy, onExport, onSelect }: Props) {
   if (plan == null) return <div className="empty">Generate interfaces first.</div>;
+  const blocked = plan.blockers.some((blocker) => blocker.severity === "Error");
+  const nothing = plan.elements.length === 0;
+  const disabled = busy || blocked || nothing;
+  const title = blocked
+    ? "Fix the blocking problems first"
+    : nothing
+      ? "Generate interfaces first"
+      : undefined;
   return (
     <div className="export-preview">
       <div className="main-head inside">
@@ -17,16 +25,34 @@ export function ExportPreview({ plan, summary, busy, onExport, onSelect }: Props
           <h3>What will be written</h3>
           <span className="subtle">{summary}</span>
         </div>
-        <button className="primary" disabled={busy} onClick={onExport}>
+        <button className="primary" disabled={disabled} title={title} onClick={onExport}>
           Export ARXML
         </button>
       </div>
+      {nothing ? (
+        <p className="hint">
+          There is nothing to export yet. Import a matrix and generate interfaces;
+          this page will list exactly what the file will contain.
+        </p>
+      ) : (
+        <p className="hint">
+          Only the interface binding material is written: interfaces, data types and
+          the data type mapping set. The application component is built in System
+          Composer
+          {plan.mappings > 0
+            ? `; point its data type mapping reference at <package>/DataTypeMappings/RoxyDataTypeMappings for the ${plan.mappings} application data type(s).`
+            : "; no data type mapping is needed while every type is an implementation type."}
+        </p>
+      )}
       {plan.blockers.length > 0 && (
         <div className="panel">
           <h3>Blockers</h3>
           {plan.blockers.map((blocker) => (
             <div className="note tone-error" key={blocker.code + blocker.message}>
               <strong>{blocker.code}</strong> {blocker.message}
+              {blocker.suggested_action && (
+                <span className="muted"> — {blocker.suggested_action}</span>
+              )}
             </div>
           ))}
         </div>
