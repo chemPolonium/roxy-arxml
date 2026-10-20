@@ -206,22 +206,79 @@ fn every_multiplexed_variant_generates_with_a_selector_note() {
         ..Default::default()
     };
     let report = model::apply_generation(&mut project);
-    assert!(
-        report
-            .lines
-            .iter()
-            .any(|line| line.code == "RXA-2215" && line.kind == model::ReportKind::Note),
-        "{:?}",
-        report
-            .lines
-            .iter()
-            .map(|line| (&line.code, &line.reason))
-            .collect::<Vec<_>>()
-    );
+    let note = report
+        .lines
+        .iter()
+        .find(|line| line.code == "RXA-2215" && line.kind == model::ReportKind::Note)
+        .unwrap_or_else(|| {
+            panic!(
+                "{:?}",
+                report
+                    .lines
+                    .iter()
+                    .map(|line| (&line.code, &line.reason))
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert!(note.reason.contains("selector = Selector"), "{}", note.reason);
+    assert!(note.reason.contains("m0"), "{}", note.reason);
+    assert!(note.reason.contains("m1"), "{}", note.reason);
+    assert!(note.reason.contains("static = StaticSig"), "{}", note.reason);
     assert_eq!(
         project.model.elements.len(),
         4,
         "selector, both variants and the static signal generate"
+    );
+
+    let plan = model::plan_export(&project);
+    let mux = plan
+        .multiplexed
+        .first()
+        .expect("the multiplexed layout in the export preview");
+    assert_eq!(mux.name, "Mux");
+    assert_eq!(
+        mux.selector.as_ref().map(|signal| signal.name.as_str()),
+        Some("Selector")
+    );
+    let branches: Vec<(u32, bool, Vec<&str>)> = mux
+        .dynamic
+        .iter()
+        .map(|variant| {
+            (
+                variant.code,
+                variant.initial,
+                variant
+                    .signals
+                    .iter()
+                    .map(|signal| signal.name.as_str())
+                    .collect(),
+            )
+        })
+        .map(|(code, initial, mut names): (u32, bool, Vec<&str>)| {
+            names.sort_unstable();
+            (code, initial, names)
+        })
+        .collect();
+    assert_eq!(
+        branches,
+        [
+            (0, true, vec!["First", "Selector"]),
+            (1, false, vec!["Second"]),
+        ]
+    );
+    let static_names: Vec<&str> = mux
+        .static_signals
+        .iter()
+        .map(|signal| signal.name.as_str())
+        .collect();
+    assert_eq!(static_names, ["StaticSig"]);
+    assert!(
+        mux.dynamic
+            .iter()
+            .flat_map(|variant| &variant.signals)
+            .chain(mux.static_signals.iter())
+            .all(|signal| signal.exported),
+        "the parent sender must keep every child signal in the export"
     );
 }
 

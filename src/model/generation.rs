@@ -83,24 +83,21 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
     if let Some(line) = grouping_cause(rules, project) {
         lines.push(line);
     }
-    let multiplexed: Vec<&str> = project
+    for pdu in project
         .comm
         .pdus
         .iter()
         .filter(|pdu| pdu.kind == PduKind::Multiplexed)
-        .map(|pdu| pdu.name.as_str())
-        .collect();
-    if !multiplexed.is_empty() {
+    {
         lines.push(
             ReportLine::new(
                 ReportKind::Note,
                 "RXA-2215",
-                None,
-                "Multiplexed signals",
+                Some(Key::new(Kind::Pdu, pdu.id)),
+                format!("Multiplexed PDU {}", pdu.name),
                 format!(
-                    "{} multiplexed PDU(s) are exported with every variant as an element; the selector value is not yet applied as a condition. {}",
-                    multiplexed.len(),
-                    multiplexed.iter().take(3).copied().collect::<Vec<_>>().join(", ")
+                    "Every selector branch is exported as a data element; the selector value is not applied as a condition. {}",
+                    multiplex_summary(&project.comm, pdu)
                 ),
             )
             .action("Use the selector data element in the component to select the active variant."),
@@ -629,6 +626,42 @@ fn apply_type_confirmations(
         line.action = None;
         line.fix = None;
     }
+}
+
+fn multiplex_summary(comm: &Comm, pdu: &Pdu) -> String {
+    let selector = pdu
+        .selector
+        .as_ref()
+        .and_then(|selector| selector.signal)
+        .and_then(|id| comm.signal(id))
+        .map(|signal| signal.name.as_str())
+        .unwrap_or("none");
+    let mut branches = vec![];
+    let mut static_names = vec![];
+    for part in comm.multiplexed_parts(pdu.id) {
+        let names: Vec<&str> = comm
+            .pdu_direct_signal_ids(part.part)
+            .into_iter()
+            .filter_map(|id| comm.signal(id))
+            .map(|signal| signal.name.as_str())
+            .collect();
+        match part.selector_code {
+            Some(code) => branches.push(format!(
+                "m{code}{} = {}",
+                if part.initial { " (initial)" } else { "" },
+                if names.is_empty() {
+                    "—".to_string()
+                } else {
+                    names.join(", ")
+                }
+            )),
+            None => static_names.extend(names),
+        }
+    }
+    if !static_names.is_empty() {
+        branches.push(format!("static = {}", static_names.join(", ")));
+    }
+    format!("selector = {selector}; {}", branches.join("; "))
 }
 
 /// The type a signal gets: the base type the matrix named, when this tool can

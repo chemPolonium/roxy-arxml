@@ -489,9 +489,30 @@ export interface ExportPlan {
   interfaces: ExportItem[];
   elements: ExportItem[];
   types: ExportItem[];
+  multiplexed: ExportMultiplexed[];
   mappings: number;
   excluded: [Key, string, string, string][];
   blockers: Diagnostic[];
+}
+
+export interface ExportSignal {
+  key: Key;
+  name: string;
+  exported: boolean;
+}
+
+export interface ExportVariant {
+  code: number;
+  initial: boolean;
+  signals: ExportSignal[];
+}
+
+export interface ExportMultiplexed {
+  pdu: Key;
+  name: string;
+  selector: ExportSignal | null;
+  dynamic: ExportVariant[];
+  static_signals: ExportSignal[];
 }
 
 export interface PlanResponse {

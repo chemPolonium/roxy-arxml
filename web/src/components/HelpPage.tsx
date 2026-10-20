@@ -56,7 +56,9 @@ export function HelpPage() {
         their signals. The PDU editor creates a container from unframed signal PDUs
         and edits their header IDs or offsets. A Multiplexed PDU lists its static
         and dynamic child PDUs; the selector field and selector signal are edited on
-        the parent, and every dynamic variant is generated as a data element.
+        the parent, and every dynamic variant is generated as a data element. Export
+        Preview lists each selector code and its signals so the component can switch
+        on the selector value.
       </p>
       <p className="hint">
         A Compu Method can be Linear, Text Table, or Linear + Text Table. The

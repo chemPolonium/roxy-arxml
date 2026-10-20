@@ -13,11 +13,40 @@ pub struct ExportItem {
     pub detail: String,
 }
 
+/// One signal inside a multiplexed layout. `exported` says whether the current
+/// ECU selection puts it in the file.
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportSignal {
+    pub key: Key,
+    pub name: String,
+    pub exported: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportVariant {
+    pub code: u32,
+    pub initial: bool,
+    pub signals: Vec<ExportSignal>,
+}
+
+/// The layouts of one Multiplexed-I-PDU, so the preview can show which signals
+/// share a selector value.
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportMultiplexed {
+    pub pdu: Key,
+    pub name: String,
+    pub selector: Option<ExportSignal>,
+    pub dynamic: Vec<ExportVariant>,
+    pub static_signals: Vec<ExportSignal>,
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct ExportPlan {
     pub interfaces: Vec<ExportItem>,
     pub elements: Vec<ExportItem>,
     pub types: Vec<ExportItem>,
+    /// Multiplexed PDUs with their selector codes and signals.
+    pub multiplexed: Vec<ExportMultiplexed>,
     /// How many of `types` need an application type and a `DATA-TYPE-MAP`.
     /// Zero means the file carries no data type mapping set.
     pub mappings: usize,
@@ -63,7 +92,8 @@ pub fn plan_export(project: &Project) -> ExportPlan {
     for signal in &project.comm.signals {
         let unowned = project.comm.pdu_of(signal.id).is_some_and(|id| {
             project.comm.pdu(id).is_some_and(|pdu| {
-                project.comm.pdu_relation_senders(pdu.id).is_empty() && project.comm.pdu_relation_receivers(pdu.id).is_empty()
+                project.comm.pdu_senders(pdu.id).is_empty()
+                    && project.comm.pdu_receivers(pdu.id).is_empty()
             })
         });
         if unowned && !wanted_signals.contains(&signal.id) {
@@ -79,12 +109,69 @@ pub fn plan_export(project: &Project) -> ExportPlan {
             else {
                 continue;
             };
-            let touches =
-                project.comm.pdu_relation_senders(pdu.id).contains(ecu) || project.comm.pdu_relation_receivers(pdu.id).contains(ecu);
+            let touches = project.comm.pdu_senders(pdu.id).contains(ecu)
+                || project.comm.pdu_receivers(pdu.id).contains(ecu);
             if touches && !wanted_signals.contains(&signal.id) {
                 wanted_signals.push(signal.id);
             }
         }
+    }
+
+    let wanted: std::collections::HashSet<IsignalId> = wanted_signals.iter().copied().collect();
+    let export_signal = |signal: &Signal| ExportSignal {
+        key: Key::new(Kind::Signal, signal.id),
+        name: signal.name.clone(),
+        exported: wanted.contains(&signal.id),
+    };
+    for pdu in project
+        .comm
+        .pdus
+        .iter()
+        .filter(|pdu| pdu.kind == PduKind::Multiplexed)
+    {
+        let mut dynamic = vec![];
+        let mut static_signals = vec![];
+        let mut any_exported = false;
+        for part in project.comm.multiplexed_parts(pdu.id) {
+            let signals: Vec<ExportSignal> = project
+                .comm
+                .pdu_direct_signal_ids(part.part)
+                .into_iter()
+                .filter_map(|id| project.comm.signal(id))
+                .map(|signal| export_signal(signal))
+                .collect();
+            if signals.iter().any(|signal| signal.exported) {
+                any_exported = true;
+            }
+            match part.selector_code {
+                Some(code) => dynamic.push(ExportVariant {
+                    code,
+                    initial: part.initial,
+                    signals,
+                }),
+                None => static_signals.extend(signals),
+            }
+        }
+        let selector = pdu
+            .selector
+            .as_ref()
+            .and_then(|selector| selector.signal)
+            .and_then(|id| project.comm.signal(id))
+            .map(|signal| export_signal(signal));
+        if selector.as_ref().is_some_and(|signal| signal.exported) {
+            any_exported = true;
+        }
+        if !any_exported {
+            continue;
+        }
+        dynamic.sort_by_key(|variant| variant.code);
+        plan.multiplexed.push(ExportMultiplexed {
+            pdu: Key::new(Kind::Pdu, pdu.id),
+            name: pdu.name.clone(),
+            selector,
+            dynamic,
+            static_signals,
+        });
     }
 
     for signal_id in &wanted_signals {

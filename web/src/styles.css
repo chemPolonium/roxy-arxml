@@ -565,6 +565,9 @@ table.comm-grid { width: max-content; min-width: 100%; border-spacing: 0; }
 .contained-row button { padding: 2px 6px; }
 .multiplexed-row { grid-template-columns: minmax(0, 1fr) 72px 76px 26px; }
 .multiplexed-row .check { white-space: nowrap; }
+.mux-preview { margin-top: 10px; }
+.mux-preview-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.mux-signals { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 
 @media (max-width: 1040px) {
   .rules-page { grid-template-columns: 1fr; }

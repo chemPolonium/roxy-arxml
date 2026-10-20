@@ -229,6 +229,7 @@ BO_ 100 Muxed: 8 ECU_A
  SG_ First m0 : 8|8@1+ (1,0) [0|255] "" ECU_B
  SG_ Second m1 : 8|8@1+ (1,0) [0|255] "" ECU_B
  SG_ Static : 32|8@1+ (1,0) [0|255] "" ECU_B
+VAL_ 100 Selector 0 "Speed" 1 "Temperature" ;
 "#;
     let import = dbc_import::parse_text("Mux.dbc", text).expect("parse the DBC");
     assert_eq!(import.comm.signals.len(), 4);
@@ -310,10 +311,32 @@ BO_ 100 Muxed: 8 ECU_A
         1
     );
 
-    let project = crate::model::Project {
+    let mut project = crate::model::Project {
         comm: import.comm,
         ..Default::default()
     };
+    crate::model::apply_generation(&mut project);
+    let selector_signal = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "Selector")
+        .expect("the selector signal");
+    let selector_element = project
+        .model
+        .elements
+        .iter()
+        .find(|element| element.source_signal == Some(selector_signal.id))
+        .expect("the selector data element");
+    let selector_type = selector_element
+        .data_type
+        .and_then(|id| project.model.data_type(id))
+        .expect("the selector data type");
+    assert_eq!(
+        selector_type.values.len(),
+        2,
+        "the selector value labels become an enum-like text table"
+    );
     let (text, report) = crate::matrix_write::arxml(&project);
     assert!(!report.blocked(), "{}", report.headline());
     assert!(text.contains("<MULTIPLEXED-I-PDU>"), "{text}");

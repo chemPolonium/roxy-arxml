@@ -1,4 +1,4 @@
-import type { ExportPlan, Key } from "../types";
+import type { ExportPlan, ExportSignal, Key } from "../types";
 
 interface Props {
   plan: ExportPlan | null;
@@ -62,6 +62,75 @@ export function ExportPreview({ plan, summary, busy, onExport, onSelect }: Props
         <PlanGroup title="Data elements" items={plan.elements} onSelect={onSelect} />
       </div>
       <PlanGroup title="Data types" items={plan.types} onSelect={onSelect} />
+      {plan.multiplexed.length > 0 && (
+        <div className="panel">
+          <h3>Multiplexed variants</h3>
+          <p className="hint">
+            Each selector branch is written as ordinary data elements. The component
+            must use the selector value to choose the active branch.
+          </p>
+          {plan.multiplexed.map((mux) => (
+            <div className="mux-preview" key={`${mux.pdu.kind}-${mux.pdu.id}`}>
+              <div className="mux-preview-head">
+                <button className="link" onClick={() => onSelect(mux.pdu)}>
+                  {mux.name}
+                </button>
+                <span className="muted">
+                  selector:{" "}
+                  {mux.selector ? (
+                    <button
+                      className="link"
+                      onClick={() => onSelect(mux.selector!.key)}
+                    >
+                      {mux.selector.name}
+                      {!mux.selector.exported ? " (not exported)" : ""}
+                    </button>
+                  ) : (
+                    "—"
+                  )}
+                </span>
+              </div>
+              <div className="table-wrap compact">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Branch</th>
+                      <th>Signals</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {mux.dynamic.map((variant) => (
+                      <tr key={variant.code}>
+                        <td>
+                          m{variant.code}
+                          {variant.initial ? " · initial" : ""}
+                        </td>
+                        <td>
+                          <VariantSignals
+                            signals={variant.signals}
+                            onSelect={onSelect}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                    {mux.static_signals.length > 0 && (
+                      <tr>
+                        <td>static</td>
+                        <td>
+                          <VariantSignals
+                            signals={mux.static_signals}
+                            onSelect={onSelect}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {plan.excluded.length > 0 && (
         <div className="panel">
           <h3>Excluded</h3>
@@ -120,5 +189,30 @@ function PlanGroup({
         </div>
       )}
     </section>
+  );
+}
+
+function VariantSignals({
+  signals,
+  onSelect,
+}: {
+  signals: ExportSignal[];
+  onSelect: (key: Key) => void;
+}) {
+  if (signals.length === 0) return <span className="muted">—</span>;
+  return (
+    <div className="mux-signals">
+      {signals.map((signal) => (
+        <button
+          key={`${signal.key.kind}-${signal.key.id}`}
+          className="link"
+          title={signal.exported ? undefined : "Not exported for the selected ECUs"}
+          onClick={() => onSelect(signal.key)}
+        >
+          {signal.name}
+          {!signal.exported ? " (not exported)" : ""}
+        </button>
+      ))}
+    </div>
   );
 }

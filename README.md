@@ -182,8 +182,10 @@ PDU 页把 Multiplexed 父 PDU 和子 PDU 都列出来，子 PDU 的 `Frame / Co
 父 PDU 编辑器可设置选择器起始位、长度、字节序、选择器信号，并添加/移除动态和静态子 PDU、
 填写选择器 code 和 initial 标记。Frame 只映射父 PDU；子 PDU 不能直接映射 Frame，也不能同时
 属于 Container。写回时，选择器信号会在每个动态子布局中重复写出（AUTOSAR 的布局方式），模型里
-仍只保存一份映射。当前只支持一个选择器层级；生成接口时所有分支的数据元素都会生成，`RXA-2215`
-提示选择器条件尚未作为接口门控，需要在 System Composer 组件中按选择器值选择分支。
+仍只保存一份映射。当前只支持一个选择器层级；生成接口时所有分支的数据元素都会生成，DBC 中带
+`VAL_` 标签的选择器生成 TextTable 枚举类型，否则是整数类型。`RXA-2215` 按 PDU 列出选择器和
+每个 selector code 对应的信号；`Export Preview` 的 `Multiplexed variants` 面板同样按分支列出
+将写出的信号。选择器条件尚未作为接口门控，需要在 System Composer 组件中按选择器值选择分支。
 Multiple-PDU-to-Container 的动态映射不在支持范围内。
 
 Sender 是分层可多选的：
@@ -443,7 +445,7 @@ MAC/VLAN 已支持，但它们分别属于 Ethernet controller 和 physical chan
 | RXA-2212 | Needs Review | 当前分组方式这份矩阵无法满足，或帧名重复导致合并 |
 | RXA-2213 | Created | 同一基础类型按不同缩放/单位拆成多个类型 |
 | RXA-2214 | Info | 同名同编码信号在同一接口里再次出现，只生成一个元素 |
-| RXA-2215 | Info | 多路复用 PDU 的所有分支都生成数据元素；选择器条件尚未作为接口门控 |
+| RXA-2215 | Info | 多路复用 PDU 的所有分支都生成数据元素；报告按 Selector/code 列出分支信号，条件尚未门控 |
 
 ### 校验与导出
 
