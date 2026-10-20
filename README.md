@@ -74,7 +74,7 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 ## 使用流程
 
 1. `Import Matrix` 选择 ARXML/DBC（可多选），或 `Load Sample`。
-2. 在左侧页面按 Communication Matrix → Networks → ECUs → Frames → PDUs → Signal Groups → Signals → Compu Methods → Units 的顺序检查矩阵。
+2. 在左侧页面按 Communication Matrix → Networks → ECUs → Frames → PDUs → Signal Groups → Signals → Compu Methods → Base Types → Units 的顺序检查矩阵。
    Frames / PDUs / Signal Groups / Signals 页共用一条 Scope 栏，可按 Network、ECU 和
    Sent/Received 过滤；范围在页面间保持，`Clear` 清除，右侧显示 `4 of 10 frames` 这样的计数。
 3. 在 `Mapping Rules` 选择分组、命名、类型映射，设置包路径、接口前缀和排除的 PDU。
@@ -203,6 +203,13 @@ Signal 的 `Initial value (raw)` 是原始码值，写到 `I-SIGNAL/INIT-VALUE`�
 `Update bit` 写到该信号 `I-SIGNAL-TO-I-PDU-MAPPING` 的 `UPDATE-INDICATION-BIT-POSITION`，
 必须落在 PDU 内、不能压住任何信号或另一个更新位。两者都在 Signal 编辑页修改。
 
+`Base Types` 页面列出 `SW-BASE-TYPE` 目录：名称、位宽和编码按源文件保留，并显示它对应的
+平台类型和引用它的信号。Signal 编辑页的 `Base type` 下拉框从目录选择存储类型；选择后
+Signed 由编码（`2C`/`NONE`/`IEEE754`/`BOOLEAN`）决定，不能再单独修改，清空下拉框才回到
+按位宽推断。信号位宽大于所选 Base Type 的位宽时保存被拒绝。写回矩阵时只写被引用的目录项，
+名称、`BASE-TYPE-SIZE` 和 `BASE-TYPE-ENCODING` 原样保留；标准平台类型（`uint8`、`sint16`、
+`float32` 等）始终在目录中，DBC 没有声明基础类型时也能手动选择。
+
 Signal 的布局在新建和编辑时按 AUTOSAR 约束校验：一个 Signal 只映射到一个 PDU；同一 PDU 内
 任意两个信号的比特区间不得重叠（constr_3009）；信号结束位不能越过 PDU 长度（constr_3010）。
 违反时保存被拒绝，错误会指出冲突信号的名字和区间。导入的源文件不做改写；源数据本身如果重叠，
@@ -236,6 +243,8 @@ Units 和 Compu Methods 是与 Signal 同级的独立目录页：
   `UPDATE-INDICATION-BIT-POSITION`；
 - `SYSTEM-SIGNAL` 是独立对象，I-Signal 通过 `SystemSignalId` 引用它；多个 I-Signal 共享一个
   SystemSignal 就是扇出；
+- `SW-BASE-TYPE` 目录由 `BaseType` 表示（名称、位宽、编码），I-Signal 通过 `BaseTypeId`
+  引用；接口生成按编码和位宽得到平台类型，写回时保留声明本身；
 - `I-SIGNAL/INIT-VALUE` 属于 I-Signal，不属于 PDU 映射；
 - `CONTAINER-I-PDU/CONTAINED-PDU-TRIGGERING-REFS` 由 `ContainedPduMapping` 表示，记录容器、子 PDU
   以及该触发关系上的 Header ID 或 NO-HEADER 偏移；

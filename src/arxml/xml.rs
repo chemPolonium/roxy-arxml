@@ -94,8 +94,8 @@ pub(crate) fn declared_base(node: Node) -> Option<String> {
     let size = child_text(node, "BASE-TYPE-SIZE").and_then(|text| text.parse::<u32>().ok());
     let name = match child_text(node, "BASE-TYPE-ENCODING").as_deref() {
         Some("BOOLEAN") => "boolean".to_string(),
-        Some("2C") if size.is_some() => platform_number("sint", size?)?,
-        Some("NONE") if size.is_some() => platform_number("uint", size?)?,
+        Some("2C") if size.is_some() => crate::model::platform_number("sint", size?)?,
+        Some("NONE") if size.is_some() => crate::model::platform_number("uint", size?)?,
         // AUTOSAR spells this IEEE754; some matrix tools write IEE754, and the
         // declared width still says exactly which float it is.
         Some("IEEE754" | "IEE754") if size.is_some() => match size? {
@@ -108,21 +108,6 @@ pub(crate) fn declared_base(node: Node) -> Option<String> {
         _ => short_name(node),
     };
     crate::model::known_base(&name).then_some(name)
-}
-
-/// The smallest platform width that holds `bits`. `AUTOSAR_Platform` only has
-/// 8/16/32/64-bit types, while a matrix may declare a 3-bit field (`Uint3`) or a
-/// 48-bit one; the declared encoding still decides signedness and the declared
-/// width which platform type carries it, so none of this is a guess.
-pub(crate) fn platform_number(prefix: &str, bits: u32) -> Option<String> {
-    let width = match bits {
-        1..=8 => 8,
-        9..=16 => 16,
-        17..=32 => 32,
-        33..=64 => 64,
-        _ => return None,
-    };
-    Some(format!("{prefix}{width}"))
 }
 
 /// Whether an encoding name means character data rather than a number. Such a

@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use roxmltree::{Document, Node};
 
 use crate::model::{
-    ByteOrder, Comm, ContainedPduMapping, ContainedPduMappingId, ContainerHeaderType, Diagnostic,
-    Ecu, EcuId, EthernetFrame, Frame, FrameEcuRelation, FrameEcuRelationId, FrameId,
+    BaseTypeId, ByteOrder, Comm, ContainedPduMapping, ContainedPduMappingId, ContainerHeaderType,
+    Diagnostic, Ecu, EcuId, EthernetFrame, Frame, FrameEcuRelation, FrameEcuRelationId, FrameId,
     FramePduMapping, FramePduMappingId, IsignalId, IsignalPduMapping, IsignalPduMappingId, Key,
     Kind, Network, NetworkId, Pdu, PduId, PduKind, Phase, RelationRole, Severity, Signal,
     SignalGroup, SignalGroupId, SystemSignal, SystemSignalId,
@@ -198,6 +198,7 @@ pub fn parse_all(entries: &[(String, String)]) -> Result<Import, String> {
         ecu_networks: HashMap::new(),
         ecu_physical_layers: HashMap::new(),
         signal_ids: HashMap::new(),
+        base_type_ids: HashMap::new(),
         system_signal_ids: HashMap::new(),
         provenance: BTreeMap::new(),
     };
@@ -288,6 +289,8 @@ struct Reader<'a> {
     ecu_physical_layers: HashMap<EcuId, crate::model::EthernetPhysicalLayer>,
     /// The id each I-SIGNAL path got, so I-SIGNAL-GROUP members can be resolved.
     signal_ids: HashMap<String, IsignalId>,
+    /// The catalog entry each SW-BASE-TYPE path got.
+    base_type_ids: HashMap<String, BaseTypeId>,
     /// The id each SYSTEM-SIGNAL path got, so I-SIGNAL instances can share one
     /// logical signal (fan-out).
     system_signal_ids: HashMap<String, SystemSignalId>,

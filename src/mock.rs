@@ -14,8 +14,8 @@
 //! groups, reusable Units and computation methods, several networks and ECUs.
 
 use crate::model::{
-    ByteOrder, Comm, Diagnostic, Ecu, EthernetFrame, Frame, Network, Pdu, Phase, Project, Rules,
-    Severity, Signal, SignalGroup, Unit,
+    BaseType, ByteOrder, Comm, Diagnostic, Ecu, EthernetFrame, Frame, Network, Pdu, Phase,
+    Project, Rules, Severity, Signal, SignalGroup, Unit,
 };
 
 /// Signals of the sample matrix: `(name, pdu, start, length, signed, intel,
@@ -499,6 +499,11 @@ pub fn sample(source_file: Option<String>) -> Project {
 
     let mut signals = vec![];
     let mut signal_mappings = vec![];
+    let base_types = BaseType::platform_catalog();
+    let base_ids: std::collections::HashMap<&str, crate::model::BaseTypeId> = base_types
+        .iter()
+        .map(|base| (base.name.as_str(), base.id))
+        .collect();
     for (id, raw) in SIGNALS.iter().enumerate() {
         let id = id as u32;
         signals.push(Signal {
@@ -521,7 +526,12 @@ pub fn sample(source_file: Option<String>) -> Project {
                 .collect(),
             // A real matrix declares the storage type; the sample does too, so
             // generation has no bit-length guess to flag for review.
-            base_type: Some(raw.base_type.into()),
+            base_type: Some(*base_ids.get(raw.base_type).unwrap_or_else(|| {
+                panic!(
+                    "the sample's base type {} is not a platform type",
+                    raw.base_type
+                )
+            })),
             comment: raw.comment.map(Into::into),
             duplicate_of: None,
         });
@@ -679,6 +689,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             frames,
             pdus: pdu_items,
             signals,
+            base_types,
             frame_pdu_mappings: frame_mappings,
             isignal_pdu_mappings: signal_mappings,
             contained_pdu_mappings: vec![],

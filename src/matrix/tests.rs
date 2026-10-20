@@ -448,6 +448,59 @@ fn a_deleted_object_frees_its_id_from_every_list_that_holds_ids() {
 }
 
 #[test]
+fn choosing_a_base_type_sets_signedness_and_checks_width() {
+    let mut project = project();
+    let narrow = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.length == 2)
+        .cloned()
+        .expect("the sample has a 2-bit signal");
+    let sint8 = project
+        .comm
+        .base_type_by_name("sint8")
+        .expect("the platform catalog")
+        .id;
+    apply_edit(
+        &mut project,
+        Key::new(Kind::Signal, narrow.id),
+        &MatrixEdit {
+            base_type: Some(Some(sint8.get())),
+            ..Default::default()
+        },
+    )
+    .expect("a 2-bit signal fits sint8");
+    let updated = project.comm.signal(narrow.id).expect("the signal");
+    assert_eq!(updated.base_type, Some(sint8));
+    assert!(updated.signed, "the base type's encoding decides signedness");
+
+    let wide = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.length == 16)
+        .cloned()
+        .expect("the sample has a 16-bit signal");
+    let uint8 = project
+        .comm
+        .base_type_by_name("uint8")
+        .expect("the platform catalog")
+        .id;
+    let error = apply_edit(
+        &mut project,
+        Key::new(Kind::Signal, wide.id),
+        &MatrixEdit {
+            base_type: Some(Some(uint8.get())),
+            ..Default::default()
+        },
+    )
+    .expect_err("16 bits do not fit uint8");
+    assert!(error.contains("does not fit base type"), "{error}");
+    assert_eq!(project.comm.signal(wide.id).unwrap().base_type, wide.base_type);
+}
+
+#[test]
 fn a_frame_and_its_pdu_agree_in_both_directions() {
     let mut project = project();
     let pdu = project.comm.pdus[0].id;

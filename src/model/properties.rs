@@ -81,6 +81,7 @@ pub fn properties(project: &Project, key: Key) -> Vec<Group> {
         Kind::Interface => interface_properties(project, InterfaceId(key.id)),
         Kind::DataElement => element_properties(project, DataElementId(key.id)),
         Kind::DataType => type_properties(project, DataTypeId(key.id)),
+        Kind::BaseType => base_type_properties(project, BaseTypeId(key.id)),
         Kind::Unit => unit_properties(project, UnitId(key.id)),
         Kind::CompuMethod => compu_method_properties(project, CompuMethodId(key.id)),
         Kind::Rule => rules_properties(project),
@@ -231,6 +232,17 @@ fn signal_properties(project: &Project, id: IsignalId) -> Vec<Group> {
                     .comm
                     .system_signal_of(id)
                     .map(|system| Value::Text(system.name.clone()))
+                    .unwrap_or(Value::Empty),
+            ),
+            Row::new(
+                "Base type",
+                signal
+                    .base_type
+                    .and_then(|id| project.comm.base_type(id))
+                    .map(|base| Value::Ref {
+                        label: base.name.clone(),
+                        target: Key::new(Kind::BaseType, base.id),
+                    })
                     .unwrap_or(Value::Empty),
             ),
         ],
@@ -1079,6 +1091,41 @@ fn type_properties(project: &Project, id: DataTypeId) -> Vec<Group> {
         rows
     }));
     groups
+}
+
+fn base_type_properties(project: &Project, id: BaseTypeId) -> Vec<Group> {
+    let Some(base) = project.comm.base_type(id) else {
+        return vec![];
+    };
+    let used_by: Vec<(String, Key)> = project
+        .comm
+        .signals
+        .iter()
+        .filter(|signal| signal.base_type == Some(id))
+        .map(|signal| (signal.name.clone(), Key::new(Kind::Signal, signal.id)))
+        .collect();
+    vec![Group::new(
+        "General",
+        vec![
+            Row::new("Short name", Value::Text(base.name.clone())),
+            Row::new("Size", Value::Text(format!("{} bits", base.size))),
+            Row::new("Encoding", Value::Text(base.encoding.clone())),
+            Row::new(
+                "Platform type",
+                base.platform_name()
+                    .map(Value::Text)
+                    .unwrap_or(Value::Empty),
+            ),
+            Row::new(
+                "Used by",
+                if used_by.is_empty() {
+                    Value::Text("none".into())
+                } else {
+                    Value::Refs(used_by)
+                },
+            ),
+        ],
+    )]
 }
 
 fn unit_properties(project: &Project, id: UnitId) -> Vec<Group> {

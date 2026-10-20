@@ -5,7 +5,7 @@
 //! program queries: typed IDs, association records, and reverse indices. It is
 //! rebuilt from `Comm` whenever a snapshot is taken, so the two cannot drift.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -537,17 +537,22 @@ impl AutosarModel {
             );
         }
 
-        let mut base_id: HashMap<String, BaseTypeId> = HashMap::new();
-        let base_names: BTreeMap<String, ()> = comm
-            .signals
-            .iter()
-            .filter_map(|signal| signal.base_type.clone())
-            .chain(model.types.iter().map(|data_type| data_type.impl_type.clone()))
-            .map(|name| (name, ()))
-            .collect();
-        for name in base_names.keys() {
-            ensure_base(&mut store, &mut base_id, name);
+        for base in &comm.base_types {
+            store.base_types.insert(
+                base.id,
+                BaseTypeRecord {
+                    id: base.id,
+                    name: base.name.clone(),
+                    size_bits: base.size,
+                    encoding: base.encoding.clone(),
+                },
+            );
         }
+        let base_by_platform: HashMap<String, BaseTypeId> = comm
+            .base_types
+            .iter()
+            .filter_map(|base| base.platform_name().map(|platform| (platform, base.id)))
+            .collect();
         for data_type in &model.types {
             let unit = data_type.unit.as_deref().and_then(|display| {
                 comm.units
@@ -591,7 +596,7 @@ impl AutosarModel {
                     id: ImplementationDataTypeId(data_type.id.get()),
                     name: data_type.name.clone(),
                     category: "VALUE".into(),
-                    base_type: base_id.get(&data_type.impl_type).copied(),
+                    base_type: base_by_platform.get(&data_type.impl_type).copied(),
                 },
             );
         }
@@ -784,30 +789,8 @@ impl AutosarModel {
     }
 }
 
-fn ensure_base(
-    store: &mut AutosarModel,
-    base_id: &mut HashMap<String, BaseTypeId>,
-    name: &str,
-) -> BaseTypeId {
-    if let Some(id) = base_id.get(name) {
-        return *id;
-    }
-    let id = BaseTypeId(store.base_types.len() as u32);
-    let (size_bits, encoding) = base_shape(name);
-    store.base_types.insert(
-        id,
-        BaseTypeRecord {
-            id,
-            name: name.to_string(),
-            size_bits,
-            encoding,
-        },
-    );
-    base_id.insert(name.to_string(), id);
-    id
-}
-
-fn parse_rate(cluster: &str) -> Option<u64> {    let mut words = cluster.split_whitespace();
+fn parse_rate(cluster: &str) -> Option<u64> {
+    let mut words = cluster.split_whitespace();
     while let Some(word) = words.next() {
         if let Ok(rate) = word.trim_matches(',').parse::<u64>()
             && words.next().is_some_and(|unit| unit == "bit/s")
@@ -816,22 +799,6 @@ fn parse_rate(cluster: &str) -> Option<u64> {    let mut words = cluster.split_w
         }
     }
     None
-}
-
-fn base_shape(name: &str) -> (u32, String) {
-    let (prefix, bits) = if let Some(bits) = name.strip_prefix("uint") {
-        ("NONE", bits)
-    } else if let Some(bits) = name.strip_prefix("sint") {
-        ("2C", bits)
-    } else {
-        return match name {
-            "boolean" => (1, "BOOLEAN".into()),
-            "float32" => (32, "IEEE754".into()),
-            "float64" => (64, "IEEE754".into()),
-            _ => (0, "NONE".into()),
-        };
-    };
-    (bits.parse().unwrap_or(0), prefix.into())
 }
 
 fn physical_range(signals: &[&Signal]) -> (Option<f64>, Option<f64>) {

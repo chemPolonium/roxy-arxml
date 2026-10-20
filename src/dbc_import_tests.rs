@@ -149,7 +149,13 @@ fn a_dbc_becomes_frames_pdus_and_signals() {
         .iter()
         .find(|signal| signal.name == "FloatValue")
         .expect("the float signal");
-    assert_eq!(float.base_type.as_deref(), Some("float32"));
+    assert_eq!(
+        float
+            .base_type
+            .and_then(|id| comm.base_type(id))
+            .map(|base| base.name.as_str()),
+        Some("float32")
+    );
 
     assert_eq!(comm.groups.len(), 1);
     let group = &comm.groups[0];
@@ -337,7 +343,13 @@ fn a_dbc_feeds_both_exports() {
         .iter()
         .find(|signal| signal.name == "FloatValue")
         .expect("the float signal");
-    assert_eq!(float.base_type.as_deref(), Some("float32"));
+    assert_eq!(
+        float
+            .base_type
+            .and_then(|id| back.comm.base_type(id))
+            .map(|base| base.name.as_str()),
+        Some("float32")
+    );
 }
 
 fn frame_named<'a>(import: &'a crate::arxml::Import, name: &str) -> &'a crate::model::Frame {

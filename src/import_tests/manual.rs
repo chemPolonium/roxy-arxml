@@ -1,6 +1,7 @@
 //! Documentation and base-type guards over every code the tool raises.
 
 use super::*;
+use crate::model;
 
 /// The `RXA-` codes in a report line are how the operator looks an explanation up,
 /// so the manual and the code have to name the same set: nothing undocumented in
@@ -154,9 +155,32 @@ fn the_real_matrix_declares_every_numeric_base_type() {
     assert!(
         import
             .comm
+            .base_types
+            .iter()
+            .any(|base| base.name == "uint16" && base.size == 16 && base.encoding == "NONE"),
+        "the catalog keeps the declared name, width and encoding"
+    );
+    assert!(
+        import
+            .comm
+            .base_types
+            .iter()
+            .all(|base| !base.name.contains("iso_8859")),
+        "character arrays are not numeric storage types"
+    );
+    assert!(
+        import
+            .comm
             .signals
             .iter()
-            .any(|signal| signal.base_type.as_deref() == Some("uint16")),
+            .any(|signal| {
+                signal
+                    .base_type
+                    .and_then(|id| import.comm.base_type(id))
+                    .and_then(model::BaseType::platform_name)
+                    .as_deref()
+                    == Some("uint16")
+            }),
         "the 16-bit signals must come back as uint16"
     );
     assert!(

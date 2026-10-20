@@ -600,6 +600,52 @@ async fn units_and_compu_methods_are_first_class_catalog_entries() {
 }
 
 #[tokio::test]
+async fn a_signal_selects_a_base_type_from_the_catalog() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let base = sample["comm"]["base_types"]
+        .as_array()
+        .expect("base types")
+        .iter()
+        .find(|base| base["name"] == "sint8")
+        .expect("the platform catalog");
+    let base_id = base["id"].as_u64().expect("base type id");
+    assert_eq!(base["size"], 8);
+    assert_eq!(base["encoding"], "2C");
+
+    let rows = inspect_rows(&app, "BaseType", base_id).await;
+    assert_eq!(
+        inspect_row(&rows, "Platform type")["value"]["Text"],
+        json!("sint8")
+    );
+
+    let signal = sample["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["length"] == 2)
+        .expect("a narrow signal");
+    let signal_id = signal["id"].as_u64().expect("signal id");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Signal", "id": signal_id, "edit": {"base_type": base_id}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, after) = call(&app, Method::GET, "/api/state", Value::Null).await;
+    let stored = after["comm"]["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .find(|signal| signal["id"] == signal_id)
+        .expect("the signal");
+    assert_eq!(stored["base_type"], "sint8");
+    assert_eq!(stored["signed"], true);
+}
+
+#[tokio::test]
 async fn a_frame_can_be_remapped_and_its_sender_receivers_edited() {
     let app = app();
     let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;

@@ -35,6 +35,9 @@ pub struct MatrixEdit {
     /// The catalog entry this signal should use. The fields above remain the
     /// editable cache; the server links the entry after applying them.
     pub compu_method: Option<u32>,
+    /// `Some(None)` clears the base type; `None` leaves it alone.
+    #[serde(default, deserialize_with = "double_option")]
+    pub base_type: Option<Option<u32>>,
     /// `Some(None)` clears the unit; `None` leaves it alone.
     #[serde(default, deserialize_with = "double_option")]
     pub unit: Option<Option<String>>,
@@ -493,6 +496,38 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
                 .map(|unit| unit.display_name.clone())
         })
     });
+    let selected_base = match edit.base_type {
+        Some(Some(id)) => Some(
+            project
+                .comm
+                .base_type(crate::model::BaseTypeId(id))
+                .cloned()
+                .ok_or_else(|| "That base type is not in the catalog.".to_string())?,
+        ),
+        Some(None) => None,
+        None => signal
+            .base_type
+            .and_then(|id| project.comm.base_type(id))
+            .cloned(),
+    };
+    if let Some(base) = &selected_base {
+        if base.platform_name().is_none() {
+            return Err(format!(
+                "Base type {} is not a numeric type this tool can generate.",
+                base.name
+            ));
+        }
+        if base.size < length {
+            return Err(format!(
+                "Signal length {length} bit(s) does not fit base type {} ({} bits).",
+                base.name, base.size
+            ));
+        }
+    }
+    let signed = selected_base
+        .as_ref()
+        .map(crate::model::BaseType::is_signed)
+        .unwrap_or_else(|| edit.signed.unwrap_or(signal.signed));
     let update_bit = match &edit.update_bit {
         Some(value) => *value,
         None => mapping.update_bit,
@@ -505,12 +540,7 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
         None => signal.init_value,
     };
     if let Some(value) = init_value {
-        validate_init_value(
-            &signal,
-            edit.signed.unwrap_or(signal.signed),
-            length,
-            value,
-        )?;
+        validate_init_value(selected_base.as_ref(), signed, length, value)?;
     }
     let system_signal_name = match &edit.system_signal {
         Some(value) => value.clone(),
@@ -549,14 +579,13 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
     if let Some(item) = project.comm.signal_mut(key.id) {
         item.length = length;
         item.init_value = init_value;
-        if let Some(signed) = edit.signed {
-            item.signed = signed;
-        }
+        item.signed = signed;
         item.factor = factor;
         item.offset = edit.offset.unwrap_or(signal.offset);
         item.min = min;
         item.max = max;
         item.values = values;
+        item.base_type = selected_base.as_ref().map(|base| base.id);
         if let Some(unit) = &edit.unit {
             item.unit = unit
                 .clone()
@@ -595,7 +624,7 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
 /// The raw values a stated bit width can represent. An integer I-Signal's initial
 /// value is a raw code, so it has to fit the same width as the signal.
 fn validate_init_value(
-    signal: &Signal,
+    base: Option<&crate::model::BaseType>,
     signed: bool,
     length: u32,
     value: f64,
@@ -603,9 +632,8 @@ fn validate_init_value(
     if !value.is_finite() {
         return Err("The initial value must be a finite number.".into());
     }
-    if signal
-        .base_type
-        .as_deref()
+    if base
+        .and_then(crate::model::BaseType::platform_name)
         .is_some_and(|base| base.starts_with("float"))
     {
         return Ok(());

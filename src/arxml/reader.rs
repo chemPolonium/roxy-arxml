@@ -151,6 +151,7 @@ impl<'a> Reader<'a> {
         self.read_frame_pdus(&mut comm, &frame_ids, &pdu_ids);
         self.read_pdu_mappings(&mut comm, &pdu_ids);
         self.wire_directions(&mut comm, &pdu_ids, &ecu_ids);
+        self.read_base_types(&mut comm);
         self.read_signals(&mut comm, &pdu_ids);
         self.read_signal_ports(&mut comm);
         self.read_signal_groups(&mut comm);
@@ -392,6 +393,25 @@ impl<'a> Reader<'a> {
                 );
                 None
             }
+        }
+    }
+
+    /// Build the `SW-BASE-TYPE` catalog before signals reference it. Only numeric
+    /// declarations this tool can express as an interface type enter the catalog;
+    /// a character array stays outside and keeps the bit-length fallback.
+    fn read_base_types(&mut self, comm: &mut Comm) {
+        for (path, node) in self.nodes("SW-BASE-TYPE") {
+            let Some(platform) = declared_base(node) else {
+                continue;
+            };
+            let (default_size, default_encoding) = crate::model::platform_shape(&platform);
+            let size = number(node, "BASE-TYPE-SIZE")
+                .map(|size| size as u32)
+                .unwrap_or(default_size);
+            let encoding = child_text(node, "BASE-TYPE-ENCODING")
+                .unwrap_or_else(|| default_encoding.to_string());
+            let id = comm.ensure_base_type(&short_name(node), size, &encoding);
+            self.base_type_ids.insert(path, id);
         }
     }
 

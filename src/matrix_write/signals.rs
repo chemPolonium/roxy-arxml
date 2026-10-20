@@ -38,12 +38,12 @@ impl<'a> MatrixWriter<'a> {
             if signal.base_type.is_none() {
                 undeclared += 1;
             }
-            let base = platform_base(signal);
-            self.used_bases.insert(base.clone());
+            let key = base_key(self.comm, signal);
+            let base = &self.base_short[&key];
             let _ = write!(
                 xml,
                 "  <NETWORK-REPRESENTATION-PROPS>\n    <SW-DATA-DEF-PROPS-VARIANTS>\n      <SW-DATA-DEF-PROPS-CONDITIONAL>\n        <BASE-TYPE-REF DEST=\"SW-BASE-TYPE\">/Matrix/BaseTypes/{}</BASE-TYPE-REF>\n      </SW-DATA-DEF-PROPS-CONDITIONAL>\n    </SW-DATA-DEF-PROPS-VARIANTS>\n  </NETWORK-REPRESENTATION-PROPS>\n",
-                escape(&base)
+                escape(base)
             );
             let _ = write!(
                 xml,
@@ -204,11 +204,24 @@ impl<'a> MatrixWriter<'a> {
     }
 
     pub(super) fn write_base_types(&mut self) {
-        for base in self.used_bases.clone() {
-            let (size, encoding) = base_shape(&base);
+        for key in self.used_bases.clone() {
+            let Some(short) = self.base_short.get(&key).cloned() else {
+                continue;
+            };
+            let (size, encoding) = match &key {
+                BaseKey::Catalog(id) => self
+                    .comm
+                    .base_type(*id)
+                    .map(|base| (base.size, base.encoding.clone()))
+                    .unwrap_or((8, "NONE".into())),
+                BaseKey::Platform(name) => {
+                    let (size, encoding) = crate::model::platform_shape(name);
+                    (size, encoding.to_string())
+                }
+            };
             let xml = format!(
                 "<SW-BASE-TYPE>\n  <SHORT-NAME>{}</SHORT-NAME>\n  <CATEGORY>FIXED_LENGTH</CATEGORY>\n  <BASE-TYPE-SIZE>{size}</BASE-TYPE-SIZE>\n  <BASE-TYPE-ENCODING>{encoding}</BASE-TYPE-ENCODING>\n</SW-BASE-TYPE>",
-                escape(&base)
+                escape(&short)
             );
             self.tree.push(&["Matrix", "BaseTypes"], xml);
         }

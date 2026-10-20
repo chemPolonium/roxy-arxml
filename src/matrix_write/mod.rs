@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use crate::export::{enum_label, escape, identifier};
+use crate::export::{enum_label, escape, identifier, identifier_ok};
 use crate::model::{
     ByteOrder, Comm, ContainedPduMapping, ContainerHeaderType, EcuId, FrameId, IsignalId, Key,
     Kind, NetworkId, Pdu, PduId, PduKind, Project, ReportKind, ReportLine, Signal, SignalGroupId,
@@ -115,6 +115,11 @@ struct Names {
 }
 
 impl Names {
+    /// Keep an already valid ARXML identifier unchanged when it is still free.
+    fn reserve(&mut self, wanted: &str) -> bool {
+        self.taken.insert(wanted.to_ascii_lowercase())
+    }
+
     /// `wanted` made into an ARXML identifier; when that name is already taken,
     /// `hint` (usually the object id) and then a counter keep them apart.
     fn unique(&mut self, wanted: &str, hint: &str) -> String {
@@ -147,7 +152,9 @@ struct MatrixWriter<'a> {
     lines: Vec<ReportLine>,
     blocked: bool,
     written_groups: usize,
-    used_bases: BTreeSet<String>,
+    used_bases: BTreeSet<BaseKey>,
+    base_names: Names,
+    base_short: HashMap<BaseKey, String>,
     units: BTreeMap<String, String>,
     unit_names: Names,
     pdu_names: Names,

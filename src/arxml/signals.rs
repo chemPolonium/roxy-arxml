@@ -222,7 +222,10 @@ impl<'a> Reader<'a> {
                 unit: scaling.2,
                 compu_method: None,
                 values,
-                base_type: declared,
+                base_type: base_path
+                    .as_deref()
+                    .and_then(|path| self.base_type_ids.get(path))
+                    .copied(),
                 comment: comment(node),
                 duplicate_of,
             });

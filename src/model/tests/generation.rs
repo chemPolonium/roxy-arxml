@@ -17,7 +17,7 @@ fn add_door_twins(project: &mut Project) -> [IsignalId; 2] {
         twin.id = id;
         twin.name = "DoorLockStatus".into();
         twin.length = length;
-        twin.base_type = Some("uint8".into());
+        twin.base_type = project.comm.ensure_platform_base("uint8");
         twin.duplicate_of = None;
         project.comm.signals.push(twin);
         project.comm.isignal_pdu_mappings.push(IsignalPduMapping {
@@ -214,8 +214,19 @@ fn only_an_undeclared_base_type_is_flagged() {
     }
 
     let mut project = sample();
-    for signal in &mut project.comm.signals {
-        signal.base_type = Some(base_for(signal.length).into());
+    let bases: Vec<Option<BaseTypeId>> = project
+        .comm
+        .signals
+        .iter()
+        .map(|signal| {
+            project
+                .comm
+                .base_type_by_name(base_for(signal.length))
+                .map(|base| base.id)
+        })
+        .collect();
+    for (signal, base) in project.comm.signals.iter_mut().zip(bases) {
+        signal.base_type = base;
     }
     let declared = preview_generation(&project);
     let asked: Vec<&str> = declared

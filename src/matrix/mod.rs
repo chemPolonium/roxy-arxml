@@ -18,9 +18,9 @@ use std::collections::BTreeSet;
 
 pub use crate::model::Key;
 use crate::model::{
-    ByteOrder, Comm, Ecu, EcuId, Frame, FrameId, FramePduMappingId, IsignalId, IsignalPduMappingId,
-    Kind, Network, NetworkId, Pdu, PduId, Project, Signal, SignalGroup, SignalGroupId,
-    SystemSignalId,
+    BaseTypeId, ByteOrder, Comm, Ecu, EcuId, Frame, FrameId, FramePduMappingId, IsignalId,
+    IsignalPduMappingId, Kind, Network, NetworkId, Pdu, PduId, Project, Signal, SignalGroup,
+    SignalGroupId, SystemSignalId,
 };
 
 /// The matrix object kinds, named the way the operator sees them.
@@ -268,6 +268,8 @@ pub fn repair(project: &mut Project) -> Vec<String> {
     let frame_ids: BTreeSet<FrameId> = project.comm.frames.iter().map(|f| f.id).collect();
     let group_ids: BTreeSet<SignalGroupId> = project.comm.groups.iter().map(|g| g.id).collect();
     let signal_ids: BTreeSet<IsignalId> = project.comm.signals.iter().map(|s| s.id).collect();
+    let base_type_ids: BTreeSet<BaseTypeId> =
+        project.comm.base_types.iter().map(|b| b.id).collect();
 
     let comm = &mut project.comm;
     comm.ecu_network_relations
@@ -326,6 +328,18 @@ pub fn repair(project: &mut Project) -> Vec<String> {
     });
     comm.signal_group_members
         .retain(|member| signal_ids.contains(&member.isignal));
+    for signal in &mut comm.signals {
+        if signal
+            .base_type
+            .is_some_and(|id| !base_type_ids.contains(&id))
+        {
+            notes.push(format!(
+                "signal {} no longer points at a base type",
+                signal.name
+            ));
+            signal.base_type = None;
+        }
+    }
     // A signal whose duplicate it deleted is no longer a duplicate of anything.
     for signal in &mut comm.signals {
         if signal

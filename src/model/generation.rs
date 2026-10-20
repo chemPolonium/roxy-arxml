@@ -166,7 +166,8 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
             describe_grouping(rules.grouping),
         );
 
-        let (type_name, size_bits, declared) = candidate_type(signal, rules.preserve_signal_width);
+        let (type_name, size_bits, declared) =
+            candidate_type(&project.comm, signal, rules.preserve_signal_width);
         let review = !declared && rules.type_mapping == TypeMapping::Conservative;
         let type_id = build.data_type(&type_name, size_bits, review, signal);
 
@@ -603,7 +604,7 @@ fn apply_type_confirmations(
 /// The type a signal gets: the base type the matrix named, when this tool can
 /// write it as a platform type; otherwise a guess from the bit length. The third
 /// value says which of the two it was - only a guess is worth asking about.
-fn candidate_type(signal: &Signal, preserve_width: bool) -> (String, u32, bool) {
+fn candidate_type(comm: &Comm, signal: &Signal, preserve_width: bool) -> (String, u32, bool) {
     if preserve_width && signal.length > 1 && signal.length <= 64 {
         let name = format!(
             "{}{}",
@@ -612,8 +613,13 @@ fn candidate_type(signal: &Signal, preserve_width: bool) -> (String, u32, bool) 
         );
         return (name, signal.length, true);
     }
-    if let Some(base) = signal.base_type.as_deref().filter(|base| known_base(base)) {
-        return (base.to_string(), name_bits(base), true);
+    if let Some(base) = signal
+        .base_type
+        .and_then(|id| comm.base_type(id))
+        .and_then(BaseType::platform_name)
+        .filter(|base| known_base(base))
+    {
+        return (base.clone(), name_bits(&base), true);
     }
     let name = if signal.length <= 1 {
         "boolean"

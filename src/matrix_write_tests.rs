@@ -48,16 +48,16 @@ fn signal_shape(signal: &model::Signal, comm: &model::Comm) -> String {
         signal.offset,
         signal.unit.clone().unwrap_or_default(),
         signal.values,
-        expected_base(signal),
+        expected_base(comm, signal),
         signal.comment
     )
 }
 
 /// The base type the file must state: the declared one, or the one the writer
 /// chooses from width and sign for a signal that stated none.
-fn expected_base(signal: &model::Signal) -> String {
-    if let Some(base) = &signal.base_type {
-        return base.clone();
+fn expected_base(comm: &model::Comm, signal: &model::Signal) -> String {
+    if let Some(base) = signal.base_type.and_then(|id| comm.base_type(id)) {
+        return base.name.clone();
     }
     if signal.length <= 1 {
         return "boolean".into();
@@ -110,6 +110,57 @@ fn a_can_fd_frame_writes_its_frame_support() {
         .find(|frame| frame.name == "EngineStatus")
         .expect("EngineStatus");
     assert!(!engine.can_fd, "a classic CAN frame stays classic");
+}
+
+#[test]
+fn a_declared_base_type_keeps_its_name_and_shape_on_the_way_back() {
+    let mut project = sample();
+    let id = project
+        .comm
+        .ensure_base_type("BaseType_Uint3_BE", 3, "NONE");
+    let signal_id = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.length <= 3)
+        .expect("the sample has a narrow signal")
+        .id;
+    let signal_name = project.comm.signal(signal_id).expect("the signal").name.clone();
+    project
+        .comm
+        .signal_mut(signal_id)
+        .expect("the signal")
+        .base_type = Some(id);
+
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(
+        text.contains("<SHORT-NAME>BaseType_Uint3_BE</SHORT-NAME>"),
+        "{text}"
+    );
+    assert!(text.contains("<BASE-TYPE-SIZE>3</BASE-TYPE-SIZE>"), "{text}");
+    assert!(
+        text.contains(
+            "<BASE-TYPE-REF DEST=\"SW-BASE-TYPE\">/Matrix/BaseTypes/BaseType_Uint3_BE</BASE-TYPE-REF>"
+        ),
+        "{text}"
+    );
+
+    let back = arxml::parse_all(&[("written.arxml".to_string(), text)]).expect("read it back");
+    let base = back
+        .comm
+        .base_types
+        .iter()
+        .find(|base| base.name == "BaseType_Uint3_BE")
+        .expect("the declared base type");
+    assert_eq!((base.size, base.encoding.as_str()), (3, "NONE"));
+    let signal = back
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == signal_name)
+        .expect("the signal");
+    assert_eq!(signal.base_type, Some(base.id));
 }
 
 #[test]
@@ -473,7 +524,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         unit: Some("fps".into()),
         compu_method: None,
         values: vec![],
-        base_type: Some("uint8".into()),
+        base_type: Some(model::BaseTypeId(2)),
         comment: None,
         duplicate_of: None,
     }];
@@ -905,7 +956,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 unit: None,
                 compu_method: None,
                 values: vec![],
-                base_type: Some("uint8".into()),
+                base_type: Some(model::BaseTypeId(2)),
                 comment: None,
                 duplicate_of: None,
             },
@@ -923,7 +974,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 unit: None,
                 compu_method: None,
                 values: vec![],
-                base_type: Some("uint8".into()),
+                base_type: Some(model::BaseTypeId(2)),
                 comment: None,
                 duplicate_of: None,
             },
@@ -945,6 +996,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
             },
         ],
         contained_pdu_mappings: vec![],
+        base_types: model::BaseType::platform_catalog(),
         isignal_pdu_mappings: vec![
             model::IsignalPduMapping {
                 id: model::IsignalPduMappingId(0),
@@ -953,7 +1005,8 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 start_bit: 0,
                 byte_order: ByteOrder::MostSignificantFirst,
                 update_bit: Some(15),
-            },            model::IsignalPduMapping {
+            },
+            model::IsignalPduMapping {
                 id: model::IsignalPduMappingId(1),
                 isignal: model::IsignalId(1),
                 pdu: model::PduId(1),

@@ -1,7 +1,7 @@
 //! Package rendering and the small number/name helpers every package uses.
 
 use super::*;
-use crate::model::{EthernetPhysicalLayer, Network};
+use crate::model::{BaseTypeId, EthernetPhysicalLayer, Network};
 
 pub(super) fn render_package(name: &str, tree: &Tree, depth: usize, out: &mut String) {
     let pad = "  ".repeat(depth);
@@ -27,13 +27,27 @@ pub(super) fn render_package(name: &str, tree: &Tree, depth: usize, out: &mut St
     let _ = writeln!(out, "{pad}</AR-PACKAGE>");
 }
 
-/// The storage type the matrix states, or the one the generator would choose
-/// for a signal that states none. AUTOSAR has no signedness outside a base type,
-/// so writing a type is the only way to carry an edited sign into the file.
-pub(super) fn platform_base(signal: &Signal) -> String {
-    if let Some(base) = &signal.base_type {
-        return base.clone();
+/// The BaseType a written signal references. A catalog entry keeps the matrix's
+/// own declaration; a signal that states no base type gets the platform type the
+/// generator would choose, defined locally in the written file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum BaseKey {
+    Catalog(BaseTypeId),
+    Platform(String),
+}
+
+pub(super) fn base_key(comm: &Comm, signal: &Signal) -> BaseKey {
+    if let Some(base) = signal.base_type.and_then(|id| comm.base_type(id)) {
+        return BaseKey::Catalog(base.id);
     }
+    let platform = platform_base_name(signal);
+    comm.base_type_by_platform(&platform)
+        .map(|base| BaseKey::Catalog(base.id))
+        .unwrap_or(BaseKey::Platform(platform))
+}
+
+/// The storage type the generator would choose for a signal that states none.
+pub(super) fn platform_base_name(signal: &Signal) -> String {
     if signal.length <= 1 {
         return "boolean".to_string();
     }
@@ -47,27 +61,6 @@ pub(super) fn platform_base(signal: &Signal) -> String {
         64
     };
     format!("{}{width}", if signal.signed { "sint" } else { "uint" })
-}
-
-/// `(BASE-TYPE-SIZE, BASE-TYPE-ENCODING)` for a canonical platform type.
-pub(super) fn base_shape(base: &str) -> (u32, &'static str) {
-    if base == "boolean" {
-        return (8, "BOOLEAN");
-    }
-    let size = base
-        .chars()
-        .filter(|ch| ch.is_ascii_digit())
-        .collect::<String>()
-        .parse()
-        .unwrap_or(8);
-    let encoding = if base.starts_with("sint") {
-        "2C"
-    } else if base.starts_with("float") {
-        "IEEE754"
-    } else {
-        "NONE"
-    };
-    (size, encoding)
 }
 
 /// The bit rate a model cluster text carries, when it has one: the reader stores

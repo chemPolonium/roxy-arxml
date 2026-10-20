@@ -148,6 +148,14 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [compuMethodId, setCompuMethodId] = useState(
     signal?.compu_method != null ? String(signal.compu_method) : "",
   );
+  const [baseTypeId, setBaseTypeId] = useState(() =>
+    signal?.base_type != null
+      ? String(
+          snapshot.comm.base_types.find((base) => base.name === signal.base_type)?.id ??
+            "",
+        )
+      : "",
+  );
   const [networkId, setNetworkId] = useState(
     frame?.network != null
       ? String(frame.network)
@@ -342,6 +350,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.max = num(max, "Maximum");
       edit.signed = signed;
       edit.byte_order = byteOrder;
+      edit.base_type = baseTypeId === "" ? null : Number(baseTypeId);
       if (compuMethodId === "") {
         // Raw encoding: reset the cache explicitly. Sync then links a raw method.
         edit.factor = 1;
@@ -610,10 +619,38 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 />
               </label>
               <h3 className="frame-section-title span-2">Encoding</h3>
+              <label className="field span-2">
+                <span>Base type</span>
+                <select
+                  value={baseTypeId}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    setBaseTypeId(value);
+                    const base = snapshot.comm.base_types.find(
+                      (item) => String(item.id) === value,
+                    );
+                    if (base) setSigned(base.encoding === "2C");
+                  }}
+                >
+                  <option value="">Not declared (chosen from width)</option>
+                  {snapshot.comm.base_types.map((base) => (
+                    <option value={base.id} key={base.id}>
+                      {base.name} · {base.size} bit · {base.encoding}
+                    </option>
+                  ))}
+                </select>
+                {baseTypeId !== "" && (
+                  <span className="inline-note">
+                    Signedness comes from the selected base type; clear it to edit
+                    Signed.
+                  </span>
+                )}
+              </label>
               <label className="check">
                 <input
                   type="checkbox"
                   checked={signed}
+                  disabled={baseTypeId !== ""}
                   onChange={(event) =>
                     setSigned((event.currentTarget as HTMLInputElement).checked)
                   }

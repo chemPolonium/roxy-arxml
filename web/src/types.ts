@@ -8,6 +8,7 @@ export type Kind =
   | "Interface"
   | "DataElement"
   | "DataType"
+  | "BaseType"
   | "Unit"
   | "CompuMethod"
   | "Rule";
@@ -124,6 +125,13 @@ export interface SystemSignal {
   name: string;
 }
 
+export interface BaseType {
+  id: number;
+  name: string;
+  size: number;
+  encoding: string;
+}
+
 export interface SignalGroup {
   id: number;
   name: string;
@@ -137,6 +145,7 @@ export interface Comm {
   frames: Frame[];
   pdus: Pdu[];
   signals: Signal[];
+  base_types: BaseType[];
   system_signals: SystemSignal[];
   groups: SignalGroup[];
   units: Unit[];
@@ -264,6 +273,7 @@ export interface MatrixEdit {  name?: string;
   values?: [number, string][];
   unit?: string | null;
   compu_method?: number | null;
+  base_type?: number | null;
   frame?: number | null;
   sender?: number;
   senders?: number[];

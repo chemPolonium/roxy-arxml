@@ -24,6 +24,7 @@ export type PageId =
   | "types"
   | "units"
   | "compumethods"
+  | "basetypes"
   | "export"
   | "rules"
   | "help";
@@ -38,6 +39,7 @@ export const PAGES: { id: PageId; label: string; kind?: Kind }[] = [
   { id: "groups", label: "Signal Groups", kind: "SignalGroup" },
   { id: "signals", label: "Signals", kind: "Signal" },
   { id: "compumethods", label: "Compu Methods", kind: "CompuMethod" },
+  { id: "basetypes", label: "Base Types", kind: "BaseType" },
   { id: "units", label: "Units", kind: "Unit" },
   { id: "interfaces", label: "Interfaces", kind: "Interface" },
   { id: "elements", label: "Data Elements", kind: "DataElement" },
@@ -72,6 +74,8 @@ export function kindLabel(kind: Kind): string {
       return "PDU";
     case "Unit":
       return "Unit";
+    case "BaseType":
+      return "Base Type";
     case "CompuMethod":
       return "Compu Method";
     case "SignalGroup":
@@ -147,6 +151,8 @@ export function countFor(snapshot: Snapshot, page: PageId): number {
       return counts.types;
     case "units":
       return snapshot.comm.units.length;
+    case "basetypes":
+      return snapshot.comm.base_types.length;
     case "compumethods":
       return snapshot.comm.compu_methods.length;
     case "overview":
@@ -642,6 +648,44 @@ export function tableFor(
           };
         }),
       };
+    case "basetypes":
+      return {
+        columns: [
+          { label: "Name" },
+          { label: "Size" },
+          { label: "Encoding" },
+          { label: "Platform type" },
+          { label: "Used by" },
+        ],
+        rows: comm.base_types.map((base) => {
+          const width = [8, 16, 32, 64].find((size) => size >= base.size) ?? 64;
+          const platform =
+            base.encoding === "BOOLEAN"
+              ? "boolean"
+              : base.encoding === "2C"
+                ? `sint${width}`
+                : base.encoding === "NONE"
+                  ? `uint${width}`
+                  : base.encoding === "IEEE754" || base.encoding === "IEE754"
+                    ? base.size === 32
+                      ? "float32"
+                      : base.size === 64
+                        ? "float64"
+                        : "—"
+                    : "—";
+          const used = comm.signals.filter((signal) => signal.base_type === base.name).length;
+          return {
+            key: { kind: "BaseType", id: base.id },
+            cells: [
+              { text: base.name, mono: true },
+              { text: `${base.size} bit`, right: true },
+              { text: base.encoding, mono: true },
+              { text: platform, mono: true },
+              { text: `${used}`, count: used, usedBy: { kind: "BaseType", id: base.id } },
+            ],
+          };
+        }),
+      };
     case "units":
       return {
         columns: [
@@ -651,8 +695,7 @@ export function tableFor(
           { label: "Factor SI" },
           { label: "Offset SI" },
           { label: "Used by" },
-        ],
-        rows: comm.units.map((unit) => {
+        ],        rows: comm.units.map((unit) => {
           const used = comm.compu_methods.filter((method) => method.unit === unit.id).length;
           return {
             key: { kind: "Unit", id: unit.id },

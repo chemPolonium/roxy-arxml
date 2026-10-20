@@ -34,6 +34,7 @@ pub enum Kind {
     Interface,
     DataElement,
     DataType,
+    BaseType,
     Unit,
     CompuMethod,
     Rule,
@@ -326,6 +327,98 @@ pub struct SystemSignal {
     pub name: String,
 }
 
+/// `SW-BASE-TYPE`: the physical storage of network signals. The short name is
+/// what the matrix author called it; size and encoding decide the platform type
+/// the interface side can use.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BaseType {
+    pub id: BaseTypeId,
+    pub name: String,
+    /// `BASE-TYPE-SIZE` in bits.
+    pub size: u32,
+    /// `BASE-TYPE-ENCODING`, kept as declared (`NONE`, `2C`, `IEEE754`...).
+    pub encoding: String,
+}
+
+impl BaseType {
+    /// The standard AUTOSAR platform types this tool can generate interfaces for.
+    pub fn platform_catalog() -> Vec<Self> {
+        const NAMES: [&str; 11] = [
+            "boolean", "sint8", "uint8", "sint16", "uint16", "sint32", "uint32", "sint64",
+            "uint64", "float32", "float64",
+        ];
+        NAMES
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let (size, encoding) = platform_shape(name);
+                Self {
+                    id: BaseTypeId(index as u32),
+                    name: (*name).into(),
+                    size,
+                    encoding: encoding.into(),
+                }
+            })
+            .collect()
+    }
+
+    /// The platform name this declaration maps to, if it is a numeric type the
+    /// interface side can express. The declared name is not trusted for this.
+    pub fn platform_name(&self) -> Option<String> {
+        match self.encoding.as_str() {
+            "BOOLEAN" => Some("boolean".into()),
+            "2C" => platform_number("sint", self.size),
+            "NONE" => platform_number("uint", self.size),
+            "IEEE754" | "IEE754" => match self.size {
+                32 => Some("float32".into()),
+                64 => Some("float64".into()),
+                _ => None,
+            },
+            _ => known_base(&self.name).then(|| self.name.clone()),
+        }
+    }
+
+    pub fn is_signed(&self) -> bool {
+        self.encoding == "2C"
+            || self
+                .platform_name()
+                .is_some_and(|name| name.starts_with("sint"))
+    }
+}
+
+/// `(BASE-TYPE-SIZE, BASE-TYPE-ENCODING)` for a canonical platform type.
+pub(crate) fn platform_shape(name: &str) -> (u32, &'static str) {
+    if name == "boolean" {
+        return (8, "BOOLEAN");
+    }
+    let size = name
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .unwrap_or(8);
+    let encoding = if name.starts_with("sint") {
+        "2C"
+    } else if name.starts_with("float") {
+        "IEEE754"
+    } else {
+        "NONE"
+    };
+    (size, encoding)
+}
+
+/// The smallest platform width that holds `bits`.
+pub(crate) fn platform_number(prefix: &str, bits: u32) -> Option<String> {
+    let width = match bits {
+        1..=8 => 8,
+        9..=16 => 16,
+        17..=32 => 32,
+        33..=64 => 64,
+        _ => return None,
+    };
+    Some(format!("{prefix}{width}"))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RelationRole {
     Sender,
@@ -527,9 +620,9 @@ pub struct Signal {
     /// its compu method is a TEXTTABLE. Generation still uses the raw integer; the
     /// table is carried so the meaning is not lost on the way to the interface.
     pub values: Vec<(i64, String)>,
-    /// The `SW-BASE-TYPE` the matrix named for this signal, when it named one.
-    /// A type taken from here is not a guess, so nothing has to be confirmed.
-    pub base_type: Option<String>,
+    /// The `SW-BASE-TYPE` catalog entry this signal references, when the matrix
+    /// named one. A type taken from the catalog is not a guess.
+    pub base_type: Option<BaseTypeId>,
     pub comment: Option<String>,
     /// Set when the matrix names the same signal twice with different encoding.
     pub duplicate_of: Option<IsignalId>,
@@ -577,13 +670,15 @@ pub struct CommunicationMatrix {
     pub without_receiver: Vec<FrameId>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Comm {
     pub ecus: Vec<Ecu>,
     pub networks: Vec<Network>,
     pub frames: Vec<Frame>,
     pub pdus: Vec<Pdu>,
     pub signals: Vec<Signal>,
+    /// `SW-BASE-TYPE` catalog, shared by network signals and generated types.
+    pub base_types: Vec<BaseType>,
     /// `FRAME/PDU-TO-FRAME-MAPPINGS`.
     pub frame_pdu_mappings: Vec<FramePduMapping>,
     /// `I-SIGNAL-I-PDU/I-SIGNAL-TO-I-PDU-MAPPINGS`.
@@ -615,6 +710,41 @@ pub struct Comm {
 
 fn missing_pdu() -> PduId {
     PduId::NONE
+}
+
+fn ensure_base_type_in(
+    base_types: &mut Vec<BaseType>,
+    name: &str,
+    size: u32,
+    encoding: &str,
+) -> BaseTypeId {
+    if let Some(existing) = base_types
+        .iter()
+        .find(|base| base.name == name && base.size == size && base.encoding == encoding)
+    {
+        return existing.id;
+    }
+    let mut unique = name.to_string();
+    let mut suffix = 2;
+    while base_types.iter().any(|base| base.name == unique) {
+        unique = format!("{name}_{suffix}");
+        suffix += 1;
+    }
+    let id = BaseTypeId(
+        base_types
+            .iter()
+            .map(|base| base.id.get())
+            .max()
+            .map(|high| high + 1)
+            .unwrap_or(0),
+    );
+    base_types.push(BaseType {
+        id,
+        name: unique,
+        size,
+        encoding: encoding.into(),
+    });
+    id
 }
 
 #[derive(Serialize, Deserialize)]
@@ -763,6 +893,8 @@ struct CommWire {
     pdus: Vec<PduWire>,
     signals: Vec<SignalWire>,
     #[serde(default)]
+    base_types: Vec<BaseType>,
+    #[serde(default)]
     system_signals: Vec<SystemSignal>,
     groups: Vec<SignalGroupWire>,
     #[serde(default)]
@@ -798,7 +930,10 @@ impl From<&Comm> for CommWire {
                     unit: signal.unit.clone(),
                     compu_method: signal.compu_method,
                     values: signal.values.clone(),
-                    base_type: signal.base_type.clone(),
+                    base_type: signal
+                        .base_type
+                        .and_then(|id| comm.base_type(id))
+                        .map(|base| base.name.clone()),
                     comment: signal.comment.clone(),
                     duplicate_of: signal.duplicate_of,
                     senders: comm.signal_relation_senders(signal.id),
@@ -887,6 +1022,7 @@ impl From<&Comm> for CommWire {
                 })
                 .collect(),
             signals,
+            base_types: comm.base_types.clone(),
             system_signals: comm.system_signals.clone(),
             groups: comm
                 .groups
@@ -906,6 +1042,20 @@ impl From<&Comm> for CommWire {
 
 impl From<CommWire> for Comm {
     fn from(wire: CommWire) -> Self {
+        let mut base_types = BaseType::platform_catalog();
+        let mut base_names: HashMap<String, BaseTypeId> = base_types
+            .iter()
+            .map(|base| (base.name.clone(), base.id))
+            .collect();
+        if !wire.base_types.is_empty() {
+            base_types.clear();
+            base_names.clear();
+            for base in wire.base_types {
+                let id =
+                    ensure_base_type_in(&mut base_types, &base.name, base.size, &base.encoding);
+                base_names.insert(base.name, id);
+            }
+        }
         let connector_types: HashMap<NetworkId, EcuConnectorType> = wire
             .networks
             .iter()
@@ -984,6 +1134,16 @@ impl From<CommWire> for Comm {
                         ecu,
                     });
                 }
+                let base_type = signal.base_type.map(|name| {
+                    if let Some(id) = base_names.get(&name) {
+                        *id
+                    } else {
+                        let (size, encoding) = platform_shape(&name);
+                        let id = ensure_base_type_in(&mut base_types, &name, size, encoding);
+                        base_names.insert(name, id);
+                        id
+                    }
+                });
                 Signal {
                     id: signal.id,
                     name: signal.name,
@@ -998,7 +1158,7 @@ impl From<CommWire> for Comm {
                     unit: signal.unit,
                     compu_method: signal.compu_method,
                     values: signal.values,
-                    base_type: signal.base_type,
+                    base_type,
                     comment: signal.comment,
                     duplicate_of: signal.duplicate_of,
                 }
@@ -1159,6 +1319,7 @@ impl From<CommWire> for Comm {
             frames,
             pdus,
             signals,
+            base_types,
             frame_pdu_mappings,
             isignal_pdu_mappings,
             contained_pdu_mappings,
@@ -1194,7 +1355,63 @@ impl<'de> Deserialize<'de> for Comm {
     }
 }
 
+impl Default for Comm {
+    fn default() -> Self {
+        Self {
+            ecus: vec![],
+            networks: vec![],
+            frames: vec![],
+            pdus: vec![],
+            signals: vec![],
+            base_types: BaseType::platform_catalog(),
+            frame_pdu_mappings: vec![],
+            isignal_pdu_mappings: vec![],
+            contained_pdu_mappings: vec![],
+            system_signals: vec![],
+            groups: vec![],
+            signal_group_members: vec![],
+            ecu_network_relations: vec![],
+            frame_ecu_relations: vec![],
+            pdu_ecu_relations: vec![],
+            signal_ecu_relations: vec![],
+            signal_group_ecu_relations: vec![],
+            units: vec![],
+            compu_methods: vec![],
+        }
+    }
+}
+
 impl Comm {
+    pub fn base_type(&self, id: impl Into<BaseTypeId>) -> Option<&BaseType> {
+        let id = id.into();
+        self.base_types.iter().find(|base| base.id == id)
+    }
+
+    pub fn base_type_by_name(&self, name: &str) -> Option<&BaseType> {
+        self.base_types.iter().find(|base| base.name == name)
+    }
+
+    pub fn base_type_by_platform(&self, platform: &str) -> Option<&BaseType> {
+        self.base_types
+            .iter()
+            .find(|base| base.platform_name().as_deref() == Some(platform))
+    }
+
+    /// Add a declaration to the catalog, reusing an entry with the same name and
+    /// shape. A different type that reuses a name gets a numeric suffix so the
+    /// written file keeps unique short names.
+    pub fn ensure_base_type(&mut self, name: &str, size: u32, encoding: &str) -> BaseTypeId {
+        ensure_base_type_in(&mut self.base_types, name, size, encoding)
+    }
+
+    pub fn ensure_platform_base(&mut self, name: &str) -> Option<BaseTypeId> {
+        if !known_base(name) {
+            return None;
+        }
+        let (size, encoding) = platform_shape(name);
+        Some(self.ensure_base_type(name, size, encoding))
+    }
+
     /// How much matrix a read produced, before any interface model exists.
     pub fn counts(&self) -> Counts {
         Counts {
@@ -2497,6 +2714,7 @@ impl Project {
             Kind::Interface => self.model.interface(key.id)?.name.clone(),
             Kind::DataElement => self.model.element(key.id)?.name.clone(),
             Kind::DataType => self.model.data_type(key.id)?.name.clone(),
+            Kind::BaseType => self.comm.base_type(key.id)?.name.clone(),
             Kind::Unit => self
                 .comm
                 .units

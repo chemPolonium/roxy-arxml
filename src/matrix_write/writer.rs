@@ -44,6 +44,8 @@ impl<'a> MatrixWriter<'a> {
             blocked: false,
             written_groups: 0,
             used_bases: BTreeSet::new(),
+            base_names: Names::default(),
+            base_short: HashMap::new(),
             units: BTreeMap::new(),
             unit_names: Names::default(),
             pdu_names: Names::default(),
@@ -189,14 +191,31 @@ impl<'a> MatrixWriter<'a> {
                     }
                 }
             }
-            if let Some(base) = &signal.base_type
-                && !crate::model::known_base(base)
-            {
-                self.block(
-                    Some(Key::new(Kind::Signal, signal.id)),
-                    &format!("Signal {}", signal.name),
-                    format!("It carries base type {base}, which this tool cannot write as a platform type."),
-                );
+            if let Some(id) = signal.base_type {
+                match self.comm.base_type(id) {
+                    None => self.block(
+                        Some(Key::new(Kind::Signal, signal.id)),
+                        &format!("Signal {}", signal.name),
+                        "It refers to a base type that is no longer in the catalog.",
+                    ),
+                    Some(base) if base.size < signal.length => self.block(
+                        Some(Key::new(Kind::Signal, signal.id)),
+                        &format!("Signal {}", signal.name),
+                        format!(
+                            "It is {} bit(s) long, but base type {} is only {} bit(s).",
+                            signal.length, base.name, base.size
+                        ),
+                    ),
+                    Some(base) if base.platform_name().is_none() => self.block(
+                        Some(Key::new(Kind::Signal, signal.id)),
+                        &format!("Signal {}", signal.name),
+                        format!(
+                            "Base type {} ({} bit, {}) cannot be expressed as a platform type.",
+                            base.name, base.size, base.encoding
+                        ),
+                    ),
+                    Some(_) => {}
+                }
             }
         }
         for pdu in &self.comm.pdus {
@@ -649,6 +668,27 @@ impl<'a> MatrixWriter<'a> {
             self.signal_paths.insert(signal.id, signal_path);
             self.system_paths.insert(signal.id, system_path);
             self.signal_short.insert(signal.id, short);
+        }
+        let mut base_keys = BTreeSet::new();
+        for signal in &self.comm.signals {
+            base_keys.insert(base_key(self.comm, signal));
+        }
+        for key in base_keys {
+            let (wanted, hint) = match &key {
+                BaseKey::Catalog(id) => self
+                    .comm
+                    .base_type(*id)
+                    .map(|base| (base.name.clone(), id.to_string()))
+                    .unwrap_or_else(|| (format!("base{id}"), id.to_string())),
+                BaseKey::Platform(name) => (name.clone(), name.clone()),
+            };
+            let short = if identifier_ok(&wanted) && self.base_names.reserve(&wanted) {
+                wanted
+            } else {
+                self.base_names.unique(&wanted, &hint)
+            };
+            self.base_short.insert(key.clone(), short);
+            self.used_bases.insert(key);
         }
         for group in self.comm.groups.clone() {
             let key = Key::new(Kind::SignalGroup, group.id);

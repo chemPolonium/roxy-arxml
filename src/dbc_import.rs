@@ -240,8 +240,12 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                 })
                 .unwrap_or_default();
             let base_type = match dbc.extended_value_type_for_signal(message.id, &signal.name) {
-                Some(SignalExtendedValueType::IEEEfloat32Bit) => Some("float32".to_string()),
-                Some(SignalExtendedValueType::IEEEdouble64bit) => Some("float64".to_string()),
+                Some(SignalExtendedValueType::IEEEfloat32Bit) => {
+                    comm.base_type_by_name("float32").map(|base| base.id)
+                }
+                Some(SignalExtendedValueType::IEEEdouble64bit) => {
+                    comm.base_type_by_name("float64").map(|base| base.id)
+                }
                 _ => None,
             };
             let unit = signal.unit.trim();
