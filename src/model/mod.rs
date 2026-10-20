@@ -286,8 +286,40 @@ pub fn normalize_mac(value: &str) -> Result<String, String> {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct EthernetFrame {
-    /// AUTOSAR frame type; the default is `IEEE802.3`.
+    /// Imported frame kind: `IEEE802.3` (base), `Generic`, `User defined` or `IEEE1722`.
     pub frame_type: String,
+    /// IEEE 1722 presentation time in seconds.
+    #[serde(default)]
+    pub relative_representation_time: Option<f64>,
+    /// IEEE 1722 stream identifier.
+    #[serde(default)]
+    pub stream_identifier: Option<u64>,
+    /// IEEE 1722 protocol sub-type.
+    #[serde(default)]
+    pub sub_type: Option<u64>,
+    /// IEEE 1722 standard revision.
+    #[serde(default)]
+    pub version: Option<u64>,
+}
+
+impl EthernetFrame {
+    pub fn has_ieee1722_attributes(&self) -> bool {
+        self.relative_representation_time.is_some()
+            && self.stream_identifier.is_some()
+            && self.sub_type.is_some()
+            && self.version.is_some()
+    }
+
+    /// The AUTOSAR element name. An incomplete IEEE 1722 frame falls back to
+    /// the base element instead of writing a schema-invalid frame.
+    pub fn kind_tag(&self) -> &'static str {
+        match self.frame_type.trim() {
+            "Generic" => "GENERIC-ETHERNET-FRAME",
+            "User defined" => "USER-DEFINED-ETHERNET-FRAME",
+            "IEEE1722" if self.has_ieee1722_attributes() => "IEEE-1722-TP-ETHERNET-FRAME",
+            _ => "ETHERNET-FRAME",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -819,6 +851,7 @@ pub struct Unit {
 pub enum CompuMethodCategory {
     Linear,
     TextTable,
+    ScaleLinearAndTextTable,
 }
 
 impl CompuMethodCategory {
@@ -826,6 +859,7 @@ impl CompuMethodCategory {
         match self {
             Self::Linear => "Linear",
             Self::TextTable => "Text Table",
+            Self::ScaleLinearAndTextTable => "Linear + Text Table",
         }
     }
 }
@@ -868,7 +902,7 @@ impl DataType {
     /// therefore owes a `DATA-TYPE-MAP`. The writer, the export preview and the
     /// inspector all ask this, so they cannot promise different files.
     pub fn needs_mapping(&self) -> bool {
-        self.values.is_empty() && (self.factor.is_some() || self.offset.is_some())
+        self.factor.is_some() || self.offset.is_some()
     }
 
     /// The AUTOSAR object the interface export writes for this type.

@@ -698,10 +698,10 @@ impl Builder {
             return self.types[*index].id;
         }
         let display = type_display(name, signal);
-        // An enum or a unit-only type is written as an implementation type with a
-        // compu method; only a type with a physical scale needs an application
-        // type and a data type mapping in the exported interface.
-        let physical = signal.values.is_empty() && (signal.factor != 1.0 || signal.offset != 0.0);
+        // A unit-only or plain enum type is written as an implementation type with
+        // a compu method. Any physical scaling needs an application type and a data
+        // type mapping, including an enum that also carries factor/offset.
+        let physical = signal.factor != 1.0 || signal.offset != 0.0;
         let id = self.types.len() as u32;
         self.type_index.insert(key, id as usize);
         self.types.push(DataType {

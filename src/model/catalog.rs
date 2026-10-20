@@ -101,6 +101,8 @@ fn ensure_method(
 ) -> u32 {
     let category = if values.is_empty() {
         CompuMethodCategory::Linear
+    } else if factor != 1.0 || offset != 0.0 {
+        CompuMethodCategory::ScaleLinearAndTextTable
     } else {
         CompuMethodCategory::TextTable
     };

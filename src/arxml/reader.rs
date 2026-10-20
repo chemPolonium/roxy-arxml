@@ -79,6 +79,7 @@ impl<'a> Reader<'a> {
         frame_nodes.extend(self.nodes("ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("GENERIC-ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("USER-DEFINED-ETHERNET-FRAME"));
+        frame_nodes.extend(self.nodes("IEEE-1722-TP-ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("IEEE1722-TP-ETHERNET-FRAME"));
         for (_, node) in &frame_nodes {
             let is_ethernet = Self::is_ethernet_frame(*node);
@@ -250,6 +251,7 @@ impl<'a> Reader<'a> {
             "ETHERNET-FRAME",
             "GENERIC-ETHERNET-FRAME",
             "USER-DEFINED-ETHERNET-FRAME",
+            "IEEE-1722-TP-ETHERNET-FRAME",
             "IEEE1722-TP-ETHERNET-FRAME",
         ]
         .iter()
@@ -261,7 +263,9 @@ impl<'a> Reader<'a> {
             Some("Generic")
         } else if node.has_tag_name("USER-DEFINED-ETHERNET-FRAME") {
             Some("User defined")
-        } else if node.has_tag_name("IEEE1722-TP-ETHERNET-FRAME") {
+        } else if node.has_tag_name("IEEE-1722-TP-ETHERNET-FRAME")
+            || node.has_tag_name("IEEE1722-TP-ETHERNET-FRAME")
+        {
             Some("IEEE1722")
         } else {
             None
@@ -272,6 +276,10 @@ impl<'a> Reader<'a> {
                 .filter(|text| !text.is_empty())
                 .or_else(|| kind.map(str::to_string))
                 .unwrap_or_else(|| "IEEE802.3".into()),
+            relative_representation_time: number(node, "RELATIVE-REPRESENTATION-TIME"),
+            stream_identifier: number(node, "STREAM-IDENTIFIER").map(|value| value as u64),
+            sub_type: number(node, "SUB-TYPE").map(|value| value as u64),
+            version: number(node, "VERSION").map(|value| value as u64),
         }
     }
 
@@ -750,6 +758,7 @@ impl<'a> Reader<'a> {
         frame_nodes.extend(self.nodes("ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("GENERIC-ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("USER-DEFINED-ETHERNET-FRAME"));
+        frame_nodes.extend(self.nodes("IEEE-1722-TP-ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("IEEE1722-TP-ETHERNET-FRAME"));
         for (path, frame) in frame_nodes {
             let pdu_path = below(frame, "PDU-TO-FRAME-MAPPING")

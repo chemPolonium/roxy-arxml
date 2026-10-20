@@ -454,13 +454,45 @@ fn frame_properties(project: &Project, id: u32) -> Vec<Group> {
         });
     if let Some(frame_type) = ethernet_type {
         general.push(Row::new(
-            "Ethernet kind (display)",
+            "Ethernet frame kind",
             Value::Text(if frame_type.is_empty() {
                 "IEEE802.3".into()
             } else {
-                frame_type
+                frame_type.clone()
             }),
         ));
+        if frame_type == "IEEE1722"
+            && let Some(ethernet) = &frame.ethernet
+        {
+            general.push(Row::new(
+                "Relative presentation time",
+                ethernet
+                    .relative_representation_time
+                    .map(|value| Value::Text(format!("{value} s")))
+                    .unwrap_or(Value::Empty),
+            ));
+            general.push(Row::new(
+                "Stream identifier",
+                ethernet
+                    .stream_identifier
+                    .map(|value| Value::Text(value.to_string()))
+                    .unwrap_or(Value::Empty),
+            ));
+            general.push(Row::new(
+                "Sub-type",
+                ethernet
+                    .sub_type
+                    .map(|value| Value::Text(value.to_string()))
+                    .unwrap_or(Value::Empty),
+            ));
+            general.push(Row::new(
+                "IEEE 1722 version",
+                ethernet
+                    .version
+                    .map(|value| Value::Text(value.to_string()))
+                    .unwrap_or(Value::Empty),
+            ));
+        }
     } else {
         general.push(Row::new(
             "CAN-ID",

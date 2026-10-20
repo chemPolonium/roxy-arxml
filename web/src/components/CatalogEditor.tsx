@@ -58,14 +58,19 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
           if (row.value.trim() === "" && row.label.trim() === "") continue;
           table.push([Number(row.value), row.label.trim()]);
         }
-        const textTable = category === "TextTable";
+        if (category !== "Linear" && table.length === 0) {
+          setError("A text table needs at least one value.");
+          return;
+        }
+        const textTable = category !== "Linear";
+        const linear = category !== "TextTable";
         const message = await onSave({
           ...(method ? { id: method.id } : {}),
           name: name.trim(),
           category,
           unit: unitId === "" ? null : Number(unitId),
-          factor: textTable ? 1 : Number(factor) || 0,
-          offset: textTable ? 0 : Number(offset) || 0,
+          factor: linear ? Number(factor) || 0 : 1,
+          offset: linear ? Number(offset) || 0 : 0,
           values: textTable ? table : [],
         });
         if (message) setError(message);
@@ -117,6 +122,7 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
               <select value={category} onChange={(e) => setCategory((e.currentTarget as HTMLSelectElement).value as CompuMethodCategory)}>
                 <option value="Linear">Linear</option>
                 <option value="TextTable">Text Table</option>
+                <option value="ScaleLinearAndTextTable">Linear + Text Table</option>
               </select>
             </label>
             <label className="field">
@@ -128,7 +134,7 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
                 ))}
               </select>
             </label>
-            {category === "Linear" ? (
+            {category !== "TextTable" && (
               <>
                 <label className="field">
                   <span>Factor</span>
@@ -138,9 +144,14 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
                   <span>Offset</span>
                   <input type="number" step="any" value={offset} onInput={(e) => setOffset((e.currentTarget as HTMLInputElement).value)} />
                 </label>
-                <p className="hint span-2">Physical value = raw value × factor + offset.</p>
+                <p className="hint span-2">
+                  Physical value = raw value × factor + offset.
+                  {category === "ScaleLinearAndTextTable" &&
+                    " The table values below are exact exceptions to this linear scale."}
+                </p>
               </>
-            ) : (
+            )}
+            {category !== "Linear" && (
               <div className="field span-2">
                 <span>Text table</span>
                 <div className="value-rows">
@@ -163,7 +174,11 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
                     Add value
                   </button>
                 </div>
-                <p className="hint">Raw integers map to these labels; factor and offset do not apply.</p>
+                <p className="hint">
+                  {category === "ScaleLinearAndTextTable"
+                    ? "These raw values map to text instead of the linear scale."
+                    : "Raw integers map to these labels; factor and offset do not apply."}
+                </p>
               </div>
             )}
           </div>

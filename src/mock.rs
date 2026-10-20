@@ -441,6 +441,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             can_fd: !ethernet && networks[*network as usize].can_fd && *length > 8,
             ethernet: ethernet.then(|| EthernetFrame {
                 frame_type: "IEEE802.3".into(),
+                ..Default::default()
             }),
             senders: vec![*sender],
         });

@@ -279,12 +279,29 @@ impl<'a> MatrixWriter<'a> {
                     &format!("Frame {}", frame.name),
                     "Its network is not in the matrix, so the frame has no cluster to sit under.",
                 );
-            } else if frame.ethernet.is_some() {
+            } else if let Some(ethernet) = &frame.ethernet {
                 if frame.can_fd {
                     self.block(
                         Some(Key::new(Kind::Frame, frame.id)),
                         &format!("Frame {}", frame.name),
                         "An Ethernet frame cannot use CAN FD.",
+                    );
+                }
+                let kind = ethernet.frame_type.trim();
+                if matches!(kind, "Generic" | "User defined" | "IEEE1722")
+                    && frame.pdu != u32::MAX
+                {
+                    self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        "A frame-type-based Ethernet frame cannot also carry an I-SIGNAL-I-PDU.",
+                    );
+                }
+                if kind == "IEEE1722" && !ethernet.has_ieee1722_attributes() {
+                    self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        "An IEEE 1722 frame needs relative presentation time, stream identifier, sub-type and version.",
                     );
                 }
             } else if let Some(network) = self.comm.network(frame.network) {
@@ -751,9 +768,14 @@ impl<'a> MatrixWriter<'a> {
             xml.push_str("  </FRAME-PORT-REFS>\n");
         }
         if ethernet {
+            let dest = frame
+                .ethernet
+                .as_ref()
+                .map(|ethernet| ethernet.kind_tag())
+                .unwrap_or("ETHERNET-FRAME");
             let _ = write!(
                 xml,
-                "  <FRAME-REF DEST=\"ETHERNET-FRAME\">{frame_path}</FRAME-REF>\n</ETHERNET-FRAME-TRIGGERING>"
+                "  <FRAME-REF DEST=\"{dest}\">{frame_path}</FRAME-REF>\n</ETHERNET-FRAME-TRIGGERING>"
             );
         } else {
             let _ = write!(
@@ -920,18 +942,21 @@ impl<'a> MatrixWriter<'a> {
                     .comm
                     .network(frame.network)
                     .is_some_and(|network| network.medium.eq_ignore_ascii_case("Ethernet"));
-            let mut xml = if ethernet {
-                format!(
-                    "<ETHERNET-FRAME>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <FRAME-LENGTH>{}</FRAME-LENGTH>\n",
-                    frame.length
-                )
+            let tag = if ethernet {
+                frame
+                    .ethernet
+                    .as_ref()
+                    .map(|ethernet| ethernet.kind_tag())
+                    .unwrap_or("ETHERNET-FRAME")
             } else {
-                format!(
-                    "<CAN-FRAME>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <FRAME-LENGTH>{}</FRAME-LENGTH>\n",
-                    frame.length
-                )
+                "CAN-FRAME"
             };
+            let mut xml = format!(
+                "<{tag}>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <FRAME-LENGTH>{}</FRAME-LENGTH>\n",
+                frame.length
+            );
             if frame.pdu != u32::MAX
+                && (tag == "CAN-FRAME" || tag == "ETHERNET-FRAME")
                 && let Some(pdu_path) = self.pdu_paths.get(&frame.pdu)
             {
                 let pdu_short = &self.pdu_short[&frame.pdu];
@@ -948,7 +973,7 @@ impl<'a> MatrixWriter<'a> {
                     xml,
                     "  <PDU-TO-FRAME-MAPPINGS>\n    <PDU-TO-FRAME-MAPPING>\n      <SHORT-NAME>{pdu_short}</SHORT-NAME>\n      <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>\n      <PDU-REF DEST=\"{dest}\">{pdu_path}</PDU-REF>\n      <START-POSITION>0</START-POSITION>\n    </PDU-TO-FRAME-MAPPING>\n  </PDU-TO-FRAME-MAPPINGS>\n"
                 );
-            } else {
+            } else if tag == "CAN-FRAME" || tag == "ETHERNET-FRAME" {
                 self.lines.push(
                     ReportLine::new(
                         ReportKind::NeedsReview,
@@ -960,11 +985,27 @@ impl<'a> MatrixWriter<'a> {
                     .action("Edit the frame and assign the PDU it should carry, then write again."),
                 );
             }
-            xml.push_str(if ethernet {
-                "</ETHERNET-FRAME>"
-            } else {
-                "</CAN-FRAME>"
-            });
+            if tag == "IEEE-1722-TP-ETHERNET-FRAME"
+                && let Some(ethernet) = &frame.ethernet
+            {
+                if let Some(time) = ethernet.relative_representation_time {
+                    let _ = writeln!(
+                        xml,
+                        "  <RELATIVE-REPRESENTATION-TIME>{}</RELATIVE-REPRESENTATION-TIME>",
+                        number(time)
+                    );
+                }
+                if let Some(stream) = ethernet.stream_identifier {
+                    let _ = writeln!(xml, "  <STREAM-IDENTIFIER>{stream}</STREAM-IDENTIFIER>");
+                }
+                if let Some(sub_type) = ethernet.sub_type {
+                    let _ = writeln!(xml, "  <SUB-TYPE>{sub_type}</SUB-TYPE>");
+                }
+                if let Some(version) = ethernet.version {
+                    let _ = writeln!(xml, "  <VERSION>{version}</VERSION>");
+                }
+            }
+            let _ = writeln!(xml, "</{tag}>");
             self.tree.push(&["Matrix", "Frames"], xml);
         }
     }

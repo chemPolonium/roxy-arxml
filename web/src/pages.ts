@@ -660,7 +660,14 @@ export function tableFor(
             key: { kind: "CompuMethod", id: method.id },
             cells: [
               { text: method.name, mono: true },
-              { text: method.category === "TextTable" ? "Text Table" : method.category },
+              {
+                text:
+                  method.category === "TextTable"
+                    ? "Text Table"
+                    : method.category === "ScaleLinearAndTextTable"
+                      ? "Linear + Text Table"
+                      : method.category,
+              },
               unit
                 ? {
                     text: unit.display_name,

@@ -131,7 +131,8 @@ Network 的 Cluster 不要求手写字符串：编辑器用 `Medium`（CAN / Eth
 表格显示为 `500 kbit/s nominal / 2 Mbit/s data`，不再需要数零。只有选择
 “Advanced: raw cluster text”时才直接编辑原文。
 
-`Compu Methods` 的 `Text Table` 可以增删值表行：值是原始整数，标签是枚举名。
+`Compu Methods` 的 `Text Table` 和 `Linear + Text Table` 可以增删值表行：值是原始整数，
+标签是枚举名。后者把值表写成精确例外，其余原始值仍按 Factor/Offset 线性换算。
 非空值表会让使用该方法的生成 Data Type 成为带 `TEXTTABLE` compu method 的枚举类型；
 值必须唯一，标签不能为空。值表属于共享的 Compu Method，Data Types 页展示生成结果的
 `Values` 行，确认后重新生成即可。
@@ -202,7 +203,7 @@ Units 和 Compu Methods 是与 Signal 同级的独立目录页：
 
 - `Units` 编辑 Short Name、Long Name、Display Name、Factor SI → Unit、Offset SI → Unit；
 - `Compu Methods` 编辑名称、Category、Unit 引用和编码；Linear 只显示 Factor/Offset，
-  Text Table 只显示值表，保存时清掉不具有类别意义的字段；
+  Text Table 只显示值表，Linear + Text Table 同时显示两者，保存时清掉不具有类别意义的字段；
 - Signal 的 `Compu Method` 下拉框只选择目录中的共享方法；编码在 `Compu Methods` 页编辑，
   Signal 页显示 Factor/Offset/Unit/文本表的只读摘要；
 - Signal 的 Minimum/Maximum 是独立的数据约束，不写进 Compu Method；
@@ -227,8 +228,8 @@ Ethernet, 100000000 bit/s
 支持的基本模型：
 
 - 导入 `ETHERNET-CLUSTER`、`ETHERNET-FRAME`、`ETHERNET-FRAME-TRIGGERING`；
-- 同时识别标准的 `GENERIC-ETHERNET-FRAME`、`USER-DEFINED-ETHERNET-FRAME` 和
-  `IEEE1722-TP-ETHERNET-FRAME`，但它们没有 PDU，只能作为帧列出（`RXA-1141`）；
+- 同时识别并写回标准的 `GENERIC-ETHERNET-FRAME`、`USER-DEFINED-ETHERNET-FRAME` 和
+  `IEEE-1722-TP-ETHERNET-FRAME`；这些帧没有 PDU，只作为帧列出（`RXA-1141`）；
 - 帧只使用 `FRAME-LENGTH`，不使用 CAN ID；AUTOSAR 的 `ETHERNET-FRAME` 没有
   `FRAME-TYPE`，本工具不再写这个标签，`frame_type` 只作为导入后的显示标签；
 - 帧仍然映射一个 `I-SIGNAL-I-PDU`，信号、PDU、信号组和生成/导出流程与 CAN 共用；
@@ -249,7 +250,8 @@ AUTOSAR 的 `ETHERNET-FRAME` 本身不能携带 `PDU-TO-FRAME-MAPPING`。本工�
 `EthernetCluster` 的 baudrate 对以太网没有意义；链路速率由 CouplingPort 的 physical layer 决定。
 本工具把可识别的速率映射为 PHY 并写到每个 Ethernet ECU 的 coupling port；无法映射时不再写
 cluster `SPEED`，并在 Matrix Log 中用 `RXA-3308` 说明。
-Generic/User-defined/IEEE1722 帧写出时只能是基础 `ETHERNET-FRAME`，由 `RXA-3311` 记录。
+Generic / User-defined / IEEE1722 帧按标准标签写回；IEEE1722 会保留 relative representation time、
+stream identifier、sub-type 和 version。无法识别的类型标签才退回基础 `ETHERNET-FRAME`，由 `RXA-3311` 记录。
 一个 Ethernet cluster 里的多个 VLAN 只会导入第一个，并给出 `RXA-1143`；当前模型保持一网络一 VLAN。
 
 当前不包含 SOME/IP、服务发现（SD）、TSN、交换机配置、IP/socket 和 CouplingPort。
@@ -340,6 +342,7 @@ MAC/VLAN 已支持，但它们分别属于 Ethernet controller 和 physical chan
 | RXA-1141 | 标准 Ethernet 帧类型（Generic/User defined/IEEE1722）或未映射 PDU 的以太网帧，只保留显示、不产生信号 |
 | RXA-1142 | Ethernet VLAN ID 超出 0..4095、PHY 未知，或 ECU MAC 不是合法 unicast EUI-48；导入时忽略 |
 | RXA-1143 | 一个 Ethernet cluster 有多个 VLAN；当前模型只取第一个 |
+| RXA-1144 | 一个 COMPU-METHOD 有多个 linear scale；接口类型只能携带一个，取第一个 |
 
 ### 生成报告
 
@@ -381,8 +384,7 @@ MAC/VLAN 已支持，但它们分别属于 Ethernet controller 和 physical chan
 | RXA-3205 | 勾选的 ECU 没有可达的可写对象 |
 | RXA-3206 | 单位名按 ARXML 规则改写，原文保留在 DISPLAY-NAME |
 | RXA-3207 | PDU 没有发送/接收 ECU，目标范围无法收窄 |
-| RXA-3208 | 文本表写成了 TEXTTABLE 计算方法 |
-| RXA-3209 | 类型同时有文本表和 factor/offset，只写文本表 |
+| RXA-3208 | 文本表写成 TEXTTABLE；若同时有 factor/offset，则写成 SCALE_LINEAR_AND_TEXTTABLE |
 | RXA-3210 | 源文件名称被改写以符合命名规则 |
 | RXA-3211 | 保留非标准位宽，写出自定义 SW-BASE-TYPE；确认目标导入器支持 |
 | RXA-3212 | 文件不含应用组件；组件在 System Composer 中建立，带缩放的类型需让组件引用数据映射集 |
@@ -395,14 +397,13 @@ MAC/VLAN 已支持，但它们分别属于 Ethernet controller 和 physical chan
 | RXA-3301 | 对象因同包重名或命名规则被改名 |
 | RXA-3302 | 矩阵有悬空引用，文件不写 |
 | RXA-3303 | 信号原来没声明存储类型，按位宽与符号写成平台类型 |
-| RXA-3304 | 信号同时有文本表和 factor/offset，只写文本表 |
 | RXA-3305 | 单位名改写，原文保留在 DISPLAY-NAME |
 | RXA-3306 | 帧没有 PDU，写出空帧 |
 | RXA-3307 | 没有可用成员的信号组不写 |
 | RXA-3308 | 网络 Cluster 文本不是位率写法，或 Ethernet 速率无法映射为 PHY；只写介质、不写 SPEED |
 | RXA-3309 | 文件不携带 SWC/ECUC、UUID、原路径、初始值、数据约束、传输属性和厂商扩展 |
 | RXA-3310 | EthernetFrame 的 PDU 映射是本工具的往返扩展；AUTOSAR 要求以太网 PDU 走 SocketAddress/SoAd |
-| RXA-3311 | Generic/User defined/IEEE1722 帧只能写成基础 ETHERNET-FRAME；类型专属属性和 FRAME-TYPE 不写回 |
+| RXA-3311 | 无法识别的 Ethernet 帧类型标签按基础 ETHERNET-FRAME 写出 |
 | RXA-3312 | 以太网 ECU 没有 MAC 地址；写出的 Ethernet controller 不带 MAC |
 
 ## 源码结构

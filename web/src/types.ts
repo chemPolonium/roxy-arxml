@@ -199,7 +199,7 @@ export interface Unit {
   offset_si_to_unit: number;
 }
 
-export type CompuMethodCategory = "Linear" | "TextTable";
+export type CompuMethodCategory = "Linear" | "TextTable" | "ScaleLinearAndTextTable";
 
 export interface CompuMethod {
   id: number;

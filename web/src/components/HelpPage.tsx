@@ -52,11 +52,17 @@ export function HelpPage() {
         container from unframed signal PDUs and edits their header IDs or offsets.
       </p>
       <p className="hint">
+        A Compu Method can be Linear, Text Table, or Linear + Text Table. The
+        combined form writes one linear scale plus exact text values, and is
+        exported as an application type with a data type mapping.
+      </p>
+      <p className="hint">
         Ethernet VLAN IDs and the physical layer are edited on the Network;
         VLAN is written to the EthernetPhysicalChannel and the PHY to each ECU
         coupling port. ECUs on Ethernet can carry a unicast EUI-48 MAC, written on
-        their Ethernet communication controller. A cluster with several VLANs
-        imports only the first one.
+        their Ethernet communication controller. Generic, user-defined and IEEE 1722
+        frame kinds are preserved when writing; a cluster with several VLANs imports
+        only the first one.
       </p>
       <h3>What the export contains</h3>
       <ul>

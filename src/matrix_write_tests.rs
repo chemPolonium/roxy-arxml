@@ -315,10 +315,9 @@ fn a_text_table_a_unit_and_a_scaling_come_back() {
     assert!(temperature.comment.is_some(), "a comment must survive too");
 }
 
-/// A text table and a scaling cannot both be written; the table wins and the
-/// report asks the operator to clear the scaling.
+/// A text table and a scaling are both written, as a combined compu method.
 #[test]
-fn a_text_table_wins_over_a_scaling_in_the_matrix_file_too() {
+fn a_text_table_and_a_scaling_are_written_together() {
     let mut project = sample();
     let gear = project
         .comm
@@ -332,11 +331,17 @@ fn a_text_table_wins_over_a_scaling_in_the_matrix_file_too() {
     let (text, report) = matrix_write::arxml(&project);
     assert!(!text.is_empty(), "{}", report.headline());
     assert!(
-        report
+        text.contains("<CATEGORY>SCALE_LINEAR_AND_TEXTTABLE</CATEGORY>"),
+        "{text}"
+    );
+    assert!(text.contains("<COMPU-RATIONAL-COEFFS>"), "{text}");
+    assert!(text.contains("<VT>Off</VT>"), "{text}");
+    assert!(
+        !report
             .lines
             .iter()
-            .any(|line| line.code == "RXA-3304" && line.severity() == model::Severity::Warning),
-        "the lost scaling must be a warning with a fix route"
+            .any(|line| line.code == "RXA-3304"),
+        "the combined method keeps both meanings"
     );
     let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");
     let written = back
@@ -345,7 +350,8 @@ fn a_text_table_wins_over_a_scaling_in_the_matrix_file_too() {
         .iter()
         .find(|signal| signal.name == "GearPosition")
         .expect("the gear signal");
-    assert_eq!(written.factor, 1.0);
+    assert_eq!(written.factor, 2.0);
+    assert_eq!(written.offset, 1.0);
     assert_eq!(written.values.len(), 2);
 }
 
@@ -428,6 +434,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         can_fd: false,
         ethernet: Some(EthernetFrame {
             frame_type: "IEEE802.3".into(),
+            ..Default::default()
         }),
         senders: vec![0],
     }];

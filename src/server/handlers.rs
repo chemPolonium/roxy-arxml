@@ -483,6 +483,33 @@ pub async fn save_compu_method(
     {
         return Err(ApiError::bad("That unit is not in the catalog."));
     }
+    let mut factor = request.factor;
+    let mut offset = request.offset;
+    let mut values = request.values.clone();
+    match request.category {
+        crate::model::CompuMethodCategory::Linear => values.clear(),
+        crate::model::CompuMethodCategory::TextTable => {
+            if values.is_empty() {
+                return Err(ApiError::bad(
+                    "A text table computation method needs at least one value.",
+                ));
+            }
+            factor = 1.0;
+            offset = 0.0;
+        }
+        crate::model::CompuMethodCategory::ScaleLinearAndTextTable => {
+            if values.is_empty() {
+                return Err(ApiError::bad(
+                    "A linear + text table computation method needs at least one text value.",
+                ));
+            }
+            if factor == 0.0 {
+                return Err(ApiError::bad(
+                    "A linear + text table computation method cannot have factor 0.",
+                ));
+            }
+        }
+    }
     let id = request.id.unwrap_or_else(|| {
         project
             .comm
@@ -498,9 +525,9 @@ pub async fn save_compu_method(
         name,
         category: request.category,
         unit: request.unit,
-        factor: request.factor,
-        offset: request.offset,
-        values: request.values.clone(),
+        factor,
+        offset,
+        values: values.clone(),
     };
     match project.comm.compu_methods.iter_mut().find(|item| item.id == id) {
         Some(item) => *item = method,
@@ -512,17 +539,17 @@ pub async fn save_compu_method(
         .map(|unit| unit.display_name.clone());
     for signal in &mut project.comm.signals {
         if signal.compu_method == Some(id) {
-            signal.factor = request.factor;
-            signal.offset = request.offset;
-            signal.values = request.values.clone();
+            signal.factor = factor;
+            signal.offset = offset;
+            signal.values = values.clone();
             signal.unit = unit.clone();
         }
     }
     for data_type in &mut project.model.types {
         if data_type.compu_method == Some(id) {
-            data_type.factor = (request.factor != 1.0).then_some(request.factor);
-            data_type.offset = (request.offset != 0.0).then_some(request.offset);
-            data_type.values = request.values.clone();
+            data_type.factor = (factor != 1.0).then_some(factor);
+            data_type.offset = (offset != 0.0).then_some(offset);
+            data_type.values = values.clone();
             data_type.unit = unit.clone();
         }
     }

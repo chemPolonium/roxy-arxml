@@ -793,11 +793,10 @@ fn a_text_table_becomes_an_enumerated_type() {
     );
 }
 
-/// A text table already fixes what each raw code means, so a factor or offset on
-/// the same type cannot also be written. The file keeps the table and the log
-/// says what was left out instead of dropping either silently.
+/// A text table and a scaling are written together as an application type with
+/// a SCALE_LINEAR_AND_TEXTTABLE compu method and a data type mapping.
 #[test]
-fn a_text_table_wins_over_a_scaling_and_says_so() {
+fn a_text_table_and_a_scaling_are_written_together() {
     let mut project = generated();
     enumerate(&mut project, "GearPosition", &[(0, "Off"), (1, "On")]);
     let signal = project
@@ -810,21 +809,49 @@ fn a_text_table_wins_over_a_scaling_and_says_so() {
     signal.offset = 1.0;
     model::apply_generation(&mut project);
 
+    let data_type = project
+        .model
+        .types
+        .iter()
+        .find(|data_type| {
+            data_type.values.len() == 2 && data_type.name.contains("GearPosition")
+        })
+        .expect("the combined data type");
+    assert_eq!(
+        data_type.export_form(),
+        model::ExportForm::ApplicationWithMapping,
+        "a scaled enum needs an application type and a mapping"
+    );
+
     let plan = model::plan_export(&project);
     let (text, report) = export::arxml(&project, &plan);
     assert!(!text.is_empty(), "{}", report.headline());
+    assert!(!report.blocked(), "{}", report.headline());
+    assert_eq!(export::check_references(&text), Vec::<String>::new());
     let method = compu_method(&text, "uint8GearPosition");
-    assert!(method.contains("<CATEGORY>TEXTTABLE</CATEGORY>"));
-
-    let warning = report
-        .lines
-        .iter()
-        .find(|line| line.code == "RXA-3209")
-        .expect("the lost scaling must be reported");
-    assert_eq!(warning.severity(), model::Severity::Warning);
     assert!(
-        warning.action.is_some() && warning.fix.is_none(),
-        "the operator has to choose which meaning is right"
+        method.contains("<CATEGORY>SCALE_LINEAR_AND_TEXTTABLE</CATEGORY>"),
+        "{method}"
+    );
+    assert!(method.contains("<COMPU-RATIONAL-COEFFS>"), "{method}");
+    assert!(method.contains("<VT>Off</VT>"), "{method}");
+    assert!(
+        !report.lines.iter().any(|line| line.code == "RXA-3209"),
+        "the combined method keeps both meanings"
+    );
+    let element = text
+        .split("<VARIABLE-DATA-PROTOTYPE>")
+        .skip(1)
+        .find(|block| block.contains("<SHORT-NAME>GearPosition</SHORT-NAME>"))
+        .expect("the GearPosition element");
+    assert!(
+        element.contains("DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\""),
+        "a scaled enum element points at the application type"
+    );
+    assert!(
+        text.contains("<DATA-TYPE-MAP>")
+            && text.contains("<SHORT-NAME>RoxyDataTypeMappings</SHORT-NAME>"),
+        "the application type needs a data type mapping"
     );
 }
 

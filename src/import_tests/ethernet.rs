@@ -2,7 +2,7 @@
 //! does not model their PDUs or sockets.
 
 use super::read;
-use crate::model::{Severity, normalize_mac};
+use crate::model::{Project, Severity, normalize_mac};
 
 const MATRIX: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <AUTOSAR xmlns="http://autosar.org/schema/r4.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://autosar.org/schema/r4.0 AUTOSAR_4-2-1.xsd">
@@ -21,7 +21,7 @@ const MATRIX: &str = r#"<?xml version="1.0" encoding="utf-8"?>
                 <FRAME-REF DEST="GENERIC-ETHERNET-FRAME">/Frames/G</FRAME-REF>
               </ETHERNET-FRAME-TRIGGERING>
               <ETHERNET-FRAME-TRIGGERING><SHORT-NAME>FT_I</SHORT-NAME>
-                <FRAME-REF DEST="IEEE1722-TP-ETHERNET-FRAME">/Frames/I</FRAME-REF>
+                <FRAME-REF DEST="IEEE-1722-TP-ETHERNET-FRAME">/Frames/I</FRAME-REF>
               </ETHERNET-FRAME-TRIGGERING>
             </FRAME-TRIGGERINGS>
           </ETHERNET-PHYSICAL-CHANNEL></PHYSICAL-CHANNELS>
@@ -32,12 +32,13 @@ const MATRIX: &str = r#"<?xml version="1.0" encoding="utf-8"?>
       <GENERIC-ETHERNET-FRAME><SHORT-NAME>G</SHORT-NAME>
         <FRAME-LENGTH>64</FRAME-LENGTH>
       </GENERIC-ETHERNET-FRAME>
-      <IEEE1722-TP-ETHERNET-FRAME><SHORT-NAME>I</SHORT-NAME>
+      <IEEE-1722-TP-ETHERNET-FRAME><SHORT-NAME>I</SHORT-NAME>
         <FRAME-LENGTH>128</FRAME-LENGTH>
+        <RELATIVE-REPRESENTATION-TIME>0.5</RELATIVE-REPRESENTATION-TIME>
         <STREAM-IDENTIFIER>1</STREAM-IDENTIFIER>
-        <SUBTYPE>2</SUBTYPE>
+        <SUB-TYPE>2</SUB-TYPE>
         <VERSION>1</VERSION>
-      </IEEE1722-TP-ETHERNET-FRAME>
+      </IEEE-1722-TP-ETHERNET-FRAME>
     </ELEMENTS></AR-PACKAGE>
     <AR-PACKAGE><SHORT-NAME>Ecus</SHORT-NAME><ELEMENTS>
       <ECU-INSTANCE><SHORT-NAME>Camera</SHORT-NAME>
@@ -101,6 +102,11 @@ fn standard_ethernet_frame_kinds_are_imported_for_visibility() {
         ieee.ethernet.as_ref().map(|frame| frame.frame_type.as_str()),
         Some("IEEE1722")
     );
+    let ieee_props = ieee.ethernet.as_ref().expect("IEEE1722 properties");
+    assert_eq!(ieee_props.relative_representation_time, Some(0.5));
+    assert_eq!(ieee_props.stream_identifier, Some(1));
+    assert_eq!(ieee_props.sub_type, Some(2));
+    assert_eq!(ieee_props.version, Some(1));
     assert_eq!(generic.pdu, u32::MAX);
     assert_eq!(ieee.pdu, u32::MAX);
     assert_eq!(generic.network, import.comm.networks[0].id);
@@ -134,4 +140,36 @@ fn standard_ethernet_frame_kinds_are_imported_for_visibility() {
         notes.iter().any(|message| message.contains("frame I")),
         "{notes:?}"
     );
+
+    let mut project = Project {
+        comm: import.comm.clone(),
+        ..Default::default()
+    };
+    project.name = "EthernetKinds".into();
+    let (text, report) = crate::matrix_write::arxml(&project);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(text.contains("<GENERIC-ETHERNET-FRAME>"), "{text}");
+    assert!(text.contains("<IEEE-1722-TP-ETHERNET-FRAME>"), "{text}");
+    assert!(text.contains("<SUB-TYPE>2</SUB-TYPE>"), "{text}");
+    assert!(text.contains("<RELATIVE-REPRESENTATION-TIME>0.5</RELATIVE-REPRESENTATION-TIME>"));
+    assert!(
+        text.contains("FRAME-REF DEST=\"GENERIC-ETHERNET-FRAME\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("FRAME-REF DEST=\"IEEE-1722-TP-ETHERNET-FRAME\""),
+        "{text}"
+    );
+    let back = crate::arxml::parse_all(&[("written.arxml".to_string(), text)])
+        .expect("read the written Ethernet kinds");
+    let back_ieee = back
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.name == "I")
+        .and_then(|frame| frame.ethernet.as_ref())
+        .expect("the written IEEE1722 frame");
+    assert_eq!(back_ieee.frame_type, "IEEE1722");
+    assert_eq!(back_ieee.stream_identifier, Some(1));
+    assert_eq!(back_ieee.sub_type, Some(2));
 }

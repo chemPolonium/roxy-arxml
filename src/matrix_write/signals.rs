@@ -81,13 +81,23 @@ impl<'a> MatrixWriter<'a> {
             .as_deref()
             .filter(|unit| !unit.is_empty())
             .map(|unit| self.unit(unit));
-        let mut xml = format!("<COMPU-METHOD>\n  <SHORT-NAME>{name}</SHORT-NAME>\n");
+        let combined = !signal.values.is_empty()
+            && (signal.factor != 1.0 || signal.offset != 0.0);
+        let category = if combined {
+            "SCALE_LINEAR_AND_TEXTTABLE"
+        } else if signal.values.is_empty() {
+            "LINEAR"
+        } else {
+            "TEXTTABLE"
+        };
+        let mut xml = format!(
+            "<COMPU-METHOD>\n  <SHORT-NAME>{name}</SHORT-NAME>\n  <CATEGORY>{category}</CATEGORY>\n"
+        );
+        if let Some(path) = &unit {
+            let _ = writeln!(xml, "  <UNIT-REF DEST=\"UNIT\">{path}</UNIT-REF>");
+        }
+        xml.push_str("  <COMPU-INTERNAL-TO-PHYS>\n    <COMPU-SCALES>\n");
         if !signal.values.is_empty() {
-            let _ = writeln!(xml, "  <CATEGORY>TEXTTABLE</CATEGORY>");
-            if let Some(path) = &unit {
-                let _ = writeln!(xml, "  <UNIT-REF DEST=\"UNIT\">{path}</UNIT-REF>");
-            }
-            xml.push_str("  <COMPU-INTERNAL-TO-PHYS>\n    <COMPU-SCALES>\n");
             let mut labels = BTreeSet::new();
             for (value, text) in &signal.values {
                 let label = enum_label(text, *value, &mut labels);
@@ -97,28 +107,8 @@ impl<'a> MatrixWriter<'a> {
                     escape(text)
                 );
             }
-            xml.push_str("    </COMPU-SCALES>\n  </COMPU-INTERNAL-TO-PHYS>\n");
-            if signal.factor != 1.0 || signal.offset != 0.0 {
-                self.lines.push(
-                    ReportLine::new(
-                        ReportKind::NeedsReview,
-                        "RXA-3304",
-                        Some(Key::new(Kind::Signal, signal.id)),
-                        format!("Signal {}", signal.name),
-                        format!(
-                            "It carries both a text table and the scaling factor {}, offset {}; the matrix file carries the table only.",
-                            number(signal.factor),
-                            number(signal.offset)
-                        ),
-                    )
-                    .action("Edit the signal and set factor 1 and offset 0."),
-                );
-            }
-        } else {
-            let _ = writeln!(xml, "  <CATEGORY>LINEAR</CATEGORY>");
-            if let Some(path) = &unit {
-                let _ = writeln!(xml, "  <UNIT-REF DEST=\"UNIT\">{path}</UNIT-REF>");
-            }
+        }
+        if combined || signal.values.is_empty() {
             let limits = if signal.min == signal.max {
                 // No stated range: leave the scale open. Writing the raw value
                 // that happens to map physical 0 would claim it is the only one.
@@ -143,13 +133,13 @@ impl<'a> MatrixWriter<'a> {
             };
             let _ = write!(
                 xml,
-                "  <COMPU-INTERNAL-TO-PHYS>\n    <COMPU-SCALES>\n      <COMPU-SCALE>\n{}        <COMPU-RATIONAL-COEFFS>\n          <COMPU-NUMERATOR>\n            <V>{}</V>\n            <V>{}</V>\n          </COMPU-NUMERATOR>\n          <COMPU-DENOMINATOR>\n            <V>1</V>\n          </COMPU-DENOMINATOR>\n        </COMPU-RATIONAL-COEFFS>\n      </COMPU-SCALE>\n    </COMPU-SCALES>\n  </COMPU-INTERNAL-TO-PHYS>\n",
+                "      <COMPU-SCALE>\n{}        <COMPU-RATIONAL-COEFFS>\n          <COMPU-NUMERATOR>\n            <V>{}</V>\n            <V>{}</V>\n          </COMPU-NUMERATOR>\n          <COMPU-DENOMINATOR>\n            <V>1</V>\n          </COMPU-DENOMINATOR>\n        </COMPU-RATIONAL-COEFFS>\n      </COMPU-SCALE>\n",
                 limits,
                 number(signal.offset),
                 number(signal.factor)
             );
         }
-        xml.push_str("</COMPU-METHOD>");
+        xml.push_str("    </COMPU-SCALES>\n  </COMPU-INTERNAL-TO-PHYS>\n</COMPU-METHOD>");
         self.tree.push(&["Matrix", "CompuMethods"], xml);
         Some(format!("/Matrix/CompuMethods/{name}"))
     }
@@ -277,21 +267,29 @@ impl<'a> MatrixWriter<'a> {
                 "AUTOSAR does not define PduToFrameMapping for EthernetFrame. The tool keeps the frame-to-PDU link so Save Matrix can read the file back; model Ethernet PDU exchange through SocketAddress/SoAd configuration.",
             ));
         }
-        if self.comm.frames.iter().any(|frame| {
-            frame
-                .ethernet
-                .as_ref()
-                .is_some_and(|ethernet| {
-                    let kind = ethernet.frame_type.trim();
-                    !kind.is_empty() && kind != "IEEE802.3"
-                })
-        }) {
+        let mut unknown_frame_kinds: Vec<&str> = vec![];
+        for frame in &self.comm.frames {
+            let Some(ethernet) = &frame.ethernet else {
+                continue;
+            };
+            let kind = ethernet.frame_type.trim();
+            if !kind.is_empty()
+                && !matches!(kind, "IEEE802.3" | "Generic" | "User defined" | "IEEE1722")
+                && !unknown_frame_kinds.contains(&kind)
+            {
+                unknown_frame_kinds.push(kind);
+            }
+        }
+        if !unknown_frame_kinds.is_empty() {
             self.lines.push(ReportLine::new(
                 ReportKind::NeedsReview,
                 "RXA-3311",
                 None,
-                "Ethernet frame kinds",
-                "Generic, user-defined and IEEE1722 Ethernet frames are imported for visibility, but AUTOSAR's EthernetFrame has no FRAME-TYPE and the type-specific attributes are not modeled; Save Matrix writes a base ETHERNET-FRAME.",
+                "Unknown Ethernet frame kinds",
+                format!(
+                    "The frame kind label(s) {} are not AUTOSAR Ethernet frame types; those frames are written as base ETHERNET-FRAME.",
+                    unknown_frame_kinds.join(", ")
+                ),
             ));
         }
     }

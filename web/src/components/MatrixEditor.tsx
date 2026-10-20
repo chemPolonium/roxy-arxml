@@ -586,7 +586,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 {chosenMethod ? (
                   <div className="mapping-summary">
                     <strong>{chosenMethod.name}</strong>
-                    <span>{chosenMethod.category === "TextTable" ? "Text Table" : "Linear"}</span>
+                    <span>
+                      {chosenMethod.category === "TextTable"
+                        ? "Text Table"
+                        : chosenMethod.category === "ScaleLinearAndTextTable"
+                          ? "Linear + Text Table"
+                          : "Linear"}
+                    </span>
                     <span>factor {chosenMethod.factor}</span>
                     <span>offset {chosenMethod.offset}</span>
                     {chosenUnit && <span>unit {chosenUnit}</span>}

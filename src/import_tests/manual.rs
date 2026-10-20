@@ -456,6 +456,63 @@ fn a_text_table_is_kept_on_the_signal() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A combined linear + text-table compu method keeps both: the linear scale
+/// supplies factor/offset and the text scales supply the labelled raw values.
+#[test]
+fn a_combined_compu_method_keeps_scaling_and_text() {
+    let text = r#"<?xml version="1.0" encoding="UTF-8"?>
+<AUTOSAR xmlns="http://autosar.org/schema/r4.0">
+  <AR-PACKAGES>
+    <AR-PACKAGE><SHORT-NAME>P</SHORT-NAME><ELEMENTS>
+      <I-SIGNAL-I-PDU><SHORT-NAME>P1</SHORT-NAME><LENGTH>8</LENGTH>
+        <I-SIGNAL-TO-PDU-MAPPINGS><I-SIGNAL-TO-I-PDU-MAPPING><SHORT-NAME>M</SHORT-NAME>
+          <I-SIGNAL-REF DEST="I-SIGNAL">/P/S</I-SIGNAL-REF>
+          <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
+          <START-POSITION>0</START-POSITION>
+        </I-SIGNAL-TO-I-PDU-MAPPING></I-SIGNAL-TO-PDU-MAPPINGS>
+      </I-SIGNAL-I-PDU>
+      <I-SIGNAL><SHORT-NAME>S</SHORT-NAME><LENGTH>8</LENGTH>
+        <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/P/S_S</SYSTEM-SIGNAL-REF>
+      </I-SIGNAL>
+      <SYSTEM-SIGNAL><SHORT-NAME>S_S</SHORT-NAME>
+        <PHYSICAL-PROPS><SW-DATA-DEF-PROPS-VARIANTS><SW-DATA-DEF-PROPS-CONDITIONAL>
+          <COMPU-METHOD-REF DEST="COMPU-METHOD">/P/C</COMPU-METHOD-REF>
+        </SW-DATA-DEF-PROPS-CONDITIONAL></SW-DATA-DEF-PROPS-VARIANTS></PHYSICAL-PROPS>
+      </SYSTEM-SIGNAL>
+      <COMPU-METHOD><SHORT-NAME>C</SHORT-NAME><CATEGORY>SCALE_LINEAR_AND_TEXTTABLE</CATEGORY>
+        <COMPU-INTERNAL-TO-PHYS><COMPU-SCALES>
+          <COMPU-SCALE><LOWER-LIMIT>0</LOWER-LIMIT><UPPER-LIMIT>0</UPPER-LIMIT>
+            <COMPU-CONST><VT>Off</VT></COMPU-CONST></COMPU-SCALE>
+          <COMPU-SCALE><LOWER-LIMIT>1</LOWER-LIMIT><UPPER-LIMIT>1</UPPER-LIMIT>
+            <COMPU-CONST><VT>On</VT></COMPU-CONST></COMPU-SCALE>
+          <COMPU-SCALE><LOWER-LIMIT>2</LOWER-LIMIT><UPPER-LIMIT>10</UPPER-LIMIT>
+            <COMPU-RATIONAL-COEFFS>
+              <COMPU-NUMERATOR><V>1</V><V>2</V></COMPU-NUMERATOR>
+              <COMPU-DENOMINATOR><V>1</V></COMPU-DENOMINATOR>
+            </COMPU-RATIONAL-COEFFS>
+          </COMPU-SCALE>
+        </COMPU-SCALES></COMPU-INTERNAL-TO-PHYS>
+      </COMPU-METHOD>
+    </ELEMENTS></AR-PACKAGE>
+  </AR-PACKAGES>
+</AUTOSAR>"#;
+    let import = read(text);
+    let signal = import
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "S")
+        .expect("the signal");
+    assert_eq!(signal.factor, 2.0);
+    assert_eq!(signal.offset, 1.0);
+    assert_eq!(
+        signal.values,
+        vec![(0, "Off".to_string()), (1, "On".to_string())]
+    );
+    assert_eq!(signal.min, 5.0);
+    assert_eq!(signal.max, 21.0);
+}
+
 /// The Matrix Log is part of the project: reopening still shows what the last
 /// matrix write did and where it went.
 #[test]

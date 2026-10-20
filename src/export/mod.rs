@@ -353,8 +353,16 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
             let cm = compu_names.unique(&name);
             let factor = data_type.factor.unwrap_or(1.0);
             let offset = data_type.offset.unwrap_or(0.0);
+            let combined = enumerated && (factor != 1.0 || offset != 0.0);
+            let category = if combined {
+                "SCALE_LINEAR_AND_TEXTTABLE"
+            } else if enumerated {
+                "TEXTTABLE"
+            } else {
+                "LINEAR"
+            };
+            let mut scales = String::new();
             if enumerated {
-                let mut scales = String::new();
                 let mut labels = BTreeSet::new();
                 for (value, text) in &data_type.values {
                     let label = enum_label(text, *value, &mut labels);
@@ -364,54 +372,43 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
                         escape(text)
                     );
                 }
+            }
+            if combined || !enumerated {
                 let _ = write!(
-                    compus,
-                    "      <COMPU-METHOD>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>TEXTTABLE</CATEGORY>\n        {}\n        <COMPU-INTERNAL-TO-PHYS>\n          <COMPU-SCALES>\n{}          </COMPU-SCALES>\n        </COMPU-INTERNAL-TO-PHYS>\n      </COMPU-METHOD>",
-                    escape(&cm),
-                    unit_ref
-                        .as_ref()
-                        .map(|path| format!("<UNIT-REF DEST=\"UNIT\">{}</UNIT-REF>", escape(path)))
-                        .unwrap_or_default(),
-                    scales
+                    scales,
+                    "            <COMPU-SCALE>\n              <LOWER-LIMIT>-INF</LOWER-LIMIT>\n              <UPPER-LIMIT>INF</UPPER-LIMIT>\n              <COMPU-RATIONAL-COEFFS>\n                <COMPU-NUMERATOR>\n                  <V>{}</V>\n                  <V>{}</V>\n                </COMPU-NUMERATOR>\n                <COMPU-DENOMINATOR>\n                  <V>1</V>\n                </COMPU-DENOMINATOR>\n              </COMPU-RATIONAL-COEFFS>\n            </COMPU-SCALE>\n",
+                    number(offset),
+                    number(factor)
                 );
+            }
+            let _ = write!(
+                compus,
+                "      <COMPU-METHOD>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>{category}</CATEGORY>\n        {}\n        <COMPU-INTERNAL-TO-PHYS>\n          <COMPU-SCALES>\n{}          </COMPU-SCALES>\n        </COMPU-INTERNAL-TO-PHYS>\n      </COMPU-METHOD>",
+                escape(&cm),
+                unit_ref
+                    .as_ref()
+                    .map(|path| format!("<UNIT-REF DEST=\"UNIT\">{}</UNIT-REF>", escape(path)))
+                    .unwrap_or_default(),
+                scales
+            );
+            if enumerated {
                 lines.push(ReportLine::new(
                     ReportKind::Note,
                     "RXA-3208",
                     Some(Key::new(Kind::DataType, data_type.id)),
                     format!("Data type {}", data_type.name),
-                    format!(
-                        "Its {}-value text table is written as a TEXTTABLE compu method.",
-                        data_type.values.len()
-                    ),
-                ));
-                if factor != 1.0 || offset != 0.0 {
-                    lines.push(
-                        ReportLine::new(
-                            ReportKind::NeedsReview,
-                            "RXA-3209",
-                            Some(Key::new(Kind::DataType, data_type.id)),
-                            format!("Data type {}", data_type.name),
-                            format!(
-                                "It carries both a text table and the scaling factor {factor}, offset {offset}; only the text table is written, because it already fixes the physical meaning of every raw value."
-                            ),
+                    if combined {
+                        format!(
+                            "Its {}-value text table and factor/offset are written together as a SCALE_LINEAR_AND_TEXTTABLE compu method.",
+                            data_type.values.len()
                         )
-                        .action(
-                            "Edit the signal and set factor 1 and offset 0; the text table is what gets written.",
-                        ),
-                    );
-                }
-            } else {
-                let _ = write!(
-                    compus,
-                    "      <COMPU-METHOD>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>LINEAR</CATEGORY>\n        {}\n        <COMPU-INTERNAL-TO-PHYS>\n          <COMPU-SCALES>\n            <COMPU-SCALE>\n              <LOWER-LIMIT>-INF</LOWER-LIMIT>\n              <UPPER-LIMIT>INF</UPPER-LIMIT>\n              <COMPU-RATIONAL-COEFFS>\n                <COMPU-NUMERATOR>\n                  <V>{}</V>\n                  <V>{}</V>\n                </COMPU-NUMERATOR>\n                <COMPU-DENOMINATOR>\n                  <V>1</V>\n                </COMPU-DENOMINATOR>\n              </COMPU-RATIONAL-COEFFS>\n            </COMPU-SCALE>\n          </COMPU-SCALES>\n        </COMPU-INTERNAL-TO-PHYS>\n      </COMPU-METHOD>",
-                    escape(&cm),
-                    unit_ref
-                        .as_ref()
-                        .map(|path| format!("<UNIT-REF DEST=\"UNIT\">{}</UNIT-REF>", escape(path)))
-                        .unwrap_or_default(),
-                    number(offset),
-                    number(factor)
-                );
+                    } else {
+                        format!(
+                            "Its {}-value text table is written as a TEXTTABLE compu method.",
+                            data_type.values.len()
+                        )
+                    },
+                ));
             }
             compu = Some(format!("{}/CompuMethods/{}", writer.base(), cm));
         }

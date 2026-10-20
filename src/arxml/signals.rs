@@ -113,7 +113,7 @@ impl<'a> Reader<'a> {
                 );
             }
             let scaling = match compu_node {
-                Some(node) => self.scaling(node),
+                Some(node) => self.scaling(node, &name, &path),
                 None => (1.0, 0.0, None, 0.0, 0.0),
             };
             let values = compu_node
@@ -278,14 +278,43 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// `factor`, `offset`, `unit`, `min`, `max` from a COMPU-METHOD. A text table
-    /// (`COMPU-CONST`) carries no scaling, and none is invented for it.
-    fn scaling(&self, node: Node) -> (f64, f64, Option<String>, f64, f64) {
+    /// `factor`, `offset`, `unit`, `min`, `max` from a COMPU-METHOD. A pure text
+    /// table (`COMPU-CONST`) carries no scaling; a combined linear + text table
+    /// uses its one linear scale, which is the part our model can carry.
+    fn scaling(
+        &mut self,
+        node: Node,
+        signal: &str,
+        path: &str,
+    ) -> (f64, f64, Option<String>, f64, f64) {
         let unit = reference(node, "UNIT-REF")
             .as_deref()
             .and_then(|path| self.objects.get(path))
             .and_then(|unit| child_text(*unit, "DISPLAY-NAME").or_else(|| Some(short_name(*unit))));
-        let Some(scale) = below(node, "COMPU-SCALE") else {
+        let scales: Vec<Node> = node
+            .descendants()
+            .filter(|scale| scale.has_tag_name("COMPU-SCALE"))
+            .collect();
+        let linear: Vec<Node> = scales
+            .iter()
+            .copied()
+            .filter(|scale| {
+                below(*scale, "COMPU-RATIONAL-COEFFS").is_some()
+                    || below(*scale, "COMPU-NUMERATOR").is_some()
+            })
+            .collect();
+        if linear.len() > 1 {
+            self.report(
+                Severity::Warning,
+                "RXA-1144",
+                format!(
+                    "Signal {signal} has {} linear scales; only the first is modeled, because the interface type can carry one linear scaling.",
+                    linear.len()
+                ),
+                path,
+            );
+        }
+        let Some(scale) = linear.first().copied().or_else(|| scales.first().copied()) else {
             return (1.0, 0.0, unit, 0.0, 0.0);
         };
         let lower = number(scale, "LOWER-LIMIT").unwrap_or_default();
