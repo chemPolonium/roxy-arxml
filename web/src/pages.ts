@@ -207,7 +207,10 @@ export function tableFor(
   const pduById = (id: number | null) =>
     id == null ? undefined : comm.pdus.find((item) => item.id === id);
   const pduRoute = (pdu: Pdu): Pdu =>
-    pduById(pdu.container) ?? pduById(pdu.multiplexed_parent) ?? pdu;
+    pduById(pdu.container) ??
+    pduById(pdu.multiplexed_parent) ??
+    pduById(pdu.secured_parent) ??
+    pdu;
   const addPduSenders = (ids: Set<number>, pdu: Pdu) => {
     pdu.senders.forEach((id) => ids.add(id));
     if (pdu.sender !== 0xffffffff) ids.add(pdu.sender);
@@ -227,6 +230,9 @@ export function tableFor(
         const child = pduById(part.pdu);
         if (child) addPduSenders(ids, child);
       });
+    } else if (pdu.kind === "Secured" && pdu.secured_payload != null) {
+      const payload = pduById(pdu.secured_payload);
+      if (payload) addPduSenders(ids, payload);
     }
     return [...ids];
   };
@@ -243,6 +249,8 @@ export function tableFor(
         const child = pduById(part.pdu);
         child?.receivers.forEach((id) => ids.add(id));
       });
+    } else if (pdu.kind === "Secured" && pdu.secured_payload != null) {
+      pduById(pdu.secured_payload)?.receivers.forEach((id) => ids.add(id));
     }
     return [...ids];
   };
@@ -441,7 +449,7 @@ export function tableFor(
         columns: [
           { label: "Name" },
           { label: "Kind" },
-          { label: "Frame / Container" },
+          { label: "Frame / Parent" },
           { label: "Senders" },
           { label: "Receivers" },
           { label: "Signals", right: true },
@@ -462,7 +470,9 @@ export function tableFor(
               ? comm.pdus.find((item) => item.id === pdu.container) ?? null
               : pdu.multiplexed_parent != null
                 ? comm.pdus.find((item) => item.id === pdu.multiplexed_parent) ?? null
-                : null;
+                : pdu.secured_parent != null
+                  ? comm.pdus.find((item) => item.id === pdu.secured_parent) ?? null
+                  : null;
           const receiverIds = pduReceiverIds(pdu);
           const signalCount =
             pdu.kind === "Container"
@@ -479,7 +489,12 @@ export function tableFor(
                       (comm.pdus.find((item) => item.id === part.pdu)?.signals.length ?? 0),
                     0,
                   )
-                : pdu.signals.length;
+                : pdu.kind === "Secured"
+                  ? pdu.secured?.use_as_cryptographic_ipdu
+                    ? 0
+                    : (comm.pdus.find((item) => item.id === pdu.secured_payload)?.signals
+                        .length ?? 0)
+                  : pdu.signals.length;
           return {
             key: { kind: "Pdu", id: pdu.id },
             cells: [
@@ -490,7 +505,9 @@ export function tableFor(
                     ? "Container"
                     : pdu.kind === "Multiplexed"
                       ? "Multiplexed"
-                      : "Signal",
+                      : pdu.kind === "Secured"
+                        ? "Secured"
+                        : "Signal",
                 tone: pdu.kind === "Signal" ? "muted" : "accent",
               },
               carriedBy

@@ -83,8 +83,44 @@ export interface Frame {
   senders: number[];
 }
 
-export type PduKind = "Signal" | "Container" | "Multiplexed";
+export type PduKind = "Signal" | "Container" | "Multiplexed" | "Secured";
 export type ContainerHeaderType = "Short" | "Long" | "None";
+export type SecuredPduHeader = "NoHeader" | "Header08" | "Header16" | "Header32";
+
+export interface SecuredPdu {
+  use_as_cryptographic_ipdu: boolean;
+  use_secured_pdu_header: SecuredPduHeader;
+  dynamic_runtime_length_handling: boolean;
+  data_id: number | null;
+  freshness_value_id: number | null;
+  secondary_freshness_value_id: number | null;
+  secured_area_offset: number | null;
+  secured_area_length: number | null;
+  auth_data_freshness_start_position: number | null;
+  auth_data_freshness_length: number | null;
+  message_link_position: number | null;
+  message_link_length: number | null;
+  authentication_build_attempts: number | null;
+  authentication_retries: number | null;
+  authentication_props: number | null;
+  freshness_props: number | null;
+}
+
+export interface SecureAuthenticationProps {
+  id: number;
+  name: string;
+  auth_info_tx_length: number | null;
+}
+
+export interface SecureFreshnessProps {
+  id: number;
+  name: string;
+  freshness_value_length: number | null;
+  freshness_value_tx_length: number | null;
+  freshness_counter_sync_attempts: number | null;
+  freshness_timestamp_time_period_factor: number | null;
+  use_freshness_timestamp: boolean;
+}
 
 export interface ContainedPdu {
   pdu: number;
@@ -121,6 +157,9 @@ export interface Pdu {
   container: number | null;
   multiplexed_parent: number | null;
   multiplexed_parts: MultiplexedPart[];
+  secured: SecuredPdu | null;
+  secured_payload: number | null;
+  secured_parent: number | null;
 }
 
 export interface Signal {
@@ -177,6 +216,8 @@ export interface Comm {
   groups: SignalGroup[];
   units: Unit[];
   compu_methods: CompuMethod[];
+  secure_authentication_props?: SecureAuthenticationProps[];
+  secure_freshness_props?: SecureFreshnessProps[];
 }
 
 export interface MatrixMessage {
@@ -330,6 +371,14 @@ export interface MatrixEdit {  name?: string;
   selector_byte_order?: ByteOrder;
   selector_signal?: number | null;
   multiplexed_parts?: MultiplexedPart[];
+  secured?: {
+    payload: number;
+    use_as_cryptographic_ipdu: boolean;
+    use_secured_pdu_header: SecuredPduHeader;
+    dynamic_runtime_length_handling: boolean;
+    data_id: number | null;
+    freshness_value_id: number | null;
+  };
   signals?: number[];
   network?: number;
   networks?: number[];

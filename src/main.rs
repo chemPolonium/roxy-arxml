@@ -401,7 +401,8 @@ fn import_check(files: &[String]) -> i32 {
             .pdus
             .iter()
             .filter(|pdu| {
-                import.comm.pdu_relation_senders(pdu.id).is_empty()
+                pdu.kind != crate::model::PduKind::Secured
+                    && import.comm.pdu_senders(pdu.id).is_empty()
                     && import.comm.contained_mapping(pdu.id).is_none()
                     && import.comm.multiplexed_parent(pdu.id).is_none()
             })

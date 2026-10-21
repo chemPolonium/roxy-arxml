@@ -23,8 +23,10 @@ use crate::model::{
     BaseTypeId, ByteOrder, Comm, ContainedPduMapping, ContainedPduMappingId, ContainerHeaderType,
     Diagnostic, Ecu, EcuId, EthernetFrame, Frame, FrameEcuRelation, FrameEcuRelationId, FrameId,
     FramePduMapping, FramePduMappingId, IsignalId, IsignalPduMapping, IsignalPduMappingId, Key,
-    Kind, Network, NetworkId, Pdu, PduId, PduKind, Phase, RelationRole, SelectorField, Severity,
-    Signal, SignalGroup, SignalGroupId, SystemSignal, SystemSignalId,
+    Kind, Network, NetworkId, Pdu, PduId, PduKind, Phase, RelationRole, SecureAuthenticationProps,
+    SecureAuthenticationPropsId, SecureFreshnessProps, SecureFreshnessPropsId, SecuredPdu,
+    SecuredPduHeader, SelectorField, Severity, Signal, SignalGroup, SignalGroupId, SystemSignal,
+    SystemSignalId,
 };
 
 mod reader;
@@ -199,6 +201,8 @@ pub fn parse_all(entries: &[(String, String)]) -> Result<Import, String> {
         ecu_physical_layers: HashMap::new(),
         signal_ids: HashMap::new(),
         base_type_ids: HashMap::new(),
+        secure_authentication_ids: HashMap::new(),
+        secure_freshness_ids: HashMap::new(),
         system_signal_ids: HashMap::new(),
         provenance: BTreeMap::new(),
     };
@@ -291,6 +295,9 @@ struct Reader<'a> {
     signal_ids: HashMap<String, IsignalId>,
     /// The catalog entry each SW-BASE-TYPE path got.
     base_type_ids: HashMap<String, BaseTypeId>,
+    /// The reusable secure communication property each ARXML path got.
+    secure_authentication_ids: HashMap<String, crate::model::SecureAuthenticationPropsId>,
+    secure_freshness_ids: HashMap<String, crate::model::SecureFreshnessPropsId>,
     /// The id each SYSTEM-SIGNAL path got, so I-SIGNAL instances can share one
     /// logical signal (fan-out).
     system_signal_ids: HashMap<String, SystemSignalId>,

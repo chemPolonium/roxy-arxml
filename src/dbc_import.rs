@@ -179,6 +179,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                     },
                     signal: None,
                 }),
+                secured: None,
             });
             for code in &variant_codes {
                 let id = comm.pdus.len() as u32;
@@ -189,6 +190,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                     kind: PduKind::Signal,
                     header_type: Default::default(),
                     selector: None,
+                    secured: None,
                 });
                 variant_pdu.insert(*code, id);
                 provenance.insert(
@@ -208,6 +210,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                     kind: PduKind::Signal,
                     header_type: Default::default(),
                     selector: None,
+                    secured: None,
                 });
                 static_pdu = Some(id);
                 provenance.insert(
@@ -238,6 +241,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                 kind: Default::default(),
                 header_type: Default::default(),
                 selector: None,
+                secured: None,
             });
         }
         comm.frame_pdu_mappings.push(FramePduMapping {

@@ -729,7 +729,7 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
         .comm
         .pdus
         .iter()
-        .filter(|pdu| project.comm.pdu_relation_senders(pdu.id).is_empty() && project.comm.pdu_relation_receivers(pdu.id).is_empty())
+        .filter(|pdu| project.comm.pdu_senders(pdu.id).is_empty() && project.comm.pdu_receivers(pdu.id).is_empty())
         .count();
     if unowned > 0 {
         lines.push(ReportLine::new(

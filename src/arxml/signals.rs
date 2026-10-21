@@ -580,7 +580,14 @@ impl<'a> Reader<'a> {
         let unmapped = comm
             .pdus
             .iter()
-            .filter(|pdu| comm.pdu_signal_ids(pdu.id).is_empty())
+            .filter(|pdu| {
+                !(pdu.kind == PduKind::Secured
+                    && pdu
+                        .secured
+                        .as_ref()
+                        .is_some_and(|secured| secured.use_as_cryptographic_ipdu))
+                    && comm.pdu_signal_ids(pdu.id).is_empty()
+            })
             .count();
         if unmapped > 0 {
             self.report(
@@ -597,6 +604,11 @@ impl<'a> Reader<'a> {
                 comm.pdu_relation_senders(pdu.id).is_empty()
                     && comm.contained_mapping(pdu.id).is_none()
                     && comm.multiplexed_parent(pdu.id).is_none()
+                    && comm.secured_parent(pdu.id).is_none()
+                    && !(pdu.kind == PduKind::Secured
+                        && comm
+                            .secured_payload(pdu.id)
+                            .is_some_and(|payload| !comm.pdu_relation_senders(payload).is_empty()))
             })
             .count();
         if senderless > 0 {

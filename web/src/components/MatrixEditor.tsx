@@ -10,6 +10,7 @@ import type {
   MatrixEdit,
   MultiplexedPart,
   PduKind,
+  SecuredPduHeader,
   Snapshot,
 } from "../types";
 import { Checklist } from "./Checklist";
@@ -157,6 +158,63 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [multiplexedParts, setMultiplexedParts] = useState<MultiplexedPart[]>(
     pdu?.multiplexed_parts ?? [],
   );
+  const [securedPayload, setSecuredPayload] = useState(
+    pdu?.secured_payload != null ? String(pdu.secured_payload) : "",
+  );
+  const [securedCrypto, setSecuredCrypto] = useState(
+    pdu?.secured?.use_as_cryptographic_ipdu ?? false,
+  );
+  const [securedHeader, setSecuredHeader] = useState<SecuredPduHeader>(
+    pdu?.secured?.use_secured_pdu_header ?? "NoHeader",
+  );
+  const [securedRuntimeLength, setSecuredRuntimeLength] = useState(
+    pdu?.secured?.dynamic_runtime_length_handling ?? false,
+  );
+  const [securedDataId, setSecuredDataId] = useState(
+    pdu?.secured?.data_id != null ? String(pdu.secured.data_id) : "",
+  );
+  const [securedFreshnessId, setSecuredFreshnessId] = useState(
+    pdu?.secured?.freshness_value_id != null
+      ? String(pdu.secured.freshness_value_id)
+      : "",
+  );
+  const securedPayloadPdu =
+    securedPayload === ""
+      ? undefined
+      : snapshot.comm.pdus.find((item) => item.id === Number(securedPayload));
+  const secureAuthentication =
+    pdu?.secured?.authentication_props != null
+      ? snapshot.comm.secure_authentication_props?.find(
+          (item) => item.id === pdu.secured?.authentication_props,
+        )
+      : undefined;
+  const secureFreshness =
+    pdu?.secured?.freshness_props != null
+      ? snapshot.comm.secure_freshness_props?.find(
+          (item) => item.id === pdu.secured?.freshness_props,
+        )
+      : undefined;
+  const securedOwner =
+    pdu?.secured_parent != null
+      ? snapshot.comm.pdus.find((item) => item.id === pdu.secured_parent)
+      : undefined;
+  const securedOwnerCrypto =
+    securedOwner?.secured?.use_as_cryptographic_ipdu ?? false;
+  const securedDirectionSenders = [
+    ...new Set([...(pdu?.senders ?? []), ...(securedPayloadPdu?.senders ?? [])]),
+  ];
+  const securedDirectionReceivers = [
+    ...new Set([
+      ...(pdu?.receivers ?? []),
+      ...(securedPayloadPdu?.receivers ?? []),
+    ]),
+  ];
+  const ecuNames = (ids: number[]) =>
+    ids
+      .map(
+        (id) => snapshot.comm.ecus.find((ecu) => ecu.id === id)?.name ?? `ECU ${id}`,
+      )
+      .join(", ") || "—";
   const [signed, setSigned] = useState(signal?.signed ?? false);
   const [byteOrder, setByteOrder] = useState<ByteOrder>(
     signal?.byte_order ?? "LeastSignificantFirst",
@@ -480,6 +538,24 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         edit.multiplexed_parts = multiplexedParts;
       } else {
         edit.multiplexed_parts = [];
+      }
+      if (pduKind === "Secured") {
+        if (securedPayload === "") {
+          problem = "A Secured PDU needs a payload PDU.";
+        } else {
+          edit.secured = {
+            payload: Number(securedPayload),
+            use_as_cryptographic_ipdu: securedCrypto,
+            use_secured_pdu_header: securedHeader,
+            dynamic_runtime_length_handling: securedRuntimeLength,
+            data_id:
+              securedDataId.trim() === "" ? null : Number(securedDataId),
+            freshness_value_id:
+              securedFreshnessId.trim() === ""
+                ? null
+                : Number(securedFreshnessId),
+          };
+        }
       }
     } else if (kind === "Frame") {
       edit.network = num(networkId, "Network");
@@ -1017,7 +1093,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       }
                     />
                   </label>
-                  {pdu?.container == null && pdu?.multiplexed_parent == null && (
+                  {pdu?.kind !== "Secured" &&
+                    pdu?.secured_parent == null &&
+                    pdu?.container == null &&
+                    pdu?.multiplexed_parent == null && (
                     <label className="field">
                       <span>Kind</span>
                       <select
@@ -1063,8 +1142,34 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         >
                           Multiplexed PDU
                         </option>
+                        <option
+                          value="Secured"
+                          disabled={
+                            (pdu?.signals.length ?? 0) > 0 ||
+                            contained.length > 0 ||
+                            multiplexedParts.length > 0
+                          }
+                        >
+                          Secured PDU
+                        </option>
                       </select>
                     </label>
+                  )}
+                  {pdu?.kind === "Secured" && (
+                    <div className="field">
+                      <span>Kind</span>
+                      <div className="sender-inherited">Secured PDU</div>
+                    </div>
+                  )}
+                  {pdu?.secured_parent != null && (
+                    <div className="field span-2">
+                      <span>Secured payload of</span>
+                      <div className="sender-inherited">
+                        {snapshot.comm.pdus.find(
+                          (item) => item.id === pdu.secured_parent,
+                        )?.name ?? `PDU ${pdu.secured_parent}`}
+                      </div>
+                    </div>
                   )}
                   {pdu?.container != null && (
                     <div className="field span-2">
@@ -1090,6 +1195,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     <span>Frame</span>
                     <SearchSelect
                       value={frameId}
+                      disabled={securedOwner != null && !securedOwnerCrypto}
                       onChange={(value) => {
                         setFrameId(value);
                         const parent = snapshot.comm.frames.find(
@@ -1111,6 +1217,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     {pduKind === "Container" && (
                       <span className="inline-note">
                         A ContainerIPdu needs a CAN FD frame.
+                      </span>
+                    )}
+                    {securedOwner != null && (
+                      <span className="inline-note">
+                        {securedOwnerCrypto
+                          ? `${securedOwner.name} sends the authenticator separately, so this payload needs its own frame.`
+                          : `This payload travels inside ${securedOwner.name} and must not have its own frame.`}
                       </span>
                     )}
                   </label>
@@ -1417,8 +1530,144 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       })}
                     </>
                   )}
+                  {pduKind === "Secured" && pdu?.container == null && (
+                    <>
+                      <label className="field span-2">
+                        <span>Payload PDU</span>
+                        <SearchSelect
+                          value={securedPayload}
+                          onChange={setSecuredPayload}
+                          placeholder="Select the protected PDU…"
+                          options={[
+                            { value: "", label: "(none)" },
+                            ...snapshot.comm.pdus
+                              .filter(
+                                (item) =>
+                                  item.kind !== "Secured" && item.id !== pdu?.id,
+                              )
+                              .map((item) => ({
+                                value: String(item.id),
+                                label: `${item.name} (${item.kind} PDU)`,
+                              })),
+                          ]}
+                        />
+                        <span className="inline-note">
+                          The payload holds the application signals. A Secured PDU
+                          cannot protect another Secured PDU.
+                        </span>
+                      </label>
+                      <label className="check field">
+                        <input
+                          type="checkbox"
+                          checked={securedCrypto}
+                          onChange={(event) =>
+                            setSecuredCrypto(
+                              (event.currentTarget as HTMLInputElement).checked,
+                            )
+                          }
+                        />
+                        Separate authenticator message
+                      </label>
+                      <label className="field">
+                        <span>Secured header</span>
+                        <select
+                          value={securedHeader}
+                          onChange={(event) =>
+                            setSecuredHeader(
+                              (event.currentTarget as HTMLSelectElement)
+                                .value as SecuredPduHeader,
+                            )
+                          }
+                        >
+                          <option value="NoHeader">No header</option>
+                          <option value="Header08">8-bit header</option>
+                          <option value="Header16">16-bit header</option>
+                          <option value="Header32">32-bit header</option>
+                        </select>
+                      </label>
+                      <label className="check field">
+                        <input
+                          type="checkbox"
+                          checked={securedRuntimeLength}
+                          onChange={(event) =>
+                            setSecuredRuntimeLength(
+                              (event.currentTarget as HTMLInputElement).checked,
+                            )
+                          }
+                        />
+                        Dynamic runtime length
+                      </label>
+                      <label className="field">
+                        <span>Data ID</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={securedDataId}
+                          onInput={(event) =>
+                            setSecuredDataId(
+                              (event.currentTarget as HTMLInputElement).value,
+                            )
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Freshness value ID</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={securedFreshnessId}
+                          onInput={(event) =>
+                            setSecuredFreshnessId(
+                              (event.currentTarget as HTMLInputElement).value,
+                            )
+                          }
+                        />
+                      </label>
+                      <div className="field span-2">
+                        <span>Secure communication</span>
+                        <div className="mapping-summary">
+                          <span>Authentication props</span>
+                          <strong>{secureAuthentication?.name ?? "—"}</strong>
+                          <span>Freshness props</span>
+                          <strong>{secureFreshness?.name ?? "—"}</strong>
+                          <span>Payload</span>
+                          <strong>
+                            {securedPayloadPdu
+                              ? `${securedPayloadPdu.name} · ${securedPayloadPdu.length} B`
+                              : "—"}
+                          </strong>
+                        </div>
+                        <span className="inline-note">
+                          {securedCrypto
+                            ? "The payload must be mapped to its own frame; the secured PDU carries the authenticator in a separate message."
+                            : "The payload must not have its own frame; it travels inside this secured PDU."}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
                 <div className="frame-column frame-relations">
+                  {pdu?.kind === "Secured" ? (
+                    <>
+                      <div className="field">
+                        <span>Senders</span>
+                        <div className="sender-inherited">
+                          {ecuNames(securedDirectionSenders)}
+                        </div>
+                      </div>
+                      <div className="field">
+                        <span>Receivers</span>
+                        <div className="sender-inherited">
+                          {ecuNames(securedDirectionReceivers)}
+                        </div>
+                      </div>
+                      <span className="inline-note">
+                        A Secured PDU takes its directions from the payload PDU and the
+                        frame. Edit them on the payload or frame.
+                      </span>
+                    </>
+                  ) : (
+                    <>
                   <div className="field sender-field">
                     <span>Senders</span>
                     <Checklist
@@ -1512,6 +1761,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       </div>
                     </div>
                   </div>
+                    </>
+                  )}
                 </div>
               </div>
             </>

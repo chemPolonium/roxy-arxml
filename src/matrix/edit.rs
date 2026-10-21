@@ -3,7 +3,7 @@
 use super::*;
 use crate::model::{
     ContainerHeaderType, EcuId, EthernetPhysicalLayer, FrameId, IsignalId, PduId, PduKind,
-    SystemSignal, SystemSignalId,
+    SecuredPdu, SecuredPduHeader, SystemSignal, SystemSignalId,
 };
 use std::collections::HashSet;
 
@@ -23,6 +23,23 @@ pub struct MultiplexedPartEdit {
     pub selector_code: Option<u32>,
     #[serde(default)]
     pub initial: bool,
+}
+
+/// The editable properties of a SecuredIPdu. The remaining
+/// SECURE-COMMUNICATION-PROPS fields are carried through untouched.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct SecuredPduEdit {
+    pub payload: u32,
+    #[serde(default)]
+    pub use_as_cryptographic_ipdu: bool,
+    #[serde(default)]
+    pub use_secured_pdu_header: SecuredPduHeader,
+    #[serde(default)]
+    pub dynamic_runtime_length_handling: bool,
+    #[serde(default)]
+    pub data_id: Option<u64>,
+    #[serde(default)]
+    pub freshness_value_id: Option<u64>,
 }
 
 /// Coupling-port VLAN state of one ECU on one Ethernet network.
@@ -98,6 +115,8 @@ pub struct MatrixEdit {
     pub selector_signal: Option<Option<u32>>,
     /// The static and dynamic child PDUs of a MultiplexedIPdu.
     pub multiplexed_parts: Option<Vec<MultiplexedPartEdit>>,
+    /// SecuredIPdu properties and payload.
+    pub secured: Option<SecuredPduEdit>,
     /// The complete member list for a signal group. `None` leaves it alone.
     pub signals: Option<Vec<u32>>,
     pub network: Option<u32>,
@@ -224,7 +243,10 @@ pub fn apply_edit(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<
                         return Err("The same network is configured twice.".into());
                     }
                     let Some(network) = project.comm.network(network_id) else {
-                        return Err("A VLAN configuration names a network that is not in the matrix.".into());
+                        return Err(
+                            "A VLAN configuration names a network that is not in the matrix."
+                                .into(),
+                        );
                     };
                     if !network.medium.eq_ignore_ascii_case("Ethernet") {
                         return Err(format!(
@@ -265,28 +287,32 @@ pub fn apply_edit(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<
                 }
             }
             if let Some(value) = &edit.ethernet_mac {
-                let mac = match value.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+                let mac = match value
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                {
                     Some(raw) => Some(crate::model::normalize_mac(raw)?),
                     None => None,
                 };
                 if let Some(mac) = &mac {
                     if project.comm.ecus.iter().any(|other| {
-                        other.id != key.id
-                            && other.ethernet_mac.as_deref() == Some(mac.as_str())
+                        other.id != key.id && other.ethernet_mac.as_deref() == Some(mac.as_str())
                     }) {
                         return Err(format!(
                             "Ethernet MAC {mac} is already used by another ECU."
                         ));
                     }
-                    let on_ethernet = project
-                        .comm
-                        .networks_of_ecu(EcuId(key.id))
-                        .iter()
-                        .any(|id| {
-                            project.comm.network(*id).is_some_and(|network| {
-                                network.medium.eq_ignore_ascii_case("Ethernet")
-                            })
-                        });
+                    let on_ethernet =
+                        project
+                            .comm
+                            .networks_of_ecu(EcuId(key.id))
+                            .iter()
+                            .any(|id| {
+                                project.comm.network(*id).is_some_and(|network| {
+                                    network.medium.eq_ignore_ascii_case("Ethernet")
+                                })
+                            });
                     if !on_ethernet {
                         return Err(
                             "An Ethernet MAC requires the ECU to be on an Ethernet network.".into(),
@@ -450,9 +476,7 @@ fn signal_layout_error(
         .comm
         .isignal_pdu_mappings
         .iter()
-        .filter(|mapping| {
-            mapping.pdu == pdu_id && Some(mapping.isignal) != signal_id
-        })
+        .filter(|mapping| mapping.pdu == pdu_id && Some(mapping.isignal) != signal_id)
     {
         let Some(other) = project.comm.signal(mapping.isignal) else {
             continue;
@@ -462,13 +486,7 @@ fn signal_layout_error(
         if u64::from(start_bit) < other_end && other_start < end {
             return Some(format!(
                 "Bits {}..{} of {} overlap {} at bits {}..{} in PDU {}.",
-                start_bit,
-                end,
-                signal_name,
-                other.name,
-                mapping.start_bit,
-                other_end,
-                pdu.name
+                start_bit, end, signal_name, other.name, mapping.start_bit, other_end, pdu.name
             ));
         }
     }
@@ -718,9 +736,11 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
         })
         .map(|pdu| pdu.id);
     if let Some(parent) = selector_parent {
-        let in_dynamic_part = project.comm.multiplexed_parts(parent).iter().any(|part| {
-            part.selector_code.is_some() && part.part == target
-        });
+        let in_dynamic_part = project
+            .comm
+            .multiplexed_parts(parent)
+            .iter()
+            .any(|part| part.selector_code.is_some() && part.part == target);
         if let Some(pdu) = project.comm.pdu_mut(parent)
             && let Some(selector) = pdu.selector.as_mut()
         {
@@ -761,7 +781,10 @@ fn validate_init_value(
         return Ok(());
     }
     let (lower, upper) = if signed {
-        (-(2f64.powi(length as i32 - 1)), 2f64.powi(length as i32 - 1) - 1.0)
+        (
+            -(2f64.powi(length as i32 - 1)),
+            2f64.powi(length as i32 - 1) - 1.0,
+        )
     } else {
         (0.0, 2f64.powi(length as i32) - 1.0)
     };
@@ -803,13 +826,12 @@ fn validate_update_bit(
         .filter(|mapping| mapping.pdu == pdu_id && mapping.isignal != signal_id)
     {
         if let Some(other) = project.comm.signal(mapping.isignal) {
-            let range = u64::from(mapping.start_bit)..u64::from(mapping.start_bit) + u64::from(other.length);
+            let range = u64::from(mapping.start_bit)
+                ..u64::from(mapping.start_bit) + u64::from(other.length);
             if range.contains(&u64::from(bit)) {
                 return Err(format!(
                     "Update bit {bit} overlaps signal {} at bits {}..{}.",
-                    other.name,
-                    mapping.start_bit,
-                    range.end
+                    other.name, mapping.start_bit, range.end
                 ));
             }
         }
@@ -873,28 +895,43 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
     };
     let kind = edit.pdu_kind.unwrap_or(pdu.kind);
     let header_type = edit.header_type.unwrap_or(pdu.header_type);
-    let contained: Vec<ContainedPduEdit> = edit
-        .contained
-        .clone()
-        .unwrap_or_else(|| {
-            project
-                .comm
-                .container_mappings(key.id)
-                .into_iter()
-                .map(|mapping| ContainedPduEdit {
-                    pdu: mapping.pdu.get(),
-                    header_id: mapping.header_id,
-                    offset: mapping.offset,
-                })
-                .collect()
-        });
+    let contained: Vec<ContainedPduEdit> = edit.contained.clone().unwrap_or_else(|| {
+        project
+            .comm
+            .container_mappings(key.id)
+            .into_iter()
+            .map(|mapping| ContainedPduEdit {
+                pdu: mapping.pdu.get(),
+                header_id: mapping.header_id,
+                offset: mapping.offset,
+            })
+            .collect()
+    });
     let container = project.comm.pdu_container(key.id);
     let multiplexed_parent = project.comm.multiplexed_parent(key.id);
+    let secured_parent = project.comm.secured_parent(key.id);
+    let secured_payload = if kind == PduKind::Secured {
+        edit.secured
+            .as_ref()
+            .map(|secured| PduId(secured.payload))
+            .or_else(|| project.comm.secured_payload(key.id))
+    } else {
+        None
+    };
+    if secured_parent.is_some() && kind == PduKind::Secured {
+        return Err("A SecuredIPdu cannot itself be the payload of another SecuredIPdu.".into());
+    }
     if container.is_some() && kind != PduKind::Signal {
         return Err("A contained PDU must stay a signal PDU.".into());
     }
     if multiplexed_parent.is_some() && kind != PduKind::Signal {
         return Err("A multiplexed part must stay a signal PDU.".into());
+    }
+    if kind == PduKind::Secured && !contained.is_empty() {
+        return Err("A SecuredIPdu cannot also contain PDUs.".into());
+    }
+    if kind == PduKind::Secured && !project.comm.multiplexed_parts(key.id).is_empty() {
+        return Err("A SecuredIPdu cannot also be a multiplexed PDU.".into());
     }
     if kind == PduKind::Signal && !contained.is_empty() {
         return Err("Only a ContainerIPdu can carry contained PDUs.".into());
@@ -904,9 +941,7 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
             "A container cannot hold signals directly; move them into a signal PDU first.".into(),
         );
     }
-    if kind == PduKind::Multiplexed
-        && !project.comm.pdu_direct_signal_ids(key.id).is_empty()
-    {
+    if kind == PduKind::Multiplexed && !project.comm.pdu_direct_signal_ids(key.id).is_empty() {
         return Err(
             "A multiplexed PDU cannot hold signals directly; put them in static or dynamic child PDUs."
                 .into(),
@@ -941,8 +976,7 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
                 .signal(mapping.isignal)
                 .map(|signal| (mapping, signal))
                 .filter(|(mapping, signal)| {
-                    u64::from(mapping.start_bit) + u64::from(signal.length)
-                        > u64::from(length) * 8
+                    u64::from(mapping.start_bit) + u64::from(signal.length) > u64::from(length) * 8
                 })
         })
     {
@@ -969,6 +1003,73 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
             "A {length}-byte PDU does not fit frame {}, which is {} byte(s) long.",
             frame.name, frame.length
         ));
+    }
+    if kind == PduKind::Secured {
+        let Some(payload_id) = secured_payload else {
+            return Err("A SecuredIPdu needs a payload PDU.".into());
+        };
+        if payload_id == PduId(key.id) {
+            return Err("A SecuredIPdu cannot protect itself.".into());
+        }
+        let Some(payload) = project.comm.pdu(payload_id).cloned() else {
+            return Err("The secured payload PDU is not in the matrix.".into());
+        };
+        if payload.kind == PduKind::Secured {
+            return Err("A SecuredIPdu cannot protect another SecuredIPdu.".into());
+        }
+        if project
+            .comm
+            .secured_parent(payload.id)
+            .is_some_and(|owner| owner != PduId(key.id))
+        {
+            return Err(format!(
+                "{} is already the payload of another SecuredIPdu.",
+                payload.name
+            ));
+        }
+        if project.comm.pdu_container(payload.id).is_some()
+            || project.comm.multiplexed_parent(payload.id).is_some()
+        {
+            return Err(format!(
+                "{} is a contained or multiplexed part and cannot be a secured payload.",
+                payload.name
+            ));
+        }
+        if payload.length > length {
+            return Err(format!(
+                "Secured PDU {} is {length} byte(s) long but its payload {} is {} byte(s) long.",
+                pdu.name, payload.name, payload.length
+            ));
+        }
+        let cryptographic = edit
+            .secured
+            .as_ref()
+            .map(|secured| secured.use_as_cryptographic_ipdu)
+            .or_else(|| {
+                pdu.secured
+                    .as_ref()
+                    .map(|secured| secured.use_as_cryptographic_ipdu)
+            })
+            .unwrap_or(false);
+        let payload_frame = project.comm.pdu_frame(payload.id);
+        if !cryptographic && payload_frame.is_some() {
+            return Err(format!(
+                "{} carries its payload in the same message, so the payload cannot also be mapped to a frame.",
+                pdu.name
+            ));
+        }
+        if cryptographic && payload_frame.is_none() {
+            return Err(format!(
+                "{} uses the cryptographic form, so {} needs its own frame mapping.",
+                pdu.name, payload.name
+            ));
+        }
+        if !project.comm.pdu_direct_signal_ids(key.id).is_empty() {
+            return Err(
+                "A SecuredIPdu cannot hold signals directly; they belong to its payload PDU."
+                    .into(),
+            );
+        }
     }
     let multiplexed_parts: Vec<MultiplexedPartEdit> = if kind == PduKind::Multiplexed {
         edit.multiplexed_parts.clone().unwrap_or_else(|| {
@@ -1011,9 +1112,7 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
         if !(1..=16).contains(&selector.length) {
             return Err("A selector field is 1 to 16 bits long.".into());
         }
-        if u64::from(selector.start_bit) + u64::from(selector.length)
-            > u64::from(length) * 8
-        {
+        if u64::from(selector.start_bit) + u64::from(selector.length) > u64::from(length) * 8 {
             return Err("The selector field does not fit the PDU length.".into());
         }
         let mut child_ids = HashSet::new();
@@ -1264,6 +1363,37 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
         item.kind = kind;
         item.header_type = header_type;
         item.selector = selector;
+        item.secured = if kind == PduKind::Secured {
+            let base = pdu.secured.clone().unwrap_or_default();
+            let edited = edit.secured.as_ref();
+            Some(SecuredPdu {
+                use_as_cryptographic_ipdu: edited
+                    .map(|secured| secured.use_as_cryptographic_ipdu)
+                    .unwrap_or(base.use_as_cryptographic_ipdu),
+                use_secured_pdu_header: edited
+                    .map(|secured| secured.use_secured_pdu_header)
+                    .unwrap_or(base.use_secured_pdu_header),
+                dynamic_runtime_length_handling: edited
+                    .map(|secured| secured.dynamic_runtime_length_handling)
+                    .unwrap_or(base.dynamic_runtime_length_handling),
+                data_id: edited
+                    .map(|secured| secured.data_id)
+                    .unwrap_or(base.data_id),
+                freshness_value_id: edited
+                    .map(|secured| secured.freshness_value_id)
+                    .unwrap_or(base.freshness_value_id),
+                ..base
+            })
+        } else {
+            None
+        };
+    }
+    if kind == PduKind::Secured {
+        project
+            .comm
+            .replace_secured_payload(PduId(key.id), secured_payload);
+    } else if pdu.kind == PduKind::Secured {
+        project.comm.replace_secured_payload(PduId(key.id), None);
     }
     project
         .comm
@@ -1372,7 +1502,10 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
             return Err("A standard CAN identifier is at most 0x7FF.".into());
         }
         if let Some(twin) = project.comm.frames.iter().find(|other| {
-            other.id != FrameId(key.id) && other.network == network && other.can_id == can_id && can_id != 0
+            other.id != FrameId(key.id)
+                && other.network == network
+                && other.can_id == can_id
+                && can_id != 0
         }) {
             return Err(format!(
                 "0x{can_id:X} is already used by frame {} on that network.",
@@ -1403,7 +1536,9 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         .frame_pdu_id(key.id)
         .and_then(|id| project.comm.pdu(id))
     {
-        let outside: Vec<EcuId> = project.comm.pdu_senders(pdu.id)
+        let outside: Vec<EcuId> = project
+            .comm
+            .pdu_senders(pdu.id)
             .into_iter()
             .filter(|id| !selected_senders.contains(id))
             .collect();
@@ -1417,7 +1552,10 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
     }
-    let target_pdu = edit.frame_pdu.map(|pdu| pdu.map(PduId)).unwrap_or(current_pdu);
+    let target_pdu = edit
+        .frame_pdu
+        .map(|pdu| pdu.map(PduId))
+        .unwrap_or(current_pdu);
     if let Some(pdu) = target_pdu
         && project.comm.pdu(pdu).is_none()
     {
@@ -1427,13 +1565,11 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     let start_position = edit
         .pdu_start_position
         .unwrap_or_else(|| current_mapping.map(|m| m.start_position).unwrap_or(0));
-    let byte_order = edit
-        .pdu_byte_order
-        .unwrap_or_else(|| {
-            current_mapping
-                .map(|m| m.byte_order)
-                .unwrap_or(ByteOrder::LeastSignificantFirst)
-        });
+    let byte_order = edit.pdu_byte_order.unwrap_or_else(|| {
+        current_mapping
+            .map(|m| m.byte_order)
+            .unwrap_or(ByteOrder::LeastSignificantFirst)
+    });
     if start_position % 8 != 0 {
         return Err("A PDU must be placed at a byte-aligned bit position.".into());
     }
@@ -1668,9 +1804,7 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
         if ids.iter().any(|id| project.comm.ecu(*id).is_none()) {
             return Err("An ECU is not in the matrix.".into());
         }
-        project
-            .comm
-            .replace_network_ecus(NetworkId(key.id), &ids);
+        project.comm.replace_network_ecus(NetworkId(key.id), &ids);
     }
     project.matrix_edited = true;
     project.touch();

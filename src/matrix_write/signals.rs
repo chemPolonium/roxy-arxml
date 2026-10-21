@@ -289,6 +289,20 @@ impl<'a> MatrixWriter<'a> {
                 "A ContainerIPdu is written with its contained PDU triggerings. Group routing is written on the contained I-SIGNAL-I-PDUs, because a container is not a member of an I-SIGNAL-I-PDU group.",
             ));
         }
+        if self
+            .comm
+            .pdus
+            .iter()
+            .any(|pdu| pdu.kind == crate::model::PduKind::Secured)
+        {
+            self.lines.push(ReportLine::new(
+                ReportKind::Note,
+                "RXA-3309",
+                None,
+                "Secured PDUs",
+                "A SecuredIPdu is written with its payload triggering and secure communication properties. Group routing is written on the payload I-SIGNAL-I-PDU, because ISignalIPduGroup cannot name a secured PDU. SecOC keys, CryptoServiceMappings and algorithm configuration are not part of the written matrix.",
+            ));
+        }
         self.lines.push(ReportLine::new(
             ReportKind::Note,
             "RXA-3309",

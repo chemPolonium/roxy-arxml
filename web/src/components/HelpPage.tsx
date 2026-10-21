@@ -58,7 +58,13 @@ export function HelpPage() {
         and dynamic child PDUs; the selector field and selector signal are edited on
         the parent, and every dynamic variant is generated as a data element. Export
         Preview lists each selector code and its signals so the component can switch
-        on the selector value.
+        on the selector value. A SecuredIPdu appears with Kind = Secured and points
+        to its payload PDU; Properties lists the secure form, header, data ID,
+        freshness value ID and referenced authentication/freshness properties. The
+        payload supplies the generated application signals; the authenticator and
+        freshness value are not data elements. With the separate authenticator form,
+        the payload travels in its own frame; otherwise the payload must stay
+        unframed and travels inside the secured PDU.
       </p>
       <p className="hint">
         A Compu Method can be Linear, Text Table, or Linear + Text Table. The

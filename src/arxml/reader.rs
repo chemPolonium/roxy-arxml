@@ -100,6 +100,7 @@ impl<'a> Reader<'a> {
             let id = FrameId(comm.frames.len() as u32 - 1);
             comm.set_description(Key::new(Kind::Frame, id), desc(*node).as_deref());
         }
+        self.read_secure_props(&mut comm);
         for (_, node) in self.nodes("I-SIGNAL-I-PDU") {
             comm.pdus.push(Pdu {
                 id: PduId(comm.pdus.len() as u32),
@@ -108,6 +109,7 @@ impl<'a> Reader<'a> {
                 kind: PduKind::Signal,
                 header_type: ContainerHeaderType::Short,
                 selector: None,
+                secured: None,
             });
             let id = PduId(comm.pdus.len() as u32 - 1);
             comm.set_description(Key::new(Kind::Pdu, id), desc(node).as_deref());
@@ -137,6 +139,7 @@ impl<'a> Reader<'a> {
                 kind: PduKind::Container,
                 header_type,
                 selector: None,
+                secured: None,
             });
             let id = PduId(comm.pdus.len() as u32 - 1);
             comm.set_description(Key::new(Kind::Pdu, id), desc(*node).as_deref());
@@ -154,11 +157,72 @@ impl<'a> Reader<'a> {
                 kind: PduKind::Multiplexed,
                 header_type: ContainerHeaderType::Short,
                 selector: Some(SelectorField {
-                    start_bit: number(*node, "SELECTOR-FIELD-START-POSITION")
-                        .unwrap_or_default() as u32,
+                    start_bit: number(*node, "SELECTOR-FIELD-START-POSITION").unwrap_or_default()
+                        as u32,
                     length: number(*node, "SELECTOR-FIELD-LENGTH").unwrap_or_default() as u32,
                     byte_order,
                     signal: None,
+                }),
+                secured: None,
+            });
+            let id = PduId(comm.pdus.len() as u32 - 1);
+            comm.set_description(Key::new(Kind::Pdu, id), desc(*node).as_deref());
+        }
+
+        let secured = self.nodes("SECURED-I-PDU");
+        for (_, node) in &secured {
+            let props = below(*node, "SECURE-COMMUNICATION-PROPS");
+            let number_at = |tag: &str| {
+                props
+                    .and_then(|props| number(props, tag))
+                    .map(|value| value as u64)
+            };
+            let number32 = |tag: &str| {
+                props
+                    .and_then(|props| number(props, tag))
+                    .map(|value| value as u32)
+            };
+            let header = match child_text(*node, "USE-SECURED-PDU-HEADER").as_deref() {
+                Some("SECURED-PDU-HEADER-08-BIT") => SecuredPduHeader::Header08,
+                Some("SECURED-PDU-HEADER-16-BIT") => SecuredPduHeader::Header16,
+                Some("SECURED-PDU-HEADER-32-BIT") => SecuredPduHeader::Header32,
+                _ => SecuredPduHeader::NoHeader,
+            };
+            let authentication_props = reference(*node, "AUTHENTICATION-PROPS-REF")
+                .and_then(|path| self.secure_authentication_ids.get(&path).copied());
+            let freshness_props = reference(*node, "FRESHNESS-PROPS-REF")
+                .and_then(|path| self.secure_freshness_ids.get(&path).copied());
+            comm.pdus.push(Pdu {
+                id: PduId(comm.pdus.len() as u32),
+                name: short_name(*node),
+                length: number(*node, "LENGTH").unwrap_or_default() as u32,
+                kind: PduKind::Secured,
+                header_type: ContainerHeaderType::Short,
+                selector: None,
+                secured: Some(SecuredPdu {
+                    use_as_cryptographic_ipdu: child_text(*node, "USE-AS-CRYPTOGRAPHIC-I-PDU")
+                        .is_some_and(|value| value.trim().eq_ignore_ascii_case("true")),
+                    use_secured_pdu_header: header,
+                    dynamic_runtime_length_handling: child_text(
+                        *node,
+                        "DYNAMIC-RUNTIME-LENGTH-HANDLING",
+                    )
+                    .is_some_and(|value| value.trim().eq_ignore_ascii_case("true")),
+                    data_id: number_at("DATA-ID"),
+                    freshness_value_id: number_at("FRESHNESS-VALUE-ID"),
+                    secondary_freshness_value_id: number_at("SECONDARY-FRESHNESS-VALUE-ID"),
+                    secured_area_offset: number32("SECURED-AREA-OFFSET"),
+                    secured_area_length: number32("SECURED-AREA-LENGTH"),
+                    auth_data_freshness_start_position: number32(
+                        "AUTH-DATA-FRESHNESS-START-POSITION",
+                    ),
+                    auth_data_freshness_length: number32("AUTH-DATA-FRESHNESS-LENGTH"),
+                    message_link_position: number32("MESSAGE-LINK-POSITION"),
+                    message_link_length: number32("MESSAGE-LINK-LENGTH"),
+                    authentication_build_attempts: number32("AUTHENTICATION-BUILD-ATTEMPTS"),
+                    authentication_retries: number32("AUTHENTICATION-RETRIES"),
+                    authentication_props,
+                    freshness_props,
                 }),
             });
             let id = PduId(comm.pdus.len() as u32 - 1);
@@ -187,12 +251,20 @@ impl<'a> Reader<'a> {
                 (signal_pdus.len() + containers.len() + index) as u32,
             );
         }
+        for (index, (path, _)) in secured.iter().enumerate() {
+            pdu_ids.insert(
+                path.clone(),
+                (signal_pdus.len() + containers.len() + multiplexed.len() + index) as u32,
+            );
+        }
 
         self.read_containers(&mut comm, &pdu_ids);
         self.read_multiplexed(&mut comm, &pdu_ids);
+        self.read_secured(&mut comm, &pdu_ids);
         self.read_triggerings(&mut comm, &frame_ids, &network_ids, &ecu_ids);
         // The frame→PDU link has to exist before a PDU cycle is copied onto its frame.
         self.read_frame_pdus(&mut comm, &frame_ids, &pdu_ids);
+        self.validate_secured(&mut comm);
         self.read_pdu_mappings(&mut comm, &pdu_ids);
         self.wire_directions(&mut comm, &pdu_ids, &ecu_ids);
         self.read_base_types(&mut comm);
@@ -230,13 +302,10 @@ impl<'a> Reader<'a> {
             })
             .collect();
         for network in comm.networks.iter_mut() {
-            if network.medium.eq_ignore_ascii_case("Ethernet") && network.physical_layer.is_none()
-            {
+            if network.medium.eq_ignore_ascii_case("Ethernet") && network.physical_layer.is_none() {
                 network.physical_layer = inferred_phys.get(&network.id).copied();
                 if network.cluster == "Ethernet"
-                    && let Some(speed) = network
-                        .physical_layer
-                        .and_then(|layer| layer.speed_bps())
+                    && let Some(speed) = network.physical_layer.and_then(|layer| layer.speed_bps())
                 {
                     network.cluster = format!("Ethernet, {speed} bit/s");
                 }
@@ -263,15 +332,15 @@ impl<'a> Reader<'a> {
                 comm.replace_group_senders(group.id, &senders);
             }
         }
-        let pdus_by_frame: HashMap<FrameId, Vec<PduId>> = comm
-            .frame_pdu_mappings
-            .iter()
-            .fold(HashMap::new(), |mut map, mapping| {
-                map.entry(mapping.frame)
-                    .or_insert_with(Vec::new)
-                    .push(mapping.pdu);
-                map
-            });
+        let pdus_by_frame: HashMap<FrameId, Vec<PduId>> =
+            comm.frame_pdu_mappings
+                .iter()
+                .fold(HashMap::new(), |mut map, mapping| {
+                    map.entry(mapping.frame)
+                        .or_insert_with(Vec::new)
+                        .push(mapping.pdu);
+                    map
+                });
         for frame in &comm.frames {
             if !comm.frame_relation_senders(frame.id).is_empty() {
                 continue;
@@ -437,9 +506,7 @@ impl<'a> Reader<'a> {
                 let wanted = path.rsplit('/').next()?;
                 let mut fallback = None;
                 for (_, cluster) in self.nodes("ETHERNET-CLUSTER") {
-                    let cluster_named = path
-                        .split('/')
-                        .any(|part| part == short_name(cluster));
+                    let cluster_named = path.split('/').any(|part| part == short_name(cluster));
                     for candidate in cluster
                         .descendants()
                         .filter(|node| node.has_tag_name("ETHERNET-PHYSICAL-CHANNEL"))
@@ -580,7 +647,12 @@ impl<'a> Reader<'a> {
             }
         }
 
-        for (ecu, network) in memberships.keys().chain(defaults.keys()).copied().collect::<Vec<_>>() {
+        for (ecu, network) in memberships
+            .keys()
+            .chain(defaults.keys())
+            .copied()
+            .collect::<Vec<_>>()
+        {
             comm.ensure_ecu_network(ecu, network);
         }
         for ((ecu, network), vlans) in &memberships {
@@ -669,6 +741,216 @@ impl<'a> Reader<'a> {
                 .unwrap_or_else(|| default_encoding.to_string());
             let id = comm.ensure_base_type(&short_name(node), size, &encoding);
             self.base_type_ids.insert(path, id);
+        }
+    }
+
+    /// Reusable secure communication properties are referenced by SecuredIPdus.
+    /// Keep their declared lengths and names so a matrix write can emit them again.
+    fn read_secure_props(&mut self, comm: &mut Comm) {
+        for (path, node) in self.nodes("SECURE-COMMUNICATION-AUTHENTICATION-PROPS") {
+            let id = SecureAuthenticationPropsId(comm.secure_authentication_props.len() as u32);
+            comm.secure_authentication_props
+                .push(SecureAuthenticationProps {
+                    id,
+                    name: short_name(node),
+                    auth_info_tx_length: number(node, "AUTH-INFO-TX-LENGTH")
+                        .map(|value| value as u32),
+                });
+            self.secure_authentication_ids.insert(path, id);
+        }
+        for (path, node) in self.nodes("SECURE-COMMUNICATION-FRESHNESS-PROPS") {
+            let id = SecureFreshnessPropsId(comm.secure_freshness_props.len() as u32);
+            comm.secure_freshness_props.push(SecureFreshnessProps {
+                id,
+                name: short_name(node),
+                freshness_value_length: number(node, "FRESHNESS-VALUE-LENGTH")
+                    .map(|value| value as u32),
+                freshness_value_tx_length: number(node, "FRESHNESS-VALUE-TX-LENGTH")
+                    .map(|value| value as u32),
+                freshness_counter_sync_attempts: number(node, "FRESHNESS-COUNTER-SYNC-ATTEMPTS")
+                    .map(|value| value as u32),
+                freshness_timestamp_time_period_factor: number(
+                    node,
+                    "FRESHNESS-TIMESTAMP-TIME-PERIOD-FACTOR",
+                )
+                .map(|value| value as u32),
+                use_freshness_timestamp: child_text(node, "USE-FRESHNESS-TIMESTAMP")
+                    .is_some_and(|value| value.trim().eq_ignore_ascii_case("true")),
+            });
+            self.secure_freshness_ids.insert(path, id);
+        }
+    }
+
+    /// A payload reference names a PDU triggering. Some files nest that
+    /// triggering without a path, so its short name is the fallback.
+    fn triggering(&self, path: &str) -> Option<Node<'a, 'a>> {
+        self.objects.get(path).copied().or_else(|| {
+            let short = path.rsplit('/').next().unwrap_or_default();
+            self.nested
+                .iter()
+                .copied()
+                .find(|node| node.has_tag_name("PDU-TRIGGERING") && short_name(*node) == short)
+        })
+    }
+
+    /// Resolve each SecuredIPdu's payload triggering to the protected PDU.
+    fn read_secured(&mut self, comm: &mut Comm, pdu_ids: &HashMap<String, u32>) {
+        for (path, node) in self.nodes("SECURED-I-PDU") {
+            let Some(&secured_id) = pdu_ids.get(&path) else {
+                continue;
+            };
+            if let Some(reference) = reference(node, "AUTHENTICATION-PROPS-REF")
+                && !self.secure_authentication_ids.contains_key(&reference)
+            {
+                self.report(
+                    Severity::Warning,
+                    "RXA-1148",
+                    format!(
+                        "SecuredIPdu {} refers to authentication properties {reference}, which are not in the files read; the reference is not carried into a write.",
+                        short_name(node)
+                    ),
+                    &path,
+                );
+            }
+            if let Some(reference) = reference(node, "FRESHNESS-PROPS-REF")
+                && !self.secure_freshness_ids.contains_key(&reference)
+            {
+                self.report(
+                    Severity::Warning,
+                    "RXA-1148",
+                    format!(
+                        "SecuredIPdu {} refers to freshness properties {reference}, which are not in the files read; the reference is not carried into a write.",
+                        short_name(node)
+                    ),
+                    &path,
+                );
+            }
+            let Some(payload_ref) = reference(node, "PAYLOAD-REF") else {
+                self.report_action(
+                    Severity::Error,
+                    "RXA-1148",
+                    format!("SecuredIPdu {} names no payload.", short_name(node)),
+                    &path,
+                    "Add a PAYLOAD-REF to the PDU triggering of the protected PDU.",
+                );
+                continue;
+            };
+            let payload_id = if let Some(&direct) = pdu_ids.get(&payload_ref) {
+                Some(PduId(direct))
+            } else if let Some(trigger) = self.triggering(&payload_ref) {
+                reference(trigger, "I-PDU-REF")
+                    .and_then(|target| pdu_ids.get(&target).copied())
+                    .map(PduId)
+            } else {
+                None
+            };
+            let Some(payload_id) = payload_id else {
+                self.report_action(
+                    Severity::Error,
+                    "RXA-1148",
+                    format!(
+                        "SecuredIPdu {} refers to payload {payload_ref}, which is not a PDU in the files read.",
+                        short_name(node)
+                    ),
+                    &path,
+                    "Add the file that defines the payload PDU and its triggering, or fix the reference.",
+                );
+                continue;
+            };
+            if payload_id == PduId(secured_id) {
+                self.report(
+                    Severity::Error,
+                    "RXA-1148",
+                    format!(
+                        "SecuredIPdu {} names itself as its payload; the reference is ignored.",
+                        short_name(node)
+                    ),
+                    &path,
+                );
+                continue;
+            }
+            let Some(payload) = comm.pdu(payload_id) else {
+                continue;
+            };
+            if payload.kind == PduKind::Secured {
+                self.report(
+                    Severity::Error,
+                    "RXA-1148",
+                    format!(
+                        "SecuredIPdu {} names another SecuredIPdu ({}) as payload; secured PDUs cannot be nested.",
+                        short_name(node),
+                        payload.name
+                    ),
+                    &path,
+                );
+                continue;
+            }
+            if let Some(other) = comm.secured_parent(payload_id).and_then(|id| comm.pdu(id)) {
+                self.report(
+                    Severity::Warning,
+                    "RXA-1148",
+                    format!(
+                        "PDU {} is already the payload of {}; this second reference replaces it.",
+                        payload.name, other.name
+                    ),
+                    &path,
+                );
+            }
+            comm.replace_secured_payload(PduId(secured_id), Some(payload_id));
+        }
+    }
+
+    /// Cross-checks that only make sense once frame mappings exist.
+    fn validate_secured(&mut self, comm: &mut Comm) {
+        for secured in comm
+            .pdus
+            .iter()
+            .filter(|pdu| pdu.kind == PduKind::Secured)
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            let Some(props) = secured.secured.as_ref() else {
+                continue;
+            };
+            let Some(payload_id) = comm.secured_payload(secured.id) else {
+                continue;
+            };
+            let Some(payload) = comm.pdu(payload_id).cloned() else {
+                continue;
+            };
+            if payload.length > secured.length {
+                self.report(
+                    Severity::Error,
+                    "RXA-1148",
+                    format!(
+                        "SecuredIPdu {} is {} byte(s) long but its payload {} is {} byte(s) long.",
+                        secured.name, secured.length, payload.name, payload.length
+                    ),
+                    "/",
+                );
+            }
+            if !props.use_as_cryptographic_ipdu && comm.pdu_frame(payload_id).is_some() {
+                self.report(
+                    Severity::Error,
+                    "RXA-1148",
+                    format!(
+                        "SecuredIPdu {} carries the payload {} in the same message, but that PDU is also mapped to a frame.",
+                        secured.name, payload.name
+                    ),
+                    "/",
+                );
+            }
+            if props.use_as_cryptographic_ipdu && comm.pdu_frame(payload_id).is_none() {
+                self.report(
+                    Severity::Warning,
+                    "RXA-1148",
+                    format!(
+                        "SecuredIPdu {} uses the cryptographic form, so its payload {} is expected in a separate frame; no frame mapping was found.",
+                        secured.name, payload.name
+                    ),
+                    "/",
+                );
+            }
         }
     }
 
@@ -883,8 +1165,7 @@ impl<'a> Reader<'a> {
                 }
             }
             for mut mapping in contained {
-                mapping.id =
-                    ContainedPduMappingId(comm.contained_pdu_mappings.len() as u32);
+                mapping.id = ContainedPduMappingId(comm.contained_pdu_mappings.len() as u32);
                 comm.contained_pdu_mappings.push(mapping);
             }
         }
@@ -998,8 +1279,8 @@ impl<'a> Reader<'a> {
                     );
                     continue;
                 }
-                let initial = child_text(alternative, "INITIAL-DYNAMIC-PART").as_deref()
-                    == Some("true");
+                let initial =
+                    child_text(alternative, "INITIAL-DYNAMIC-PART").as_deref() == Some("true");
                 parts.push((PduId(child_id), Some(code), initial));
             }
             for static_part in node
@@ -1289,10 +1570,9 @@ impl<'a> Reader<'a> {
                             .and_then(|pdu| pdu.selector.as_ref())
                             .is_some_and(|selector| {
                                 first.start_bit == selector.start_bit
-                                    && number(mapping, "START-POSITION")
-                                        .is_some_and(|position| {
-                                            position as u32 == selector.start_bit
-                                        })
+                                    && number(mapping, "START-POSITION").is_some_and(|position| {
+                                        position as u32 == selector.start_bit
+                                    })
                             });
                     if selector_duplicate {
                         continue;
@@ -1319,6 +1599,20 @@ impl<'a> Reader<'a> {
                             .map(|position| position as u32),
                     },
                 );
+            }
+        }
+        for (path, pdu) in self.nodes("SECURED-I-PDU") {
+            let Some(id) = pdu_ids.get(&path).copied() else {
+                continue;
+            };
+            if let Some(cycle) = number(pdu, "TIME-PERIOD").or_else(|| cycles.get(&path).copied())
+                && let Some(frame) = comm
+                    .frame_pdu_mappings
+                    .iter()
+                    .find(|mapping| mapping.pdu == id)
+                    .map(|mapping| mapping.frame)
+            {
+                comm.frames[frame.index()].cycle_ms = Some((cycle * 1000.0).round() as u32);
             }
         }
     }

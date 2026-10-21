@@ -183,8 +183,8 @@ PDU 映射；路由写在子 PDU 的 PDU group 上，报告用 `RXA-3309` 说明
 
 当前 PDU 编辑器可以新建 Container PDU、选择 Header type，并从“未映射到 Frame 的 Signal PDU”
 中添加或移除成员；每个成员填写 header ID（或 NO-HEADER 的 offset）。容器只能挂 CAN FD Frame，
-子 PDU 不能直接挂 Frame；删除容器后子 PDU 保留为未挂 Frame 的普通 PDU。嵌套容器、Secured PDU
-和其他非 ISignal PDU 类型不在支持范围内。
+子 PDU 不能直接挂 Frame；删除容器后子 PDU 保留为未挂 Frame 的普通 PDU。嵌套容器和其他非
+ISignal PDU 类型不在支持范围内。
 
 ### Multiplexed I-PDU（CAN / CAN FD）
 
@@ -203,6 +203,37 @@ PDU 页把 Multiplexed 父 PDU 和子 PDU 都列出来，子 PDU 的 `Frame / Co
 每个 selector code 对应的信号；`Export Preview` 的 `Multiplexed variants` 面板同样按分支列出
 将写出的信号。选择器条件尚未作为接口门控，需要在 System Composer 组件中按选择器值选择分支。
 Multiple-PDU-to-Container 的动态映射不在支持范围内。
+
+### Secured I-PDU（SecOC）
+
+导入 `SECURED-I-PDU`：读取 `LENGTH`、`USE-AS-CRYPTOGRAPHIC-I-PDU`、
+`USE-SECURED-PDU-HEADER`、`DYNAMIC-RUNTIME-LENGTH-HANDLING`、`PAYLOAD-REF`、
+`SECURE-COMMUNICATION-PROPS`，以及 `AUTHENTICATION-PROPS-REF` / `FRESHNESS-PROPS-REF`
+指向的可复用 `SECURE-COMMUNICATION-AUTHENTICATION-PROPS` /
+`SECURE-COMMUNICATION-FRESHNESS-PROPS`。`PAYLOAD-REF` 指向 `PDU-TRIGGERING`，再解析到受保护的
+PDU；模型用 `SecuredPduPayload` 关联表保存这一引用，不在 PDU 内嵌 payload。payload 可以是
+`I-SIGNAL-I-PDU`、`ContainerIPdu` 或 `MultiplexedIPdu`，不能是另一个 SecuredIPdu，也不能同时是
+Container / Multiplexed 的成员。
+
+两种 SEC 形式按规范区分：
+
+- `USE-AS-CRYPTOGRAPHIC-I-PDU=false`：payload 与认证信息在同一个 SecuredIPdu 中传送。payload
+  不能单独映射 Frame；SecuredIPdu 的信号通过 payload 递归得到。长度至少是 payload 加上
+  `AUTH-INFO-TX-LENGTH`。
+- `USE-AS-CRYPTOGRAPHIC-I-PDU=true`：SecuredIPdu 只携带认证信息，payload 在另一帧中单独传送；
+  payload 必须有 Frame 映射。生成接口时只从 payload 所在帧产生应用信号，认证信息不生成数据元素。
+
+PDU 页把 SecuredIPdu 和 payload 都列出，payload 的 `Frame / Parent` 显示所属 SecuredIPdu；属性面板
+列出 payload、传输形式、Header、Data ID、Freshness value ID 以及可复用的认证/新鲜度属性。Secured
+PDU 编辑器可以改 payload、Data ID、Freshness value ID、secured header、动态长度和 cryptographic
+开关；其余 `SECURE-COMMUNICATION-PROPS` 数值原样保留。写回输出 `SECURED-I-PDU`、
+`PAYLOAD-REF`、`SECURE-COMMUNICATION-PROPS` 和引用到的属性对象，并为 payload 创建
+`PDU-TRIGGERING`；路由写在 payload 的 `I-SIGNAL-I-PDU-GROUP` 上，因为该组不能引用 SecuredIPdu。
+生成报告 `RXA-2216` 说明信号来自 payload、认证信息不进入应用接口。
+
+结构问题在导入时报告 `RXA-1148`（payload 引用、类型、长度或 Frame 映射），写回时报告
+`RXA-3314` 并阻止写出。SecOC 的密钥、CryptoServiceMapping 和认证算法配置不在通信矩阵模型的
+范围内，需要由 BSW/SecOC 配置提供。
 
 Sender 是分层可多选的：
 
@@ -460,6 +491,7 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-1145 | Frame 的 `PDU-TO-FRAME-MAPPING` 起点不是字节对齐或 PDU 放不进 Frame；按 bit 0 读取 |
 | RXA-1146 | Multiplexed-I-PDU 结构无效：选择器、动态/静态子 PDU、选择器值或选择器信号 |
 | RXA-1147 | ECU CouplingPort 的 VLAN 成员或默认 VLAN 引用无效；无标签成员当前不建模，导入时忽略 |
+| RXA-1148 | SecuredIPdu 结构无效：payload 引用或类型、长度、与 Frame 映射的关系不合法 |
 
 ### 生成报告
 
@@ -481,6 +513,7 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-2213 | Created | 每个数据元素生成独立的 ApplicationDataType（按信号语义命名），并配同名实现类型和 DATA-TYPE-MAP |
 | RXA-2214 | Info | 同名同编码信号在同一接口里再次出现，只生成一个元素 |
 | RXA-2215 | Info | 多路复用 PDU 的所有分支都生成数据元素；报告按 Selector/code 列出分支信号，条件尚未门控 |
+| RXA-2216 | Info | SecuredIPdu 的信号来自 payload；认证/新鲜度字段不生成数据元素，分帧形式的 payload 在自己的帧中生成 |
 
 ### 校验与导出
 
@@ -521,6 +554,7 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-3307 | 没有可用成员的信号组不写 |
 | RXA-3308 | 网络 Cluster 文本不是位率写法，或 Ethernet 速率无法映射为 PHY；只写介质、不写 SPEED |
 | RXA-3309 | 文件不携带 SWC/ECUC、UUID、原路径、初始值、数据约束、传输属性和厂商扩展 |
+| RXA-3314 | SecuredIPdu 结构无效：无 payload、payload 类型或 Frame 关系不合法、长度不足或认证信息装不下 |
 | RXA-3310 | EthernetFrame 的 PDU 映射是本工具的往返扩展；AUTOSAR 要求以太网 PDU 走 SocketAddress/SoAd |
 | RXA-3311 | 无法识别的 Ethernet 帧类型标签按基础 ETHERNET-FRAME 写出 |
 | RXA-3312 | 以太网 ECU 没有 MAC 地址；写出的 Ethernet controller 不带 MAC |

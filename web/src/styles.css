@@ -315,6 +315,7 @@ button.danger:hover { background: #fff5f5; border-color: #cf8585; }
   border-radius: 4px; background: #ffffff;
 }
 .check { display: flex; align-items: center; gap: 6px; margin: 5px 0; color: #334155; }
+.check input[type="checkbox"] { width: 15px; height: 15px; margin: 0; padding: 0; flex: 0 0 auto; accent-color: var(--accent); }
 .vlan-configs { display: grid; gap: 8px; }
 .vlan-config { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--line); border-radius: 5px; background: #fbfdff; }
 .vlan-config-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
@@ -406,6 +407,7 @@ button.danger:hover { background: #fff5f5; border-color: #cf8585; }
 .modal .field input,
 .modal .form-grid select { height: 30px; padding: 4px 7px; }
 .modal .check { margin: 2px 0; font-size: 12px; }
+.modal .check input[type="checkbox"] { width: 15px; height: 15px; }
 .modal .value-rows { gap: 3px; margin-top: 3px; }
 .modal .value-row { grid-template-columns: 96px minmax(0, 1fr) 28px; gap: 5px; }
 .relation-grid { display: grid; grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr); gap: 6px; align-items: center; }

@@ -461,6 +461,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             kind: Default::default(),
             header_type: Default::default(),
             selector: None,
+            secured: None,
         });
         pdu_ecu_relations.push(crate::model::PduEcuRelation {
             id: crate::model::PduEcuRelationId(pdu_ecu_relations.len() as u32),
@@ -701,6 +702,9 @@ pub fn sample(source_file: Option<String>) -> Project {
             isignal_pdu_mappings: signal_mappings,
             contained_pdu_mappings: vec![],
             multiplexed_pdu_parts: vec![],
+            secured_pdu_payloads: vec![],
+            secure_authentication_props: vec![],
+            secure_freshness_props: vec![],
             system_signals: vec![],
             groups,
             signal_group_members,

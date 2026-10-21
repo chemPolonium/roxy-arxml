@@ -84,3 +84,4 @@ mod multiplexed;
 mod parse;
 mod real;
 mod reopen;
+mod secured;

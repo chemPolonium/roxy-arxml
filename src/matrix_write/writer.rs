@@ -7,7 +7,7 @@ use super::*;
 /// of its container, because a container itself is not a member of an
 /// I-SIGNAL-I-PDU group.
 fn routed_senders(comm: &Comm, pdu: &Pdu) -> Vec<EcuId> {
-    if pdu.kind == PduKind::Container {
+    if pdu.kind == PduKind::Container || pdu.kind == PduKind::Secured {
         return vec![];
     }
     if pdu.kind == PduKind::Multiplexed {
@@ -16,19 +16,22 @@ fn routed_senders(comm: &Comm, pdu: &Pdu) -> Vec<EcuId> {
         senders.dedup();
         return senders;
     }
-    let mut senders = comm
-        .pdu_container(pdu.id)
-        .or_else(|| comm.multiplexed_parent(pdu.id))
-        .map(|id| comm.pdu_relation_senders(id))
-        .unwrap_or_default();
-    senders.extend(comm.pdu_relation_senders(pdu.id));
+    let mut senders = vec![];
+    let mut cursor = Some(pdu.id);
+    while let Some(id) = cursor {
+        senders.extend(comm.pdu_relation_senders(id));
+        cursor = comm
+            .pdu_container(id)
+            .or_else(|| comm.multiplexed_parent(id))
+            .or_else(|| comm.secured_parent(id));
+    }
     senders.sort_unstable();
     senders.dedup();
     senders
 }
 
 fn routed_receivers(comm: &Comm, pdu: &Pdu) -> Vec<EcuId> {
-    if pdu.kind == PduKind::Container {
+    if pdu.kind == PduKind::Container || pdu.kind == PduKind::Secured {
         return vec![];
     }
     if pdu.kind == PduKind::Multiplexed {
@@ -37,15 +40,28 @@ fn routed_receivers(comm: &Comm, pdu: &Pdu) -> Vec<EcuId> {
         receivers.dedup();
         return receivers;
     }
-    let mut receivers = comm
-        .pdu_container(pdu.id)
-        .or_else(|| comm.multiplexed_parent(pdu.id))
-        .map(|id| comm.pdu_relation_receivers(id))
-        .unwrap_or_default();
-    receivers.extend(comm.pdu_relation_receivers(pdu.id));
+    let mut receivers = vec![];
+    let mut cursor = Some(pdu.id);
+    while let Some(id) = cursor {
+        receivers.extend(comm.pdu_relation_receivers(id));
+        cursor = comm
+            .pdu_container(id)
+            .or_else(|| comm.multiplexed_parent(id))
+            .or_else(|| comm.secured_parent(id));
+    }
     receivers.sort_unstable();
     receivers.dedup();
     receivers
+}
+
+/// The ARXML object tag a PDU reference names.
+fn pdu_tag(pdu: &Pdu) -> &'static str {
+    match pdu.kind {
+        PduKind::Signal => "I-SIGNAL-I-PDU",
+        PduKind::Container => "CONTAINER-I-PDU",
+        PduKind::Multiplexed => "MULTIPLEXED-I-PDU",
+        PduKind::Secured => "SECURED-I-PDU",
+    }
 }
 
 impl<'a> MatrixWriter<'a> {
@@ -78,6 +94,13 @@ impl<'a> MatrixWriter<'a> {
             pdu_paths: HashMap::new(),
             pdu_trigger_short: HashMap::new(),
             pdu_trigger_paths: HashMap::new(),
+            secured_trigger_short: HashMap::new(),
+            secured_trigger_paths: HashMap::new(),
+            secure_names: Names::default(),
+            secure_auth_short: HashMap::new(),
+            secure_auth_paths: HashMap::new(),
+            secure_fresh_short: HashMap::new(),
+            secure_fresh_paths: HashMap::new(),
             signal_short: HashMap::new(),
             signal_paths: HashMap::new(),
             system_paths: HashMap::new(),
@@ -109,6 +132,7 @@ impl<'a> MatrixWriter<'a> {
         self.write_clusters();
         self.write_pdu_groups();
         self.write_pdus();
+        self.write_secure_props();
         self.write_pdu_triggerings();
         self.write_frames();
         self.write_ecus();
@@ -267,8 +291,7 @@ impl<'a> MatrixWriter<'a> {
             }
         }
         for network in &self.comm.networks {
-            if network.physical_layer.is_some()
-                && !network.medium.eq_ignore_ascii_case("Ethernet")
+            if network.physical_layer.is_some() && !network.medium.eq_ignore_ascii_case("Ethernet")
             {
                 self.block(
                     Some(Key::new(Kind::Network, network.id)),
@@ -276,8 +299,7 @@ impl<'a> MatrixWriter<'a> {
                     "A physical layer can only be set on an Ethernet network.",
                 );
             }
-            if !network.medium.eq_ignore_ascii_case("Ethernet") && !network.vlans.is_empty()
-            {
+            if !network.medium.eq_ignore_ascii_case("Ethernet") && !network.vlans.is_empty() {
                 self.block(
                     Some(Key::new(Kind::Network, network.id)),
                     &format!("Network {}", network.name),
@@ -478,7 +500,9 @@ impl<'a> MatrixWriter<'a> {
                     self.block(
                         Some(Key::new(Kind::Frame, frame.id)),
                         &format!("Frame {}", frame.name),
-                        format!("It is triggered on VLAN {vlan}, which its network does not configure."),
+                        format!(
+                            "It is triggered on VLAN {vlan}, which its network does not configure."
+                        ),
                     );
                 } else if let Some(vlan) = frame.vlan_id
                     && let Some(network) = self.comm.network(frame.network)
@@ -573,6 +597,7 @@ impl<'a> MatrixWriter<'a> {
         }
         self.validate_containers();
         self.validate_multiplexed();
+        self.validate_secured();
     }
 
     fn validate_multiplexed(&mut self) {
@@ -742,11 +767,125 @@ impl<'a> MatrixWriter<'a> {
         }
     }
 
+    fn validate_secured(&mut self) {
+        for pdu in self.comm.pdus.clone() {
+            if pdu.kind != PduKind::Secured {
+                continue;
+            }
+            if self.comm.secured_parent(pdu.id).is_some() {
+                self.block_with_code(
+                    "RXA-3314",
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Secured PDU {}", pdu.name),
+                    "A SecuredIPdu cannot itself be the payload of another SecuredIPdu.",
+                );
+            }
+            let Some(props) = pdu.secured.as_ref() else {
+                self.block_with_code(
+                    "RXA-3314",
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Secured PDU {}", pdu.name),
+                    "It has no secure communication properties.",
+                );
+                continue;
+            };
+            if self.comm.pdu_container(pdu.id).is_some()
+                || self.comm.multiplexed_parent(pdu.id).is_some()
+            {
+                self.block_with_code(
+                    "RXA-3314",
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Secured PDU {}", pdu.name),
+                    "A SecuredIPdu cannot be contained in a container or multiplexed PDU.",
+                );
+            }
+            if !self.comm.pdu_direct_signal_ids(pdu.id).is_empty() {
+                self.block_with_code(
+                    "RXA-3314",
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Secured PDU {}", pdu.name),
+                    "It maps signals directly; the protected signals belong to its payload PDU.",
+                );
+            }
+            let Some(payload_id) = self.comm.secured_payload(pdu.id) else {
+                self.block_with_code(
+                    "RXA-3314",
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Secured PDU {}", pdu.name),
+                    "It names no payload PDU.",
+                );
+                continue;
+            };
+            let Some(payload) = self.comm.pdu(payload_id) else {
+                self.block_with_code(
+                    "RXA-3314",
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Secured PDU {}", pdu.name),
+                    "Its payload PDU is no longer in the matrix.",
+                );
+                continue;
+            };
+            if payload.kind == PduKind::Secured {
+                self.block_with_code(
+                    "RXA-3314",
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Secured PDU {}", pdu.name),
+                    "Its payload is another SecuredIPdu; secured PDUs cannot be nested.",
+                );
+            }
+            if payload.length > pdu.length {
+                self.block_with_code(
+                    "RXA-3314",
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Secured PDU {}", pdu.name),
+                    format!(
+                        "It is {} byte(s) long but its payload {} is {} byte(s) long.",
+                        pdu.length, payload.name, payload.length
+                    ),
+                );
+            }
+            let payload_frame = self.comm.pdu_frame(payload_id);
+            if !props.use_as_cryptographic_ipdu && payload_frame.is_some() {
+                self.block_with_code(
+                    "RXA-3314",
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Secured PDU {}", pdu.name),
+                    "It carries the payload in the same message, but that payload is also mapped to a frame.",
+                );
+            }
+            if props.use_as_cryptographic_ipdu && payload_frame.is_none() {
+                self.block_with_code(
+                    "RXA-3314",
+                    Some(Key::new(Kind::Pdu, pdu.id)),
+                    &format!("Secured PDU {}", pdu.name),
+                    "It uses the cryptographic form, so its payload must be mapped to its own frame.",
+                );
+            }
+            if !props.use_as_cryptographic_ipdu {
+                let authenticator = props
+                    .authentication_props
+                    .and_then(|id| self.comm.secure_authentication(id))
+                    .and_then(|props| props.auth_info_tx_length)
+                    .unwrap_or(0);
+                let needed = u64::from(payload.length) + u64::from(authenticator);
+                if u64::from(pdu.length) < needed {
+                    self.block_with_code(
+                        "RXA-3314",
+                        Some(Key::new(Kind::Pdu, pdu.id)),
+                        &format!("Secured PDU {}", pdu.name),
+                        format!(
+                            "It must be at least {needed} byte(s): payload {} plus {authenticator} byte(s) of authentication information.",
+                            payload.name
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     fn validate_containers(&mut self) {
         for pdu in self.comm.pdus.clone() {
-            if self.comm.pdu_container(pdu.id).is_some()
-                && self.comm.pdu_frame(pdu.id).is_some()
-            {
+            if self.comm.pdu_container(pdu.id).is_some() && self.comm.pdu_frame(pdu.id).is_some() {
                 self.block(
                     Some(Key::new(Kind::Pdu, pdu.id)),
                     &format!("PDU {}", pdu.name),
@@ -756,7 +895,10 @@ impl<'a> MatrixWriter<'a> {
             if pdu.kind != PduKind::Container {
                 continue;
             }
-            if let Some(frame) = self.comm.pdu_frame(pdu.id).and_then(|id| self.comm.frame(id))
+            if let Some(frame) = self
+                .comm
+                .pdu_frame(pdu.id)
+                .and_then(|id| self.comm.frame(id))
                 && !frame.can_fd
             {
                 self.block(
@@ -791,10 +933,7 @@ impl<'a> MatrixWriter<'a> {
                     self.block(
                         Some(Key::new(Kind::Pdu, pdu.id)),
                         &format!("Container {}", pdu.name),
-                        format!(
-                            "It contains {}, which is not a signal PDU.",
-                            child.name
-                        ),
+                        format!("It contains {}, which is not a signal PDU.", child.name),
                     );
                     continue;
                 }
@@ -892,12 +1031,15 @@ impl<'a> MatrixWriter<'a> {
         for mapping in self.comm.isignal_pdu_mappings.clone() {
             self.signal_pdu.insert(mapping.isignal, mapping.pdu);
             self.signal_start.insert(mapping.isignal, mapping.start_bit);
-            self.signal_order.insert(mapping.isignal, mapping.byte_order);
-            self.signal_update.insert(mapping.isignal, mapping.update_bit);
+            self.signal_order
+                .insert(mapping.isignal, mapping.byte_order);
+            self.signal_update
+                .insert(mapping.isignal, mapping.update_bit);
         }
         for mapping in self.comm.frame_pdu_mappings.clone() {
             self.frame_pdu.insert(mapping.frame, mapping.pdu);
-            self.frame_start.insert(mapping.frame, mapping.start_position);
+            self.frame_start
+                .insert(mapping.frame, mapping.start_position);
             self.frame_order.insert(mapping.frame, mapping.byte_order);
         }
         for system in self.comm.system_signals.clone() {
@@ -938,6 +1080,38 @@ impl<'a> MatrixWriter<'a> {
                     format!("/Matrix/PduTriggerings/{container_short}/{child_short}"),
                 );
             }
+        }
+        for secured in self.comm.pdus.clone() {
+            if secured.kind != PduKind::Secured {
+                continue;
+            }
+            let (Some(secured_short), Some(payload_id)) = (
+                self.pdu_short.get(&secured.id).cloned(),
+                self.comm.secured_payload(secured.id),
+            ) else {
+                continue;
+            };
+            let Some(payload_short) = self.pdu_short.get(&payload_id).cloned() else {
+                continue;
+            };
+            self.secured_trigger_short
+                .insert(secured.id, payload_short.clone());
+            self.secured_trigger_paths.insert(
+                secured.id,
+                format!("/Matrix/PduTriggerings/{secured_short}/{payload_short}"),
+            );
+        }
+        for props in self.comm.secure_authentication_props.clone() {
+            let short = self.secure_names.unique(&props.name, &props.id.to_string());
+            self.secure_auth_short.insert(props.id, short.clone());
+            self.secure_auth_paths
+                .insert(props.id, format!("/Matrix/SecureCommunication/{short}"));
+        }
+        for props in self.comm.secure_freshness_props.clone() {
+            let short = self.secure_names.unique(&props.name, &props.id.to_string());
+            self.secure_fresh_short.insert(props.id, short.clone());
+            self.secure_fresh_paths
+                .insert(props.id, format!("/Matrix/SecureCommunication/{short}"));
         }
         for frame in self.comm.frames.clone() {
             let key = Key::new(Kind::Frame, frame.id);
@@ -1038,10 +1212,14 @@ impl<'a> MatrixWriter<'a> {
         }
         for ecu in self.comm.ecus.clone() {
             let sent = self.comm.pdus.iter().any(|pdu| {
-                pdu.kind != PduKind::Container && routed_senders(self.comm, pdu).contains(&ecu.id)
+                pdu.kind != PduKind::Container
+                    && pdu.kind != PduKind::Secured
+                    && routed_senders(self.comm, pdu).contains(&ecu.id)
             });
             let received = self.comm.pdus.iter().any(|pdu| {
-                pdu.kind != PduKind::Container && routed_receivers(self.comm, pdu).contains(&ecu.id)
+                pdu.kind != PduKind::Container
+                    && pdu.kind != PduKind::Secured
+                    && routed_receivers(self.comm, pdu).contains(&ecu.id)
             });
             let tx = sent.then(|| {
                 self.pdu_group_names.unique(
@@ -1128,23 +1306,16 @@ impl<'a> MatrixWriter<'a> {
                     let primary = network.vlans.first().copied();
                     cluster.push_str("      <PHYSICAL-CHANNELS>\n");
                     for vlan in channels {
-                        let channel =
-                            ethernet_channel_short(&short, vlan, primary);
+                        let channel = ethernet_channel_short(&short, vlan, primary);
                         cluster.push_str("        <ETHERNET-PHYSICAL-CHANNEL>\n");
-                        let _ = writeln!(
-                            cluster,
-                            "          <SHORT-NAME>{channel}</SHORT-NAME>"
-                        );
+                        let _ = writeln!(cluster, "          <SHORT-NAME>{channel}</SHORT-NAME>");
                         let frames = by_vlan.get(&vlan);
                         if let Some(frames) = frames
                             && !frames.is_empty()
                         {
                             cluster.push_str("          <FRAME-TRIGGERINGS>\n");
                             for frame in frames {
-                                cluster.push_str(&indent_lines(
-                                    &self.triggering_xml(frame),
-                                    12,
-                                ));
+                                cluster.push_str(&indent_lines(&self.triggering_xml(frame), 12));
                             }
                             cluster.push_str("          </FRAME-TRIGGERINGS>\n");
                         }
@@ -1302,13 +1473,8 @@ impl<'a> MatrixWriter<'a> {
         for pdu in self.comm.pdus.clone() {
             let short = self.pdu_short[&pdu.id].clone();
             if pdu.kind == PduKind::Container {
-                let mut xml = format!(
-                    "<CONTAINER-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n"
-                );
-                if let Some(text) = self
-                    .comm
-                    .description(Key::new(Kind::Pdu, pdu.id))
-                {
+                let mut xml = format!("<CONTAINER-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
+                if let Some(text) = self.comm.description(Key::new(Kind::Pdu, pdu.id)) {
                     xml.push_str(&description_xml(text, "  "));
                 }
                 let _ = writeln!(xml, "  <LENGTH>{}</LENGTH>", pdu.length);
@@ -1339,13 +1505,8 @@ impl<'a> MatrixWriter<'a> {
                 continue;
             }
             if pdu.kind == PduKind::Multiplexed {
-                let mut xml = format!(
-                    "<MULTIPLEXED-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n"
-                );
-                if let Some(text) = self
-                    .comm
-                    .description(Key::new(Kind::Pdu, pdu.id))
-                {
+                let mut xml = format!("<MULTIPLEXED-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
+                if let Some(text) = self.comm.description(Key::new(Kind::Pdu, pdu.id)) {
                     xml.push_str(&description_xml(text, "  "));
                 }
                 let _ = writeln!(xml, "  <LENGTH>{}</LENGTH>", pdu.length);
@@ -1407,13 +1568,119 @@ impl<'a> MatrixWriter<'a> {
                 self.tree.push(&["Matrix", "Pdus"], xml);
                 continue;
             }
-            let mut xml = format!(
-                "<I-SIGNAL-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n"
-            );
-            if let Some(text) = self
-                .comm
-                .description(Key::new(Kind::Pdu, pdu.id))
-            {
+            if pdu.kind == PduKind::Secured {
+                let mut xml = format!("<SECURED-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
+                if let Some(text) = self.comm.description(Key::new(Kind::Pdu, pdu.id)) {
+                    xml.push_str(&description_xml(text, "  "));
+                }
+                let _ = writeln!(xml, "  <LENGTH>{}</LENGTH>", pdu.length);
+                let props = pdu.secured.clone().unwrap_or_default();
+                if let Some(path) = props
+                    .authentication_props
+                    .and_then(|id| self.secure_auth_paths.get(&id).cloned())
+                {
+                    let _ = writeln!(
+                        xml,
+                        "  <AUTHENTICATION-PROPS-REF DEST=\"SECURE-COMMUNICATION-AUTHENTICATION-PROPS\">{path}</AUTHENTICATION-PROPS-REF>"
+                    );
+                }
+                if props.dynamic_runtime_length_handling {
+                    xml.push_str(
+                        "  <DYNAMIC-RUNTIME-LENGTH-HANDLING>true</DYNAMIC-RUNTIME-LENGTH-HANDLING>\n",
+                    );
+                }
+                if let Some(path) = props
+                    .freshness_props
+                    .and_then(|id| self.secure_fresh_paths.get(&id).cloned())
+                {
+                    let _ = writeln!(
+                        xml,
+                        "  <FRESHNESS-PROPS-REF DEST=\"SECURE-COMMUNICATION-FRESHNESS-PROPS\">{path}</FRESHNESS-PROPS-REF>"
+                    );
+                }
+                if let Some(path) = self.secured_trigger_paths.get(&pdu.id) {
+                    let _ = writeln!(
+                        xml,
+                        "  <PAYLOAD-REF DEST=\"PDU-TRIGGERING\">{path}</PAYLOAD-REF>"
+                    );
+                }
+                let mut secure_props = String::new();
+                let fields: [(&str, Option<u64>); 11] = [
+                    (
+                        "AUTH-DATA-FRESHNESS-LENGTH",
+                        props.auth_data_freshness_length.map(u64::from),
+                    ),
+                    (
+                        "AUTH-DATA-FRESHNESS-START-POSITION",
+                        props.auth_data_freshness_start_position.map(u64::from),
+                    ),
+                    (
+                        "AUTHENTICATION-BUILD-ATTEMPTS",
+                        props.authentication_build_attempts.map(u64::from),
+                    ),
+                    (
+                        "AUTHENTICATION-RETRIES",
+                        props.authentication_retries.map(u64::from),
+                    ),
+                    ("DATA-ID", props.data_id),
+                    ("FRESHNESS-VALUE-ID", props.freshness_value_id),
+                    (
+                        "MESSAGE-LINK-LENGTH",
+                        props.message_link_length.map(u64::from),
+                    ),
+                    (
+                        "MESSAGE-LINK-POSITION",
+                        props.message_link_position.map(u64::from),
+                    ),
+                    (
+                        "SECONDARY-FRESHNESS-VALUE-ID",
+                        props.secondary_freshness_value_id,
+                    ),
+                    (
+                        "SECURED-AREA-LENGTH",
+                        props.secured_area_length.map(u64::from),
+                    ),
+                    (
+                        "SECURED-AREA-OFFSET",
+                        props.secured_area_offset.map(u64::from),
+                    ),
+                ];
+                for (tag, value) in fields {
+                    if let Some(value) = value {
+                        let _ = writeln!(secure_props, "    <{tag}>{value}</{tag}>");
+                    }
+                }
+                if secure_props.is_empty() {
+                    xml.push_str(
+                        "  <SECURE-COMMUNICATION-PROPS>\n  </SECURE-COMMUNICATION-PROPS>\n",
+                    );
+                } else {
+                    let _ = write!(
+                        xml,
+                        "  <SECURE-COMMUNICATION-PROPS>\n{secure_props}  </SECURE-COMMUNICATION-PROPS>\n"
+                    );
+                }
+                let _ = writeln!(
+                    xml,
+                    "  <USE-AS-CRYPTOGRAPHIC-I-PDU>{}</USE-AS-CRYPTOGRAPHIC-I-PDU>",
+                    props.use_as_cryptographic_ipdu
+                );
+                let header = match props.use_secured_pdu_header {
+                    crate::model::SecuredPduHeader::NoHeader => "NO-HEADER",
+                    crate::model::SecuredPduHeader::Header08 => "SECURED-PDU-HEADER-08-BIT",
+                    crate::model::SecuredPduHeader::Header16 => "SECURED-PDU-HEADER-16-BIT",
+                    crate::model::SecuredPduHeader::Header32 => "SECURED-PDU-HEADER-32-BIT",
+                };
+                let _ = writeln!(
+                    xml,
+                    "  <USE-SECURED-PDU-HEADER>{header}</USE-SECURED-PDU-HEADER>"
+                );
+                xml.push_str("</SECURED-I-PDU>");
+                self.tree.push(&["Matrix", "Pdus"], xml);
+                continue;
+            }
+            let mut xml = format!("<I-SIGNAL-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
+            if let Some(text) = self.comm.description(Key::new(Kind::Pdu, pdu.id)) {
                 xml.push_str(&description_xml(text, "  "));
             }
             let _ = writeln!(xml, "  <LENGTH>{}</LENGTH>", pdu.length);
@@ -1531,6 +1798,82 @@ impl<'a> MatrixWriter<'a> {
         }
     }
 
+    fn write_secure_props(&mut self) {
+        let mut used_auth = BTreeSet::new();
+        let mut used_fresh = BTreeSet::new();
+        for pdu in self
+            .comm
+            .pdus
+            .iter()
+            .filter(|pdu| pdu.kind == PduKind::Secured)
+        {
+            if let Some(props) = &pdu.secured {
+                if let Some(id) = props.authentication_props {
+                    used_auth.insert(id);
+                }
+                if let Some(id) = props.freshness_props {
+                    used_fresh.insert(id);
+                }
+            }
+        }
+        for id in used_auth {
+            let Some(props) = self.comm.secure_authentication(id) else {
+                continue;
+            };
+            let Some(short) = self.secure_auth_short.get(&id).cloned() else {
+                continue;
+            };
+            let mut xml = format!(
+                "<SECURE-COMMUNICATION-AUTHENTICATION-PROPS>\n  <SHORT-NAME>{short}</SHORT-NAME>\n"
+            );
+            if let Some(length) = props.auth_info_tx_length {
+                let _ = writeln!(xml, "  <AUTH-INFO-TX-LENGTH>{length}</AUTH-INFO-TX-LENGTH>");
+            }
+            xml.push_str("</SECURE-COMMUNICATION-AUTHENTICATION-PROPS>");
+            self.tree.push(&["Matrix", "SecureCommunication"], xml);
+        }
+        for id in used_fresh {
+            let Some(props) = self.comm.secure_freshness(id) else {
+                continue;
+            };
+            let Some(short) = self.secure_fresh_short.get(&id).cloned() else {
+                continue;
+            };
+            let mut xml = format!(
+                "<SECURE-COMMUNICATION-FRESHNESS-PROPS>\n  <SHORT-NAME>{short}</SHORT-NAME>\n"
+            );
+            if let Some(value) = props.freshness_value_length {
+                let _ = writeln!(
+                    xml,
+                    "  <FRESHNESS-VALUE-LENGTH>{value}</FRESHNESS-VALUE-LENGTH>"
+                );
+            }
+            if let Some(value) = props.freshness_value_tx_length {
+                let _ = writeln!(
+                    xml,
+                    "  <FRESHNESS-VALUE-TX-LENGTH>{value}</FRESHNESS-VALUE-TX-LENGTH>"
+                );
+            }
+            if let Some(value) = props.freshness_counter_sync_attempts {
+                let _ = writeln!(
+                    xml,
+                    "  <FRESHNESS-COUNTER-SYNC-ATTEMPTS>{value}</FRESHNESS-COUNTER-SYNC-ATTEMPTS>"
+                );
+            }
+            if let Some(value) = props.freshness_timestamp_time_period_factor {
+                let _ = writeln!(
+                    xml,
+                    "  <FRESHNESS-TIMESTAMP-TIME-PERIOD-FACTOR>{value}</FRESHNESS-TIMESTAMP-TIME-PERIOD-FACTOR>"
+                );
+            }
+            if props.use_freshness_timestamp {
+                xml.push_str("  <USE-FRESHNESS-TIMESTAMP>true</USE-FRESHNESS-TIMESTAMP>\n");
+            }
+            xml.push_str("</SECURE-COMMUNICATION-FRESHNESS-PROPS>");
+            self.tree.push(&["Matrix", "SecureCommunication"], xml);
+        }
+    }
+
     fn write_pdu_triggerings(&mut self) {
         for container in self.comm.pdus.clone() {
             if container.kind != PduKind::Container {
@@ -1559,6 +1902,30 @@ impl<'a> MatrixWriter<'a> {
                     .push(&["Matrix", "PduTriggerings", &container_short], xml);
             }
         }
+        for secured in self.comm.pdus.clone() {
+            if secured.kind != PduKind::Secured {
+                continue;
+            }
+            let (Some(secured_short), Some(payload_id), Some(short)) = (
+                self.pdu_short.get(&secured.id).cloned(),
+                self.comm.secured_payload(secured.id),
+                self.secured_trigger_short.get(&secured.id).cloned(),
+            ) else {
+                continue;
+            };
+            let Some(payload) = self.comm.pdu(payload_id) else {
+                continue;
+            };
+            let Some(payload_path) = self.pdu_paths.get(&payload_id) else {
+                continue;
+            };
+            let xml = format!(
+                "<PDU-TRIGGERING>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <I-PDU-REF DEST=\"{}\">{payload_path}</I-PDU-REF>\n</PDU-TRIGGERING>",
+                pdu_tag(payload)
+            );
+            self.tree
+                .push(&["Matrix", "PduTriggerings", &secured_short], xml);
+        }
     }
 
     fn write_frames(&mut self) {
@@ -1578,13 +1945,8 @@ impl<'a> MatrixWriter<'a> {
             } else {
                 "CAN-FRAME"
             };
-            let mut xml = format!(
-                "<{tag}>\n  <SHORT-NAME>{short}</SHORT-NAME>\n"
-            );
-            if let Some(text) = self
-                .comm
-                .description(Key::new(Kind::Frame, frame.id))
-            {
+            let mut xml = format!("<{tag}>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
+            if let Some(text) = self.comm.description(Key::new(Kind::Frame, frame.id)) {
                 xml.push_str(&description_xml(text, "  "));
             }
             let _ = writeln!(xml, "  <FRAME-LENGTH>{}</FRAME-LENGTH>", frame.length);
@@ -1593,21 +1955,11 @@ impl<'a> MatrixWriter<'a> {
                 && let Some(pdu_path) = self.pdu_paths.get(&pdu_id)
             {
                 let pdu_short = &self.pdu_short[&pdu_id];
-                let dest = if self
+                let dest = self
                     .comm
                     .pdu(pdu_id)
-                    .is_some_and(|pdu| pdu.kind == PduKind::Container)
-                {
-                    "CONTAINER-I-PDU"
-                } else if self
-                    .comm
-                    .pdu(pdu_id)
-                    .is_some_and(|pdu| pdu.kind == PduKind::Multiplexed)
-                {
-                    "MULTIPLEXED-I-PDU"
-                } else {
-                    "I-SIGNAL-I-PDU"
-                };
+                    .map(pdu_tag)
+                    .unwrap_or("I-SIGNAL-I-PDU");
                 let byte_order = self
                     .frame_order
                     .get(&frame.id)
@@ -1702,10 +2054,7 @@ impl<'a> MatrixWriter<'a> {
                 .collect();
 
             let mut xml = format!("<ECU-INSTANCE>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
-            if let Some(text) = self
-                .comm
-                .description(Key::new(Kind::Ecu, ecu.id))
-            {
+            if let Some(text) = self.comm.description(Key::new(Kind::Ecu, ecu.id)) {
                 xml.push_str(&description_xml(text, "  "));
             }
             if tx.is_some() || rx.is_some() {
@@ -1743,8 +2092,7 @@ impl<'a> MatrixWriter<'a> {
                     );
                     let primary = network.vlans.first().copied();
                     if let Some(vlan) = self.comm.default_vlan(ecu.id, network.id) {
-                        let channel =
-                            ethernet_channel_short(network_short, Some(vlan), primary);
+                        let channel = ethernet_channel_short(network_short, Some(vlan), primary);
                         let _ = writeln!(
                             coupling_ports,
                             "          <DEFAULT-VLAN-REF DEST=\"ETHERNET-PHYSICAL-CHANNEL\">/Cluster/{network_short}/{channel}</DEFAULT-VLAN-REF>"
@@ -1761,11 +2109,8 @@ impl<'a> MatrixWriter<'a> {
                     if !memberships.is_empty() {
                         coupling_ports.push_str("          <VLAN-MEMBERSHIPS>\n");
                         for vlan in memberships {
-                            let channel = ethernet_channel_short(
-                                network_short,
-                                Some(vlan),
-                                primary,
-                            );
+                            let channel =
+                                ethernet_channel_short(network_short, Some(vlan), primary);
                             let _ = writeln!(
                                 coupling_ports,
                                 "            <VLAN-MEMBERSHIP>\n              <DEFAULT-PRIORITY>0</DEFAULT-PRIORITY>\n              <VLAN-REF DEST=\"ETHERNET-PHYSICAL-CHANNEL\">/Cluster/{network_short}/{channel}</VLAN-REF>\n            </VLAN-MEMBERSHIP>"
@@ -1782,7 +2127,10 @@ impl<'a> MatrixWriter<'a> {
                 }
                 if let Some(mac) = &ecu.ethernet_mac {
                     let mac = crate::model::normalize_mac(mac).unwrap_or_else(|_| mac.clone());
-                    let _ = writeln!(xml, "      <MAC-UNICAST-ADDRESS>{mac}</MAC-UNICAST-ADDRESS>");
+                    let _ = writeln!(
+                        xml,
+                        "      <MAC-UNICAST-ADDRESS>{mac}</MAC-UNICAST-ADDRESS>"
+                    );
                 }
                 xml.push_str("      <ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>\n        <ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>\n          <ETHERNET-CONTROLLER-ATTRIBUTES>\n            <ETHERNET-CONTROLLER-CONFIGURATION/>\n          </ETHERNET-CONTROLLER-ATTRIBUTES>\n        </ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>\n      </ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>\n    </ETHERNET-COMMUNICATION-CONTROLLER>\n");
             }
@@ -1840,6 +2188,7 @@ impl<'a> MatrixWriter<'a> {
                     .iter()
                     .filter(|pdu| {
                         pdu.kind != PduKind::Container
+                            && pdu.kind != PduKind::Secured
                             && self.comm.multiplexed_parent(pdu.id).is_none()
                             && match direction {
                                 "OUT" => routed_senders(self.comm, pdu).contains(&ecu.id),
@@ -1859,9 +2208,11 @@ impl<'a> MatrixWriter<'a> {
                     let Some(path) = self.pdu_paths.get(&id) else {
                         continue;
                     };
-                    let dest = if self.comm.pdu(id).is_some_and(|pdu| {
-                        pdu.kind == PduKind::Multiplexed
-                    }) {
+                    let dest = if self
+                        .comm
+                        .pdu(id)
+                        .is_some_and(|pdu| pdu.kind == PduKind::Multiplexed)
+                    {
                         "MULTIPLEXED-I-PDU"
                     } else {
                         "I-SIGNAL-I-PDU"

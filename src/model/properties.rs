@@ -1,7 +1,7 @@
 //! The inspector's grouped rows for one model object.
 
-use super::*;
 use super::query::AutosarModel;
+use super::*;
 
 // ---------------------------------------------------------------------------
 // Properties, for the inspector
@@ -421,6 +421,7 @@ fn pdu_properties(project: &Project, id: PduId) -> Vec<Group> {
                 PduKind::Signal => "Signal PDU".into(),
                 PduKind::Container => "Container PDU".into(),
                 PduKind::Multiplexed => "Multiplexed PDU".into(),
+                PduKind::Secured => "Secured PDU".into(),
             }),
         ),
         Row::new(
@@ -452,6 +453,33 @@ fn pdu_properties(project: &Project, id: PduId) -> Vec<Group> {
             Value::Ref {
                 label: parent.name.clone(),
                 target: Key::new(Kind::Pdu, parent.id),
+            },
+        ));
+    }
+    if let Some(secured) = project
+        .comm
+        .secured_parent(id)
+        .and_then(|secured| project.comm.pdu(secured))
+    {
+        mapping.push(Row::new(
+            "Secured payload of",
+            Value::Ref {
+                label: secured.name.clone(),
+                target: Key::new(Kind::Pdu, secured.id),
+            },
+        ));
+    }
+    if pdu.kind == PduKind::Secured
+        && let Some(payload) = project
+            .comm
+            .secured_payload(id)
+            .and_then(|payload| project.comm.pdu(payload))
+    {
+        mapping.push(Row::new(
+            "Payload",
+            Value::Ref {
+                label: payload.name.clone(),
+                target: Key::new(Kind::Pdu, payload.id),
             },
         ));
     }
@@ -563,6 +591,69 @@ fn pdu_properties(project: &Project, id: PduId) -> Vec<Group> {
                 })
                 .collect(),
         ));
+    }
+    if pdu.kind == PduKind::Secured {
+        if let Some(secured) = &pdu.secured {
+            let text = |value: Option<u64>| {
+                value
+                    .map(|value| Value::Text(value.to_string()))
+                    .unwrap_or(Value::Empty)
+            };
+            let mut rows = vec![
+                Row::new(
+                    "Form",
+                    Value::Text(if secured.use_as_cryptographic_ipdu {
+                        "Separate authenticator message".into()
+                    } else {
+                        "Payload and authenticator in one message".into()
+                    }),
+                ),
+                Row::new(
+                    "Secured header",
+                    Value::Text(match secured.use_secured_pdu_header {
+                        crate::model::SecuredPduHeader::NoHeader => "No header".into(),
+                        crate::model::SecuredPduHeader::Header08 => "8-bit header".into(),
+                        crate::model::SecuredPduHeader::Header16 => "16-bit header".into(),
+                        crate::model::SecuredPduHeader::Header32 => "32-bit header".into(),
+                    }),
+                ),
+                Row::new(
+                    "Dynamic runtime length",
+                    Value::Text(if secured.dynamic_runtime_length_handling {
+                        "Yes".into()
+                    } else {
+                        "No".into()
+                    }),
+                ),
+                Row::new("Data ID", text(secured.data_id)),
+                Row::new("Freshness value ID", text(secured.freshness_value_id)),
+            ];
+            if let Some(props) = secured
+                .authentication_props
+                .and_then(|props| project.comm.secure_authentication(props))
+            {
+                rows.push(Row::new(
+                    "Authentication props",
+                    Value::Text(match props.auth_info_tx_length {
+                        Some(length) => format!("{} · {} bytes", props.name, length),
+                        None => props.name.clone(),
+                    }),
+                ));
+            }
+            if let Some(props) = secured
+                .freshness_props
+                .and_then(|props| project.comm.secure_freshness(props))
+            {
+                rows.push(Row::new(
+                    "Freshness props",
+                    Value::Text(match props.freshness_value_length {
+                        Some(length) => format!("{} · {} bits", props.name, length),
+                        None => props.name.clone(),
+                    }),
+                ));
+            }
+            groups.push(Group::new("Security", rows));
+        }
     }
     groups.push(Group::new(
         "Signals",
@@ -724,7 +815,12 @@ fn ecu_properties(project: &Project, id: EcuId) -> Vec<Group> {
     let Some(ecu) = project.comm.ecu(id) else {
         return vec![];
     };
-    let sent = project.comm.pdus.iter().filter(|p| project.comm.pdu_relation_senders(p.id).contains(&id)).count();
+    let sent = project
+        .comm
+        .pdus
+        .iter()
+        .filter(|p| project.comm.pdu_relation_senders(p.id).contains(&id))
+        .count();
     let received = project
         .comm
         .pdus
@@ -892,7 +988,9 @@ fn group_properties(project: &Project, id: SignalGroupId) -> Vec<Group> {
                     Value::Text(project.comm.group_members(group.id).len().to_string()),
                 ),
                 Row::new("Senders", {
-                    let refs: Vec<(String, Key)> = project.comm.group_relation_senders(group.id)
+                    let refs: Vec<(String, Key)> = project
+                        .comm
+                        .group_relation_senders(group.id)
                         .iter()
                         .filter_map(|id| project.comm.ecu(*id))
                         .map(|ecu| (ecu.name.clone(), Key::new(Kind::Ecu, ecu.id)))

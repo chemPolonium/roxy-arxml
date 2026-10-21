@@ -7,6 +7,28 @@ use super::*;
 // Generation
 // ---------------------------------------------------------------------------
 
+/// PDUs the generator treats as carrying a secured payload inherit the
+/// secured wrapper's directions when the payload states none of its own.
+fn pdu_senders_for_signal(project: &Project, pdu: &Pdu) -> Vec<EcuId> {
+    let mut senders = project.comm.pdu_relation_senders(pdu.id);
+    if senders.is_empty()
+        && let Some(secured) = project.comm.secured_parent(pdu.id)
+    {
+        senders = project.comm.pdu_relation_senders(secured);
+    }
+    senders
+}
+
+fn pdu_receivers_for_signal(project: &Project, pdu: &Pdu) -> Vec<EcuId> {
+    let mut receivers = project.comm.pdu_relation_receivers(pdu.id);
+    if receivers.is_empty()
+        && let Some(secured) = project.comm.secured_parent(pdu.id)
+    {
+        receivers = project.comm.pdu_relation_receivers(secured);
+    }
+    receivers
+}
+
 /// The interface group a signal's rule choice puts it in. Generation and the rules
 /// page example both ask this, so the example cannot name an interface the
 /// generator would not have written.
@@ -15,9 +37,7 @@ pub(crate) fn group_key(rules: &Rules, project: &Project, signal: &Signal, pdu: 
         .comm
         .carrying_frame(pdu.id)
         .and_then(|id| project.comm.frame(id));
-    let sender = project
-        .comm
-        .pdu_senders(pdu.id)
+    let sender = pdu_senders_for_signal(project, pdu)
         .first()
         .copied()
         .unwrap_or(EcuId::NONE);
@@ -104,10 +124,56 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
         );
     }
 
+    for pdu in project
+        .comm
+        .pdus
+        .iter()
+        .filter(|pdu| pdu.kind == PduKind::Secured)
+    {
+        let payload = project
+            .comm
+            .secured_payload(pdu.id)
+            .and_then(|id| project.comm.pdu(id))
+            .map(|payload| payload.name.clone())
+            .unwrap_or_else(|| "no payload".into());
+        let cryptographic = pdu
+            .secured
+            .as_ref()
+            .is_some_and(|secured| secured.use_as_cryptographic_ipdu);
+        let detail = if cryptographic {
+            format!(
+                "It carries the authenticator in a separate message; the protected signals are generated from payload {payload}, which travels in its own frame."
+            )
+        } else {
+            format!(
+                "Its application signals come from payload {payload}; the freshness value and authenticator are not generated as data elements."
+            )
+        };
+        lines.push(
+            ReportLine::new(
+                ReportKind::Note,
+                "RXA-2216",
+                Some(Key::new(Kind::Pdu, pdu.id)),
+                format!("Secured PDU {}", pdu.name),
+                detail,
+            )
+            .action("Apply SecOC protection in the component or gateway; the interface carries the application signals."),
+        );
+    }
+
     for signal in &project.comm.signals {
         let pdu_id = project.comm.pdu_of(signal.id);
         let included = pdu_id.is_some_and(|id| {
+            let secured_included = project.comm.secured_parent(id).is_none_or(|parent| {
+                project
+                    .comm
+                    .pdu(parent)
+                    .and_then(|pdu| pdu.secured.as_ref())
+                    .is_some_and(|secured| secured.use_as_cryptographic_ipdu)
+                    || rules.includes(parent.get())
+            });
             rules.includes(id.get())
+                && secured_included
                 && project
                     .comm
                     .multiplexed_parent(id)
@@ -168,16 +234,16 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
                     format!("Signal {}", signal.name),
                     format!(
                         "It maps to PDU #{}, which the imported matrix does not contain.",
-                        pdu_id.map(|id| id.to_string()).unwrap_or_else(|| "?".into())
+                        pdu_id
+                            .map(|id| id.to_string())
+                            .unwrap_or_else(|| "?".into())
                     ),
                 )
                 .action("Check the import diagnostics for the broken PDU reference."),
             );
             continue;
         };
-        let sender = project
-            .comm
-            .pdu_relation_senders(pdu.id)
+        let sender = pdu_senders_for_signal(project, pdu)
             .first()
             .copied()
             .unwrap_or(EcuId::NONE);
@@ -200,7 +266,7 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
 
         let name = element_name(rules, project, signal, sender);
 
-        let access = if project.comm.pdu_relation_receivers(pdu.id).is_empty() {
+        let access = if pdu_receivers_for_signal(project, pdu).is_empty() {
             "read"
         } else {
             "readWrite"
@@ -470,9 +536,7 @@ fn grouping_note(
     group: &str,
     project: &Project,
 ) -> Option<ReportLine> {
-    let sender = project
-        .comm
-        .pdu_senders(pdu.id)
+    let sender = pdu_senders_for_signal(project, pdu)
         .first()
         .copied()
         .unwrap_or(EcuId::NONE);
@@ -493,14 +557,10 @@ fn grouping_note(
             "This PDU is not mapped to a frame, so it has no network".into(),
             "Map the PDU to a frame, or group by sending ECU instead.",
         ),
-        Grouping::PerSignalGroup
-            if project.comm.groups_of_signal(signal.id).is_empty() =>
-        {
-            (
-                "The signal is not a member of any signal group".into(),
-                "Add it to a signal group, or group by sending ECU instead.",
-            )
-        }
+        Grouping::PerSignalGroup if project.comm.groups_of_signal(signal.id).is_empty() => (
+            "The signal is not a member of any signal group".into(),
+            "Add it to a signal group, or group by sending ECU instead.",
+        ),
         _ => return None,
     };
     Some(
@@ -747,7 +807,13 @@ struct Builder {
 }
 
 impl Builder {
-    fn interface(&mut self, group: &str, package: &str, prefix: &str, source: String) -> InterfaceId {
+    fn interface(
+        &mut self,
+        group: &str,
+        package: &str,
+        prefix: &str,
+        source: String,
+    ) -> InterfaceId {
         if let Some(index) = self.interface_index.get(group) {
             return *index;
         }

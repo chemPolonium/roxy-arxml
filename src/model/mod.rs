@@ -559,6 +559,103 @@ pub enum PduKind {
     Signal,
     Container,
     Multiplexed,
+    Secured,
+}
+
+/// `SECURED-I-PDU/USE-SECURED-PDU-HEADER`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SecuredPduHeader {
+    #[default]
+    NoHeader,
+    Header08,
+    Header16,
+    Header32,
+}
+
+impl SecuredPduHeader {
+    pub fn header_size(self) -> u32 {
+        match self {
+            SecuredPduHeader::NoHeader => 0,
+            SecuredPduHeader::Header08 => 1,
+            SecuredPduHeader::Header16 => 2,
+            SecuredPduHeader::Header32 => 4,
+        }
+    }
+}
+
+/// The properties aggregated on a `SECURED-I-PDU`. The payload and the
+/// reusable authentication/freshness properties are references and therefore
+/// live in association tables, not in this struct.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SecuredPdu {
+    #[serde(default)]
+    pub use_as_cryptographic_ipdu: bool,
+    #[serde(default)]
+    pub use_secured_pdu_header: SecuredPduHeader,
+    #[serde(default)]
+    pub dynamic_runtime_length_handling: bool,
+    /// `SECURE-COMMUNICATION-PROPS`.
+    #[serde(default)]
+    pub data_id: Option<u64>,
+    #[serde(default)]
+    pub freshness_value_id: Option<u64>,
+    #[serde(default)]
+    pub secondary_freshness_value_id: Option<u64>,
+    #[serde(default)]
+    pub secured_area_offset: Option<u32>,
+    #[serde(default)]
+    pub secured_area_length: Option<u32>,
+    #[serde(default)]
+    pub auth_data_freshness_start_position: Option<u32>,
+    #[serde(default)]
+    pub auth_data_freshness_length: Option<u32>,
+    #[serde(default)]
+    pub message_link_position: Option<u32>,
+    #[serde(default)]
+    pub message_link_length: Option<u32>,
+    #[serde(default)]
+    pub authentication_build_attempts: Option<u32>,
+    #[serde(default)]
+    pub authentication_retries: Option<u32>,
+    #[serde(default)]
+    pub authentication_props: Option<SecureAuthenticationPropsId>,
+    #[serde(default)]
+    pub freshness_props: Option<SecureFreshnessPropsId>,
+}
+
+/// A reusable `SECURE-COMMUNICATION-AUTHENTICATION-PROPS` object.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SecureAuthenticationProps {
+    pub id: SecureAuthenticationPropsId,
+    pub name: String,
+    #[serde(default)]
+    pub auth_info_tx_length: Option<u32>,
+}
+
+/// A reusable `SECURE-COMMUNICATION-FRESHNESS-PROPS` object.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SecureFreshnessProps {
+    pub id: SecureFreshnessPropsId,
+    pub name: String,
+    #[serde(default)]
+    pub freshness_value_length: Option<u32>,
+    #[serde(default)]
+    pub freshness_value_tx_length: Option<u32>,
+    #[serde(default)]
+    pub freshness_counter_sync_attempts: Option<u32>,
+    #[serde(default)]
+    pub freshness_timestamp_time_period_factor: Option<u32>,
+    #[serde(default)]
+    pub use_freshness_timestamp: bool,
+}
+
+/// `SECURED-I-PDU/PAYLOAD-REF`: the PDU protected by a secured PDU. The
+/// reference is held per secured PDU so a payload cannot be buried in the PDU.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SecuredPduPayload {
+    pub id: SecuredPduPayloadId,
+    pub secured: PduId,
+    pub payload: PduId,
 }
 
 /// `MULTIPLEXED-I-PDU` selector field and the I-Signal that carries it.
@@ -635,6 +732,9 @@ pub struct Pdu {
     /// Selector field for a MultiplexedIPdu.
     #[serde(default)]
     pub selector: Option<SelectorField>,
+    /// Secured IPdu attributes; present exactly when `kind` is `Secured`.
+    #[serde(default)]
+    pub secured: Option<SecuredPdu>,
 }
 
 /// `I-SIGNAL-TO-I-PDU-MAPPING`: an I-Signal belongs to exactly one PDU, and
@@ -741,6 +841,12 @@ pub struct Comm {
     pub contained_pdu_mappings: Vec<ContainedPduMapping>,
     /// `MULTIPLEXED-I-PDU` static and dynamic child PDUs.
     pub multiplexed_pdu_parts: Vec<MultiplexedPduPart>,
+    /// `SECURED-I-PDU/PAYLOAD-REF` associations.
+    pub secured_pdu_payloads: Vec<SecuredPduPayload>,
+    /// Reusable `SECURE-COMMUNICATION-AUTHENTICATION-PROPS` definitions.
+    pub secure_authentication_props: Vec<SecureAuthenticationProps>,
+    /// Reusable `SECURE-COMMUNICATION-FRESHNESS-PROPS` definitions.
+    pub secure_freshness_props: Vec<SecureFreshnessProps>,
     pub system_signals: Vec<SystemSignal>,
     pub groups: Vec<SignalGroup>,
     /// I-Signal membership of each signal group.
@@ -915,6 +1021,12 @@ struct PduWire {
     multiplexed_parent: Option<PduId>,
     #[serde(default)]
     multiplexed_parts: Vec<MultiplexedPartWire>,
+    #[serde(default)]
+    secured: Option<SecuredPdu>,
+    #[serde(default)]
+    secured_payload: Option<PduId>,
+    #[serde(default)]
+    secured_parent: Option<PduId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -996,6 +1108,10 @@ struct CommWire {
     #[serde(default)]
     compu_methods: Vec<CompuMethod>,
     #[serde(default)]
+    secure_authentication_props: Vec<SecureAuthenticationProps>,
+    #[serde(default)]
+    secure_freshness_props: Vec<SecureFreshnessProps>,
+    #[serde(default)]
     descriptions: Vec<Description>,
 }
 
@@ -1010,7 +1126,9 @@ impl From<&Comm> for CommWire {
                     id: signal.id,
                     name: signal.name.clone(),
                     system_signal: signal.system_signal,
-                    pdu: mapping.map(|mapping| mapping.pdu).unwrap_or_else(missing_pdu),
+                    pdu: mapping
+                        .map(|mapping| mapping.pdu)
+                        .unwrap_or_else(missing_pdu),
                     start_bit: mapping.map(|mapping| mapping.start_bit).unwrap_or(0),
                     byte_order: mapping
                         .map(|mapping| mapping.byte_order)
@@ -1046,7 +1164,9 @@ impl From<&Comm> for CommWire {
                     name: frame.name.clone(),
                     can_id: frame.can_id,
                     network: frame.network,
-                    pdu: mapping.map(|mapping| mapping.pdu).unwrap_or_else(missing_pdu),
+                    pdu: mapping
+                        .map(|mapping| mapping.pdu)
+                        .unwrap_or_else(missing_pdu),
                     pdu_start_position: mapping.map(|mapping| mapping.start_position).unwrap_or(0),
                     pdu_byte_order: mapping
                         .map(|mapping| mapping.byte_order)
@@ -1142,6 +1262,9 @@ impl From<&Comm> for CommWire {
                             initial: part.initial,
                         })
                         .collect(),
+                    secured: pdu.secured.clone(),
+                    secured_payload: comm.secured_payload(pdu.id),
+                    secured_parent: comm.secured_parent(pdu.id),
                 })
                 .collect(),
             signals,
@@ -1159,6 +1282,8 @@ impl From<&Comm> for CommWire {
                 .collect(),
             units: comm.units.clone(),
             compu_methods: comm.compu_methods.clone(),
+            secure_authentication_props: comm.secure_authentication_props.clone(),
+            secure_freshness_props: comm.secure_freshness_props.clone(),
             descriptions: comm.descriptions.clone(),
         }
     }
@@ -1299,10 +1424,7 @@ impl From<CommWire> for Comm {
             }
         }
         for relation in &mut ecu_network_relations {
-            let Some(item) = networks
-                .iter()
-                .find(|item| item.id == relation.network)
-            else {
+            let Some(item) = networks.iter().find(|item| item.id == relation.network) else {
                 continue;
             };
             if !item.medium.eq_ignore_ascii_case("Ethernet")
@@ -1418,6 +1540,7 @@ impl From<CommWire> for Comm {
         let mut pdu_ecu_relations = vec![];
         let mut contained_pdu_mappings = vec![];
         let mut multiplexed_pdu_parts = vec![];
+        let mut secured_pdu_payloads = vec![];
         let mut declared_containers = vec![];
         let mut declared_multiplexed_parents = vec![];
         let mut declared_frames = vec![];
@@ -1469,6 +1592,14 @@ impl From<CommWire> for Comm {
                 if let Some(parent) = pdu.multiplexed_parent {
                     declared_multiplexed_parents.push((pdu.id, parent));
                 }
+                if let Some(payload) = pdu.secured_payload {
+                    let id = SecuredPduPayloadId(secured_pdu_payloads.len() as u32);
+                    secured_pdu_payloads.push(SecuredPduPayload {
+                        id,
+                        secured: pdu.id,
+                        payload,
+                    });
+                }
                 if let Some(frame) = pdu.frame {
                     declared_frames.push((pdu.id, frame));
                 }
@@ -1479,6 +1610,7 @@ impl From<CommWire> for Comm {
                     kind: pdu.kind,
                     header_type: pdu.header_type,
                     selector: pdu.selector,
+                    secured: pdu.secured,
                 }
             })
             .collect();
@@ -1499,10 +1631,7 @@ impl From<CommWire> for Comm {
             });
         }
         for (pdu, frame) in declared_frames {
-            if frame_pdu_mappings
-                .iter()
-                .any(|mapping| mapping.pdu == pdu)
-            {
+            if frame_pdu_mappings.iter().any(|mapping| mapping.pdu == pdu) {
                 continue;
             }
             let id = FramePduMappingId(frame_pdu_mappings.len() as u32);
@@ -1537,8 +1666,7 @@ impl From<CommWire> for Comm {
             .into_iter()
             .map(|group| {
                 for ecu in group.senders {
-                    let id =
-                        SignalGroupEcuRelationId(signal_group_ecu_relations.len() as u32);
+                    let id = SignalGroupEcuRelationId(signal_group_ecu_relations.len() as u32);
                     signal_group_ecu_relations.push(SignalGroupEcuRelation {
                         id,
                         group: group.id,
@@ -1570,6 +1698,9 @@ impl From<CommWire> for Comm {
             isignal_pdu_mappings,
             contained_pdu_mappings,
             multiplexed_pdu_parts,
+            secured_pdu_payloads,
+            secure_authentication_props: wire.secure_authentication_props,
+            secure_freshness_props: wire.secure_freshness_props,
             system_signals: wire.system_signals,
             groups,
             signal_group_members,
@@ -1617,6 +1748,9 @@ impl Default for Comm {
             isignal_pdu_mappings: vec![],
             contained_pdu_mappings: vec![],
             multiplexed_pdu_parts: vec![],
+            secured_pdu_payloads: vec![],
+            secure_authentication_props: vec![],
+            secure_freshness_props: vec![],
             system_signals: vec![],
             groups: vec![],
             signal_group_members: vec![],
@@ -1724,7 +1858,10 @@ impl Comm {
             .iter_mut()
             .find(|mapping| mapping.frame == frame_id)
     }
-    pub fn isignal_pdu_mapping(&self, signal_id: impl Into<IsignalId>) -> Option<&IsignalPduMapping> {
+    pub fn isignal_pdu_mapping(
+        &self,
+        signal_id: impl Into<IsignalId>,
+    ) -> Option<&IsignalPduMapping> {
         let signal_id = signal_id.into();
         self.isignal_pdu_mappings
             .iter()
@@ -1869,6 +2006,10 @@ impl Comm {
                 self.multiplexed_parent(pdu_id)
                     .and_then(|parent| self.carrying_frame(parent))
             })
+            .or_else(|| {
+                self.secured_parent(pdu_id)
+                    .and_then(|secured| self.carrying_frame(secured))
+            })
     }
 
     /// The static and dynamic child PDUs of a MultiplexedIPdu, in declared order.
@@ -1891,11 +2032,7 @@ impl Comm {
     }
 
     /// `(child, selector code, initial)` records of a multiplexed PDU.
-    pub fn replace_multiplexed_parts(
-        &mut self,
-        pdu: PduId,
-        parts: &[(PduId, Option<u32>, bool)],
-    ) {
+    pub fn replace_multiplexed_parts(&mut self, pdu: PduId, parts: &[(PduId, Option<u32>, bool)]) {
         self.multiplexed_pdu_parts
             .retain(|mapping| mapping.pdu != pdu);
         for (part, selector_code, initial) in parts {
@@ -1919,9 +2056,73 @@ impl Comm {
         }
     }
 
+    /// The payload PDU a SecuredIPdu protects.
+    pub fn secured_payload(&self, secured: impl Into<PduId>) -> Option<PduId> {
+        let secured = secured.into();
+        self.secured_pdu_payloads
+            .iter()
+            .find(|mapping| mapping.secured == secured)
+            .map(|mapping| mapping.payload)
+    }
+
+    /// The SecuredIPdu a PDU is the payload of.
+    pub fn secured_parent(&self, pdu_id: impl Into<PduId>) -> Option<PduId> {
+        let pdu_id = pdu_id.into();
+        self.secured_pdu_payloads
+            .iter()
+            .find(|mapping| mapping.payload == pdu_id)
+            .map(|mapping| mapping.secured)
+    }
+
+    /// Set or clear the payload association of one SecuredIPdu. A payload can
+    /// belong to at most one SecuredIPdu.
+    pub fn replace_secured_payload(&mut self, secured: PduId, payload: Option<PduId>) {
+        self.secured_pdu_payloads
+            .retain(|mapping| mapping.secured != secured);
+        let Some(payload) = payload else {
+            return;
+        };
+        self.secured_pdu_payloads
+            .retain(|mapping| mapping.payload != payload);
+        let id = SecuredPduPayloadId(
+            self.secured_pdu_payloads
+                .iter()
+                .map(|mapping| mapping.id.get())
+                .max()
+                .map(|high| high + 1)
+                .unwrap_or(0),
+        );
+        self.secured_pdu_payloads.push(SecuredPduPayload {
+            id,
+            secured,
+            payload,
+        });
+    }
+
+    pub fn secure_authentication(
+        &self,
+        id: impl Into<SecureAuthenticationPropsId>,
+    ) -> Option<&SecureAuthenticationProps> {
+        let id = id.into();
+        self.secure_authentication_props
+            .iter()
+            .find(|props| props.id == id)
+    }
+
+    pub fn secure_freshness(
+        &self,
+        id: impl Into<SecureFreshnessPropsId>,
+    ) -> Option<&SecureFreshnessProps> {
+        let id = id.into();
+        self.secure_freshness_props
+            .iter()
+            .find(|props| props.id == id)
+    }
+
     /// The `CONTAINED-PDU-TRIGGERING-REF` records of a ContainerIPdu, in
     /// declared order.
-    pub fn container_mappings(&self, container_id: impl Into<PduId>) -> Vec<&ContainedPduMapping> {        let container_id = container_id.into();
+    pub fn container_mappings(&self, container_id: impl Into<PduId>) -> Vec<&ContainedPduMapping> {
+        let container_id = container_id.into();
         self.contained_pdu_mappings
             .iter()
             .filter(|mapping| mapping.container == container_id)
@@ -1986,6 +2187,19 @@ impl Comm {
         } else if pdu.kind == PduKind::Multiplexed {
             for part in self.multiplexed_parts(pdu_id) {
                 for id in self.pdu_signal_ids(part.part) {
+                    if !signals.contains(&id) {
+                        signals.push(id);
+                    }
+                }
+            }
+        } else if pdu.kind == PduKind::Secured
+            && !pdu
+                .secured
+                .as_ref()
+                .is_some_and(|secured| secured.use_as_cryptographic_ipdu)
+        {
+            if let Some(payload) = self.secured_payload(pdu_id) {
+                for id in self.pdu_signal_ids(payload) {
                     if !signals.contains(&id) {
                         signals.push(id);
                     }
@@ -2069,11 +2283,7 @@ impl Comm {
 
     /// Replace the contained signal PDUs of one container from its triggering
     /// records. A signal PDU belongs to at most one container.
-    pub fn replace_container_pdus(
-        &mut self,
-        container: PduId,
-        items: &[(PduId, u32, u32)],
-    ) {
+    pub fn replace_container_pdus(&mut self, container: PduId, items: &[(PduId, u32, u32)]) {
         self.contained_pdu_mappings
             .retain(|mapping| mapping.container != container);
         for (pdu, header_id, offset) in items {
@@ -2497,17 +2707,14 @@ impl Comm {
                 .map(|high| high + 1)
                 .unwrap_or(0),
         );
-        self.pdu_ecu_relations.push(PduEcuRelation {
-            id,
-            pdu,
-            ecu,
-            role,
-        });
+        self.pdu_ecu_relations
+            .push(PduEcuRelation { id, pdu, ecu, role });
     }
 
     /// Replace the ECU directions recorded for one PDU.
     pub fn replace_pdu_ecus(&mut self, pdu: PduId, senders: &[EcuId], receivers: &[EcuId]) {
-        self.pdu_ecu_relations.retain(|relation| relation.pdu != pdu);
+        self.pdu_ecu_relations
+            .retain(|relation| relation.pdu != pdu);
         for ecu in senders {
             let id = PduEcuRelationId(
                 self.pdu_ecu_relations
@@ -2598,11 +2805,12 @@ impl Comm {
                     .map(|high| high + 1)
                     .unwrap_or(0),
             );
-            self.signal_group_ecu_relations.push(SignalGroupEcuRelation {
-                id,
-                group,
-                ecu: *ecu,
-            });
+            self.signal_group_ecu_relations
+                .push(SignalGroupEcuRelation {
+                    id,
+                    group,
+                    ecu: *ecu,
+                });
         }
     }
 
@@ -2653,6 +2861,13 @@ impl Comm {
             for part in self.multiplexed_parts(pdu_id) {
                 senders.extend(self.pdu_relation_senders(part.part));
             }
+        } else if pdu.kind == PduKind::Secured
+            && let Some(payload) = self.secured_payload(pdu_id)
+            && self
+                .pdu(payload)
+                .is_some_and(|payload| payload.kind != PduKind::Secured)
+        {
+            senders.extend(self.pdu_senders(payload));
         }
         if senders.is_empty()
             && let Some(container) = self.pdu_container(pdu_id).and_then(|id| self.pdu(id))
@@ -2666,6 +2881,11 @@ impl Comm {
             && let Some(parent) = self.multiplexed_parent(pdu_id)
         {
             senders = self.pdu_relation_senders(parent);
+        }
+        if senders.is_empty()
+            && let Some(secured) = self.secured_parent(pdu_id)
+        {
+            senders = self.pdu_relation_senders(secured);
         }
         senders.sort_unstable();
         senders.dedup();
@@ -2688,6 +2908,13 @@ impl Comm {
             for part in self.multiplexed_parts(pdu_id) {
                 receivers.extend(self.pdu_relation_receivers(part.part));
             }
+        } else if pdu.kind == PduKind::Secured
+            && let Some(payload) = self.secured_payload(pdu_id)
+            && self
+                .pdu(payload)
+                .is_some_and(|payload| payload.kind != PduKind::Secured)
+        {
+            receivers.extend(self.pdu_receivers(payload));
         }
         if receivers.is_empty()
             && let Some(container) = self.pdu_container(pdu_id).and_then(|id| self.pdu(id))
@@ -2701,6 +2928,11 @@ impl Comm {
             && let Some(parent) = self.multiplexed_parent(pdu_id)
         {
             receivers = self.pdu_relation_receivers(parent);
+        }
+        if receivers.is_empty()
+            && let Some(secured) = self.secured_parent(pdu_id)
+        {
+            receivers = self.pdu_relation_receivers(secured);
         }
         receivers.sort_unstable();
         receivers.dedup();
@@ -2735,6 +2967,14 @@ impl Comm {
                     for part in self.multiplexed_parts(pdu.id) {
                         payload.push(part.part);
                     }
+                } else if pdu.kind == PduKind::Secured
+                    && !pdu
+                        .secured
+                        .as_ref()
+                        .is_some_and(|secured| secured.use_as_cryptographic_ipdu)
+                    && let Some(child) = self.secured_payload(pdu.id)
+                {
+                    payload.push(child);
                 }
                 signals += self.pdu_signal_ids(pdu.id).len() as u32;
             }

@@ -12,8 +12,8 @@ use std::fmt::Write as _;
 use crate::export::{enum_label, escape, identifier, identifier_ok};
 use crate::model::{
     ByteOrder, Comm, ContainedPduMapping, ContainerHeaderType, EcuId, Frame, FrameId, IsignalId,
-    Key, Kind, NetworkId, Pdu, PduId, PduKind, Project, ReportKind, ReportLine, Signal,
-    SignalGroupId, SystemSignalId,
+    Key, Kind, NetworkId, Pdu, PduId, PduKind, Project, ReportKind, ReportLine,
+    SecureAuthenticationPropsId, SecureFreshnessPropsId, Signal, SignalGroupId, SystemSignalId,
 };
 
 /// A `DESC` paragraph at the given indentation. The matrix text is free-form;
@@ -183,6 +183,14 @@ struct MatrixWriter<'a> {
     /// The PDU-TRIGGERING path for a PDU contained in a ContainerIPdu.
     pdu_trigger_short: HashMap<PduId, String>,
     pdu_trigger_paths: HashMap<PduId, String>,
+    /// Triggering of a SecuredIPdu's payload, keyed by the secured PDU.
+    secured_trigger_short: HashMap<PduId, String>,
+    secured_trigger_paths: HashMap<PduId, String>,
+    secure_names: Names,
+    secure_auth_short: HashMap<SecureAuthenticationPropsId, String>,
+    secure_auth_paths: HashMap<SecureAuthenticationPropsId, String>,
+    secure_fresh_short: HashMap<SecureFreshnessPropsId, String>,
+    secure_fresh_paths: HashMap<SecureFreshnessPropsId, String>,
     signal_short: HashMap<IsignalId, String>,
     signal_paths: HashMap<IsignalId, String>,
     system_paths: HashMap<IsignalId, String>,
@@ -211,5 +219,3 @@ mod support;
 mod writer;
 
 use support::*;
-
-

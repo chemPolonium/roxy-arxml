@@ -19,8 +19,9 @@ use std::collections::BTreeSet;
 pub use crate::model::Key;
 use crate::model::{
     BaseTypeId, ByteOrder, Comm, Ecu, EcuId, Frame, FrameId, FramePduMappingId, IsignalId,
-    IsignalPduMappingId, Kind, Network, NetworkId, Pdu, PduId, Project, Signal, SignalGroup,
-    SignalGroupId, SystemSignalId,
+    IsignalPduMappingId, Kind, Network, NetworkId, Pdu, PduId, Project,
+    SecureAuthenticationPropsId, SecureFreshnessPropsId, Signal, SignalGroup, SignalGroupId,
+    SystemSignalId,
 };
 
 /// The matrix object kinds, named the way the operator sees them.
@@ -243,7 +244,12 @@ pub fn repair(project: &mut Project) -> Vec<String> {
         .comm
         .signals
         .iter()
-        .filter(|signal| project.comm.pdu_of(signal.id).is_none_or(|pdu| !pdu_ids.contains(&pdu)))
+        .filter(|signal| {
+            project
+                .comm
+                .pdu_of(signal.id)
+                .is_none_or(|pdu| !pdu_ids.contains(&pdu))
+        })
         .map(|signal| signal.id)
         .collect();
     for id in &dangling {
@@ -272,8 +278,9 @@ pub fn repair(project: &mut Project) -> Vec<String> {
         project.comm.base_types.iter().map(|b| b.id).collect();
 
     let comm = &mut project.comm;
-    comm.ecu_network_relations
-        .retain(|relation| ecu_ids.contains(&relation.ecu) && network_ids.contains(&relation.network));
+    comm.ecu_network_relations.retain(|relation| {
+        ecu_ids.contains(&relation.ecu) && network_ids.contains(&relation.network)
+    });
     let mut contained_children = BTreeSet::new();
     let contained_before = comm.contained_pdu_mappings.len();
     comm.contained_pdu_mappings.retain(|mapping| {
@@ -285,7 +292,8 @@ pub fn repair(project: &mut Project) -> Vec<String> {
     if comm.contained_pdu_mappings.len() != contained_before {
         notes.push("a container reference no longer pointed at a PDU, so it was dropped".into());
     }
-    let contained_ids: BTreeSet<PduId> = comm.contained_pdu_mappings
+    let contained_ids: BTreeSet<PduId> = comm
+        .contained_pdu_mappings
         .iter()
         .map(|mapping| mapping.pdu)
         .collect();
@@ -300,6 +308,33 @@ pub fn repair(project: &mut Project) -> Vec<String> {
     if comm.multiplexed_pdu_parts.len() != multiplexed_before {
         notes.push("a multiplexed part no longer pointed at a PDU, so it was dropped".into());
     }
+    let secured_before = comm.secured_pdu_payloads.len();
+    comm.secured_pdu_payloads.retain(|mapping| {
+        pdu_ids.contains(&mapping.secured)
+            && pdu_ids.contains(&mapping.payload)
+            && mapping.secured != mapping.payload
+    });
+    if comm.secured_pdu_payloads.len() != secured_before {
+        notes.push(
+            "a secured payload reference no longer pointed at a PDU, so it was dropped".into(),
+        );
+    }
+    let used_auth: BTreeSet<SecureAuthenticationPropsId> = comm
+        .pdus
+        .iter()
+        .filter_map(|pdu| pdu.secured.as_ref())
+        .filter_map(|secured| secured.authentication_props)
+        .collect();
+    comm.secure_authentication_props
+        .retain(|props| used_auth.contains(&props.id));
+    let used_freshness: BTreeSet<SecureFreshnessPropsId> = comm
+        .pdus
+        .iter()
+        .filter_map(|pdu| pdu.secured.as_ref())
+        .filter_map(|secured| secured.freshness_props)
+        .collect();
+    comm.secure_freshness_props
+        .retain(|props| used_freshness.contains(&props.id));
     let multiplexed_part_ids: BTreeSet<PduId> = comm
         .multiplexed_pdu_parts
         .iter()
@@ -318,8 +353,9 @@ pub fn repair(project: &mut Project) -> Vec<String> {
         .retain(|relation| frame_ids.contains(&relation.frame) && ecu_ids.contains(&relation.ecu));
     comm.pdu_ecu_relations
         .retain(|relation| pdu_ids.contains(&relation.pdu) && ecu_ids.contains(&relation.ecu));
-    comm.signal_ecu_relations
-        .retain(|relation| signal_ids.contains(&relation.isignal) && ecu_ids.contains(&relation.ecu));
+    comm.signal_ecu_relations.retain(|relation| {
+        signal_ids.contains(&relation.isignal) && ecu_ids.contains(&relation.ecu)
+    });
     comm.signal_group_ecu_relations
         .retain(|relation| group_ids.contains(&relation.group) && ecu_ids.contains(&relation.ecu));
     let mut dropped_frame_mappings = vec![];
@@ -340,9 +376,8 @@ pub fn repair(project: &mut Project) -> Vec<String> {
             .unwrap_or_else(|| format!("#{pdu_id}"));
         notes.push(format!("PDU {name} lost its frame mapping"));
     }
-    comm.isignal_pdu_mappings.retain(|mapping| {
-        signal_ids.contains(&mapping.isignal) && pdu_ids.contains(&mapping.pdu)
-    });
+    comm.isignal_pdu_mappings
+        .retain(|mapping| signal_ids.contains(&mapping.isignal) && pdu_ids.contains(&mapping.pdu));
     comm.signal_group_members
         .retain(|member| signal_ids.contains(&member.isignal));
     for signal in &mut comm.signals {
@@ -379,7 +414,8 @@ pub fn repair(project: &mut Project) -> Vec<String> {
             signal.duplicate_of = None;
         }
     }
-    let system_ids: BTreeSet<SystemSignalId> = comm.system_signals.iter().map(|system| system.id).collect();
+    let system_ids: BTreeSet<SystemSignalId> =
+        comm.system_signals.iter().map(|system| system.id).collect();
     for signal in &mut comm.signals {
         if signal
             .system_signal
@@ -491,6 +527,7 @@ pub fn add_pdu(project: &mut Project, name: &str) -> Option<u32> {
         kind: Default::default(),
         header_type: Default::default(),
         selector: None,
+        secured: None,
     });
     project.matrix_edited = true;
     project.touch();
@@ -528,14 +565,17 @@ pub fn add_signal(
         comment: None,
         duplicate_of: None,
     });
-    project.comm.isignal_pdu_mappings.push(crate::model::IsignalPduMapping {
-        id: IsignalPduMappingId(project.comm.isignal_pdu_mappings.len() as u32),
-        isignal: IsignalId(id),
-        pdu: PduId(pdu),
-        start_bit,
-        byte_order: ByteOrder::default(),
-        update_bit: None,
-    });
+    project
+        .comm
+        .isignal_pdu_mappings
+        .push(crate::model::IsignalPduMapping {
+            id: IsignalPduMappingId(project.comm.isignal_pdu_mappings.len() as u32),
+            isignal: IsignalId(id),
+            pdu: PduId(pdu),
+            start_bit,
+            byte_order: ByteOrder::default(),
+            update_bit: None,
+        });
     project.matrix_edited = true;
     project.touch();
     Some(id)
@@ -615,13 +655,16 @@ pub fn link_pdu_frame(project: &mut Project, pdu: u32, frame: Option<u32>) -> bo
         .retain(|mapping| mapping.pdu != PduId(pdu));
     if let Some(frame_id) = frame {
         let mapping_id = FramePduMappingId(project.comm.frame_pdu_mappings.len() as u32);
-        project.comm.frame_pdu_mappings.push(crate::model::FramePduMapping {
-            id: mapping_id,
-            frame: FrameId(frame_id),
-            pdu: PduId(pdu),
-            start_position: 0,
-            byte_order: crate::model::ByteOrder::LeastSignificantFirst,
-        });
+        project
+            .comm
+            .frame_pdu_mappings
+            .push(crate::model::FramePduMapping {
+                id: mapping_id,
+                frame: FrameId(frame_id),
+                pdu: PduId(pdu),
+                start_position: 0,
+                byte_order: crate::model::ByteOrder::LeastSignificantFirst,
+            });
     }
     project.matrix_edited = true;
     project.touch();
@@ -656,5 +699,5 @@ mod edit;
 mod tests;
 
 #[cfg(test)]
-pub use edit::{ContainedPduEdit, EcuVlanConfigEdit, MultiplexedPartEdit};
+pub use edit::{ContainedPduEdit, EcuVlanConfigEdit, MultiplexedPartEdit, SecuredPduEdit};
 pub use edit::{MatrixEdit, apply_edit, create};
