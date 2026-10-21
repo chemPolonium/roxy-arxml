@@ -85,6 +85,7 @@ id_type!(SignalGroupId);
 id_type!(InterfaceId);
 id_type!(DataElementId);
 id_type!(EcuNetworkRelationId);
+id_type!(EcuVlanMembershipId);
 id_type!(FrameEcuRelationId);
 id_type!(PduEcuRelationId);
 id_type!(SignalEcuRelationId);

@@ -656,5 +656,5 @@ mod edit;
 mod tests;
 
 #[cfg(test)]
-pub use edit::{ContainedPduEdit, MultiplexedPartEdit};
+pub use edit::{ContainedPduEdit, EcuVlanConfigEdit, MultiplexedPartEdit};
 pub use edit::{MatrixEdit, apply_edit, create};

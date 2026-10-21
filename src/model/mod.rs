@@ -448,13 +448,27 @@ impl EcuConnectorType {
     }
 }
 
-/// `COMMUNICATION-CONNECTOR`: one ECU attached to one network.
+/// `COMMUNICATION-CONNECTOR`: one ECU attached to one network. The default
+/// VLAN belongs to the ECU's CouplingPort on that network.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EcuNetworkRelation {
     pub id: EcuNetworkRelationId,
     pub ecu: EcuId,
     pub network: NetworkId,
     pub connector_type: EcuConnectorType,
+    /// `COUPLING-PORT/DEFAULT-VLAN-REF`; must be one of the VLAN memberships.
+    #[serde(default)]
+    pub default_vlan: Option<u16>,
+}
+
+/// `COUPLING-PORT/VLAN-MEMBERSHIPS/VLAN-MEMBERSHIP`: one VLAN an ECU can use
+/// on one Ethernet network. The VLAN is identified by its physical channel.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EcuVlanMembership {
+    pub id: EcuVlanMembershipId,
+    pub ecu: EcuId,
+    pub network: NetworkId,
+    pub vlan: u16,
 }
 
 /// `FRAME-PORT` direction for one ECU and frame.
@@ -724,6 +738,8 @@ pub struct Comm {
     pub signal_group_members: Vec<SignalGroupMember>,
     /// Communication-connector records, one per ECU and network.
     pub ecu_network_relations: Vec<EcuNetworkRelation>,
+    /// Coupling-port VLAN memberships, one per ECU, network and VLAN.
+    pub ecu_vlan_memberships: Vec<EcuVlanMembership>,
     /// Frame sender/receiver directions, one record per ECU and frame.
     pub frame_ecu_relations: Vec<FrameEcuRelation>,
     /// PDU sender/receiver directions, one record per ECU and PDU.
@@ -909,6 +925,15 @@ struct SignalGroupWire {
 }
 
 #[derive(Serialize, Deserialize)]
+struct EcuVlanConfigWire {
+    network: NetworkId,
+    #[serde(default)]
+    vlans: Vec<u16>,
+    #[serde(default)]
+    default_vlan: Option<u16>,
+}
+
+#[derive(Serialize, Deserialize)]
 struct EcuWire {
     id: EcuId,
     name: String,
@@ -916,6 +941,9 @@ struct EcuWire {
     ethernet_mac: Option<String>,
     #[serde(default)]
     networks: Vec<NetworkId>,
+    /// Per-Ethernet-network coupling-port configuration.
+    #[serde(default)]
+    vlan_configs: Vec<EcuVlanConfigWire>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1028,6 +1056,20 @@ impl From<&Comm> for CommWire {
                     name: ecu.name.clone(),
                     ethernet_mac: ecu.ethernet_mac.clone(),
                     networks: comm.networks_of_ecu(ecu.id),
+                    vlan_configs: comm
+                        .networks_of_ecu(ecu.id)
+                        .into_iter()
+                        .filter(|network| {
+                            comm.network(*network).is_some_and(|network| {
+                                network.medium.eq_ignore_ascii_case("Ethernet")
+                            })
+                        })
+                        .map(|network| EcuVlanConfigWire {
+                            network,
+                            vlans: comm.ecu_vlans(ecu.id, network),
+                            default_vlan: comm.default_vlan(ecu.id, network),
+                        })
+                        .collect(),
                 })
                 .collect(),
             networks: comm
@@ -1140,21 +1182,31 @@ impl From<CommWire> for Comm {
             })
             .collect();
         let mut ecu_network_relations = vec![];
+        let mut pending_vlan_configs: Vec<(EcuId, NetworkId, Vec<u16>, Option<u16>)> = vec![];
         let ecus = wire
             .ecus
             .into_iter()
             .map(|ecu| {
-                for network in ecu.networks {
+                for network in &ecu.networks {
                     let id = EcuNetworkRelationId(ecu_network_relations.len() as u32);
                     ecu_network_relations.push(EcuNetworkRelation {
                         id,
                         ecu: ecu.id,
-                        network,
+                        network: *network,
                         connector_type: connector_types
-                            .get(&network)
+                            .get(network)
                             .copied()
                             .unwrap_or(EcuConnectorType::Can),
+                        default_vlan: None,
                     });
+                }
+                for config in ecu.vlan_configs {
+                    pending_vlan_configs.push((
+                        ecu.id,
+                        config.network,
+                        config.vlans,
+                        config.default_vlan,
+                    ));
                 }
                 Ecu {
                     id: ecu.id,
@@ -1163,7 +1215,7 @@ impl From<CommWire> for Comm {
                 }
             })
             .collect();
-        let networks = wire
+        let networks: Vec<Network> = wire
             .networks
             .into_iter()
             .map(|network| {
@@ -1187,6 +1239,75 @@ impl From<CommWire> for Comm {
                 }
             })
             .collect();
+        let mut ecu_vlan_memberships: Vec<EcuVlanMembership> = vec![];
+        let mut configured: Vec<(EcuId, NetworkId)> = vec![];
+        for (ecu, network, vlans, default) in pending_vlan_configs {
+            let Some(item) = networks.iter().find(|item| item.id == network) else {
+                continue;
+            };
+            if !item.medium.eq_ignore_ascii_case("Ethernet")
+                || !ecu_network_relations
+                    .iter()
+                    .any(|relation| relation.ecu == ecu && relation.network == network)
+            {
+                continue;
+            }
+            configured.retain(|pair| *pair != (ecu, network));
+            configured.push((ecu, network));
+            ecu_vlan_memberships
+                .retain(|membership| !(membership.ecu == ecu && membership.network == network));
+            let mut vlans: Vec<u16> = vlans
+                .into_iter()
+                .filter(|vlan| item.vlans.contains(vlan))
+                .collect();
+            vlans.sort_unstable();
+            vlans.dedup();
+            for vlan in &vlans {
+                let id = EcuVlanMembershipId(ecu_vlan_memberships.len() as u32);
+                ecu_vlan_memberships.push(EcuVlanMembership {
+                    id,
+                    ecu,
+                    network,
+                    vlan: *vlan,
+                });
+            }
+            let default = match default {
+                Some(vlan) if vlans.contains(&vlan) => Some(vlan),
+                Some(_) => vlans.first().copied(),
+                None => None,
+            };
+            if let Some(relation) = ecu_network_relations
+                .iter_mut()
+                .find(|relation| relation.ecu == ecu && relation.network == network)
+            {
+                relation.default_vlan = default;
+            }
+        }
+        for relation in &mut ecu_network_relations {
+            let Some(item) = networks
+                .iter()
+                .find(|item| item.id == relation.network)
+            else {
+                continue;
+            };
+            if !item.medium.eq_ignore_ascii_case("Ethernet")
+                || configured.contains(&(relation.ecu, relation.network))
+            {
+                continue;
+            }
+            // A saved project from before per-ECU VLANs, or any wire without
+            // coupling-port data, keeps the old all-VLANs behaviour.
+            for vlan in &item.vlans {
+                let id = EcuVlanMembershipId(ecu_vlan_memberships.len() as u32);
+                ecu_vlan_memberships.push(EcuVlanMembership {
+                    id,
+                    ecu: relation.ecu,
+                    network: relation.network,
+                    vlan: *vlan,
+                });
+            }
+            relation.default_vlan = item.vlans.first().copied();
+        }
         let mut isignal_pdu_mappings = vec![];
         let mut signal_ecu_relations = vec![];
         let signals = wire
@@ -1438,6 +1559,7 @@ impl From<CommWire> for Comm {
             groups,
             signal_group_members,
             ecu_network_relations,
+            ecu_vlan_memberships,
             frame_ecu_relations,
             pdu_ecu_relations,
             signal_ecu_relations,
@@ -1483,6 +1605,7 @@ impl Default for Comm {
             groups: vec![],
             signal_group_members: vec![],
             ecu_network_relations: vec![],
+            ecu_vlan_memberships: vec![],
             frame_ecu_relations: vec![],
             pdu_ecu_relations: vec![],
             signal_ecu_relations: vec![],
@@ -1985,15 +2108,180 @@ impl Comm {
         ecus
     }
 
-    /// Replace the network membership of one ECU.
+    /// VLAN memberships of one ECU on one network, sorted and unique.
+    pub fn ecu_vlans(&self, ecu: impl Into<EcuId>, network: impl Into<NetworkId>) -> Vec<u16> {
+        let ecu = ecu.into();
+        let network = network.into();
+        let mut vlans: Vec<u16> = self
+            .ecu_vlan_memberships
+            .iter()
+            .filter(|membership| membership.ecu == ecu && membership.network == network)
+            .map(|membership| membership.vlan)
+            .collect();
+        vlans.sort_unstable();
+        vlans.dedup();
+        vlans
+    }
+
+    /// The CouplingPort default VLAN of one ECU on one network.
+    pub fn default_vlan(
+        &self,
+        ecu: impl Into<EcuId>,
+        network: impl Into<NetworkId>,
+    ) -> Option<u16> {
+        let (ecu, network) = (ecu.into(), network.into());
+        self.ecu_network_relations
+            .iter()
+            .find(|relation| relation.ecu == ecu && relation.network == network)
+            .and_then(|relation| relation.default_vlan)
+    }
+
+    /// Replace the VLAN memberships of one ECU on one network.
+    pub fn set_ecu_vlans(
+        &mut self,
+        ecu: impl Into<EcuId>,
+        network: impl Into<NetworkId>,
+        vlans: &[u16],
+    ) {
+        let (ecu, network) = (ecu.into(), network.into());
+        self.ecu_vlan_memberships
+            .retain(|membership| !(membership.ecu == ecu && membership.network == network));
+        let mut vlans = vlans.to_vec();
+        vlans.sort_unstable();
+        vlans.dedup();
+        for vlan in vlans {
+            let id = EcuVlanMembershipId(
+                self.ecu_vlan_memberships
+                    .iter()
+                    .map(|membership| membership.id.get())
+                    .max()
+                    .map(|high| high + 1)
+                    .unwrap_or(0),
+            );
+            self.ecu_vlan_memberships.push(EcuVlanMembership {
+                id,
+                ecu,
+                network,
+                vlan,
+            });
+        }
+    }
+
+    pub fn set_default_vlan(
+        &mut self,
+        ecu: impl Into<EcuId>,
+        network: impl Into<NetworkId>,
+        vlan: Option<u16>,
+    ) {
+        let (ecu, network) = (ecu.into(), network.into());
+        if let Some(relation) = self
+            .ecu_network_relations
+            .iter_mut()
+            .find(|relation| relation.ecu == ecu && relation.network == network)
+        {
+            relation.default_vlan = vlan;
+        }
+    }
+
+    /// Add one ECU-network connector if the matrix does not already have it.
+    pub fn ensure_ecu_network(&mut self, ecu: EcuId, network: NetworkId) -> bool {
+        if self
+            .ecu_network_relations
+            .iter()
+            .any(|relation| relation.ecu == ecu && relation.network == network)
+        {
+            return false;
+        }
+        let Some(item) = self.network(network) else {
+            return false;
+        };
+        let connector_type = EcuConnectorType::of(item);
+        let id = EcuNetworkRelationId(
+            self.ecu_network_relations
+                .iter()
+                .map(|relation| relation.id.get())
+                .max()
+                .map(|high| high + 1)
+                .unwrap_or(0),
+        );
+        self.ecu_network_relations.push(EcuNetworkRelation {
+            id,
+            ecu,
+            network,
+            connector_type,
+            default_vlan: None,
+        });
+        true
+    }
+
+    /// Keep memberships valid after a network's VLAN list changes. New VLANs
+    /// are added to every ECU that already participates in that network, so a
+    /// newly configured VLAN does not silently lose its senders and receivers.
+    pub fn sync_network_vlans(&mut self, network: NetworkId, previous: &[u16]) {
+        let Some(current) = self.network(network).map(|item| item.vlans.clone()) else {
+            return;
+        };
+        let added: Vec<u16> = current
+            .iter()
+            .copied()
+            .filter(|vlan| !previous.contains(vlan))
+            .collect();
+        for ecu in self.ecus_of_network(network) {
+            let mut members = self.ecu_vlans(ecu, network);
+            members.retain(|vlan| current.contains(vlan));
+            let participated = !members.is_empty() || self.default_vlan(ecu, network).is_some();
+            if participated {
+                for vlan in &added {
+                    if !members.contains(vlan) {
+                        members.push(*vlan);
+                    }
+                }
+            }
+            members.sort_unstable();
+            members.dedup();
+            self.set_ecu_vlans(ecu, network, &members);
+            let mut default = self.default_vlan(ecu, network);
+            if default.is_some_and(|vlan| !members.contains(&vlan)) {
+                default = members.first().copied();
+            }
+            self.set_default_vlan(ecu, network, default);
+        }
+    }
+
+    /// Remove all coupling-port VLAN state from a network that stops being
+    /// Ethernet.
+    pub fn clear_network_vlans(&mut self, network: NetworkId) {
+        self.ecu_vlan_memberships
+            .retain(|membership| membership.network != network);
+        for relation in self
+            .ecu_network_relations
+            .iter_mut()
+            .filter(|relation| relation.network == network)
+        {
+            relation.default_vlan = None;
+        }
+    }
+
+    /// Replace the network membership of one ECU. A newly attached Ethernet
+    /// network starts with all its VLANs and the first one as default.
     pub fn replace_ecu_networks(&mut self, ecu: EcuId, networks: &[NetworkId]) {
+        let previous: HashMap<NetworkId, Option<u16>> = self
+            .ecu_network_relations
+            .iter()
+            .filter(|relation| relation.ecu == ecu)
+            .map(|relation| (relation.network, relation.default_vlan))
+            .collect();
+        self.ecu_vlan_memberships
+            .retain(|membership| membership.ecu != ecu || networks.contains(&membership.network));
         self.ecu_network_relations
             .retain(|relation| relation.ecu != ecu);
         for network in networks {
-            let connector_type = self
-                .network(*network)
-                .map(EcuConnectorType::of)
-                .unwrap_or(EcuConnectorType::Can);
+            let Some(item) = self.network(*network) else {
+                continue;
+            };
+            let connector_type = EcuConnectorType::of(item);
+            let vlans = item.vlans.clone();
+            let existing = previous.contains_key(network);
             let id = EcuNetworkRelationId(
                 self.ecu_network_relations
                     .iter()
@@ -2007,19 +2295,45 @@ impl Comm {
                 ecu,
                 network: *network,
                 connector_type,
+                default_vlan: previous.get(network).copied().flatten(),
             });
+            if !existing {
+                self.set_ecu_vlans(ecu, *network, &vlans);
+                self.set_default_vlan(ecu, *network, vlans.first().copied());
+            } else {
+                let members = self.ecu_vlans(ecu, *network);
+                let default = self.default_vlan(ecu, *network);
+                if default.is_some_and(|vlan| !members.contains(&vlan)) {
+                    self.set_default_vlan(ecu, *network, members.first().copied());
+                }
+            }
         }
     }
 
-    /// Replace the ECU membership of one network.
+    /// Replace the ECU membership of one network. A newly attached ECU starts
+    /// with all VLANs and the first one as default; detached ECUs lose their
+    /// coupling-port configuration.
     pub fn replace_network_ecus(&mut self, network: NetworkId, ecus: &[EcuId]) {
-        self.ecu_network_relations
-            .retain(|relation| relation.network != network);
+        let previous: HashMap<EcuId, Option<u16>> = self
+            .ecu_network_relations
+            .iter()
+            .filter(|relation| relation.network == network)
+            .map(|relation| (relation.ecu, relation.default_vlan))
+            .collect();
         let connector_type = self
             .network(network)
             .map(EcuConnectorType::of)
             .unwrap_or(EcuConnectorType::Can);
+        let vlans = self
+            .network(network)
+            .map(|item| item.vlans.clone())
+            .unwrap_or_default();
+        self.ecu_vlan_memberships
+            .retain(|membership| membership.network != network || ecus.contains(&membership.ecu));
+        self.ecu_network_relations
+            .retain(|relation| relation.network != network);
         for ecu in ecus {
+            let existed = previous.contains_key(ecu);
             let id = EcuNetworkRelationId(
                 self.ecu_network_relations
                     .iter()
@@ -2033,7 +2347,18 @@ impl Comm {
                 ecu: *ecu,
                 network,
                 connector_type,
+                default_vlan: previous.get(ecu).copied().flatten(),
             });
+            if !existed {
+                self.set_ecu_vlans(*ecu, network, &vlans);
+                self.set_default_vlan(*ecu, network, vlans.first().copied());
+            } else {
+                let members = self.ecu_vlans(*ecu, network);
+                let default = self.default_vlan(*ecu, network);
+                if default.is_some_and(|vlan| !members.contains(&vlan)) {
+                    self.set_default_vlan(*ecu, network, members.first().copied());
+                }
+            }
         }
     }
 

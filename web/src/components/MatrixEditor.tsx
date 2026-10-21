@@ -3,6 +3,7 @@ import type {
   ByteOrder,
   ContainedPdu,
   ContainerHeaderType,
+  EcuVlanConfig,
   EthernetPhysicalLayer,
   Key,
   Kind,
@@ -225,6 +226,54 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [members, setMembers] = useState<number[]>(group?.signals ?? []);
   const [ecuNetworks, setEcuNetworks] = useState<number[]>(ecu?.networks ?? []);
   const [ethernetMac, setEthernetMac] = useState(ecu?.ethernet_mac ?? "");
+  const [vlanConfigs, setVlanConfigs] = useState<EcuVlanConfig[]>(() =>
+    (ecu?.networks ?? []).flatMap((networkId) => {
+      const item = snapshot.comm.networks.find((network) => network.id === networkId);
+      if (!item || item.medium.toLowerCase() !== "ethernet") return [];
+      const existing = (ecu?.vlan_configs ?? []).find(
+        (config) => config.network === networkId,
+      );
+      const vlans = (existing?.vlans ?? item.vlans).filter((vlan) =>
+        item.vlans.includes(vlan),
+      );
+      const defaultVlan =
+        existing?.default_vlan != null && vlans.includes(existing.default_vlan)
+          ? existing.default_vlan
+          : vlans[0] ?? null;
+      return [{ network: networkId, vlans, default_vlan: defaultVlan }];
+    }),
+  );
+  const syncVlanConfigs = (networkIds: number[], current: EcuVlanConfig[]) =>
+    networkIds.flatMap((networkId) => {
+      const item = snapshot.comm.networks.find((network) => network.id === networkId);
+      if (!item || item.medium.toLowerCase() !== "ethernet") return [];
+      const existing = current.find((config) => config.network === networkId);
+      const vlans = (existing?.vlans ?? item.vlans).filter((vlan) =>
+        item.vlans.includes(vlan),
+      );
+      const defaultVlan =
+        existing?.default_vlan != null && vlans.includes(existing.default_vlan)
+          ? existing.default_vlan
+          : vlans[0] ?? null;
+      return [{ network: networkId, vlans, default_vlan: defaultVlan }];
+    });
+  const updateVlanMembership = (networkId: number, selected: number[]) => {
+    setVlanConfigs((current) =>
+      current.map((config) => {
+        if (config.network !== networkId) return config;
+        const vlans = [...selected].sort((left, right) => left - right);
+        const defaultVlan =
+          config.default_vlan != null && vlans.includes(config.default_vlan)
+            ? config.default_vlan
+            : vlans[0] ?? null;
+        return { ...config, vlans, default_vlan: defaultVlan };
+      }),
+    );
+  };
+  const ecuEthernetNetworks = snapshot.comm.networks.filter(
+    (item) =>
+      ecuNetworks.includes(item.id) && item.medium.toLowerCase() === "ethernet",
+  );
   const [networkEcus, setNetworkEcus] = useState<number[]>(network?.ecus ?? []);
   const [vlanIds, setVlanIds] = useState(
     (network?.vlans.length
@@ -520,6 +569,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     } else if (kind === "Ecu") {
       edit.networks = ecuNetworks;
       edit.ethernet_mac = ethernetMac.trim() === "" ? null : ethernetMac.trim();
+      edit.vlan_configs = vlanConfigs;
     } else if (kind === "SignalGroup") {
       edit.signals = members;
       edit.senders = groupSenders;
@@ -586,11 +636,87 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     label: network.name,
                   }))}
                   selected={ecuNetworks}
-                  onChange={setEcuNetworks}
+                  onChange={(ids) => {
+                    setEcuNetworks(ids);
+                    setVlanConfigs((current) => syncVlanConfigs(ids, current));
+                  }}
                   placeholder="Select networks…"
                   empty="No networks in the matrix."
                 />
               </div>
+              {ecuEthernetNetworks.length > 0 && (
+                <div className="field span-2">
+                  <span>Ethernet VLANs</span>
+                  <div className="vlan-configs">
+                    {ecuEthernetNetworks.map((item) => {
+                      const config = vlanConfigs.find(
+                        (config) => config.network === item.id,
+                      ) ?? { network: item.id, vlans: [], default_vlan: null };
+                      return (
+                        <div className="vlan-config" key={item.id}>
+                          <div className="vlan-config-head">
+                            <strong>{item.name}</strong>
+                            <span className="inline-note">
+                              {item.vlans.length === 0
+                                ? "This network has no VLANs; add them in the Network editor."
+                                : "Choose the VLANs this ECU's coupling port can use."}
+                            </span>
+                          </div>
+                          <Checklist
+                            options={item.vlans.map((vlan) => ({
+                              id: vlan,
+                              label: `VLAN ${vlan}`,
+                            }))}
+                            selected={config.vlans}
+                            onChange={(ids) => updateVlanMembership(item.id, ids)}
+                            placeholder="No VLAN memberships"
+                            empty="No VLANs configured on this network."
+                            summary={(selected, options) =>
+                              selected.length === 0
+                                ? "No VLAN memberships"
+                                : selected.length === options.length
+                                  ? `All ${options.length} VLANs`
+                                  : `${selected.length} of ${options.length} VLANs`
+                            }
+                          />
+                          <label className="field vlan-default">
+                            <span>Default VLAN</span>
+                            <select
+                              value={config.default_vlan ?? ""}
+                              onChange={(event) => {
+                                const value = event.currentTarget.value;
+                                setVlanConfigs((current) =>
+                                  current.map((entry) =>
+                                    entry.network === item.id
+                                      ? {
+                                          ...entry,
+                                          default_vlan:
+                                            value === "" ? null : Number(value),
+                                        }
+                                      : entry,
+                                  ),
+                                );
+                              }}
+                            >
+                              <option value="">(none)</option>
+                              {config.vlans.map((vlan) => (
+                                <option value={vlan} key={vlan}>
+                                  VLAN {vlan}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <span className="inline-note">
+                    New VLANs are added to existing members. The default VLAN is
+                    written as the coupling port's DEFAULT-VLAN-REF and must be one
+                    of the memberships.
+                  </span>
+                </div>
+              )}
               <label className="field span-2">
                 <span>Ethernet MAC</span>
                 <input
@@ -1879,8 +2005,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   />
                   <span className="inline-note">
                     Comma-separated IEEE 802.1Q VLAN identifiers; each configured
-                    VLAN is written as its own Ethernet physical channel. Leave empty
-                    for an untagged channel.
+                    VLAN is written as its own Ethernet physical channel. Membership
+                    and default VLAN are chosen per ECU in the ECU editor; new VLANs
+                    are added to existing members. Leave empty for an untagged channel.
                   </span>
                 </label>
               )}

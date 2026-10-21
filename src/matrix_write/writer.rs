@@ -353,6 +353,83 @@ impl<'a> MatrixWriter<'a> {
                 None => {}
             }
         }
+        for relation in &self.comm.ecu_network_relations {
+            let ecu_name = self
+                .comm
+                .ecu(relation.ecu)
+                .map(|ecu| ecu.name.as_str())
+                .unwrap_or("ECU");
+            let Some(network) = self.comm.network(relation.network) else {
+                self.block_with_code(
+                    "RXA-3313",
+                    Some(Key::new(Kind::Ecu, relation.ecu)),
+                    &format!("ECU {ecu_name}"),
+                    "It is attached to a network that is not in the matrix.",
+                );
+                continue;
+            };
+            let memberships: Vec<&crate::model::EcuVlanMembership> = self
+                .comm
+                .ecu_vlan_memberships
+                .iter()
+                .filter(|membership| {
+                    membership.ecu == relation.ecu && membership.network == relation.network
+                })
+                .collect();
+            if !network.medium.eq_ignore_ascii_case("Ethernet") {
+                if !memberships.is_empty() || relation.default_vlan.is_some() {
+                    self.block_with_code(
+                        "RXA-3313",
+                        Some(Key::new(Kind::Ecu, relation.ecu)),
+                        &format!("ECU {ecu_name}"),
+                        format!(
+                            "It has VLAN memberships on {}, which is not an Ethernet network.",
+                            network.name
+                        ),
+                    );
+                }
+                continue;
+            }
+            let mut seen = vec![];
+            for membership in memberships {
+                if !network.vlans.contains(&membership.vlan) {
+                    self.block_with_code(
+                        "RXA-3313",
+                        Some(Key::new(Kind::Ecu, relation.ecu)),
+                        &format!("ECU {ecu_name}"),
+                        format!(
+                            "It is a member of VLAN {}, which network {} does not configure.",
+                            membership.vlan, network.name
+                        ),
+                    );
+                }
+                if seen.contains(&membership.vlan) {
+                    self.block_with_code(
+                        "RXA-3313",
+                        Some(Key::new(Kind::Ecu, relation.ecu)),
+                        &format!("ECU {ecu_name}"),
+                        format!(
+                            "VLAN {} is listed more than once in its memberships on {}.",
+                            membership.vlan, network.name
+                        ),
+                    );
+                }
+                seen.push(membership.vlan);
+            }
+            if let Some(default) = relation.default_vlan
+                && !seen.contains(&default)
+            {
+                self.block_with_code(
+                    "RXA-3313",
+                    Some(Key::new(Kind::Ecu, relation.ecu)),
+                    &format!("ECU {ecu_name}"),
+                    format!(
+                        "Its default VLAN {default} is not one of its memberships on {}.",
+                        network.name
+                    ),
+                );
+            }
+        }
         for frame in &self.comm.frames {
             if let Some(mapping) = self.comm.frame_pdu_mapping(frame.id) {
                 if self.comm.pdu(mapping.pdu).is_none() {
@@ -403,6 +480,32 @@ impl<'a> MatrixWriter<'a> {
                         &format!("Frame {}", frame.name),
                         format!("It is triggered on VLAN {vlan}, which its network does not configure."),
                     );
+                } else if let Some(vlan) = frame.vlan_id
+                    && let Some(network) = self.comm.network(frame.network)
+                {
+                    let on_network = self.comm.ecus_of_network(network.id);
+                    let mut involved = self.comm.frame_senders(frame.id);
+                    involved.extend(self.comm.frame_receivers(frame.id));
+                    involved.sort_unstable();
+                    involved.dedup();
+                    for ecu in involved.into_iter().filter(|ecu| on_network.contains(ecu)) {
+                        if !self.comm.ecu_vlans(ecu, network.id).contains(&vlan) {
+                            let ecu_name = self
+                                .comm
+                                .ecu(ecu)
+                                .map(|ecu| ecu.name.as_str())
+                                .unwrap_or("an ECU");
+                            self.block_with_code(
+                                "RXA-3313",
+                                Some(Key::new(Kind::Frame, frame.id)),
+                                &format!("Frame {}", frame.name),
+                                format!(
+                                    "ECU {ecu_name} sends or receives it on VLAN {vlan} but is not a member of that VLAN on {}.",
+                                    network.name
+                                ),
+                            );
+                        }
+                    }
                 }
                 if frame.can_fd {
                     self.block(
@@ -1603,12 +1706,10 @@ impl<'a> MatrixWriter<'a> {
                         coupling_ports,
                         "        <COUPLING-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>"
                     );
-                    if let Some(vlan) = network.vlans.first().copied() {
-                        let channel = ethernet_channel_short(
-                            network_short,
-                            Some(vlan),
-                            network.vlans.first().copied(),
-                        );
+                    let primary = network.vlans.first().copied();
+                    if let Some(vlan) = self.comm.default_vlan(ecu.id, network.id) {
+                        let channel =
+                            ethernet_channel_short(network_short, Some(vlan), primary);
                         let _ = writeln!(
                             coupling_ports,
                             "          <DEFAULT-VLAN-REF DEST=\"ETHERNET-PHYSICAL-CHANNEL\">/Cluster/{network_short}/{channel}</DEFAULT-VLAN-REF>"
@@ -1620,6 +1721,22 @@ impl<'a> MatrixWriter<'a> {
                             "          <PHYSICAL-LAYER-TYPE>{}</PHYSICAL-LAYER-TYPE>",
                             layer.xml_name()
                         );
+                    }
+                    let memberships = self.comm.ecu_vlans(ecu.id, network.id);
+                    if !memberships.is_empty() {
+                        coupling_ports.push_str("          <VLAN-MEMBERSHIPS>\n");
+                        for vlan in memberships {
+                            let channel = ethernet_channel_short(
+                                network_short,
+                                Some(vlan),
+                                primary,
+                            );
+                            let _ = writeln!(
+                                coupling_ports,
+                                "            <VLAN-MEMBERSHIP>\n              <DEFAULT-PRIORITY>0</DEFAULT-PRIORITY>\n              <VLAN-REF DEST=\"ETHERNET-PHYSICAL-CHANNEL\">/Cluster/{network_short}/{channel}</VLAN-REF>\n            </VLAN-MEMBERSHIP>"
+                            );
+                        }
+                        coupling_ports.push_str("          </VLAN-MEMBERSHIPS>\n");
                     }
                     coupling_ports.push_str("        </COUPLING-PORT>\n");
                 }
@@ -1737,9 +1854,19 @@ impl<'a> MatrixWriter<'a> {
     }
 
     fn block(&mut self, key: Option<Key>, subject: &str, reason: impl Into<String>) {
+        self.block_with_code("RXA-3302", key, subject, reason);
+    }
+
+    fn block_with_code(
+        &mut self,
+        code: &str,
+        key: Option<Key>,
+        subject: &str,
+        reason: impl Into<String>,
+    ) {
         self.blocked = true;
         self.lines.push(
-            ReportLine::new(ReportKind::Blocked, "RXA-3302", key, subject, reason)
+            ReportLine::new(ReportKind::Blocked, code, key, subject, reason)
                 .action("Fix this object in the matrix, then write the file again."),
         );
     }

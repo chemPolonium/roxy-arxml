@@ -274,3 +274,144 @@ fn standard_ethernet_frame_kinds_are_imported_for_visibility() {
     assert_eq!(back_ieee.stream_identifier, Some(1));
     assert_eq!(back_ieee.sub_type, Some(2));
 }
+
+/// A coupling port states both the VLAN memberships and, optionally, the
+/// default VLAN. Membership without a default is valid; the writer must not
+/// invent one.
+#[test]
+fn coupling_port_vlan_memberships_and_default_are_imported_and_written() {
+    let text = r#"<?xml version="1.0" encoding="utf-8"?>
+<AUTOSAR xmlns="http://autosar.org/schema/r4.0">
+  <AR-PACKAGES>
+    <AR-PACKAGE><SHORT-NAME>Cluster</SHORT-NAME><ELEMENTS>
+      <ETHERNET-CLUSTER><SHORT-NAME>Multi</SHORT-NAME>
+        <ETHERNET-CLUSTER-VARIANTS><ETHERNET-CLUSTER-CONDITIONAL>
+          <PHYSICAL-CHANNELS>
+            <ETHERNET-PHYSICAL-CHANNEL><SHORT-NAME>Ch100</SHORT-NAME>
+              <VLAN-CONFIG><VLAN-IDENTIFIER>100</VLAN-IDENTIFIER></VLAN-CONFIG>
+            </ETHERNET-PHYSICAL-CHANNEL>
+            <ETHERNET-PHYSICAL-CHANNEL><SHORT-NAME>Ch200</SHORT-NAME>
+              <VLAN><SHORT-NAME>Vlan200</SHORT-NAME><VLAN-IDENTIFIER>200</VLAN-IDENTIFIER></VLAN>
+            </ETHERNET-PHYSICAL-CHANNEL>
+          </PHYSICAL-CHANNELS>
+        </ETHERNET-CLUSTER-CONDITIONAL></ETHERNET-CLUSTER-VARIANTS>
+      </ETHERNET-CLUSTER>
+    </ELEMENTS></AR-PACKAGE>
+    <AR-PACKAGE><SHORT-NAME>ECUs</SHORT-NAME><ELEMENTS>
+      <ECU-INSTANCE><SHORT-NAME>Door</SHORT-NAME>
+        <COMM-CONTROLLERS>
+          <ETHERNET-COMMUNICATION-CONTROLLER><SHORT-NAME>DoorCtrl</SHORT-NAME>
+            <ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>
+              <ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>
+                <COUPLING-PORTS><COUPLING-PORT><SHORT-NAME>DoorPort</SHORT-NAME>
+                  <DEFAULT-VLAN-REF DEST="ETHERNET-PHYSICAL-CHANNEL">/Cluster/Multi/Ch200</DEFAULT-VLAN-REF>
+                  <VLAN-MEMBERSHIPS>
+                    <VLAN-MEMBERSHIP><DEFAULT-PRIORITY>0</DEFAULT-PRIORITY>
+                      <VLAN-REF DEST="ETHERNET-PHYSICAL-CHANNEL">/Cluster/Multi/Ch100</VLAN-REF>
+                    </VLAN-MEMBERSHIP>
+                    <VLAN-MEMBERSHIP><DEFAULT-PRIORITY>0</DEFAULT-PRIORITY>
+                      <VLAN-REF DEST="ETHERNET-PHYSICAL-CHANNEL">/Cluster/Multi/Ch200</VLAN-REF>
+                    </VLAN-MEMBERSHIP>
+                  </VLAN-MEMBERSHIPS>
+                </COUPLING-PORT></COUPLING-PORTS>
+              </ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>
+            </ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>
+          </ETHERNET-COMMUNICATION-CONTROLLER>
+        </COMM-CONTROLLERS>
+      </ECU-INSTANCE>
+      <ECU-INSTANCE><SHORT-NAME>Gateway</SHORT-NAME>
+        <COMM-CONTROLLERS>
+          <ETHERNET-COMMUNICATION-CONTROLLER><SHORT-NAME>GatewayCtrl</SHORT-NAME>
+            <ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>
+              <ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>
+                <COUPLING-PORTS><COUPLING-PORT><SHORT-NAME>GatewayPort</SHORT-NAME>
+                  <VLAN-MEMBERSHIPS>
+                    <VLAN-MEMBERSHIP><DEFAULT-PRIORITY>3</DEFAULT-PRIORITY>
+                      <VLAN-REF DEST="ETHERNET-PHYSICAL-CHANNEL">/Cluster/Multi/Ch100</VLAN-REF>
+                    </VLAN-MEMBERSHIP>
+                  </VLAN-MEMBERSHIPS>
+                </COUPLING-PORT></COUPLING-PORTS>
+              </ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>
+            </ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>
+          </ETHERNET-COMMUNICATION-CONTROLLER>
+        </COMM-CONTROLLERS>
+      </ECU-INSTANCE>
+    </ELEMENTS></AR-PACKAGE>
+    <AR-PACKAGE><SHORT-NAME>Signals</SHORT-NAME><ELEMENTS>
+      <I-SIGNAL><SHORT-NAME>S</SHORT-NAME><LENGTH>8</LENGTH></I-SIGNAL>
+      <I-SIGNAL-I-PDU><SHORT-NAME>P</SHORT-NAME><LENGTH>8</LENGTH>
+        <I-SIGNAL-TO-PDU-MAPPINGS><I-SIGNAL-TO-I-PDU-MAPPING>
+          <SHORT-NAME>M</SHORT-NAME>
+          <I-SIGNAL-REF DEST="I-SIGNAL">/Signals/S</I-SIGNAL-REF>
+          <START-POSITION>0</START-POSITION>
+        </I-SIGNAL-TO-I-PDU-MAPPING></I-SIGNAL-TO-PDU-MAPPINGS>
+      </I-SIGNAL-I-PDU>
+    </ELEMENTS></AR-PACKAGE>
+  </AR-PACKAGES>
+</AUTOSAR>
+"#;
+    let import = read(text);
+    let network = import.comm.networks[0].id;
+    let door = import
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "Door")
+        .expect("Door")
+        .id;
+    let gateway = import
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "Gateway")
+        .expect("Gateway")
+        .id;
+    assert_eq!(
+        import.comm.ecu_vlans(door, network),
+        vec![100, 200],
+        "diagnostics: {:?}",
+        import.diagnostics
+    );
+    assert_eq!(import.comm.default_vlan(door, network), Some(200));
+    assert_eq!(import.comm.ecu_vlans(gateway, network), vec![100]);
+    assert_eq!(
+        import.comm.default_vlan(gateway, network),
+        None,
+        "an omitted default VLAN must stay absent"
+    );
+
+    let mut project = Project {
+        comm: import.comm,
+        ..Default::default()
+    };
+    project.name = "CouplingVlan".into();
+    let (written, report) = crate::matrix_write::arxml(&project);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert_eq!(written.matches("<VLAN-MEMBERSHIP>").count(), 3);
+    assert_eq!(written.matches("<DEFAULT-VLAN-REF").count(), 1);
+    assert!(written.contains(
+        "<DEFAULT-VLAN-REF DEST=\"ETHERNET-PHYSICAL-CHANNEL\">/Cluster/Multi/MultiChannelV200</DEFAULT-VLAN-REF>"
+    ));
+
+    let back = crate::arxml::parse_all(&[("coupling-vlan.arxml".to_string(), written)])
+        .expect("read the written coupling port");
+    let network = back.comm.networks[0].id;
+    let door = back
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "Door")
+        .expect("Door back")
+        .id;
+    let gateway = back
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "Gateway")
+        .expect("Gateway back")
+        .id;
+    assert_eq!(back.comm.ecu_vlans(door, network), vec![100, 200]);
+    assert_eq!(back.comm.default_vlan(door, network), Some(200));
+    assert_eq!(back.comm.ecu_vlans(gateway, network), vec![100]);
+    assert_eq!(back.comm.default_vlan(gateway, network), None);
+}

@@ -645,6 +645,7 @@ pub fn sample(source_file: Option<String>) -> Project {
                 ecu: crate::model::EcuId(ecu as u32),
                 network: crate::model::NetworkId(*network as u32),
                 connector_type,
+                default_vlan: None,
             });
         }
     }
@@ -690,6 +691,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             ecus,
             networks,
             ecu_network_relations,
+            ecu_vlan_memberships: vec![],
             frames,
             pdus: pdu_items,
             signals,
@@ -722,6 +724,21 @@ pub fn sample(source_file: Option<String>) -> Project {
         layout: vec![],
         revision: 0,
     };
+    for relation in project.comm.ecu_network_relations.clone() {
+        let Some(network) = project.comm.network(relation.network) else {
+            continue;
+        };
+        if !network.medium.eq_ignore_ascii_case("Ethernet") {
+            continue;
+        }
+        let vlans = network.vlans.clone();
+        project
+            .comm
+            .set_ecu_vlans(relation.ecu, relation.network, &vlans);
+        project
+            .comm
+            .set_default_vlan(relation.ecu, relation.network, vlans.first().copied());
+    }
     crate::model::sync_encoding_catalog(&mut project);
     project.log(
         Phase::Import,

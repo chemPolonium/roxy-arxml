@@ -204,6 +204,7 @@ impl<'a> Reader<'a> {
         for (ecu, networks) in ecu_networks {
             comm.replace_ecu_networks(ecu, &networks);
         }
+        self.read_ecu_vlans(&mut comm, &ecu_ids, &network_ids);
         let inferred_phys: HashMap<NetworkId, crate::model::EthernetPhysicalLayer> = comm
             .networks
             .iter()
@@ -351,6 +352,18 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// The VLAN identifier of a physical channel. R23-11 aggregates a
+    /// `VLAN-CONFIG`; older schemas put the identifier on a direct `VLAN` child.
+    /// `None` is the untagged channel.
+    fn channel_vlan_identifier(channel: Node) -> Option<f64> {
+        ["VLAN-CONFIG", "VLAN"].iter().find_map(|tag| {
+            channel
+                .children()
+                .find(|child| child.has_tag_name(*tag))
+                .and_then(|config| number(config, "VLAN-IDENTIFIER"))
+        })
+    }
+
     /// Every VLAN identifier configured on the cluster's Ethernet physical
     /// channels. A cluster may carry several VLANs; frames record which one
     /// triggered them.
@@ -360,13 +373,7 @@ impl<'a> Reader<'a> {
             .descendants()
             .filter(|child| child.has_tag_name("ETHERNET-PHYSICAL-CHANNEL"))
         {
-            let Some(config) = channel
-                .children()
-                .find(|child| child.has_tag_name("VLAN-CONFIG"))
-            else {
-                continue;
-            };
-            let Some(raw) = number(config, "VLAN-IDENTIFIER") else {
+            let Some(raw) = Self::channel_vlan_identifier(channel) else {
                 continue;
             };
             if !raw.is_finite() || raw.fract() != 0.0 || !(0.0..=4095.0).contains(&raw) {
@@ -395,12 +402,217 @@ impl<'a> Reader<'a> {
         let channel = node
             .ancestors()
             .find(|ancestor| ancestor.has_tag_name("ETHERNET-PHYSICAL-CHANNEL"))?;
-        let config = channel
-            .children()
-            .find(|child| child.has_tag_name("VLAN-CONFIG"))?;
-        number(config, "VLAN-IDENTIFIER")
+        Self::channel_vlan_identifier(channel)
             .filter(|raw| raw.is_finite() && raw.fract() == 0.0 && (0.0..=4095.0).contains(raw))
             .map(|raw| raw as u16)
+    }
+
+    /// The network and VLAN a physical-channel reference names. `None` means the
+    /// reference is not a VLAN channel this tool can model (a missing object or
+    /// an untagged channel); the caller reports which case it hit.
+    fn channel_vlan(&self, path: &str) -> Result<(String, u16), &'static str> {
+        let channel = self
+            .objects
+            .get(path)
+            .copied()
+            .filter(|node| node.has_tag_name("ETHERNET-PHYSICAL-CHANNEL"))
+            .or_else(|| {
+                // Physical channels are nested inside the cluster and therefore
+                // have no addressable package path in the object index. Resolve
+                // the reference by its short name, preferring the cluster named
+                // in the reference path.
+                let wanted = path.rsplit('/').next()?;
+                let mut fallback = None;
+                for (_, cluster) in self.nodes("ETHERNET-CLUSTER") {
+                    let cluster_named = path
+                        .split('/')
+                        .any(|part| part == short_name(cluster));
+                    for candidate in cluster
+                        .descendants()
+                        .filter(|node| node.has_tag_name("ETHERNET-PHYSICAL-CHANNEL"))
+                        .filter(|node| short_name(*node) == wanted)
+                    {
+                        if cluster_named {
+                            return Some(candidate);
+                        }
+                        fallback.get_or_insert(candidate);
+                    }
+                }
+                fallback
+            })
+            .ok_or("the reference is not an EthernetPhysicalChannel in the files read")?;
+        let cluster = channel
+            .ancestors()
+            .find(|ancestor| ancestor.has_tag_name("ETHERNET-CLUSTER"))
+            .ok_or("the channel is not inside an Ethernet cluster")?;
+        let raw = Self::channel_vlan_identifier(channel).ok_or(
+            "the referenced channel is untagged, and untagged memberships are not modeled",
+        )?;
+        if !raw.is_finite() || raw.fract() != 0.0 || !(0.0..=4095.0).contains(&raw) {
+            return Err("the referenced channel has no valid VLAN identifier");
+        }
+        Ok((short_name(cluster), raw as u16))
+    }
+
+    /// Read CouplingPort VLAN memberships and default VLANs. Matrices written
+    /// before this tool modelled memberships have none; those keep the previous
+    /// behaviour by starting with every network VLAN.
+    fn read_ecu_vlans(
+        &mut self,
+        comm: &mut Comm,
+        ecu_ids: &HashMap<String, u32>,
+        network_ids: &HashMap<String, u32>,
+    ) {
+        let mut memberships: HashMap<(EcuId, NetworkId), Vec<u16>> = HashMap::new();
+        let mut defaults: HashMap<(EcuId, NetworkId), u16> = HashMap::new();
+        let mut configured_networks: HashSet<NetworkId> = HashSet::new();
+
+        // `replace_ecu_networks` gives a fresh matrix useful defaults. An
+        // explicitly written coupling port with no defaultVlan means "none", so
+        // clear those defaults before applying what the file actually states.
+        for relation in comm.ecu_network_relations.clone() {
+            if comm
+                .network(relation.network)
+                .is_some_and(|network| network.medium.eq_ignore_ascii_case("Ethernet"))
+            {
+                comm.set_ecu_vlans(relation.ecu, relation.network, &[]);
+                comm.set_default_vlan(relation.ecu, relation.network, None);
+            }
+        }
+
+        for (_, ecu_node) in self.nodes("ECU-INSTANCE") {
+            let Some(ecu_id) = ecu_ids.get(&short_name(ecu_node)).copied() else {
+                continue;
+            };
+            let ecu = EcuId(ecu_id);
+            for controller in ecu_node
+                .descendants()
+                .filter(|node| node.has_tag_name("ETHERNET-COMMUNICATION-CONTROLLER"))
+            {
+                for port in controller
+                    .descendants()
+                    .filter(|node| node.has_tag_name("COUPLING-PORT"))
+                {
+                    for membership in port
+                        .descendants()
+                        .filter(|node| node.has_tag_name("VLAN-MEMBERSHIP"))
+                    {
+                        for path in references(membership, "VLAN-REF") {
+                            let (network_name, vlan) = match self.channel_vlan(&path) {
+                                Ok(value) => value,
+                                Err(reason) => {
+                                    self.report(
+                                        Severity::Warning,
+                                        "RXA-1147",
+                                        format!(
+                                            "ECU {} has a VLAN membership for {path}, but {reason}; it is ignored.",
+                                            short_name(ecu_node)
+                                        ),
+                                        &path,
+                                    );
+                                    continue;
+                                }
+                            };
+                            let Some(network_id) = network_ids.get(&network_name).copied() else {
+                                self.report(
+                                    Severity::Warning,
+                                    "RXA-1147",
+                                    format!(
+                                        "ECU {} is a member of VLAN {vlan} in Ethernet cluster {network_name}, which is not in the files read; the membership is ignored.",
+                                        short_name(ecu_node)
+                                    ),
+                                    &path,
+                                );
+                                continue;
+                            };
+                            let network = NetworkId(network_id);
+                            configured_networks.insert(network);
+                            let vlans = memberships.entry((ecu, network)).or_default();
+                            if !vlans.contains(&vlan) {
+                                vlans.push(vlan);
+                            }
+                        }
+                    }
+                    if let Some(path) = reference(port, "DEFAULT-VLAN-REF") {
+                        match self.channel_vlan(&path) {
+                            Ok((network_name, vlan)) => {
+                                if let Some(network_id) = network_ids.get(&network_name).copied() {
+                                    let network = NetworkId(network_id);
+                                    configured_networks.insert(network);
+                                    defaults.insert((ecu, network), vlan);
+                                } else {
+                                    self.report(
+                                        Severity::Warning,
+                                        "RXA-1147",
+                                        format!(
+                                            "ECU {} has a default VLAN in Ethernet cluster {network_name}, which is not in the files read; it is ignored.",
+                                            short_name(ecu_node)
+                                        ),
+                                        &path,
+                                    );
+                                }
+                            }
+                            Err(reason) => self.report(
+                                Severity::Warning,
+                                "RXA-1147",
+                                format!(
+                                    "ECU {} has a default VLAN reference {path}, but {reason}; it is ignored.",
+                                    short_name(ecu_node)
+                                ),
+                                &path,
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+
+        for (ecu, network) in memberships.keys().chain(defaults.keys()).copied().collect::<Vec<_>>() {
+            comm.ensure_ecu_network(ecu, network);
+        }
+        for ((ecu, network), vlans) in &memberships {
+            comm.set_ecu_vlans(*ecu, *network, vlans);
+        }
+        for ((ecu, network), default) in &defaults {
+            let mut vlans = comm.ecu_vlans(*ecu, *network);
+            if !vlans.contains(default) {
+                vlans.push(*default);
+                vlans.sort_unstable();
+                comm.set_ecu_vlans(*ecu, *network, &vlans);
+                let network_name = comm
+                    .network(*network)
+                    .map(|network| network.name.as_str())
+                    .unwrap_or("the network");
+                let ecu_name = comm
+                    .ecu(*ecu)
+                    .map(|ecu| ecu.name.as_str())
+                    .unwrap_or("the ECU");
+                self.report(
+                    Severity::Warning,
+                    "RXA-1147",
+                    format!(
+                        "ECU {ecu_name} has default VLAN {default} on {network_name} without a matching membership; the membership was added."
+                    ),
+                    "/",
+                );
+            }
+            comm.set_default_vlan(*ecu, *network, Some(*default));
+        }
+        for relation in comm.ecu_network_relations.clone() {
+            let Some(network) = comm.network(relation.network) else {
+                continue;
+            };
+            if !network.medium.eq_ignore_ascii_case("Ethernet")
+                || configured_networks.contains(&relation.network)
+                || memberships.contains_key(&(relation.ecu, relation.network))
+                || defaults.contains_key(&(relation.ecu, relation.network))
+            {
+                continue;
+            }
+            let vlans = network.vlans.clone();
+            comm.set_ecu_vlans(relation.ecu, relation.network, &vlans);
+            comm.set_default_vlan(relation.ecu, relation.network, vlans.first().copied());
+        }
     }
 
     fn read_ecu_mac(&mut self, node: Node, path: &str) -> Option<String> {

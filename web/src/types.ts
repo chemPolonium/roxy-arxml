@@ -25,11 +25,18 @@ export interface Key {
   id: number;
 }
 
+export interface EcuVlanConfig {
+  network: number;
+  vlans: number[];
+  default_vlan: number | null;
+}
+
 export interface Ecu {
   id: number;
   name: string;
   networks: number[];
   ethernet_mac: string | null;
+  vlan_configs: EcuVlanConfig[];
 }
 
 export type EthernetPhysicalLayer =
@@ -309,6 +316,7 @@ export interface MatrixEdit {  name?: string;
   signals?: number[];
   network?: number;
   networks?: number[];
+  vlan_configs?: EcuVlanConfig[];
   ecus?: number[];
   can_id?: number;
   extended?: boolean;

@@ -321,6 +321,11 @@ Ethernet, 100000000 bit/s
   写成一个独立的 `ETHERNET-PHYSICAL-CHANNEL/VLAN-CONFIG/VLAN-IDENTIFIER`；
 - Ethernet Frame 可选择所属 `VLAN`（或 untagged）；导入时按触发帧所在的 physical channel
   读取 VLAN，写回时把帧的 triggering 放进对应 VLAN 的 channel；
+- ECU 编辑页按 Ethernet Network 选择 coupling port 的 VLAN memberships 和 default VLAN；
+  写出为 `COUPLING-PORT/VLAN-MEMBERSHIPS/VLAN-MEMBERSHIP`（`DEFAULT-PRIORITY` 0）和
+  `DEFAULT-VLAN-REF`；default VLAN 必须包含在 memberships 中；
+- 新加入 Ethernet 网络的 ECU 默认拥有该网络全部 VLAN，第一个 VLAN 为 default；网络新增 VLAN
+  会加入已参与该网络的 ECU，删除 VLAN 会同步清理无用的 membership/default；
 - Ethernet Network 可选择 `Physical layer`（10BASE-T1S / 100BASE-T1 / 1000BASE-T1 /
   100BASE-TX / 1000BASE-T / IEEE 802.11p）；链路速率由它决定，写到每个 Ethernet ECU 的
   `COUPLING-PORT/PHYSICAL-LAYER-TYPE`，不再写 cluster `SPEED`；
@@ -337,10 +342,11 @@ cluster `SPEED`，并在 Matrix Log 中用 `RXA-3308` 说明。
 Generic / User-defined / IEEE1722 帧按标准标签写回；IEEE1722 会保留 relative representation time、
 stream identifier、sub-type 和 version。无法识别的类型标签才退回基础 `ETHERNET-FRAME`，由 `RXA-3311` 记录。
 一个 Ethernet cluster 的多个 VLAN 会全部导入，并分别写成物理通道；同一帧如果在多个 VLAN 上
-触发，当前模型只能保留第一个，并由 `RXA-1143` 说明。ECU coupling port 的 `DEFAULT-VLAN-REF`
-指向网络的第一个 VLAN；逐 ECU 的 VLAN 成员列表尚未建模，需要在此工具之外补齐。
+触发，当前模型只能保留第一个，并由 `RXA-1143` 说明。导入时会读取每个 ECU coupling port 的
+VLAN memberships 和 default VLAN；矩阵没有成员信息时按旧行为给每个 ECU 全部 VLAN、第一个为
+default。无标签（untagged）membership 当前不建模，导入时由 `RXA-1147` 说明。
 
-当前不包含 SOME/IP、服务发现（SD）、TSN、交换机配置、IP/socket 和 CouplingPort。
+当前不包含 SOME/IP、服务发现（SD）、TSN、交换机配置、IP/socket 和完整 CouplingPort 拓扑。
 VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属于 Ethernet controller。
 
 ## AUTOSAR 命名
@@ -436,6 +442,7 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-1144 | 一个 COMPU-METHOD 有多个 linear scale；接口类型只能携带一个，取第一个 |
 | RXA-1145 | Frame 的 `PDU-TO-FRAME-MAPPING` 起点不是字节对齐或 PDU 放不进 Frame；按 bit 0 读取 |
 | RXA-1146 | Multiplexed-I-PDU 结构无效：选择器、动态/静态子 PDU、选择器值或选择器信号 |
+| RXA-1147 | ECU CouplingPort 的 VLAN 成员或默认 VLAN 引用无效；无标签成员当前不建模，导入时忽略 |
 
 ### 生成报告
 
@@ -500,6 +507,7 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-3310 | EthernetFrame 的 PDU 映射是本工具的往返扩展；AUTOSAR 要求以太网 PDU 走 SocketAddress/SoAd |
 | RXA-3311 | 无法识别的 Ethernet 帧类型标签按基础 ETHERNET-FRAME 写出 |
 | RXA-3312 | 以太网 ECU 没有 MAC 地址；写出的 Ethernet controller 不带 MAC |
+| RXA-3313 | ECU VLAN 成员/默认 VLAN 非法，或帧的发送/接收 ECU 不是该帧 VLAN 的成员 |
 
 ## 源码结构
 

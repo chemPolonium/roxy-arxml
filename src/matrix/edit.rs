@@ -25,6 +25,16 @@ pub struct MultiplexedPartEdit {
     pub initial: bool,
 }
 
+/// Coupling-port VLAN state of one ECU on one Ethernet network.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct EcuVlanConfigEdit {
+    pub network: u32,
+    #[serde(default)]
+    pub vlans: Vec<u16>,
+    #[serde(default)]
+    pub default_vlan: Option<u16>,
+}
+
 /// The fields the matrix form can change. Only the ones the edited kind uses are set,
 /// so one form serves every kind and the model decides what a field means.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -95,6 +105,9 @@ pub struct MatrixEdit {
     pub ecus: Option<Vec<u32>>,
     /// The complete network membership for an ECU. `None` leaves it alone.
     pub networks: Option<Vec<u32>>,
+    /// Coupling-port VLAN memberships and default VLAN, per Ethernet network.
+    /// Omitted networks keep their current/default configuration.
+    pub vlan_configs: Option<Vec<EcuVlanConfigEdit>>,
     pub can_id: Option<u32>,
     pub extended: Option<bool>,
     /// `Some(None)` detaches the frame from its PDU; `None` leaves it alone.
@@ -199,6 +212,57 @@ pub fn apply_edit(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<
                     return Err("A network is not in the matrix.".into());
                 }
                 project.comm.replace_ecu_networks(EcuId(key.id), &ids);
+            }
+            if let Some(configs) = &edit.vlan_configs {
+                let ecu = EcuId(key.id);
+                let connected = project.comm.networks_of_ecu(ecu);
+                let mut seen: HashSet<NetworkId> = HashSet::new();
+                let mut pending = vec![];
+                for config in configs {
+                    let network_id = NetworkId(config.network);
+                    if !seen.insert(network_id) {
+                        return Err("The same network is configured twice.".into());
+                    }
+                    let Some(network) = project.comm.network(network_id) else {
+                        return Err("A VLAN configuration names a network that is not in the matrix.".into());
+                    };
+                    if !network.medium.eq_ignore_ascii_case("Ethernet") {
+                        return Err(format!(
+                            "{} is not an Ethernet network, so it cannot carry VLAN memberships.",
+                            network.name
+                        ));
+                    }
+                    if !connected.contains(&network_id) {
+                        return Err(format!(
+                            "The ECU is not attached to {}, so it cannot carry its VLAN memberships.",
+                            network.name
+                        ));
+                    }
+                    let mut vlans = config.vlans.clone();
+                    vlans.sort_unstable();
+                    vlans.dedup();
+                    if let Some(vlan) = vlans.iter().find(|vlan| **vlan > 4095) {
+                        return Err(format!("VLAN {vlan} must be between 0 and 4095."));
+                    }
+                    if let Some(vlan) = vlans.iter().find(|vlan| !network.vlans.contains(vlan)) {
+                        return Err(format!(
+                            "VLAN {vlan} is not configured on network {}.",
+                            network.name
+                        ));
+                    }
+                    if let Some(default) = config.default_vlan
+                        && !vlans.contains(&default)
+                    {
+                        return Err(
+                            "The default VLAN must also be one of the selected memberships.".into(),
+                        );
+                    }
+                    pending.push((network_id, vlans, config.default_vlan));
+                }
+                for (network, vlans, default) in pending {
+                    project.comm.set_ecu_vlans(ecu, network, &vlans);
+                    project.comm.set_default_vlan(ecu, network, default);
+                }
             }
             if let Some(value) = &edit.ethernet_mac {
                 let mac = match value.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
@@ -1557,6 +1621,7 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
     } else {
         None
     };
+    let previous_vlans = current.vlans.clone();
     if let Some(item) = project.comm.network_mut(key.id) {
         if let Some(cluster) = &edit.cluster {
             item.cluster = cluster.trim().to_string();
@@ -1567,7 +1632,26 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
         item.vlans = vlans;
         item.physical_layer = physical_layer;
     }
-    if !ethernet {
+    if let Some(connector) = project
+        .comm
+        .network(NetworkId(key.id))
+        .map(crate::model::EcuConnectorType::of)
+    {
+        for relation in project
+            .comm
+            .ecu_network_relations
+            .iter_mut()
+            .filter(|relation| relation.network == NetworkId(key.id))
+        {
+            relation.connector_type = connector;
+        }
+    }
+    if ethernet {
+        project
+            .comm
+            .sync_network_vlans(NetworkId(key.id), &previous_vlans);
+    } else {
+        project.comm.clear_network_vlans(NetworkId(key.id));
         for frame in project
             .comm
             .frames

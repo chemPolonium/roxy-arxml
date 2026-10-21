@@ -481,12 +481,28 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
             ecu: model::EcuId(0),
             network: model::NetworkId(0),
             connector_type: model::EcuConnectorType::Ethernet,
+            default_vlan: Some(42),
         },
         model::EcuNetworkRelation {
             id: model::EcuNetworkRelationId(1),
             ecu: model::EcuId(1),
             network: model::NetworkId(0),
             connector_type: model::EcuConnectorType::Ethernet,
+            default_vlan: Some(42),
+        },
+    ];
+    project.comm.ecu_vlan_memberships = vec![
+        model::EcuVlanMembership {
+            id: model::EcuVlanMembershipId(0),
+            ecu: model::EcuId(0),
+            network: model::NetworkId(0),
+            vlan: 42,
+        },
+        model::EcuVlanMembership {
+            id: model::EcuVlanMembershipId(1),
+            ecu: model::EcuId(1),
+            network: model::NetworkId(0),
+            vlan: 42,
         },
     ];
     project.comm.frames = vec![Frame {
@@ -575,6 +591,16 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     assert!(text.contains("<VLAN-CONFIG>"), "{text}");
     assert!(text.contains("<VLAN-IDENTIFIER>42</VLAN-IDENTIFIER>"), "{text}");
     assert!(text.contains("<COUPLING-PORT>"), "{text}");
+    assert_eq!(text.matches("<VLAN-MEMBERSHIP>").count(), 2, "{text}");
+    assert!(text.contains("<DEFAULT-PRIORITY>0</DEFAULT-PRIORITY>"), "{text}");
+    assert!(
+        text.contains("<VLAN-REF DEST=\"ETHERNET-PHYSICAL-CHANNEL\">/Cluster/EthBackbone/EthBackboneChannel</VLAN-REF>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<DEFAULT-VLAN-REF DEST=\"ETHERNET-PHYSICAL-CHANNEL\">/Cluster/EthBackbone/EthBackboneChannel</DEFAULT-VLAN-REF>"),
+        "{text}"
+    );
     assert!(
         text.contains("<PHYSICAL-LAYER-TYPE>100BASE-T1</PHYSICAL-LAYER-TYPE>"),
         "{text}"
@@ -603,9 +629,50 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     assert_eq!(back.comm.frames.len(), 1);
     assert_eq!(back.comm.frames[0].length, 64);
     assert!(back.comm.frames[0].ethernet.is_some());
+    for ecu in &back.comm.ecus {
+        assert_eq!(back.comm.ecu_vlans(ecu.id, model::NetworkId(0)), vec![42]);
+        assert_eq!(
+            back.comm.default_vlan(ecu.id, model::NetworkId(0)),
+            Some(42)
+        );
+    }
     assert_eq!(back.comm.frame_pdu_id(back.comm.frames[0].id), Some(model::PduId(0)));
     assert_eq!(back.comm.pdu_senders(back.comm.pdus[0].id), vec![model::EcuId(0)]);
     assert_eq!(back.comm.pdu_receivers(back.comm.pdus[0].id), vec![model::EcuId(1)]);
+}
+
+/// A frame sender or receiver must be a member of the VLAN that carries the
+/// frame; otherwise the file would define traffic on a port that cannot see it.
+#[test]
+fn an_ecu_outside_the_frame_vlan_stops_the_write() {
+    let mut project = sample();
+    let (frame_id, network, vlan) = project
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.vlan_id.is_some())
+        .map(|frame| (frame.id, frame.network, frame.vlan_id.expect("the frame VLAN")))
+        .expect("the sample has an Ethernet frame");
+    let ecu = project
+        .comm
+        .frame_senders(frame_id)
+        .into_iter()
+        .find(|ecu| project.comm.ecu_vlans(*ecu, network).contains(&vlan))
+        .expect("a sender in the frame VLAN");
+    project.comm.set_ecu_vlans(ecu, network, &[]);
+    project.comm.set_default_vlan(ecu, network, None);
+
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(text.is_empty(), "the file must not be written");
+    assert!(
+        report.lines.iter().any(|line| {
+            line.code == "RXA-3313"
+                && line.kind == model::ReportKind::Blocked
+                && line.object == Some(model::Key::new(model::Kind::Frame, frame_id))
+        }),
+        "the blocking row must name the frame: {:?}",
+        report.lines
+    );
 }
 
 /// An object the matrix points at but no longer contains must stop the write
@@ -1032,7 +1099,9 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
             ecu: model::EcuId(0),
             network: model::NetworkId(0),
             connector_type: model::EcuConnectorType::Can,
+            default_vlan: None,
         }],
+        ecu_vlan_memberships: vec![],
         frame_ecu_relations: vec![
             model::FrameEcuRelation {
                 id: model::FrameEcuRelationId(0),

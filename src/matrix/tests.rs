@@ -958,6 +958,18 @@ fn ethernet_vlan_and_mac_edits_are_validated_and_normalized() {
         project.comm.network(network).unwrap().vlans,
         vec![100, 200]
     );
+    for ecu in project.comm.ecus_of_network(network) {
+        assert_eq!(
+            project.comm.ecu_vlans(ecu, network),
+            vec![100, 200],
+            "a new VLAN is added to every ECU already on the network"
+        );
+        assert_eq!(
+            project.comm.default_vlan(ecu, network),
+            Some(100),
+            "the first VLAN is the default for an unconfigured ECU"
+        );
+    }
     assert!(
         apply_edit(
             &mut project,
@@ -1076,4 +1088,79 @@ fn ethernet_vlan_and_mac_edits_are_validated_and_normalized() {
         .is_err(),
         "a MAC needs an Ethernet network"
     );
+
+    apply_edit(
+        &mut project,
+        Key::new(Kind::Ecu, camera),
+        &MatrixEdit {
+            vlan_configs: Some(vec![EcuVlanConfigEdit {
+                network: network.get(),
+                vlans: vec![200],
+                default_vlan: Some(200),
+            }]),
+            ..Default::default()
+        },
+    )
+    .expect("restrict the ECU to VLAN 200");
+    assert_eq!(project.comm.ecu_vlans(camera, network), vec![200]);
+    assert_eq!(project.comm.default_vlan(camera, network), Some(200));
+    assert!(
+        apply_edit(
+            &mut project,
+            Key::new(Kind::Ecu, camera),
+            &MatrixEdit {
+                vlan_configs: Some(vec![EcuVlanConfigEdit {
+                    network: network.get(),
+                    vlans: vec![200],
+                    default_vlan: Some(100),
+                }]),
+                ..Default::default()
+            },
+        )
+        .is_err(),
+        "the default VLAN must also be a membership"
+    );
+    assert!(
+        apply_edit(
+            &mut project,
+            Key::new(Kind::Ecu, camera),
+            &MatrixEdit {
+                vlan_configs: Some(vec![EcuVlanConfigEdit {
+                    network: network.get(),
+                    vlans: vec![300],
+                    default_vlan: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .is_err(),
+        "a membership cannot name a VLAN the network does not configure"
+    );
+
+    apply_edit(
+        &mut project,
+        Key::new(Kind::Network, network),
+        &MatrixEdit {
+            vlans: Some(vec![100, 200, 300]),
+            ..Default::default()
+        },
+    )
+    .expect("add a third VLAN to the network");
+    assert_eq!(
+        project.comm.ecu_vlans(camera, network),
+        vec![200, 300],
+        "a new network VLAN is added to an ECU that already participates"
+    );
+    assert_eq!(project.comm.default_vlan(camera, network), Some(200));
+    apply_edit(
+        &mut project,
+        Key::new(Kind::Network, network),
+        &MatrixEdit {
+            vlans: Some(vec![100, 200]),
+            ..Default::default()
+        },
+    )
+    .expect("remove the unused VLAN again");
+    assert_eq!(project.comm.ecu_vlans(camera, network), vec![200]);
+    assert_eq!(project.comm.default_vlan(camera, network), Some(200));
 }
