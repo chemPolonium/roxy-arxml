@@ -73,7 +73,8 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 
 ## 使用流程
 
-1. `Import Matrix` 选择 ARXML/DBC（可多选），或 `Load Sample`。
+1. `Import Matrix` 选择 ARXML/DBC（可多选），或 `Load Sample`。已导入的 ARXML 工程可以用
+   `Add ARXML` 继续追加一个或多个文件。
 2. 在左侧页面按 Communication Matrix → Networks → ECUs → Frames → PDUs → Signal Groups → Signals → Compu Methods → Base Types → Units 的顺序检查矩阵。
    Frames / PDUs / Signal Groups / Signals 页共用一条 Scope 栏，可按 Network、ECU 和
    Sent/Received 过滤；范围在页面间保持，`Clear` 清除，右侧显示 `4 of 10 frames` 这样的计数。
@@ -88,6 +89,13 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 
 底部 `Import Log` 记录本次读取的文件和对象；`Problems` 只列需要处理的 Error/Warning，
 Info 级事实留在对应的日志里。
+
+`Add ARXML` 把新文件追加到当前矩阵，而不是替换工程。当前工程优先：已有对象的字段、手工改名、
+手工增删和已有关系都保留；按 ARXML 路径匹配已有对象，路径相同的新定义忽略并报告 `RXA-1114`，
+没有匹配的新对象及其相关关联才追加。新文件对已有对象内部的映射或关系的修改不会覆盖当前值。
+追加后 `Mapping Rules` 和生成对象的手工编辑保留，Stage 回到 `Imported`，`Validate` /
+`Export ARXML` 暂时禁用，需要再次 `Generate Interfaces` 才会把新信号加入接口。源 ARXML 文本
+保存在当前会话以支持连续追加；DBC 是自包含矩阵，不能用 `Add ARXML` 混合追加。
 
 `Export Preview` 的导出范围至少保留一个 ECU：取消最后一个勾选会被拒绝并提示原因，
 因为“一个都不选”在工程文件里表示“全部 ECU”。范围摘要同时给出需要数据映射的应用数据类型数量。
@@ -423,6 +431,7 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | POST | `/api/redo` | 重做被撤销的编辑 |
 | POST | `/api/sample` | 载入内置示例矩阵 |
 | POST | `/api/import` | 上传文件（JSON 中为 Base64 字节） |
+| POST | `/api/import/add` | 追加 ARXML 文件并合并进当前矩阵 |
 | POST | `/api/generate` | 生成接口模型 |
 | POST | `/api/validate` | 校验模型 |
 | POST | `/api/types/confirm` | 确认猜测的数据类型并重新生成 |

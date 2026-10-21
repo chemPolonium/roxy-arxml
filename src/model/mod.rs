@@ -3380,11 +3380,22 @@ impl Stage {
     }
 }
 
+/// One ARXML document the project was built from, kept in memory so further
+/// files can be appended without re-reading or rewriting the current model.
+#[derive(Clone, Debug)]
+pub struct SourceDocument {
+    pub name: String,
+    pub text: std::sync::Arc<str>,
+}
+
 /// What an ARXML reader would produce in Phase 1.
 #[derive(Clone, Default)]
 pub struct Project {
     pub name: String,
     pub source_file: Option<String>,
+    /// The ARXML texts the current matrix was read from. `Arc` keeps the
+    /// 50-entry undo history cheap even when a matrix is several megabytes.
+    pub source_documents: Vec<SourceDocument>,
     /// Absolute paths of the matrices that were read, in the order they were
     /// read, when a real file was read. A merge keeps every file, so a reopen can
     /// re-read the same matrix instead of only the first one.

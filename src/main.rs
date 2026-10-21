@@ -9,6 +9,7 @@
 // project-file operations are not exposed by the first web release yet.
 #![allow(dead_code)]
 
+mod append;
 mod arxml;
 mod dbc_import;
 #[cfg(test)]

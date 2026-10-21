@@ -16,9 +16,10 @@ use super::{
     UnitEdit, UpdateRequest,
 };
 use crate::model::{
-    CompuMethod, CompuMethodId, Diagnostic, EcuId, Phase, Project, Severity, Stage, Unit, UnitId,
+    CompuMethod, CompuMethodId, Diagnostic, EcuId, Phase, Project, Severity, SourceDocument, Stage,
+    Unit, UnitId,
 };
-use crate::{export, import, matrix, matrix_write, mock, model};
+use crate::{append, export, import, matrix, matrix_write, mock, model};
 
 /// A user-facing failure. The message is shown directly by the frontend.
 pub struct ApiError {
@@ -86,6 +87,30 @@ pub async fn sample(State(state): State<AppState>) -> Json<Snapshot> {
     Json(state.snapshot(&project).await)
 }
 
+fn decode_uploads(
+    files: Vec<super::UploadedFile>,
+) -> ApiResult<Vec<(String, String)>> {
+    let mut entries = Vec::with_capacity(files.len());
+    for file in files {
+        let bytes = BASE64
+            .decode(file.data.as_bytes())
+            .map_err(|_| ApiError::bad(format!("{} is not valid base64.", file.name)))?;
+        let text = decode_file(&file.name, &bytes)?;
+        entries.push((file.name, text));
+    }
+    Ok(entries)
+}
+
+fn source_documents(entries: &[(String, String)]) -> Vec<SourceDocument> {
+    entries
+        .iter()
+        .map(|(name, text)| SourceDocument {
+            name: name.clone(),
+            text: std::sync::Arc::from(text.as_str()),
+        })
+        .collect()
+}
+
 pub async fn import_matrix(
     State(state): State<AppState>,
     Json(request): Json<ImportRequest>,
@@ -93,14 +118,7 @@ pub async fn import_matrix(
     if request.files.is_empty() {
         return Err(ApiError::bad("No matrix file was given."));
     }
-    let mut entries = Vec::with_capacity(request.files.len());
-    for file in request.files {
-        let bytes = BASE64
-            .decode(file.data.as_bytes())
-            .map_err(|_| ApiError::bad(format!("{} is not valid base64.", file.name)))?;
-        let text = decode_file(&file.name, &bytes)?;
-        entries.push((file.name, text));
-    }
+    let entries = decode_uploads(request.files)?;
     let imported = import::parse_entries(&entries).map_err(ApiError::bad)?;
 
     let mut project = state.project.write().await;
@@ -111,6 +129,7 @@ pub async fn import_matrix(
     let mut next = Project::default();
     next.name = first_stem(&entries[0].0);
     next.source_file = Some(files.clone());
+    next.source_documents = source_documents(&entries);
     next.mock = false;
     next.comm = imported.comm;
     next.provenance = imported.provenance;
@@ -147,6 +166,88 @@ pub async fn import_matrix(
         ),
     );
     *project = next;
+    model::sync_encoding_catalog(&mut project);
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn append_matrix(
+    State(state): State<AppState>,
+    Json(request): Json<ImportRequest>,
+) -> ApiResult<Json<Snapshot>> {
+    if request.files.is_empty() {
+        return Err(ApiError::bad("No ARXML file was given."));
+    }
+    let new_entries = decode_uploads(request.files)?;
+    let new_names: Vec<String> = new_entries.iter().map(|(name, _)| name.clone()).collect();
+
+    let mut project = state.project.write().await;
+    if project.comm.signals.is_empty() {
+        return Err(ApiError::bad(
+            "Import a matrix first; there is nothing to append these files to.",
+        ));
+    }
+    let mut entries: Vec<(String, String)> = project
+        .source_documents
+        .iter()
+        .map(|document| (document.name.clone(), document.text.to_string()))
+        .collect();
+    if entries.is_empty() && !project.source_paths.is_empty() {
+        for path in &project.source_paths {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            let text = std::fs::read_to_string(path).map_err(|error| {
+                ApiError::bad(format!(
+                    "The project was opened from {name}, which can no longer be read: {error}."
+                ))
+            })?;
+            entries.push((name, text));
+        }
+    }
+    if entries.is_empty() {
+        return Err(ApiError::bad(
+            "This project does not keep its ARXML sources; import all files together instead.",
+        ));
+    }
+    entries.extend(new_entries.iter().cloned());
+    let imported = import::parse_entries(&entries).map_err(ApiError::bad)?;
+    if imported.format == crate::arxml::SourceFormat::Dbc {
+        return Err(ApiError::bad(
+            "A DBC is one self-contained matrix and cannot be appended; import ARXML extracts.",
+        ));
+    }
+
+    let before = project.clone();
+    let had_documents = !project.source_documents.is_empty();
+    let report = append::append(&mut project, &imported);
+    let files = imported.files.join(" + ");
+    project.source_file = Some(files.clone());
+    if had_documents {
+        project
+            .source_documents
+            .extend(source_documents(&new_entries));
+    } else {
+        project.source_documents = source_documents(&entries);
+    }
+    project.source_paths.clear();
+    project.source_stamps.clear();
+    project.diagnostics = imported.diagnostics;
+    project.diagnostics.push(Diagnostic::new(
+        Severity::Info,
+        "RXA-1001",
+        format!(
+            "{} Appended files: {}. The existing objects and hand edits were kept.",
+            report.headline(),
+            new_names.join(" + ")
+        ),
+        Phase::Import,
+    ));
+    project.log(
+        Phase::Import,
+        format!("{} Appended files: {}.", report.headline(), new_names.join(" + ")),
+    );
     model::sync_encoding_catalog(&mut project);
     state.remember(before).await;
     Ok(Json(state.snapshot(&project).await))

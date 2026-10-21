@@ -94,6 +94,7 @@ pub fn router(state: AppState) -> Router {
         .route("/redo", post(handlers::redo))
         .route("/sample", post(handlers::sample))
         .route("/import", post(handlers::import_matrix))
+        .route("/import/add", post(handlers::append_matrix))
         .route("/generate", post(handlers::generate))
         .route("/validate", post(handlers::validate))
         .route("/types/confirm", post(handlers::confirm_types))

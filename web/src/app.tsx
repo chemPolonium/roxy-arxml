@@ -98,6 +98,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const addFileInput = useRef<HTMLInputElement>(null);
   const [layout, setLayout] = useState<PanelLayout>(loadLayout);
   const dragStart = useRef<{
     axis: PanelAxis;
@@ -335,6 +336,29 @@ export function App() {
 
   const generateNow = () =>
     run(api.generate, generate);
+
+  const appendFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const uploaded = await Promise.all(
+        Array.from(files).map(async (file) => ({
+          name: file.name,
+          data: await readBase64(file),
+        })),
+      );
+      const next = await api.appendFiles(uploaded);
+      setSnapshot(next);
+      setPage("signals");
+      setSelected(null);
+      setBottom("import");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const validate = () =>
     run(api.validate, () => setBottom("problems"));
@@ -846,6 +870,22 @@ export function App() {
   const catalogKind =
     page === "units" ? "Unit" : page === "compumethods" ? "CompuMethod" : null;
   const reviewCount = snapshot.model.types.filter((type) => type.needs_review).length;
+  const needsGeneration =
+    snapshot.stage === "Imported" && snapshot.counts.elements > 0;
+  const sourceIsDbc = snapshot.source_file?.toLowerCase().endsWith(".dbc") ?? false;
+  const sourceCount = snapshot.source_file?.split(" + ").length ?? 0;
+  const sourceLabel =
+    sourceCount > 1
+      ? `${sourceCount} source files`
+      : snapshot.source_file ?? "";
+  const canAppend = snapshot.counts.signals > 0 && !snapshot.mock && !sourceIsDbc;
+  const appendTitle = sourceIsDbc
+    ? "A DBC is one self-contained matrix; import ARXML extracts instead."
+    : snapshot.mock
+      ? "Import a real matrix before adding ARXML files."
+      : snapshot.counts.signals === 0
+        ? "Import a matrix first."
+        : "Add more ARXML files to the current matrix.";
 
   return (
     <div className="app">
@@ -854,9 +894,9 @@ export function App() {
           <span className="logo">R</span>
           <div>
             <h1>{snapshot.name || "Untitled project"}</h1>
-            <div className="subtle">
+            <div className="subtle" title={snapshot.source_file ?? undefined}>
               {STAGE_LABEL[snapshot.stage]}
-              {snapshot.source_file ? ` · ${snapshot.source_file}` : ""}
+              {sourceLabel ? ` · ${sourceLabel}` : ""}
               {snapshot.mock ? " · sample model" : ""}
             </div>
           </div>
@@ -890,6 +930,24 @@ export function App() {
           <button disabled={busy} onClick={() => fileInput.current?.click()}>
             Import Matrix
           </button>
+          <input
+            ref={addFileInput}
+            type="file"
+            accept=".arxml,.xml"
+            multiple
+            hidden
+            onChange={(event) => {
+              void appendFiles((event.currentTarget as HTMLInputElement).files);
+              (event.currentTarget as HTMLInputElement).value = "";
+            }}
+          />
+          <button
+            disabled={busy || !canAppend}
+            title={appendTitle}
+            onClick={() => addFileInput.current?.click()}
+          >
+            Add ARXML
+          </button>
           <button disabled={busy} onClick={() => void loadSample()}>
             Load Sample
           </button>
@@ -902,8 +960,14 @@ export function App() {
             Generate Interfaces
           </button>
           <button
-            disabled={busy || snapshot.counts.elements === 0}
-            title={snapshot.counts.elements === 0 ? "Generate interfaces first" : undefined}
+            disabled={busy || snapshot.counts.elements === 0 || needsGeneration}
+            title={
+              needsGeneration
+                ? "Generate interfaces again to include the appended matrix"
+                : snapshot.counts.elements === 0
+                  ? "Generate interfaces first"
+                  : undefined
+            }
             onClick={() => void validate()}
           >
             Validate
@@ -912,8 +976,14 @@ export function App() {
             Rules
           </button>
           <button
-            disabled={busy || snapshot.counts.elements === 0}
-            title={snapshot.counts.elements === 0 ? "Generate interfaces first" : undefined}
+            disabled={busy || snapshot.counts.elements === 0 || needsGeneration}
+            title={
+              needsGeneration
+                ? "Generate interfaces again to include the appended matrix"
+                : snapshot.counts.elements === 0
+                  ? "Generate interfaces first"
+                  : undefined
+            }
             onClick={() => void exportArxml()}
           >
             Export ARXML

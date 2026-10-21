@@ -680,6 +680,7 @@ pub fn sample(source_file: Option<String>) -> Project {
     let mut project = Project {
         name: "VehiclePlatform".into(),
         source_file,
+        source_documents: vec![],
         source_paths: vec![],
         source_stamps: vec![],
         path: None,

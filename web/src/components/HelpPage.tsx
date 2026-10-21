@@ -15,6 +15,17 @@ export function HelpPage() {
         The scope stays active while you move between those pages; Clear removes it,
         and the count shows how many rows remain.
       </p>
+      <h3>Adding ARXML files</h3>
+      <p>
+        After importing an ARXML matrix, <strong>Add ARXML</strong> appends more extracts to
+        the project instead of replacing it. Existing objects, hand edits, deletions and
+        relationships win; a new object is matched by ARXML path, and a path that is already
+        present is ignored. Only unmatched objects and the relationships they bring are
+        added. Rules and hand edits to generated objects stay, but the project returns to
+        Imported; Validate and Export stay disabled until Generate Interfaces runs again
+        to include the new signals. A DBC is one self-contained matrix and cannot be
+        appended to an ARXML project.
+      </p>
       <h3>Context menus</h3>
       <p>
         Right-click a table row or a message in the Communication Matrix. The menu

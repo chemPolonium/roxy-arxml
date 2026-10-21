@@ -42,6 +42,8 @@ export const api = {
   sample: () => post<Snapshot>("/api/sample"),
   importFiles: (files: { name: string; data: string }[]) =>
     post<Snapshot>("/api/import", { files }),
+  appendFiles: (files: { name: string; data: string }[]) =>
+    post<Snapshot>("/api/import/add", { files }),
   generate: () => post<Snapshot>("/api/generate"),
   validate: () => post<Snapshot>("/api/validate"),
   confirmTypes: (ids: number[] = []) => post<Snapshot>("/api/types/confirm", { ids }),

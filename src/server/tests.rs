@@ -3,6 +3,8 @@
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -73,6 +75,46 @@ fn a_wildcard_listener_opens_the_loopback_workbench() {
     assert_eq!(
         super::browser_url("127.0.0.1:3010".parse().expect("address")),
         "http://127.0.0.1:3010/"
+    );
+}
+
+#[tokio::test]
+async fn arxml_files_can_be_appended_through_the_api() {
+    let app = app();
+    let first = BASE64.encode(crate::import_tests::append::FIRST);
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/import",
+        json!({"files": [{"name": "comfort.arxml", "data": first}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["counts"]["signals"], 1, "{body}");
+
+    let second = BASE64.encode(crate::import_tests::append::SECOND);
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/import/add",
+        json!({"files": [{"name": "body.arxml", "data": second}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["counts"]["signals"], 2, "{body}");
+    assert_eq!(body["counts"]["pdus"], 2, "{body}");
+    assert_eq!(body["counts"]["ecus"], 2, "{body}");
+    assert_eq!(
+        body["source_file"].as_str(),
+        Some("comfort.arxml + body.arxml")
+    );
+    assert!(
+        body["logs"]
+            .as_array()
+            .is_some_and(|logs| logs.iter().any(|line| line["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Appended files: body.arxml")))),
+        "{body}"
     );
 }
 
