@@ -96,11 +96,14 @@ export interface Cell {
   mono?: boolean;
   right?: boolean;
   title?: string;
+  /// A muted second line for an optional value that should not take a column.
+  detail?: string;
 }
 
 export interface Column {
   label: string;
   width?: number;
+  right?: boolean;
 }
 
 export interface TableModel {
@@ -183,8 +186,6 @@ export function tableFor(
     id == null
       ? null
       : comm.system_signals.find((system) => system.id === id)?.name ?? null;
-  const clip = (text: string | null, max = 12) =>
-    text == null || text.length <= max ? text : `${text.slice(0, max - 1)}…`;
   const elementForSignal = (id: number) =>
     model.elements.find((element) => element.source_signal === id);
   const typeName = (id: number | null) =>
@@ -359,7 +360,9 @@ export function tableFor(
             {
               text:
                 network.medium.toLowerCase() === "ethernet"
-                  ? network.vlan_id?.toString() ?? "Untagged"
+                  ? network.vlans.length > 0
+                    ? network.vlans.join(", ")
+                    : "Untagged"
                   : "—",
               tone: "muted",
             },
@@ -376,8 +379,8 @@ export function tableFor(
           { label: "PDU mapping" },
           { label: "Senders" },
           { label: "Address" },
-          { label: "Length" },
-          { label: "Cycle" },
+          { label: "Length", right: true },
+          { label: "Cycle", right: true },
         ],
         rows: comm.frames
           .filter((frame) =>
@@ -397,7 +400,15 @@ export function tableFor(
             key: { kind: "Frame", id: frame.id },
             cells: [
               { text: frame.name },
-              { text: networkName(frame.network), tone: "muted" },
+              {
+                text: networkName(frame.network),
+                tone: "muted",
+                detail: ethernet
+                  ? frame.vlan_id != null
+                    ? `VLAN ${frame.vlan_id}`
+                    : "VLAN untagged"
+                  : undefined,
+              },
               { text: pduName(frame.pdu), tone: "muted" },
               {
                 text:
@@ -434,8 +445,8 @@ export function tableFor(
           { label: "Frame / Container" },
           { label: "Senders" },
           { label: "Receivers" },
-          { label: "Signals" },
-          { label: "Length" },
+          { label: "Signals", right: true },
+          { label: "Length", right: true },
         ],
         rows: comm.pdus
           .filter((pdu) => {
@@ -502,15 +513,14 @@ export function tableFor(
       return {
         columns: [
           { label: "Name" },
-          { label: "System signal" },
+          { label: "Data element" },
           { label: "PDU" },
-          { label: "Start", width: 56 },
-          { label: "Length", width: 60 },
+          { label: "Start", width: 56, right: true },
+          { label: "Length", width: 60, right: true },
           { label: "Encoding" },
           { label: "Factor/Offset" },
           { label: "Unit" },
           { label: "Storage" },
-          { label: "Data element" },
         ],
         rows: comm.signals
           .filter((signal) => {
@@ -528,12 +538,18 @@ export function tableFor(
           return {
             key: { kind: "Signal", id: signal.id },
             cells: [
-              { text: signal.name },
               {
-                text: clip(systemSignalName(signal.system_signal), 9) ?? "—",
-                tone: "muted",
+                text: signal.name,
+                detail: systemSignalName(signal.system_signal) ?? undefined,
                 title: systemSignalName(signal.system_signal) ?? undefined,
               },
+              element
+                ? {
+                    text: element.name,
+                    ref: { kind: "DataElement", id: element.id },
+                    tone: status ?? undefined,
+                  }
+                : { text: signal.duplicate_of != null ? "skipped duplicate" : "unmapped", tone: "warning" },
               { text: pduName(signal.pdu), tone: "muted" },
               { text: `${signal.start_bit}`, right: true },
               { text: `${signal.length}`, right: true },
@@ -544,13 +560,6 @@ export function tableFor(
               { text: `${fmt(signal.factor)} / ${fmt(signal.offset)}`, mono: true },
               { text: signal.unit ?? "—" },
               { text: signal.base_type ?? "—", mono: true },
-              element
-                ? {
-                    text: element.name,
-                    ref: { kind: "DataElement", id: element.id },
-                    tone: status ?? undefined,
-                  }
-                : { text: signal.duplicate_of != null ? "skipped duplicate" : "unmapped", tone: "warning" },
             ],
           };
         }),
@@ -579,7 +588,7 @@ export function tableFor(
         columns: [
           { label: "Name" },
           { label: "Package" },
-          { label: "Elements", width: 90 },
+          { label: "Elements", width: 90, right: true },
           { label: "Validation" },
           { label: "Source" },
         ],
@@ -647,7 +656,7 @@ export function tableFor(
           { label: "Name" },
           { label: "Category" },
           { label: "Implementation" },
-          { label: "Size", width: 72 },
+          { label: "Size", width: 72, right: true },
           { label: "Scaling" },
           { label: "Unit" },
           { label: "Validation" },
@@ -677,7 +686,7 @@ export function tableFor(
       return {
         columns: [
           { label: "Name" },
-          { label: "Size" },
+          { label: "Size", right: true },
           { label: "Encoding" },
           { label: "Platform type" },
           { label: "Used by" },
@@ -717,10 +726,11 @@ export function tableFor(
           { label: "Short Name" },
           { label: "Display Name" },
           { label: "Long Name" },
-          { label: "Factor SI" },
-          { label: "Offset SI" },
+          { label: "Factor SI", right: true },
+          { label: "Offset SI", right: true },
           { label: "Used by" },
-        ],        rows: comm.units.map((unit) => {
+        ],
+        rows: comm.units.map((unit) => {
           const used = comm.compu_methods.filter((method) => method.unit === unit.id).length;
           return {
             key: { kind: "Unit", id: unit.id },
@@ -741,8 +751,8 @@ export function tableFor(
           { label: "Name" },
           { label: "Category" },
           { label: "Unit" },
-          { label: "Factor" },
-          { label: "Offset" },
+          { label: "Factor", right: true },
+          { label: "Offset", right: true },
           { label: "Values" },
           { label: "Used by" },
         ],

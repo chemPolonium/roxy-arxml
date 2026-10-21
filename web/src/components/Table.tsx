@@ -40,6 +40,7 @@ export function DataTable({ model, selected, filter, onSelect }: Props) {
             {model.columns.map((column, index) => (
               <th
                 key={column.label}
+                className={column.right ? "right" : ""}
                 style={column.width ? { width: `${column.width}px` } : undefined}
                 onClick={() =>
                   setSort((current) =>
@@ -101,6 +102,7 @@ export function DataTable({ model, selected, filter, onSelect }: Props) {
                     ) : (
                       cell.text
                     )}
+                    {cell.detail && <div className="cell-detail">{cell.detail}</div>}
                   </td>
                 ))}
               </tr>

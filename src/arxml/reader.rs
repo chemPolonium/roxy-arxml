@@ -44,7 +44,7 @@ impl<'a> Reader<'a> {
                 medium: "CAN".into(),
                 can_fd: data_rate.is_some(),
                 data_rate,
-                vlan_id: None,
+                vlans: vec![],
                 physical_layer: None,
             });
         }
@@ -57,7 +57,7 @@ impl<'a> Reader<'a> {
                         .and_then(|layer| layer.speed_bps())
                         .map(|speed| speed as f64)
                 });
-            let vlan_id = self.read_ethernet_vlan(node, &path);
+            let vlans = self.read_ethernet_vlans(node, &path);
             comm.networks.push(Network {
                 id: NetworkId(comm.networks.len() as u32),
                 name: short_name(node),
@@ -68,7 +68,7 @@ impl<'a> Reader<'a> {
                 medium: "Ethernet".into(),
                 can_fd: false,
                 data_rate: None,
-                vlan_id,
+                vlans,
                 physical_layer,
             });
         }
@@ -90,6 +90,7 @@ impl<'a> Reader<'a> {
                 extended: false,
                 can_fd: false,
                 ethernet: is_ethernet.then(|| Self::read_ethernet_frame(*node)),
+                vlan_id: None,
             });
         }
         for (_, node) in self.nodes("I-SIGNAL-I-PDU") {
@@ -350,9 +351,10 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The tool models one network per Ethernet cluster. Read the first VLAN
-    /// identifier from its physical channels and report an ambiguous cluster.
-    fn read_ethernet_vlan(&mut self, node: Node, path: &str) -> Option<u16> {
+    /// Every VLAN identifier configured on the cluster's Ethernet physical
+    /// channels. A cluster may carry several VLANs; frames record which one
+    /// triggered them.
+    fn read_ethernet_vlans(&mut self, node: Node, path: &str) -> Vec<u16> {
         let mut ids: Vec<u16> = vec![];
         for channel in node
             .descendants()
@@ -384,22 +386,21 @@ impl<'a> Reader<'a> {
                 ids.push(id);
             }
         }
-        if ids.len() > 1 {
-            self.report(
-                Severity::Warning,
-                "RXA-1143",
-                format!(
-                    "Ethernet cluster {} has several VLANs ({}); only the first is modeled as this tool's single network.",
-                    short_name(node),
-                    ids.iter()
-                        .map(u16::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                path,
-            );
-        }
-        ids.first().copied()
+        ids.sort_unstable();
+        ids
+    }
+
+    /// The VLAN configured on the physical channel that owns this triggering.
+    fn triggering_vlan(node: Node) -> Option<u16> {
+        let channel = node
+            .ancestors()
+            .find(|ancestor| ancestor.has_tag_name("ETHERNET-PHYSICAL-CHANNEL"))?;
+        let config = channel
+            .children()
+            .find(|child| child.has_tag_name("VLAN-CONFIG"))?;
+        number(config, "VLAN-IDENTIFIER")
+            .filter(|raw| raw.is_finite() && raw.fract() == 0.0 && (0.0..=4095.0).contains(raw))
+            .map(|raw| raw as u16)
     }
 
     fn read_ecu_mac(&mut self, node: Node, path: &str) -> Option<String> {
@@ -913,6 +914,7 @@ impl<'a> Reader<'a> {
     ) {
         let mut triggerings = self.nodes("CAN-FRAME-TRIGGERING");
         triggerings.extend(self.nodes("ETHERNET-FRAME-TRIGGERING"));
+        let mut vlan_seen = HashSet::new();
         let fd_networks: Vec<bool> = comm.networks.iter().map(|network| network.can_fd).collect();
         triggerings.extend(
             self.nested_nodes("CAN-FRAME-TRIGGERING")
@@ -946,6 +948,12 @@ impl<'a> Reader<'a> {
                 continue;
             };
             let frame = &mut comm.frames[frame_id as usize];
+            let frame_name = frame.name.clone();
+            let trigger_vlan = if is_ethernet {
+                Reader::triggering_vlan(node)
+            } else {
+                None
+            };
             let explicit_fd = child_text(node, "CAN-FD-FRAME-SUPPORT")
                 .map(|value| value.trim().eq_ignore_ascii_case("true"));
             if !is_ethernet {
@@ -982,6 +990,21 @@ impl<'a> Reader<'a> {
                     .unwrap_or(false);
                 frame.can_fd = explicit_fd.unwrap_or(false) && can_fd_network
                     || can_fd_network && frame.length > 8;
+            } else if vlan_seen.insert(frame_id) {
+                frame.vlan_id = trigger_vlan;
+            } else if frame.vlan_id != trigger_vlan && trigger_vlan.is_some() {
+                self.report(
+                    Severity::Warning,
+                    "RXA-1143",
+                    format!(
+                        "Frame {frame_name} is triggered on more than one VLAN; this tool keeps VLAN {}, the first one seen.",
+                        frame
+                            .vlan_id
+                            .map(|id| id.to_string())
+                            .unwrap_or_else(|| "untagged".into())
+                    ),
+                    &path,
+                );
             }
             for port in references(node, "FRAME-PORT-REF") {
                 if let (Some(ecu), Some(network)) = (

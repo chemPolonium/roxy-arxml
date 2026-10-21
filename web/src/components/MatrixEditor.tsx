@@ -226,7 +226,17 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [ecuNetworks, setEcuNetworks] = useState<number[]>(ecu?.networks ?? []);
   const [ethernetMac, setEthernetMac] = useState(ecu?.ethernet_mac ?? "");
   const [networkEcus, setNetworkEcus] = useState<number[]>(network?.ecus ?? []);
-  const [vlanId, setVlanId] = useState(network?.vlan_id?.toString() ?? "");
+  const [vlanIds, setVlanIds] = useState(
+    (network?.vlans.length
+      ? network.vlans
+      : network?.vlan_id != null
+        ? [network.vlan_id]
+        : []
+    ).join(", "),
+  );
+  const [frameVlanId, setFrameVlanId] = useState(
+    frame?.vlan_id != null ? String(frame.vlan_id) : "",
+  );
   const [physicalLayer, setPhysicalLayer] = useState<EthernetPhysicalLayer | "">(
     network?.physical_layer ?? "",
   );
@@ -442,6 +452,19 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         edit.extended = extended === "EXTENDED";
         edit.can_fd = frameCanFd;
       }
+      if (ethernet) {
+        if (frameVlanId === "") {
+          edit.frame_vlan = null;
+        } else {
+          const vlan = Number(frameVlanId);
+          if (!selectedNetwork?.vlans.includes(vlan)) {
+            problem = `VLAN ${vlan} is not configured on this network.`;
+          }
+          edit.frame_vlan = vlan;
+        }
+      } else {
+        edit.frame_vlan = null;
+      }
       edit.frame_pdu = framePduId === "" ? null : Number(framePduId);
       edit.pdu_start_position = num(pduStart, "PDU start");
       edit.pdu_byte_order = pduByteOrder;
@@ -466,18 +489,24 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.can_fd = !ethernetMedium && canFd;
       edit.data_rate = !ethernetMedium && canFd ? Number(dataRate) : null;
       if (ethernetMedium) {
-        if (vlanId.trim() === "") {
-          edit.vlan_id = null;
-        } else {
-          const id = num(vlanId, "VLAN ID");
-          if (id != null && (!Number.isInteger(id) || id < 0 || id > 4095)) {
-            problem = "A VLAN ID must be an integer between 0 and 4095.";
-          } else {
-            edit.vlan_id = id;
+        const ids: number[] = [];
+        for (const part of vlanIds.split(",")) {
+          const text = part.trim();
+          if (text === "") continue;
+          const id = Number(text);
+          if (!Number.isInteger(id) || id < 0 || id > 4095) {
+            problem = "VLAN IDs must be integers between 0 and 4095.";
+            break;
           }
+          if (ids.includes(id)) {
+            problem = `VLAN ${id} is listed more than once.`;
+            break;
+          }
+          ids.push(id);
         }
+        edit.vlans = ids;
       } else {
-        edit.vlan_id = null;
+        edit.vlans = [];
       }
       edit.physical_layer =
         ethernetMedium && physicalLayer !== "" ? physicalLayer : null;
@@ -933,6 +962,39 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       </div>
                     </div>
                   )}
+                  {pdu?.container == null && pdu?.multiplexed_parent == null && (
+                  <label className="field">
+                    <span>Frame</span>
+                    <select
+                      value={frameId}
+                      onChange={(event) => {
+                        const value = (event.currentTarget as HTMLSelectElement).value;
+                        setFrameId(value);
+                        const parent = snapshot.comm.frames.find(
+                          (item) => item.id === idOf(value),
+                        );
+                        const allowed = parent?.senders ?? [];
+                        setPduSenders((current) =>
+                          current.filter((id) => allowed.includes(id)),
+                        );
+                      }}
+                    >
+                      <option value="">(none)</option>
+                      {snapshot.comm.frames
+                        .filter((item) => pduKind !== "Container" || item.can_fd)
+                        .map((item) => (
+                          <option value={item.id} key={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
+                    </select>
+                    {pduKind === "Container" && (
+                      <span className="inline-note">
+                        A ContainerIPdu needs a CAN FD frame.
+                      </span>
+                    )}
+                  </label>
+                  )}
                   {pduKind === "Container" && pdu?.container == null && (
                     <>
                       <label className="field">
@@ -1236,39 +1298,6 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       })}
                     </>
                   )}
-                  {pdu?.container == null && pdu?.multiplexed_parent == null && (
-                  <label className="field">
-                    <span>Frame</span>
-                    <select
-                      value={frameId}
-                      onChange={(event) => {
-                        const value = (event.currentTarget as HTMLSelectElement).value;
-                        setFrameId(value);
-                        const parent = snapshot.comm.frames.find(
-                          (item) => item.id === idOf(value),
-                        );
-                        const allowed = parent?.senders ?? [];
-                        setPduSenders((current) =>
-                          current.filter((id) => allowed.includes(id)),
-                        );
-                      }}
-                    >
-                      <option value="">(none)</option>
-                      {snapshot.comm.frames
-                        .filter((item) => pduKind !== "Container" || item.can_fd)
-                        .map((item) => (
-                          <option value={item.id} key={item.id}>
-                            {item.name}
-                          </option>
-                        ))}
-                    </select>
-                    {pduKind === "Container" && (
-                      <span className="inline-note">
-                        A ContainerIPdu needs a CAN FD frame.
-                      </span>
-                    )}
-                  </label>
-                  )}
                 </div>
                 <div className="frame-column frame-relations">
                   <div className="field sender-field">
@@ -1388,6 +1417,12 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       setFrameCanFd(false);
                       if (Number(length) > 8) setLength("8");
                     }
+                    if (
+                      next?.medium.toLowerCase() !== "ethernet" ||
+                      (frameVlanId !== "" && !next.vlans.includes(Number(frameVlanId)))
+                    ) {
+                      setFrameVlanId("");
+                    }
                   }}
                 >
                   {snapshot.comm.networks.map((item) => (
@@ -1462,11 +1497,35 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 />
               </label>
               {ethernetNetwork && (
+                <label className="field">
+                  <span>VLAN</span>
+                  <select
+                    value={frameVlanId}
+                    onChange={(event) =>
+                      setFrameVlanId(event.currentTarget.value)
+                    }
+                  >
+                    <option value="">Untagged</option>
+                    {selectedNetwork?.vlans.map((vlan) => (
+                      <option value={vlan} key={vlan}>
+                        {vlan}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedNetwork && selectedNetwork.vlans.length === 0 && (
+                    <span className="inline-note">
+                      Configure VLAN IDs on the network first.
+                    </span>
+                  )}
+                </label>
+              )}
+              {ethernetNetwork && (
                 <div className="field span-2">
                   <span className="inline-note">
                     Ethernet frames carry one PDU in this tool and have no CAN ID.
                     AUTOSAR does not define a frame type on ETHERNET-FRAME; destination
-                    MAC, VLAN and sockets belong to the connector/physical channel.
+                    MAC and sockets belong to the connector, and the VLAN selects the
+                    frame's physical channel.
                   </span>
                 </div>
               )}
@@ -1810,20 +1869,18 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               )}
               {ethernetMedium && (
                 <label className="field span-2">
-                  <span>VLAN ID</span>
+                  <span>VLAN IDs</span>
                   <input
-                    type="number"
-                    min="0"
-                    max="4095"
-                    value={vlanId}
-                    placeholder="(untagged)"
+                    value={vlanIds}
+                    placeholder="100, 200 (empty = untagged)"
                     onInput={(event) =>
-                      setVlanId((event.currentTarget as HTMLInputElement).value)
+                      setVlanIds((event.currentTarget as HTMLInputElement).value)
                     }
                   />
                   <span className="inline-note">
-                    IEEE 802.1Q VLAN identifier on the Ethernet physical channel;
-                    leave empty for an untagged channel.
+                    Comma-separated IEEE 802.1Q VLAN identifiers; each configured
+                    VLAN is written as its own Ethernet physical channel. Leave empty
+                    for an untagged channel.
                   </span>
                 </label>
               )}

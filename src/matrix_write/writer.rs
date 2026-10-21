@@ -276,18 +276,28 @@ impl<'a> MatrixWriter<'a> {
                     "A physical layer can only be set on an Ethernet network.",
                 );
             }
-            if let Some(vlan) = network.vlan_id {
-                if !network.medium.eq_ignore_ascii_case("Ethernet") {
-                    self.block(
-                        Some(Key::new(Kind::Network, network.id)),
-                        &format!("Network {}", network.name),
-                        "A VLAN identifier can only be set on an Ethernet network.",
-                    );
-                } else if vlan > 4095 {
+            if !network.medium.eq_ignore_ascii_case("Ethernet") && !network.vlans.is_empty()
+            {
+                self.block(
+                    Some(Key::new(Kind::Network, network.id)),
+                    &format!("Network {}", network.name),
+                    "VLAN identifiers can only be set on an Ethernet network.",
+                );
+            }
+            let mut seen_vlans = HashSet::new();
+            for vlan in &network.vlans {
+                if *vlan > 4095 {
                     self.block(
                         Some(Key::new(Kind::Network, network.id)),
                         &format!("Network {}", network.name),
                         "A VLAN identifier must be between 0 and 4095.",
+                    );
+                }
+                if !seen_vlans.insert(*vlan) {
+                    self.block(
+                        Some(Key::new(Kind::Network, network.id)),
+                        &format!("Network {}", network.name),
+                        format!("VLAN {vlan} is configured more than once."),
                     );
                 }
             }
@@ -382,6 +392,18 @@ impl<'a> MatrixWriter<'a> {
                     "Its network is not in the matrix, so the frame has no cluster to sit under.",
                 );
             } else if let Some(ethernet) = &frame.ethernet {
+                if let Some(vlan) = frame.vlan_id
+                    && !self
+                        .comm
+                        .network(frame.network)
+                        .is_some_and(|network| network.vlans.contains(&vlan))
+                {
+                    self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        format!("It is triggered on VLAN {vlan}, which its network does not configure."),
+                    );
+                }
                 if frame.can_fd {
                     self.block(
                         Some(Key::new(Kind::Frame, frame.id)),
@@ -407,6 +429,13 @@ impl<'a> MatrixWriter<'a> {
                     );
                 }
             } else if let Some(network) = self.comm.network(frame.network) {
+                if frame.vlan_id.is_some() {
+                    self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        "A CAN frame cannot be assigned to a VLAN.",
+                    );
+                }
                 if frame.can_fd && !network.can_fd {
                     self.block(
                         Some(Key::new(Kind::Frame, frame.id)),
@@ -972,27 +1001,54 @@ impl<'a> MatrixWriter<'a> {
                 .map(|frame| self.triggering_xml(frame))
                 .collect();
             if ethernet {
-                if network.vlan_id.is_some() || !triggerings.is_empty() {
-                    cluster.push_str(
-                        "      <PHYSICAL-CHANNELS>\n        <ETHERNET-PHYSICAL-CHANNEL>\n",
-                    );
-                    let _ = writeln!(cluster, "          <SHORT-NAME>{short}Channel</SHORT-NAME>");
-                    if !triggerings.is_empty() {
-                        cluster.push_str("          <FRAME-TRIGGERINGS>\n");
-                        for triggering in &triggerings {
-                            cluster.push_str(&indent_lines(triggering, 12));
-                        }
-                        cluster.push_str("          </FRAME-TRIGGERINGS>\n");
-                    }
-                    if let Some(vlan) = network.vlan_id {
-                        let _ = write!(
+                let mut by_vlan: BTreeMap<Option<u16>, Vec<&Frame>> = BTreeMap::new();
+                for frame in self
+                    .comm
+                    .frames
+                    .iter()
+                    .filter(|frame| frame.network == network.id)
+                {
+                    by_vlan.entry(frame.vlan_id).or_default().push(frame);
+                }
+                let needs_untagged = by_vlan.contains_key(&None);
+                let mut channels: Vec<Option<u16>> =
+                    network.vlans.iter().copied().map(Some).collect();
+                if needs_untagged || (network.vlans.is_empty() && !triggerings.is_empty()) {
+                    channels.push(None);
+                }
+                if !channels.is_empty() {
+                    let primary = network.vlans.first().copied();
+                    cluster.push_str("      <PHYSICAL-CHANNELS>\n");
+                    for vlan in channels {
+                        let channel =
+                            ethernet_channel_short(&short, vlan, primary);
+                        cluster.push_str("        <ETHERNET-PHYSICAL-CHANNEL>\n");
+                        let _ = writeln!(
                             cluster,
-                            "          <VLAN-CONFIG>\n            <VLAN-IDENTIFIER>{vlan}</VLAN-IDENTIFIER>\n          </VLAN-CONFIG>\n"
+                            "          <SHORT-NAME>{channel}</SHORT-NAME>"
                         );
+                        let frames = by_vlan.get(&vlan);
+                        if let Some(frames) = frames
+                            && !frames.is_empty()
+                        {
+                            cluster.push_str("          <FRAME-TRIGGERINGS>\n");
+                            for frame in frames {
+                                cluster.push_str(&indent_lines(
+                                    &self.triggering_xml(frame),
+                                    12,
+                                ));
+                            }
+                            cluster.push_str("          </FRAME-TRIGGERINGS>\n");
+                        }
+                        if let Some(vlan) = vlan {
+                            let _ = write!(
+                                cluster,
+                                "          <VLAN-CONFIG>\n            <VLAN-IDENTIFIER>{vlan}</VLAN-IDENTIFIER>\n          </VLAN-CONFIG>\n"
+                            );
+                        }
+                        cluster.push_str("        </ETHERNET-PHYSICAL-CHANNEL>\n");
                     }
-                    cluster.push_str(
-                        "        </ETHERNET-PHYSICAL-CHANNEL>\n      </PHYSICAL-CHANNELS>\n",
-                    );
+                    cluster.push_str("      </PHYSICAL-CHANNELS>\n");
                 }
             } else if !triggerings.is_empty() {
                 cluster.push_str("      <PHYSICAL-CHANNELS>\n        <CAN-PHYSICAL-CHANNEL>\n");
@@ -1539,7 +1595,7 @@ impl<'a> MatrixWriter<'a> {
                 let mut coupling_ports = String::new();
                 for (network, network_short) in &ethernet_networks {
                     let layer = ethernet_physical_layer(network);
-                    if layer.is_none() && network.vlan_id.is_none() {
+                    if layer.is_none() && network.vlans.is_empty() {
                         continue;
                     }
                     let port = format!("{short}{network_short}Port");
@@ -1547,10 +1603,15 @@ impl<'a> MatrixWriter<'a> {
                         coupling_ports,
                         "        <COUPLING-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>"
                     );
-                    if network.vlan_id.is_some() {
+                    if let Some(vlan) = network.vlans.first().copied() {
+                        let channel = ethernet_channel_short(
+                            network_short,
+                            Some(vlan),
+                            network.vlans.first().copied(),
+                        );
                         let _ = writeln!(
                             coupling_ports,
-                            "          <DEFAULT-VLAN-REF DEST=\"ETHERNET-PHYSICAL-CHANNEL\">/Cluster/{network_short}/{network_short}Channel</DEFAULT-VLAN-REF>"
+                            "          <DEFAULT-VLAN-REF DEST=\"ETHERNET-PHYSICAL-CHANNEL\">/Cluster/{network_short}/{channel}</DEFAULT-VLAN-REF>"
                         );
                     }
                     if let Some(layer) = layer {

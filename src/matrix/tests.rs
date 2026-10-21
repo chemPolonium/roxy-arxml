@@ -949,23 +949,71 @@ fn ethernet_vlan_and_mac_edits_are_validated_and_normalized() {
         &mut project,
         Key::new(Kind::Network, network),
         &MatrixEdit {
-            vlan_id: Some(Some(200)),
+            vlans: Some(vec![200, 100]),
             ..Default::default()
         },
     )
-    .expect("set the VLAN");
-    assert_eq!(project.comm.network(network).unwrap().vlan_id, Some(200));
+    .expect("add a VLAN without dropping the one a frame uses");
+    assert_eq!(
+        project.comm.network(network).unwrap().vlans,
+        vec![100, 200]
+    );
     assert!(
         apply_edit(
             &mut project,
             Key::new(Kind::Network, network),
             &MatrixEdit {
-                vlan_id: Some(Some(5000)),
+                vlans: Some(vec![5000]),
                 ..Default::default()
             },
         )
         .is_err(),
         "a VLAN above 4095 must be refused"
+    );
+
+    let camera_frame = project
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.name == "CameraStatus")
+        .expect("the sample Ethernet frame")
+        .id;
+    apply_edit(
+        &mut project,
+        Key::new(Kind::Frame, camera_frame),
+        &MatrixEdit {
+            frame_vlan: Some(Some(200)),
+            ..Default::default()
+        },
+    )
+    .expect("move the frame to the second VLAN");
+    assert_eq!(
+        project.comm.frame(camera_frame).unwrap().vlan_id,
+        Some(200)
+    );
+    assert!(
+        apply_edit(
+            &mut project,
+            Key::new(Kind::Network, network),
+            &MatrixEdit {
+                vlans: Some(vec![100]),
+                ..Default::default()
+            },
+        )
+        .is_err(),
+        "a VLAN still used by a frame cannot be removed"
+    );
+    assert!(
+        apply_edit(
+            &mut project,
+            Key::new(Kind::Frame, camera_frame),
+            &MatrixEdit {
+                frame_vlan: Some(Some(300)),
+                ..Default::default()
+            },
+        )
+        .is_err(),
+        "a frame cannot use a VLAN the network does not configure"
     );
 
     let camera = project

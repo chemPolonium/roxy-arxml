@@ -52,7 +52,7 @@ export function RulesPage({ snapshot, options, busy, onSave }: Props) {
   return (
     <div className="rules-page">
       <div className="rules-form">
-        <h2>Mapping Rules</h2>
+        <h3>General</h3>
         <p className="hint">
           The numbers below come from the same generator as Generate Interfaces, on the
           matrix currently loaded.
@@ -102,6 +102,34 @@ export function RulesPage({ snapshot, options, busy, onSave }: Props) {
         <p className="hint">
           Prefix and package save when the field loses focus or you press Enter.
         </p>
+      </div>
+
+      <div className="rules-signals">
+        <h3>Signal selection</h3>
+        <p className="hint">Choose the PDUs that Generate Interfaces should include.</p>
+        <Checklist
+          options={snapshot.comm.pdus.map((pdu) => ({ id: pdu.id, label: pdu.name }))}
+          selected={snapshot.comm.pdus
+            .filter((pdu) => !rules.excluded_pdus.includes(pdu.id))
+            .map((pdu) => pdu.id)}
+          onChange={(ids) => {
+            const excluded = snapshot.comm.pdus
+              .filter((pdu) => !ids.includes(pdu.id))
+              .map((pdu) => pdu.id);
+            commit({ ...rules, excluded_pdus: excluded });
+          }}
+          disabled={busy}
+          placeholder="Select PDUs…"
+          empty="No PDUs in the matrix."
+          summary={(selected, options) =>
+            selected.length === 0
+              ? "No PDUs selected"
+              : selected.length === options.length
+                ? `All ${options.length} PDUs`
+                : `${selected.length} of ${options.length} PDUs`
+          }
+        />
+        <h3 className="rules-subtitle">Signal handling</h3>
         <label className="check">
           <input
             type="checkbox"
@@ -135,33 +163,6 @@ export function RulesPage({ snapshot, options, busy, onSave }: Props) {
           standard 8/16/32/64-bit platform type. Intended for Simulink numerictype
           workflows; verify the target importer accepts non-standard base types.
         </p>
-      </div>
-
-      <div className="rules-signals">
-        <h3>Signal selection</h3>
-        <p className="hint">Choose the PDUs that Generate Interfaces should include.</p>
-        <Checklist
-          options={snapshot.comm.pdus.map((pdu) => ({ id: pdu.id, label: pdu.name }))}
-          selected={snapshot.comm.pdus
-            .filter((pdu) => !rules.excluded_pdus.includes(pdu.id))
-            .map((pdu) => pdu.id)}
-          onChange={(ids) => {
-            const excluded = snapshot.comm.pdus
-              .filter((pdu) => !ids.includes(pdu.id))
-              .map((pdu) => pdu.id);
-            commit({ ...rules, excluded_pdus: excluded });
-          }}
-          disabled={busy}
-          placeholder="Select PDUs…"
-          empty="No PDUs in the matrix."
-          summary={(selected, options) =>
-            selected.length === 0
-              ? "No PDUs selected"
-              : selected.length === options.length
-                ? `All ${options.length} PDUs`
-                : `${selected.length} of ${options.length} PDUs`
-          }
-        />
       </div>
 
       <div className="rules-options">

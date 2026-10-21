@@ -472,7 +472,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         medium: "Ethernet".into(),
         can_fd: false,
         data_rate: None,
-        vlan_id: Some(42),
+        vlans: vec![42],
         physical_layer: Some(model::EthernetPhysicalLayer::Base100T1),
     }];
     project.comm.ecu_network_relations = vec![
@@ -502,6 +502,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
             frame_type: "IEEE802.3".into(),
             ..Default::default()
         }),
+        vlan_id: Some(42),
     }];
     project.comm.pdus = vec![Pdu {
         id: model::PduId(0),
@@ -589,7 +590,8 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     let back = arxml::parse_all(&[("ethernet_matrix.arxml".into(), text)]).expect("read back");
     assert_eq!(back.comm.networks[0].medium, "Ethernet");
     assert_eq!(back.comm.networks[0].cluster, "Ethernet, 100000000 bit/s");
-    assert_eq!(back.comm.networks[0].vlan_id, Some(42));
+    assert_eq!(back.comm.networks[0].vlans, vec![42]);
+    assert_eq!(back.comm.frames[0].vlan_id, Some(42));
     assert_eq!(
         back.comm.networks[0].physical_layer,
         Some(model::EthernetPhysicalLayer::Base100T1)
@@ -899,7 +901,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
             medium: "CAN".into(),
             can_fd: false,
             data_rate: None,
-            vlan_id: None,
+            vlans: vec![],
             physical_layer: None,
         }],
         frames: vec![
@@ -913,6 +915,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 extended: false,
                 can_fd: false,
                 ethernet: None,
+                vlan_id: None,
             },
             model::Frame {
                 id: model::FrameId(1),
@@ -924,6 +927,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 extended: false,
                 can_fd: false,
                 ethernet: None,
+                vlan_id: None,
             },
         ],
         pdus: vec![

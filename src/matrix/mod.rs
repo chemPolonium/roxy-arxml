@@ -445,7 +445,7 @@ pub fn add_network(project: &mut Project, name: &str) -> Option<u32> {
         medium: "CAN".into(),
         can_fd: false,
         data_rate: None,
-        vlan_id: None,
+        vlans: vec![],
         physical_layer: None,
     });
     project.matrix_edited = true;
@@ -472,6 +472,7 @@ pub fn add_frame(project: &mut Project, name: &str, network: u32) -> Option<u32>
         extended: false,
         can_fd: false,
         ethernet: None,
+        vlan_id: None,
     });
     project.matrix_edited = true;
     project.touch();

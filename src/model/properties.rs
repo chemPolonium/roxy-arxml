@@ -789,11 +789,17 @@ fn network_properties(project: &Project, id: NetworkId) -> Vec<Group> {
             rows.push(Row::new("Link speed", Value::Text(bit_rate(rate))));
         }
         rows.push(Row::new(
-            "VLAN",
-            network
-                .vlan_id
-                .map(|id| Value::Text(id.to_string()))
-                .unwrap_or_else(|| Value::Text("Untagged".into())),
+            "VLANs",
+            Value::Text(if network.vlans.is_empty() {
+                "Untagged".into()
+            } else {
+                network
+                    .vlans
+                    .iter()
+                    .map(u16::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }),
         ));
         rows.push(Row::new(
             "Physical layer",

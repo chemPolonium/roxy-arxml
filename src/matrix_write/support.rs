@@ -47,8 +47,22 @@ pub(super) fn base_key(comm: &Comm, signal: &Signal) -> BaseKey {
 }
 
 /// The storage type the generator would choose for a signal that states none.
-pub(super) fn platform_base_name(signal: &Signal) -> String {
-    if signal.length <= 1 {
+/// Deterministic physical-channel name for an Ethernet VLAN. The first
+/// configured VLAN keeps the historical channel name.
+pub(super) fn ethernet_channel_short(
+    network_short: &str,
+    vlan: Option<u16>,
+    primary: Option<u16>,
+) -> String {
+    match (vlan, primary) {
+        (Some(id), Some(first)) if id == first => format!("{network_short}Channel"),
+        (Some(id), _) => format!("{network_short}ChannelV{id}"),
+        (None, None) => format!("{network_short}Channel"),
+        (None, Some(_)) => format!("{network_short}UntaggedChannel"),
+    }
+}
+
+pub(super) fn platform_base_name(signal: &Signal) -> String {    if signal.length <= 1 {
         return "boolean".to_string();
     }
     let width = if signal.length <= 8 {

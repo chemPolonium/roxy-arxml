@@ -185,9 +185,10 @@ pub struct Network {
     /// CAN FD data-phase bit rate in bit/s. `None` for classic CAN/Ethernet.
     #[serde(default)]
     pub data_rate: Option<u64>,
-    /// IEEE 802.1Q VLAN identifier on an Ethernet physical channel.
+    /// IEEE 802.1Q VLAN identifiers configured on this Ethernet cluster's
+    /// physical channels. Empty means untagged.
     #[serde(default)]
-    pub vlan_id: Option<u16>,
+    pub vlans: Vec<u16>,
     /// Ethernet PHY type; link speed belongs to the coupling port, not the cluster.
     #[serde(default)]
     pub physical_layer: Option<EthernetPhysicalLayer>,
@@ -525,6 +526,8 @@ pub struct Frame {
     /// Present when the frame belongs to an Ethernet network. CAN frames keep
     /// `None`; `can_id` is ignored for Ethernet frames.
     pub ethernet: Option<EthernetFrame>,
+    /// VLAN carrying this frame's Ethernet triggering. `None` is untagged.
+    pub vlan_id: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -834,6 +837,9 @@ struct FrameWire {
     can_fd: bool,
     #[serde(default)]
     ethernet: Option<EthernetFrame>,
+    /// VLAN carrying the Ethernet frame triggering; `None` is untagged.
+    #[serde(default)]
+    vlan_id: Option<u16>,
     #[serde(default)]
     senders: Vec<EcuId>,
 }
@@ -922,8 +928,11 @@ struct NetworkWire {
     can_fd: bool,
     #[serde(default)]
     data_rate: Option<u64>,
+    /// Legacy single-VLAN projection, kept for older saved projects.
     #[serde(default)]
     vlan_id: Option<u16>,
+    #[serde(default)]
+    vlans: Vec<u16>,
     #[serde(default)]
     physical_layer: Option<EthernetPhysicalLayer>,
     #[serde(default)]
@@ -1005,6 +1014,7 @@ impl From<&Comm> for CommWire {
                     extended: frame.extended,
                     can_fd: frame.can_fd,
                     ethernet: frame.ethernet.clone(),
+                    vlan_id: frame.vlan_id,
                     senders: comm.frame_relation_senders(frame.id),
                 }
             })
@@ -1030,7 +1040,8 @@ impl From<&Comm> for CommWire {
                     medium: network.medium.clone(),
                     can_fd: network.can_fd,
                     data_rate: network.data_rate,
-                    vlan_id: network.vlan_id,
+                    vlan_id: network.vlans.first().copied(),
+                    vlans: network.vlans.clone(),
                     physical_layer: network.physical_layer,
                     ecus: comm.ecus_of_network(network.id),
                 })
@@ -1155,15 +1166,25 @@ impl From<CommWire> for Comm {
         let networks = wire
             .networks
             .into_iter()
-            .map(|network| Network {
-                id: network.id,
-                name: network.name,
-                cluster: network.cluster,
-                medium: network.medium,
-                can_fd: network.can_fd,
-                data_rate: network.data_rate,
-                vlan_id: network.vlan_id,
-                physical_layer: network.physical_layer,
+            .map(|network| {
+                let mut vlans = if network.vlans.is_empty() {
+                    network.vlan_id.into_iter().collect()
+                } else {
+                    network.vlans
+                };
+                vlans.retain(|id| *id <= 4095);
+                vlans.sort_unstable();
+                vlans.dedup();
+                Network {
+                    id: network.id,
+                    name: network.name,
+                    cluster: network.cluster,
+                    medium: network.medium,
+                    can_fd: network.can_fd,
+                    data_rate: network.data_rate,
+                    vlans,
+                    physical_layer: network.physical_layer,
+                }
             })
             .collect();
         let mut isignal_pdu_mappings = vec![];
@@ -1254,6 +1275,7 @@ impl From<CommWire> for Comm {
                     extended: frame.extended,
                     can_fd: frame.can_fd,
                     ethernet: frame.ethernet,
+                    vlan_id: frame.vlan_id,
                 }
             })
             .collect();

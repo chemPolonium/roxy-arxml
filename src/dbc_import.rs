@@ -73,7 +73,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
         medium: "CAN".into(),
         can_fd,
         data_rate: None,
-        vlan_id: None,
+        vlans: vec![],
         physical_layer: None,
     });
 
@@ -135,6 +135,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             extended: matches!(message.id, MessageId::Extended(_)),
             can_fd: can_fd && length > 8,
             ethernet: None,
+            vlan_id: None,
         });
         let selector = message.signals.iter().find(|signal| {
             matches!(

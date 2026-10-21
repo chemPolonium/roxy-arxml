@@ -344,7 +344,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             medium: (*medium).into(),
             can_fd: *can_fd,
             data_rate: *data_rate,
-            vlan_id: *vlan_id,
+            vlans: vlan_id.iter().copied().collect(),
             physical_layer: *physical_layer,
         },
     )
@@ -443,6 +443,9 @@ pub fn sample(source_file: Option<String>) -> Project {
                 frame_type: "IEEE802.3".into(),
                 ..Default::default()
             }),
+            vlan_id: ethernet
+                .then(|| networks[*network as usize].vlans.first().copied())
+                .flatten(),
         });
         frame_mappings.push(crate::model::FramePduMapping {
             id: crate::model::FramePduMappingId(index as u32),

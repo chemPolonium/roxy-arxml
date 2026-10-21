@@ -11,9 +11,9 @@ use std::fmt::Write as _;
 
 use crate::export::{enum_label, escape, identifier, identifier_ok};
 use crate::model::{
-    ByteOrder, Comm, ContainedPduMapping, ContainerHeaderType, EcuId, FrameId, IsignalId, Key,
-    Kind, NetworkId, Pdu, PduId, PduKind, Project, ReportKind, ReportLine, Signal, SignalGroupId,
-    SystemSignalId,
+    ByteOrder, Comm, ContainedPduMapping, ContainerHeaderType, EcuId, Frame, FrameId, IsignalId,
+    Key, Kind, NetworkId, Pdu, PduId, PduKind, Project, ReportKind, ReportLine, Signal,
+    SignalGroupId, SystemSignalId,
 };
 
 /// What one matrix write produced.

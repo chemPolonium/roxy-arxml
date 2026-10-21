@@ -47,7 +47,9 @@ export interface Network {
   medium: string;
   can_fd: boolean;
   data_rate: number | null;
+  /// Legacy single-VLAN projection; `vlans` is authoritative.
   vlan_id: number | null;
+  vlans: number[];
   physical_layer: EthernetPhysicalLayer | null;
   ecus: number[];
 }
@@ -69,6 +71,8 @@ export interface Frame {
   extended: boolean;
   can_fd: boolean;
   ethernet: EthernetFrame | null;
+  /// VLAN of the Ethernet frame triggering; `null` is untagged.
+  vlan_id: number | null;
   senders: number[];
 }
 
@@ -314,7 +318,8 @@ export interface MatrixEdit {  name?: string;
   cycle_ms?: number | null;
   cluster?: string;
   medium?: string;
-  vlan_id?: number | null;
+  vlans?: number[];
+  frame_vlan?: number | null;
   physical_layer?: EthernetPhysicalLayer | null;
   ethernet_mac?: string | null;
 }

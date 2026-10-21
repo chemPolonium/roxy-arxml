@@ -110,12 +110,14 @@ pub struct MatrixEdit {
     /// `Some(None)` clears the data-phase rate when CAN FD is turned off.
     #[serde(default, deserialize_with = "double_option")]
     pub data_rate: Option<Option<u64>>,
-    /// `Some(None)` makes the Ethernet channel untagged.
-    #[serde(default, deserialize_with = "double_option")]
-    pub vlan_id: Option<Option<u16>>,
+    /// The complete VLAN list of an Ethernet network. An empty list is untagged.
+    pub vlans: Option<Vec<u16>>,
     /// `Some(None)` leaves the PHY unspecified.
     #[serde(default, deserialize_with = "double_option")]
     pub physical_layer: Option<Option<EthernetPhysicalLayer>>,
+    /// The VLAN of an Ethernet frame's triggering; `Some(None)` makes it untagged.
+    #[serde(default, deserialize_with = "double_option")]
+    pub frame_vlan: Option<Option<u16>>,
     /// `Some(None)` clears the ECU's Ethernet MAC address.
     #[serde(default, deserialize_with = "double_option")]
     pub ethernet_mac: Option<Option<String>>,
@@ -1250,6 +1252,31 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         .is_some_and(|network| network.can_fd);
     let length = edit.length.unwrap_or(frame.length);
     let frame_can_fd = !ethernet && (edit.can_fd.unwrap_or(frame.can_fd));
+    let vlan = if ethernet {
+        match edit.frame_vlan {
+            Some(vlan) => vlan,
+            None => frame.vlan_id,
+        }
+    } else {
+        None
+    };
+    if let Some(vlan) = vlan {
+        if vlan > 4095 {
+            return Err("A VLAN identifier must be between 0 and 4095.".into());
+        }
+        if !project
+            .comm
+            .network(network)
+            .is_some_and(|network| network.vlans.contains(&vlan))
+        {
+            let name = project
+                .comm
+                .network(network)
+                .map(|network| network.name.clone())
+                .unwrap_or_default();
+            return Err(format!("VLAN {vlan} is not configured on network {name}."));
+        }
+    }
     if ethernet {
         if length == 0 || length > 9000 {
             return Err("An Ethernet frame is 1 to 9000 bytes long.".into());
@@ -1443,6 +1470,7 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         item.network = network;
         item.cycle_ms = cycle;
         item.can_fd = frame_can_fd;
+        item.vlan_id = vlan;
         item.ethernet = ethernet_frame;
     }
     project
@@ -1495,17 +1523,32 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
         can_fd = false;
         data_rate = None;
     }
-    let vlan_id = if ethernet {
-        match edit.vlan_id {
-            Some(value) => value,
-            None => current.vlan_id,
+    let vlans = if ethernet {
+        let mut ids = edit.vlans.clone().unwrap_or_else(|| current.vlans.clone());
+        if ids.iter().any(|id| *id > 4095) {
+            return Err("A VLAN identifier must be between 0 and 4095.".into());
         }
+        ids.sort_unstable();
+        ids.dedup();
+        for frame in project
+            .comm
+            .frames
+            .iter()
+            .filter(|frame| frame.network == NetworkId(key.id))
+        {
+            if let Some(vlan) = frame.vlan_id
+                && !ids.contains(&vlan)
+            {
+                return Err(format!(
+                    "Frame {} still uses VLAN {vlan}; move it to another VLAN before removing that VLAN.",
+                    frame.name
+                ));
+            }
+        }
+        ids
     } else {
-        None
+        vec![]
     };
-    if vlan_id.is_some_and(|id| id > 4095) {
-        return Err("A VLAN identifier must be between 0 and 4095.".into());
-    }
     let physical_layer = if ethernet {
         match edit.physical_layer {
             Some(value) => value,
@@ -1521,8 +1564,18 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
         item.medium = medium;
         item.can_fd = can_fd;
         item.data_rate = data_rate;
-        item.vlan_id = vlan_id;
+        item.vlans = vlans;
         item.physical_layer = physical_layer;
+    }
+    if !ethernet {
+        for frame in project
+            .comm
+            .frames
+            .iter_mut()
+            .filter(|frame| frame.network == NetworkId(key.id))
+        {
+            frame.vlan_id = None;
+        }
     }
     if let Some(ecus) = &edit.ecus {
         let mut ids: Vec<EcuId> = ecus.iter().map(|id| EcuId(*id)).collect();

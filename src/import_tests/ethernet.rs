@@ -68,6 +68,107 @@ const MATRIX: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 "#;
 
 #[test]
+fn several_vlans_are_imported_and_written_as_separate_channels() {
+    let text = r#"<?xml version="1.0" encoding="utf-8"?>
+<AUTOSAR xmlns="http://autosar.org/schema/r4.0">
+  <AR-PACKAGES>
+    <AR-PACKAGE><SHORT-NAME>Cluster</SHORT-NAME><ELEMENTS>
+      <ETHERNET-CLUSTER><SHORT-NAME>Multi</SHORT-NAME>
+        <ETHERNET-CLUSTER-VARIANTS><ETHERNET-CLUSTER-CONDITIONAL>
+          <PHYSICAL-CHANNELS>
+            <ETHERNET-PHYSICAL-CHANNEL><SHORT-NAME>Ch100</SHORT-NAME>
+              <VLAN-CONFIG><VLAN-IDENTIFIER>100</VLAN-IDENTIFIER></VLAN-CONFIG>
+              <FRAME-TRIGGERINGS>
+                <ETHERNET-FRAME-TRIGGERING><SHORT-NAME>FT_A</SHORT-NAME>
+                  <FRAME-REF DEST="ETHERNET-FRAME">/Frames/A</FRAME-REF>
+                </ETHERNET-FRAME-TRIGGERING>
+              </FRAME-TRIGGERINGS>
+            </ETHERNET-PHYSICAL-CHANNEL>
+            <ETHERNET-PHYSICAL-CHANNEL><SHORT-NAME>Ch200</SHORT-NAME>
+              <VLAN-CONFIG><VLAN-IDENTIFIER>200</VLAN-IDENTIFIER></VLAN-CONFIG>
+              <FRAME-TRIGGERINGS>
+                <ETHERNET-FRAME-TRIGGERING><SHORT-NAME>FT_B</SHORT-NAME>
+                  <FRAME-REF DEST="ETHERNET-FRAME">/Frames/B</FRAME-REF>
+                </ETHERNET-FRAME-TRIGGERING>
+              </FRAME-TRIGGERINGS>
+            </ETHERNET-PHYSICAL-CHANNEL>
+          </PHYSICAL-CHANNELS>
+        </ETHERNET-CLUSTER-CONDITIONAL></ETHERNET-CLUSTER-VARIANTS>
+      </ETHERNET-CLUSTER>
+    </ELEMENTS></AR-PACKAGE>
+    <AR-PACKAGE><SHORT-NAME>Frames</SHORT-NAME><ELEMENTS>
+      <ETHERNET-FRAME><SHORT-NAME>A</SHORT-NAME><FRAME-LENGTH>64</FRAME-LENGTH></ETHERNET-FRAME>
+      <ETHERNET-FRAME><SHORT-NAME>B</SHORT-NAME><FRAME-LENGTH>128</FRAME-LENGTH></ETHERNET-FRAME>
+    </ELEMENTS></AR-PACKAGE>
+    <AR-PACKAGE><SHORT-NAME>Signals</SHORT-NAME><ELEMENTS>
+      <I-SIGNAL><SHORT-NAME>S</SHORT-NAME><LENGTH>8</LENGTH></I-SIGNAL>
+      <I-SIGNAL-I-PDU><SHORT-NAME>P</SHORT-NAME><LENGTH>8</LENGTH>
+        <I-SIGNAL-TO-PDU-MAPPINGS><I-SIGNAL-TO-I-PDU-MAPPING>
+          <SHORT-NAME>M</SHORT-NAME>
+          <I-SIGNAL-REF DEST="I-SIGNAL">/Signals/S</I-SIGNAL-REF>
+          <START-POSITION>0</START-POSITION>
+        </I-SIGNAL-TO-I-PDU-MAPPING></I-SIGNAL-TO-PDU-MAPPINGS>
+      </I-SIGNAL-I-PDU>
+    </ELEMENTS></AR-PACKAGE>
+  </AR-PACKAGES>
+</AUTOSAR>
+"#;
+    let import = read(text);
+    let network = &import.comm.networks[0];
+    assert_eq!(network.vlans, vec![100, 200]);
+    let a = import
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.name == "A")
+        .expect("frame A");
+    let b = import
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.name == "B")
+        .expect("frame B");
+    assert_eq!((a.vlan_id, b.vlan_id), (Some(100), Some(200)));
+    assert!(
+        !import
+            .diagnostics
+            .iter()
+            .any(|item| item.code == "RXA-1143"),
+        "distinct VLANs are not a defect"
+    );
+
+    let mut project = Project {
+        comm: import.comm,
+        ..Default::default()
+    };
+    project.name = "MultiVlan".into();
+    let (written, report) = crate::matrix_write::arxml(&project);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert_eq!(written.matches("<ETHERNET-PHYSICAL-CHANNEL>").count(), 2);
+    assert!(written.contains("<VLAN-IDENTIFIER>100</VLAN-IDENTIFIER>"));
+    assert!(written.contains("<VLAN-IDENTIFIER>200</VLAN-IDENTIFIER>"));
+    assert!(written.contains("<SHORT-NAME>MultiChannel</SHORT-NAME>"));
+    assert!(written.contains("<SHORT-NAME>MultiChannelV200</SHORT-NAME>"));
+
+    let back = crate::arxml::parse_all(&[("multi.arxml".to_string(), written)])
+        .expect("read the multi-VLAN file");
+    assert_eq!(back.comm.networks[0].vlans, vec![100, 200]);
+    let a = back
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.name == "A")
+        .expect("frame A back");
+    let b = back
+        .comm
+        .frames
+        .iter()
+        .find(|frame| frame.name == "B")
+        .expect("frame B back");
+    assert_eq!((a.vlan_id, b.vlan_id), (Some(100), Some(200)));
+}
+
+#[test]
 fn mac_addresses_are_normalized_and_must_be_unicast() {
     assert_eq!(
         normalize_mac("02-00-00-00-00-0a").as_deref(),
@@ -111,7 +212,7 @@ fn standard_ethernet_frame_kinds_are_imported_for_visibility() {
     assert!(import.comm.frame_pdu_id(ieee.id).is_none());
     assert_eq!(generic.network, import.comm.networks[0].id);
     assert_eq!(ieee.network, import.comm.networks[0].id);
-    assert_eq!(import.comm.networks[0].vlan_id, Some(100));
+    assert_eq!(import.comm.networks[0].vlans, vec![100]);
     assert_eq!(
         import.comm.networks[0].physical_layer,
         Some(crate::model::EthernetPhysicalLayer::Base100T1)

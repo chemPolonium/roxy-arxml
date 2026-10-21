@@ -66,12 +66,11 @@ export function HelpPage() {
         exported as an application type with a data type mapping.
       </p>
       <p className="hint">
-        Ethernet VLAN IDs and the physical layer are edited on the Network;
-        VLAN is written to the EthernetPhysicalChannel and the PHY to each ECU
-        coupling port. ECUs on Ethernet can carry a unicast EUI-48 MAC, written on
-        their Ethernet communication controller. Generic, user-defined and IEEE 1722
-        frame kinds are preserved when writing; a cluster with several VLANs imports
-        only the first one.
+        Ethernet VLAN IDs and the physical layer are edited on the Network; each VLAN
+        is written as its own EthernetPhysicalChannel and a frame chooses its VLAN.
+        The PHY goes to each ECU coupling port. ECUs on Ethernet can carry a unicast
+        EUI-48 MAC, written on their Ethernet communication controller. Generic,
+        user-defined and IEEE 1722 frame kinds are preserved when writing.
       </p>
       <h3>What the export contains</h3>
       <ul>
