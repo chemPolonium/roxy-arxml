@@ -707,7 +707,7 @@ fn candidate_type(comm: &Comm, signal: &Signal, preserve_width: bool) -> (String
     (name.to_string(), name_bits(name), false)
 }
 
-fn name_bits(name: &str) -> u32 {
+pub(crate) fn name_bits(name: &str) -> u32 {
     match name {
         "boolean" => 1,
         "sint8" | "uint8" => 8,
@@ -759,6 +759,8 @@ impl Builder {
             package: package.to_string(),
             elements: vec![],
             source,
+            edited: false,
+            comment: None,
         });
         id
     }
@@ -788,6 +790,8 @@ impl Builder {
             factor: (signal.factor != 1.0).then_some(signal.factor),
             offset: (signal.offset != 0.0).then_some(signal.offset),
             needs_review: review,
+            edited: false,
+            comment: None,
         });
         id
     }
@@ -810,6 +814,7 @@ impl Builder {
             access: access.to_string(),
             status: GenStatus::Generated,
             note: None,
+            comment: None,
         });
         if let Some(interface) = self.interfaces.iter_mut().find(|i| i.id == interface_id) {
             interface.elements.push(id);

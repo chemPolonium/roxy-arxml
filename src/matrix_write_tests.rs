@@ -1102,6 +1102,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
             default_vlan: None,
         }],
         ecu_vlan_memberships: vec![],
+        descriptions: vec![],
         frame_ecu_relations: vec![
             model::FrameEcuRelation {
                 id: model::FrameEcuRelationId(0),
@@ -1186,5 +1187,104 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
     assert_eq!(
         back.comm.frame_pdu_mapping(second.id).unwrap().start_position,
         8
+    );
+}
+
+/// DESC is the human-readable explanation of a matrix object. Every supported
+/// object kind must carry it through the matrix writer and reader.
+#[test]
+fn descriptions_survive_a_matrix_write_and_read() {
+    use model::{Key, Kind};
+
+    let mut project = sample();
+    let network = project.comm.networks[0].id;
+    let frame = project.comm.frames[0].id;
+    let pdu = project.comm.pdus[0].id;
+    let ecu = project.comm.ecus[0].id;
+    let group = project.comm.groups[0].id;
+    let signal = project.comm.signals[0].id;
+    project
+        .comm
+        .set_description(Key::new(Kind::Network, network), Some("Backbone bus"));
+    project
+        .comm
+        .set_description(Key::new(Kind::Frame, frame), Some("Frame described by hand"));
+    project
+        .comm
+        .set_description(Key::new(Kind::Pdu, pdu), Some("PDU description"));
+    project
+        .comm
+        .set_description(Key::new(Kind::Ecu, ecu), Some("Gateway ECU"));
+    project
+        .comm
+        .set_description(Key::new(Kind::SignalGroup, group), Some("Wheel speed group"));
+    project.comm.signal_mut(signal).unwrap().comment = Some("Wheel speed".into());
+
+    let network_name = project.comm.network(network).unwrap().name.clone();
+    let frame_name = project.comm.frame(frame).unwrap().name.clone();
+    let pdu_name = project.comm.pdu(pdu).unwrap().name.clone();
+    let ecu_name = project.comm.ecu(ecu).unwrap().name.clone();
+    let group_name = project.comm.group(group).unwrap().name.clone();
+    let signal_name = project.comm.signal(signal).unwrap().name.clone();
+
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(!report.blocked(), "{}", report.headline());
+    let back = arxml::parse_all(&[("descriptions.arxml".to_string(), text)])
+        .expect("read the written descriptions");
+    assert_eq!(
+        back
+            .comm
+            .network(back.comm.networks.iter().find(|item| item.name == network_name).unwrap().id)
+            .and_then(|_| back.comm.description(Key::new(
+                Kind::Network,
+                back.comm.networks.iter().find(|item| item.name == network_name).unwrap().id
+            ))),
+        Some("Backbone bus")
+    );
+    assert_eq!(
+        back
+            .comm
+            .frame(back.comm.frames.iter().find(|item| item.name == frame_name).unwrap().id)
+            .and_then(|_| back.comm.description(Key::new(
+                Kind::Frame,
+                back.comm.frames.iter().find(|item| item.name == frame_name).unwrap().id
+            ))),
+        Some("Frame described by hand")
+    );
+    assert_eq!(
+        back
+            .comm
+            .pdu(back.comm.pdus.iter().find(|item| item.name == pdu_name).unwrap().id)
+            .and_then(|_| back.comm.description(Key::new(
+                Kind::Pdu,
+                back.comm.pdus.iter().find(|item| item.name == pdu_name).unwrap().id
+            ))),
+        Some("PDU description")
+    );
+    assert_eq!(
+        back
+            .comm
+            .ecu(back.comm.ecus.iter().find(|item| item.name == ecu_name).unwrap().id)
+            .and_then(|_| back.comm.description(Key::new(
+                Kind::Ecu,
+                back.comm.ecus.iter().find(|item| item.name == ecu_name).unwrap().id
+            ))),
+        Some("Gateway ECU")
+    );
+    assert_eq!(
+        back
+            .comm
+            .signal(back.comm.signals.iter().find(|item| item.name == signal_name).unwrap().id)
+            .and_then(|signal| signal.comment.as_deref()),
+        Some("Wheel speed")
+    );
+    assert_eq!(
+        back.comm.group(back.comm.groups.iter().find(|item| item.name == group_name).unwrap().id)
+            .and_then(|_| back.comm.description(Key::new(
+                Kind::SignalGroup,
+                back.comm.groups.iter().find(|item| item.name == group_name).unwrap().id
+            ))),
+        Some("Wheel speed group")
     );
 }

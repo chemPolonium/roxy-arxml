@@ -16,6 +16,15 @@ use crate::model::{
     SignalGroupId, SystemSignalId,
 };
 
+/// A `DESC` paragraph at the given indentation. The matrix text is free-form;
+/// `FOR-ALL` states that it is not tied to one language.
+pub(super) fn description_xml(text: &str, indent: &str) -> String {
+    format!(
+        "{indent}<DESC>\n{indent}  <L-2 L=\"FOR-ALL\">{}</L-2>\n{indent}</DESC>\n",
+        escape(text)
+    )
+}
+
 /// What one matrix write produced.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MatrixReport {

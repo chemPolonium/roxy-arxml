@@ -196,7 +196,34 @@ pub struct ElementEdit {
     #[serde(default)]
     pub data_type: Option<u32>,
     #[serde(default)]
+    pub interface: Option<u32>,
+    #[serde(default)]
     pub comment: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct InterfaceEdit {
+    pub id: u32,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+pub struct DescriptionEdit {
+    pub kind: Kind,
+    pub id: u32,
+    #[serde(default)]
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+pub struct DataTypeEdit {
+    pub id: u32,
+    pub name: String,
+    pub base_type: String,
+    #[serde(default)]
+    pub unit: Option<String>,
+    pub factor: f64,
+    pub offset: f64,
 }
 
 #[derive(Serialize)]

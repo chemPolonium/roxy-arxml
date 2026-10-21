@@ -471,6 +471,15 @@ pub struct EcuVlanMembership {
     pub vlan: u16,
 }
 
+/// A human-readable `DESC` text attached to a matrix or generated object. The
+/// text belongs to the object in ARXML; it lives in one table here so every
+/// object kind can be documented and edited through the same path.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Description {
+    pub object: Key,
+    pub text: String,
+}
+
 /// `FRAME-PORT` direction for one ECU and frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FrameEcuRelation {
@@ -740,6 +749,9 @@ pub struct Comm {
     pub ecu_network_relations: Vec<EcuNetworkRelation>,
     /// Coupling-port VLAN memberships, one per ECU, network and VLAN.
     pub ecu_vlan_memberships: Vec<EcuVlanMembership>,
+    /// `DESC` texts for objects other than signals. A signal keeps its text in
+    /// `Signal.comment`, which the writer and inspector already use.
+    pub descriptions: Vec<Description>,
     /// Frame sender/receiver directions, one record per ECU and frame.
     pub frame_ecu_relations: Vec<FrameEcuRelation>,
     /// PDU sender/receiver directions, one record per ECU and PDU.
@@ -983,6 +995,8 @@ struct CommWire {
     units: Vec<Unit>,
     #[serde(default)]
     compu_methods: Vec<CompuMethod>,
+    #[serde(default)]
+    descriptions: Vec<Description>,
 }
 
 impl From<&Comm> for CommWire {
@@ -1145,6 +1159,7 @@ impl From<&Comm> for CommWire {
                 .collect(),
             units: comm.units.clone(),
             compu_methods: comm.compu_methods.clone(),
+            descriptions: comm.descriptions.clone(),
         }
     }
 }
@@ -1566,6 +1581,7 @@ impl From<CommWire> for Comm {
             signal_group_ecu_relations,
             units: wire.units,
             compu_methods: wire.compu_methods,
+            descriptions: wire.descriptions,
         }
     }
 }
@@ -1606,6 +1622,7 @@ impl Default for Comm {
             signal_group_members: vec![],
             ecu_network_relations: vec![],
             ecu_vlan_memberships: vec![],
+            descriptions: vec![],
             frame_ecu_relations: vec![],
             pdu_ecu_relations: vec![],
             signal_ecu_relations: vec![],
@@ -2106,6 +2123,37 @@ impl Comm {
         ecus.sort_unstable();
         ecus.dedup();
         ecus
+    }
+
+    /// The `DESC` text of one object. Signals keep theirs in `Signal.comment`
+    /// because that is the field the reader and writer already carry.
+    pub fn description(&self, key: Key) -> Option<&str> {
+        if key.kind == Kind::Signal {
+            return self.signal(key.id)?.comment.as_deref();
+        }
+        self.descriptions
+            .iter()
+            .find(|description| description.object == key)
+            .map(|description| description.text.as_str())
+    }
+
+    /// Replace the `DESC` text of one object; an empty text removes it.
+    pub fn set_description(&mut self, key: Key, text: Option<&str>) {
+        let text = text.map(str::trim).filter(|text| !text.is_empty());
+        if key.kind == Kind::Signal {
+            if let Some(signal) = self.signal_mut(key.id) {
+                signal.comment = text.map(str::to_string);
+            }
+            return;
+        }
+        self.descriptions
+            .retain(|description| description.object != key);
+        if let Some(text) = text {
+            self.descriptions.push(Description {
+                object: key,
+                text: text.to_string(),
+            });
+        }
     }
 
     /// VLAN memberships of one ECU on one network, sorted and unique.
@@ -2848,6 +2896,12 @@ pub struct DataType {
     pub offset: Option<f64>,
     /// True when the type is only a guess from bit length and needs a decision.
     pub needs_review: bool,
+    /// True when the engineer changed the type by hand; regeneration keeps it.
+    #[serde(default)]
+    pub edited: bool,
+    /// Human-readable `DESC` of the application type.
+    #[serde(default)]
+    pub comment: Option<String>,
 }
 
 impl DataType {
@@ -2905,6 +2959,9 @@ pub struct DataElement {
     pub access: String,
     pub status: GenStatus,
     pub note: Option<String>,
+    /// Human-readable `DESC` of the data element.
+    #[serde(default)]
+    pub comment: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -2914,6 +2971,12 @@ pub struct Interface {
     pub package: String,
     pub elements: Vec<DataElementId>,
     pub source: String,
+    /// True when the engineer renamed the interface by hand.
+    #[serde(default)]
+    pub edited: bool,
+    /// Human-readable `DESC` of the interface.
+    #[serde(default)]
+    pub comment: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -3223,6 +3286,15 @@ impl Project {
     }
 
     /// Display name plus the source object for a generated element.
+    pub fn description(&self, key: Key) -> Option<&str> {
+        match key.kind {
+            Kind::Interface => self.model.interface(key.id)?.comment.as_deref(),
+            Kind::DataElement => self.model.element(key.id)?.comment.as_deref(),
+            Kind::DataType => self.model.data_type(key.id)?.comment.as_deref(),
+            _ => self.comm.description(key),
+        }
+    }
+
     pub fn describe(&self, key: Key) -> Option<String> {
         Some(match key.kind {
             Kind::Signal => self.comm.signal(key.id)?.name.clone(),
@@ -3315,7 +3387,8 @@ mod tests;
 mod validate;
 
 pub use apply::{
-    apply_generation, clear_type_confirmation, confirm_data_types, edit_element, reviewable_types,
+    apply_generation, clear_type_confirmation, confirm_data_types, edit_data_type, edit_element,
+    edit_interface, reviewable_types,
 };
 #[cfg(test)]
 pub use apply::{preview_generation, reset_to_rules, review_queue};

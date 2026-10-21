@@ -34,6 +34,13 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
 
     let previous = project.model.clone();
     let (mut fresh, mut report) = plan_generation(project);
+    let interface_map = map_interfaces(&previous, &fresh);
+    preserve_edited_interfaces(
+        &previous,
+        &mut fresh,
+        &interface_map,
+        &mut report.lines,
+    );
 
     // Hand-edited and hand-created elements are never overwritten or dropped.
     for old in previous
@@ -51,7 +58,11 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
         match twin {
             Some(index) => {
                 let written = fresh.elements[index].name.clone();
-                let interface_id = fresh.elements[index].interface_id;
+                let interface_id = interface_map
+                    .get(&old.interface_id)
+                    .copied()
+                    .unwrap_or(fresh.elements[index].interface_id);
+                fresh.elements[index].interface_id = interface_id;
                 // The rules' own type for this element, before the hand edit wins.
                 let written_type = fresh.elements[index]
                     .data_type
@@ -82,6 +93,7 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
                     })
                 });
                 fresh.elements[index].data_type = old.data_type.or(fresh.elements[index].data_type);
+                fresh.elements[index].comment = old.comment.clone();
                 report.lines.push(
                     ReportLine::new(
                         ReportKind::Kept,
@@ -97,7 +109,6 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
                     })
                     .fix(Fix::ResetElement(fresh.elements[index].id.get())),
                 );
-                let _ = interface_id;
             }
             None => {
                 let mut element = old.clone();
@@ -141,11 +152,9 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
                     )
                     .action(action),
                 );
-                element.interface_id = fresh
-                    .elements
-                    .iter()
-                    .find(|e| Some(element.interface_id) == e.interface_id.into())
-                    .map(|e| e.interface_id)
+                element.interface_id = interface_map
+                    .get(&element.interface_id)
+                    .copied()
                     .unwrap_or(element.interface_id);
                 fresh.elements.push(element);
             }
@@ -187,6 +196,7 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
         );
     }
 
+    preserve_edited_types(&previous, &mut fresh, &mut report.lines);
     for interface in fresh.interfaces.iter_mut() {
         interface.elements = fresh
             .elements
@@ -200,6 +210,152 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
     report.interfaces = fresh.interfaces.len();
     report.types = fresh.types.len();
     (Some(fresh), report)
+}
+
+/// The source signals an interface carries. Interface ids change with the
+/// grouping rule, so regeneration matches an old interface to a fresh one by
+/// the signals its elements came from rather than by id.
+fn interface_signals(model: &IfModel, id: InterfaceId) -> Vec<IsignalId> {
+    let mut signals: Vec<IsignalId> = model
+        .elements
+        .iter()
+        .filter(|element| element.interface_id == id)
+        .filter_map(|element| element.source_signal)
+        .collect();
+    signals.sort_unstable();
+    signals.dedup();
+    signals
+}
+
+fn map_interfaces(previous: &IfModel, fresh: &IfModel) -> HashMap<InterfaceId, InterfaceId> {
+    previous
+        .interfaces
+        .iter()
+        .filter_map(|old| {
+            let old_signals = interface_signals(previous, old.id);
+            let mut best: Option<(usize, InterfaceId)> = None;
+            for new in &fresh.interfaces {
+                let new_signals = interface_signals(fresh, new.id);
+                let score = old_signals
+                    .iter()
+                    .filter(|signal| new_signals.contains(signal))
+                    .count();
+                if score > 0 && best.is_none_or(|(best_score, _)| score > best_score) {
+                    best = Some((score, new.id));
+                }
+            }
+            best.map(|(_, id)| id)
+                .or_else(|| {
+                    fresh
+                        .interfaces
+                        .iter()
+                        .find(|new| new.name.eq_ignore_ascii_case(&old.name))
+                        .map(|new| new.id)
+                })
+                .map(|new_id| (old.id, new_id))
+        })
+        .collect()
+}
+
+fn preserve_edited_interfaces(
+    previous: &IfModel,
+    fresh: &mut IfModel,
+    interface_map: &HashMap<InterfaceId, InterfaceId>,
+    lines: &mut Vec<ReportLine>,
+) {
+    for old in previous.interfaces.iter().filter(|interface| interface.edited) {
+        let Some(new_id) = interface_map.get(&old.id).copied() else {
+            continue;
+        };
+        let Some(new) = fresh
+            .interfaces
+            .iter_mut()
+            .find(|interface| interface.id == new_id)
+        else {
+            continue;
+        };
+        let generated = new.name.clone();
+        new.name = old.name.clone();
+        new.edited = true;
+        new.comment = old.comment.clone();
+        let reason = if generated != old.name {
+            format!("Hand-edited interface name kept; the current rules write \"{generated}\".")
+        } else {
+            "Hand-edited interface kept.".into()
+        };
+        lines.push(ReportLine::new(
+            ReportKind::Kept,
+            "RXA-2205",
+            Some(Key::new(Kind::Interface, new.id)),
+            format!("Interface {}", old.name),
+            reason,
+        ));
+    }
+}
+
+/// Restore a hand-edited type onto the fresh type used by the same source
+/// signal. The type owns its name, base type and scaling; the signal still
+/// owns the matrix encoding, so regeneration does not overwrite this choice.
+fn preserve_edited_types(
+    previous: &IfModel,
+    fresh: &mut IfModel,
+    lines: &mut Vec<ReportLine>,
+) {
+    let mut updated: Vec<DataTypeId> = vec![];
+    for old_type in previous.types.iter().filter(|data_type| data_type.edited) {
+        let Some(signal) = previous
+            .elements
+            .iter()
+            .filter(|element| element.data_type == Some(old_type.id))
+            .find_map(|element| element.source_signal)
+        else {
+            continue;
+        };
+        let Some(new_id) = fresh
+            .elements
+            .iter()
+            .find(|element| element.source_signal == Some(signal))
+            .and_then(|element| element.data_type)
+        else {
+            continue;
+        };
+        if updated.contains(&new_id) {
+            continue;
+        }
+        let Some(new_type) = fresh
+            .types
+            .iter_mut()
+            .find(|data_type| data_type.id == new_id)
+        else {
+            continue;
+        };
+        let generated = new_type.name.clone();
+        new_type.name = old_type.name.clone();
+        new_type.impl_type = old_type.impl_type.clone();
+        new_type.size_bits = old_type.size_bits;
+        new_type.unit = old_type.unit.clone();
+        new_type.factor = old_type.factor;
+        new_type.offset = old_type.offset;
+        new_type.category = old_type.category;
+        new_type.needs_review = old_type.needs_review;
+        new_type.edited = true;
+        new_type.comment = old_type.comment.clone();
+        updated.push(new_id);
+        let reason = if generated != old_type.name {
+            format!(
+                "Hand-edited data type kept; the current rules derive \"{generated}\"."
+            )
+        } else {
+            "Hand-edited data type properties kept.".into()
+        };
+        lines.push(ReportLine::new(
+            ReportKind::Kept,
+            "RXA-2205",
+            Some(Key::new(Kind::DataType, new_type.id)),
+            format!("Data type {}", old_type.name),
+            reason,
+        ));
+    }
 }
 
 /// What the rules now write differently about an object that already existed,

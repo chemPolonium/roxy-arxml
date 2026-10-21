@@ -66,6 +66,10 @@ export function isCatalogKind(kind: Kind): boolean {
   return kind === "Unit" || kind === "CompuMethod";
 }
 
+export function isGeneratedKind(kind: Kind): boolean {
+  return kind === "Interface" || kind === "DataElement" || kind === "DataType";
+}
+
 export function kindLabel(kind: Kind): string {
   switch (kind) {
     case "Ecu":

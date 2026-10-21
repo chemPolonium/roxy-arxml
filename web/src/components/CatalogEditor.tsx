@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import type { CompuMethod, CompuMethodCategory, Key, Snapshot, Unit } from "../types";
+import { SearchSelect } from "./SearchSelect";
 
 interface Props {
   kind: "Unit" | "CompuMethod";
@@ -127,12 +128,18 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
             </label>
             <label className="field">
               <span>Unit</span>
-              <select value={unitId} onChange={(e) => setUnitId((e.currentTarget as HTMLSelectElement).value)}>
-                <option value="">(none)</option>
-                {snapshot.comm.units.map((item) => (
-                  <option value={item.id} key={item.id}>{item.display_name}</option>
-                ))}
-              </select>
+              <SearchSelect
+                value={unitId}
+                onChange={setUnitId}
+                placeholder="(none)"
+                options={[
+                  { value: "", label: "(none)" },
+                  ...snapshot.comm.units.map((item) => ({
+                    value: String(item.id),
+                    label: item.display_name,
+                  })),
+                ]}
+              />
             </label>
             {category !== "TextTable" && (
               <>

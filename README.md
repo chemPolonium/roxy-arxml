@@ -113,13 +113,26 @@ System Composer 中建立；导出报告的信息行 `RXA-3212` 会说明这一�
 内置示例矩阵刻意覆盖完整功能面：44 个全局唯一命名的 Signal、10 个 Frame/PDU、6 个 ECU、4 个 Network（CAN、CAN FD、Ethernet）、4 个 Signal Group，以及独立的 Unit / CompuMethod 目录。它同时包含 Standard / Extended CAN ID、24 字节 CAN FD 帧、Ethernet 帧、LINEAR 和 TEXTTABLE 编码，生成时保持 0 warnings。
 
 页面表格支持按列排序和文本过滤；右侧 `PROPERTIES` 显示所选对象的详情，引用项和
-`Used by` 列表均可点击跳转，能指向另一个对象的名称也显示为链接。Data Type 的属性面板
-同时列出 Unit、Compu method 和 `Derived From` 的源信号链接。Data Element 的 Name、Type、
-Note 可直接在属性面板编辑；改动标记为 Modified，重新生成时以 Kept 行保留。Sender、Rules 的 PDU
+`Used by` 列表均可点击跳转，能指向另一个对象的名称也显示为链接。
+
+AUTOSAR 中给人看的说明用 `DESC`（`MULTI-LANGUAGE-OVERVIEW-PARAGRAPH`，语言段落如 `L-2`），
+`LONG-NAME` 是人类可读名称，`ANNOTATIONS` 用于结构化/工具特定附加信息。本工具在 Properties
+的 `Description` 中编辑 Ecu、Network、Frame、PDU、Signal、Signal Group、Interface、Data Element
+和 Data Type 的说明，写出为 `<DESC><L-2 L="FOR-ALL">…</L-2></DESC>`；导入时读取 `DESC` 的
+`L-2`/`L-4` 文本。修改生成对象的 Description 会同时标记其手工编辑，重新生成后保留。
+
+Data Type 的属性面板
+同时列出 Unit、Compu method 和 `Derived From` 的源信号链接。Interface、Data Element 和
+Data Type 都可以从属性面板 `Edit`：Interface 可改名，Data Element 可改 Name、owner Interface、
+Type 和 Note，Data Type 可改 Name、Base type、Unit、Factor 和 Offset。Data Element 的字段也
+可直接在属性面板内联编辑；这些手工改动在重新生成时以 Kept 行保留。Sender、Rules 的 PDU
 选择、ECU 导出范围和 Signal Group 成员等多选用下拉按钮加勾选清单，不铺开成大列表。
 ECU 编辑页包含 `Networks` 归属，Network 编辑页也包含 `ECUs` 成员，两边保存时同步更新；
 Signal Group 编辑页先选 `Members`，再选由成员 PDU 推导出的 `Senders`。Signal 编辑页按
 `Placement` / `Encoding` / `Relations` 分组，PDU 的属性面板列出可点击的 `Signals`。
+长对象列表（PDU、Frame、Interface、Data Type、Compu Method、Unit 等）使用按名称排序、
+可输入筛选的单选下拉；多选清单（PDU 范围、Sender/Receiver、ECU 导出范围等）超过 8 项时
+也提供同样的筛选框。
 
 `Communication Matrix` 页按 `Frame_ECU_Relation` 把通信摊成 ECU × ECU 网格：行是发送方，
 列是接收方，蓝色信封格显示该方向上的 Frame 数量。Frame 的接收方来自它承载的 PDU 的接收方
@@ -390,6 +403,10 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | POST | `/api/matrix/delete` | 删除矩阵对象 |
 | POST | `/api/matrix/create` | 新建矩阵对象 |
 | POST | `/api/matrix/update` | 修改矩阵对象字段 |
+| POST | `/api/element/update` | 修改生成的数据元素（名称、接口、类型、备注） |
+| POST | `/api/interface/update` | 重命名生成的接口 |
+| POST | `/api/data-type/update` | 修改生成的数据类型（名称、基础类型、单位、缩放） |
+| POST | `/api/description` | 修改任一对象的 AUTOSAR DESC 说明 |
 
 所有会改变工程的操作返回新的完整快照，前端不需要自行推测变更结果。
 

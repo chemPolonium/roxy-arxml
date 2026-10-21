@@ -558,6 +558,10 @@ impl<'a> Reader<'a> {
                 id: group_id,
                 name,
             });
+            comm.set_description(
+                Key::new(Kind::SignalGroup, group_id),
+                desc(node).as_deref(),
+            );
             comm.replace_group_members(group_id, &members);
             read += 1;
         }

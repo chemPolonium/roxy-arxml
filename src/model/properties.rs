@@ -27,6 +27,7 @@ pub enum Field {
     ElementName(u32),
     ElementComment(u32),
     ElementType(u32),
+    Description(Key),
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -86,10 +87,41 @@ pub fn properties(project: &Project, key: Key) -> Vec<Group> {
         Kind::CompuMethod => compu_method_properties(project, CompuMethodId(key.id)),
         Kind::Rule => rules_properties(project),
     };
+    if description_kind(key.kind) {
+        groups.insert(
+            0,
+            Group::new(
+                "Description",
+                vec![
+                    Row::new(
+                        "AUTOSAR DESC",
+                        Value::Text(project.description(key).unwrap_or("").to_string()),
+                    )
+                    .field(Field::Description(key))
+                    .tip("Human-readable explanation written as DESC/L-2 in ARXML. It is not the LONG-NAME."),
+                ],
+            ),
+        );
+    }
     if let Some(group) = why_group(project, key) {
         groups.push(group);
     }
     groups
+}
+
+fn description_kind(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Ecu
+            | Kind::Network
+            | Kind::Frame
+            | Kind::Pdu
+            | Kind::Signal
+            | Kind::SignalGroup
+            | Kind::Interface
+            | Kind::DataElement
+            | Kind::DataType
+    )
 }
 
 /// Everything the generation report and the diagnostics say about one object.
@@ -352,9 +384,6 @@ fn signal_properties(project: &Project, id: IsignalId) -> Vec<Group> {
             "Duplicate of",
             Value::Text("same signal name appears twice in the matrix".into()),
         ));
-    }
-    if let Some(comment) = &signal.comment {
-        generated.push(Row::new("Comment", Value::Text(comment.clone())));
     }
 
     vec![

@@ -1,10 +1,12 @@
 import type {
   CompuMethod,
   CreateResponse,
+  DataTypeEdit,
   ElementEdit,
   FileResponse,
   ExportReport,
   InspectResponse,
+  InterfaceEdit,
   Kind,
   MatrixEdit,
   MatrixReport,
@@ -60,6 +62,12 @@ export const api = {
     post<Snapshot>("/api/matrix/update", { kind, id, edit }),
   updateElement: (id: number, edit: ElementEdit) =>
     post<Snapshot>("/api/element/update", { id, ...edit }),
+  updateInterface: (edit: InterfaceEdit) =>
+    post<Snapshot>("/api/interface/update", edit),
+  updateDataType: (edit: DataTypeEdit) =>
+    post<Snapshot>("/api/data-type/update", edit),
+  updateDescription: (kind: Kind, id: number, text: string) =>
+    post<Snapshot>("/api/description", { kind, id, text }),
   deleteObject: (kind: Kind, id: number) =>
     post<Snapshot>("/api/matrix/delete", { kind, id }),
   saveUnit: (unit: Omit<Unit, "id"> & { id?: number }) =>

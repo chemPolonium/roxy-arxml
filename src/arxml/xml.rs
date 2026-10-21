@@ -190,10 +190,8 @@ pub(crate) fn references(node: Node, tag: &str) -> Vec<String> {
         .collect()
 }
 
-/// `DESC/L-2` or `LONG-NAME/L-4`, which is where a matrix puts a comment.
-pub(crate) fn comment(node: Node) -> Option<String> {
-    ["DESC", "LONG-NAME"]
-        .iter()
+fn paragraph(node: Node, tags: &[&str]) -> Option<String> {
+    tags.iter()
         .find_map(|wrapper| node.children().find(|child| child.has_tag_name(*wrapper)))
         .and_then(|wrapper| {
             // Pretty-printed files put whitespace between DESC and L-2; only the
@@ -204,4 +202,14 @@ pub(crate) fn comment(node: Node) -> Option<String> {
                 .find_map(|line| line.text().map(|text| text.trim().to_string()))
         })
         .filter(|text| !text.is_empty())
+}
+
+/// `DESC/L-2` only: the human-readable explanation of an object.
+pub(crate) fn desc(node: Node) -> Option<String> {
+    paragraph(node, &["DESC"])
+}
+
+/// `DESC/L-2` or `LONG-NAME/L-4`, where a matrix may put signal commentary.
+pub(crate) fn comment(node: Node) -> Option<String> {
+    paragraph(node, &["DESC", "LONG-NAME"])
 }

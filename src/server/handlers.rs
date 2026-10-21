@@ -9,10 +9,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use super::{
-    AppState, CatalogId, CompuMethodEdit, CreateRequest, CreateResponse, ElementEdit,
-    ExportEcusRequest, FileResponse, ImportRequest, InspectRequest, InspectResponse,
-    ObjectRequest, PlanResponse, RenameRequest, RuleOptionsResponse, RuleSection, RulesRequest,
-    Snapshot, TypeIdsRequest, TypeNameRequest, UnitEdit, UpdateRequest,
+    AppState, CatalogId, CompuMethodEdit, CreateRequest, CreateResponse, DataTypeEdit,
+    DescriptionEdit, ElementEdit, ExportEcusRequest, FileResponse, ImportRequest, InspectRequest,
+    InspectResponse, InterfaceEdit, ObjectRequest, PlanResponse, RenameRequest,
+    RuleOptionsResponse, RuleSection, RulesRequest, Snapshot, TypeIdsRequest, TypeNameRequest,
+    UnitEdit, UpdateRequest,
 };
 use crate::model::{
     CompuMethod, CompuMethodId, Diagnostic, EcuId, Phase, Project, Severity, Stage, Unit, UnitId,
@@ -384,7 +385,78 @@ pub async fn update_element(
         request.id,
         request.name.as_deref(),
         request.data_type,
+        request.interface,
         request.comment.as_deref(),
+    )
+    .map_err(ApiError::bad)?;
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn update_description(
+    State(state): State<AppState>,
+    Json(request): Json<DescriptionEdit>,
+) -> ApiResult<Json<Snapshot>> {
+    let key = model::Key::new(request.kind, request.id);
+    let mut project = state.project.write().await;
+    if request.kind == model::Kind::Rule || project.describe(key).is_none() {
+        return Err(ApiError::bad("That object is no longer in the model."));
+    }
+    let before = project.clone();
+    let text = request.text.trim().to_string();
+    let text = (!text.is_empty()).then_some(text);
+    match key.kind {
+        model::Kind::Interface => {
+            if let Some(interface) = project.model.interfaces.iter_mut().find(|item| item.id.get() == key.id) {
+                interface.comment = text;
+                interface.edited = true;
+            }
+        }
+        model::Kind::DataType => {
+            if let Some(data_type) = project.model.types.iter_mut().find(|item| item.id.get() == key.id) {
+                data_type.comment = text;
+                data_type.edited = true;
+            }
+        }
+        model::Kind::DataElement => {
+            if let Some(element) = project.model.elements.iter_mut().find(|item| item.id.get() == key.id) {
+                element.comment = text;
+                element.status = model::GenStatus::Modified;
+            }
+        }
+        _ => project.comm.set_description(key, text.as_deref()),
+    }
+    project.dirty = true;
+    project.touch();
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn update_interface(
+    State(state): State<AppState>,
+    Json(request): Json<InterfaceEdit>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    model::edit_interface(&mut project, request.id, &request.name).map_err(ApiError::bad)?;
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn update_data_type(
+    State(state): State<AppState>,
+    Json(request): Json<DataTypeEdit>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    model::edit_data_type(
+        &mut project,
+        request.id,
+        &request.name,
+        &request.base_type,
+        request.unit.as_deref(),
+        request.factor,
+        request.offset,
     )
     .map_err(ApiError::bad)?;
     state.remember(before).await;
@@ -625,7 +697,12 @@ pub async fn delete_object(
 ) -> Json<Snapshot> {
     let mut project = state.project.write().await;
     let before = project.clone();
-    matrix::delete(&mut project, model::Key::new(request.kind, request.id));
+    let key = model::Key::new(request.kind, request.id);
+    matrix::delete(&mut project, key);
+    project
+        .comm
+        .descriptions
+        .retain(|description| description.object != key);
     model::sync_encoding_catalog(&mut project);
     state.remember(before).await;
     Json(state.snapshot(&project).await)

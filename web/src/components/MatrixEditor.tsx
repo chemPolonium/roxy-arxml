@@ -13,6 +13,7 @@ import type {
   Snapshot,
 } from "../types";
 import { Checklist } from "./Checklist";
+import { SearchSelect } from "./SearchSelect";
 import { formatBitRate } from "../pages";
 
 interface Props {
@@ -739,10 +740,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               <h3 className="frame-section-title span-2">Placement</h3>
               <label className="field">
                 <span>PDU</span>
-                <select
+                <SearchSelect
                   value={pduId}
-                  onChange={(event) => {
-                    const value = (event.currentTarget as HTMLSelectElement).value;
+                  onChange={(value) => {
                     setPduId(value);
                     const nextPdu = snapshot.comm.pdus.find(
                       (item) => item.id === idOf(value),
@@ -754,18 +754,14 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       current.filter((id) => allowed.includes(id)),
                     );
                   }}
-                >
-                  {snapshot.comm.pdus
+                  placeholder="Select PDU…"
+                  options={snapshot.comm.pdus
                     .filter(
                       (item) =>
                         item.kind !== "Container" && item.kind !== "Multiplexed",
                     )
-                    .map((item) => (
-                      <option value={item.id} key={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                </select>
+                    .map((item) => ({ value: String(item.id), label: item.name }))}
+                />
               </label>
               <label className="field">
                 <span>Byte order</span>
@@ -869,17 +865,18 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               </label>
               <div className="field span-2">
                 <span>Compu method</span>
-                <select
+                <SearchSelect
                   value={compuMethodId}
-                  onChange={(event) => setCompuMethodId(event.currentTarget.value)}
-                >
-                  <option value="">Raw (factor 1, offset 0)</option>
-                  {snapshot.comm.compu_methods.map((method) => (
-                    <option value={method.id} key={method.id}>
-                      {method.name} · {method.category}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setCompuMethodId}
+                  placeholder="Raw (factor 1, offset 0)"
+                  options={[
+                    { value: "", label: "Raw (factor 1, offset 0)" },
+                    ...snapshot.comm.compu_methods.map((method) => ({
+                      value: String(method.id),
+                      label: `${method.name} · ${method.category}`,
+                    })),
+                  ]}
+                />
                 {chosenMethod ? (
                   <div className="mapping-summary">
                     <strong>{chosenMethod.name}</strong>
@@ -1091,10 +1088,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   {pdu?.container == null && pdu?.multiplexed_parent == null && (
                   <label className="field">
                     <span>Frame</span>
-                    <select
+                    <SearchSelect
                       value={frameId}
-                      onChange={(event) => {
-                        const value = (event.currentTarget as HTMLSelectElement).value;
+                      onChange={(value) => {
                         setFrameId(value);
                         const parent = snapshot.comm.frames.find(
                           (item) => item.id === idOf(value),
@@ -1104,16 +1100,14 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                           current.filter((id) => allowed.includes(id)),
                         );
                       }}
-                    >
-                      <option value="">(none)</option>
-                      {snapshot.comm.frames
-                        .filter((item) => pduKind !== "Container" || item.can_fd)
-                        .map((item) => (
-                          <option value={item.id} key={item.id}>
-                            {item.name}
-                          </option>
-                        ))}
-                    </select>
+                      placeholder="Select frame…"
+                      options={[
+                        { value: "", label: "(none)" },
+                        ...snapshot.comm.frames
+                          .filter((item) => pduKind !== "Container" || item.can_fd)
+                          .map((item) => ({ value: String(item.id), label: item.name })),
+                      ]}
+                    />
                     {pduKind === "Container" && (
                       <span className="inline-note">
                         A ContainerIPdu needs a CAN FD frame.
@@ -1308,19 +1302,18 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       </label>
                       <label className="field">
                         <span>Selector signal</span>
-                        <select
+                        <SearchSelect
                           value={selectorSignal}
-                          onChange={(event) =>
-                            setSelectorSignal(event.currentTarget.value)
-                          }
-                        >
-                          <option value="">(none)</option>
-                          {selectorCandidates.map((signal) => (
-                            <option value={signal.id} key={signal.id}>
-                              {signal.name}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setSelectorSignal}
+                          placeholder="Select selector signal…"
+                          options={[
+                            { value: "", label: "(none)" },
+                            ...selectorCandidates.map((signal) => ({
+                              value: String(signal.id),
+                              label: signal.name,
+                            })),
+                          ]}
+                        />
                       </label>
                       <div className="field span-2">
                         <span>Parts</span>
@@ -1658,10 +1651,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               <h3 className="frame-section-title">Content</h3>
               <div className="field span-2">
                 <span>PDU / Frame Mapping</span>
-                <select
+                <SearchSelect
                   value={framePduId}
-                  onChange={(event) => {
-                    const value = (event.currentTarget as HTMLSelectElement).value;
+                  onChange={(value) => {
                     setFramePduId(value);
                     const next = snapshot.comm.pdus.find(
                       (item) => item.id === idOf(value),
@@ -1670,21 +1662,26 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     setLeftPick("");
                     setRightPick("");
                   }}
-                >
-                  <option value="">(no PDU)</option>
-                  {snapshot.comm.pdus
-                    .filter(
-                      (item) =>
-                        item.container == null && item.multiplexed_parent == null,
-                    )
-                    .map((item) => (
-                      <option value={item.id} key={item.id}>
-                        {item.name}
-                        {item.kind === "Container" ? " (container)" : ""}
-                        {item.kind === "Multiplexed" ? " (multiplexed)" : ""}
-                      </option>
-                    ))}
-                </select>
+                  placeholder="Select PDU…"
+                  options={[
+                    { value: "", label: "(no PDU)" },
+                    ...snapshot.comm.pdus
+                      .filter(
+                        (item) =>
+                          item.container == null && item.multiplexed_parent == null,
+                      )
+                      .map((item) => ({
+                        value: String(item.id),
+                        label: `${item.name}${
+                          item.kind === "Container"
+                            ? " (container)"
+                            : item.kind === "Multiplexed"
+                              ? " (multiplexed)"
+                              : ""
+                        }`,
+                      })),
+                  ]}
+                />
                 {selectedPdu ? (
                   <div className="mapping-summary">
                     <strong>{selectedPdu.name}</strong>

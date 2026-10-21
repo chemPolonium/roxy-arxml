@@ -1087,13 +1087,18 @@ impl<'a> MatrixWriter<'a> {
         for network in self.comm.networks.clone() {
             let short = self.network_short[&network.id].clone();
             let ethernet = network.medium.eq_ignore_ascii_case("Ethernet");
+            let description = self
+                .comm
+                .description(Key::new(Kind::Network, network.id))
+                .map(|text| description_xml(text, "  "))
+                .unwrap_or_default();
             let mut cluster = if ethernet {
                 format!(
-                    "<ETHERNET-CLUSTER>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <ETHERNET-CLUSTER-VARIANTS>\n    <ETHERNET-CLUSTER-CONDITIONAL>\n"
+                    "<ETHERNET-CLUSTER>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <ETHERNET-CLUSTER-VARIANTS>\n    <ETHERNET-CLUSTER-CONDITIONAL>\n"
                 )
             } else {
                 format!(
-                    "<CAN-CLUSTER>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <CAN-CLUSTER-VARIANTS>\n    <CAN-CLUSTER-CONDITIONAL>\n"
+                    "<CAN-CLUSTER>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <CAN-CLUSTER-VARIANTS>\n    <CAN-CLUSTER-CONDITIONAL>\n"
                 )
             };
             let triggerings: Vec<String> = self
@@ -1298,9 +1303,15 @@ impl<'a> MatrixWriter<'a> {
             let short = self.pdu_short[&pdu.id].clone();
             if pdu.kind == PduKind::Container {
                 let mut xml = format!(
-                    "<CONTAINER-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <LENGTH>{}</LENGTH>\n",
-                    pdu.length
+                    "<CONTAINER-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n"
                 );
+                if let Some(text) = self
+                    .comm
+                    .description(Key::new(Kind::Pdu, pdu.id))
+                {
+                    xml.push_str(&description_xml(text, "  "));
+                }
+                let _ = writeln!(xml, "  <LENGTH>{}</LENGTH>", pdu.length);
                 let contained = self.comm.container_mappings(pdu.id);
                 if !contained.is_empty() {
                     xml.push_str("  <CONTAINED-PDU-TRIGGERING-REFS>\n");
@@ -1329,9 +1340,15 @@ impl<'a> MatrixWriter<'a> {
             }
             if pdu.kind == PduKind::Multiplexed {
                 let mut xml = format!(
-                    "<MULTIPLEXED-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <LENGTH>{}</LENGTH>\n",
-                    pdu.length
+                    "<MULTIPLEXED-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n"
                 );
+                if let Some(text) = self
+                    .comm
+                    .description(Key::new(Kind::Pdu, pdu.id))
+                {
+                    xml.push_str(&description_xml(text, "  "));
+                }
+                let _ = writeln!(xml, "  <LENGTH>{}</LENGTH>", pdu.length);
                 let parts: Vec<_> = self
                     .comm
                     .multiplexed_parts(pdu.id)
@@ -1391,9 +1408,15 @@ impl<'a> MatrixWriter<'a> {
                 continue;
             }
             let mut xml = format!(
-                "<I-SIGNAL-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <LENGTH>{}</LENGTH>\n",
-                pdu.length
+                "<I-SIGNAL-I-PDU>\n  <SHORT-NAME>{short}</SHORT-NAME>\n"
             );
+            if let Some(text) = self
+                .comm
+                .description(Key::new(Kind::Pdu, pdu.id))
+            {
+                xml.push_str(&description_xml(text, "  "));
+            }
+            let _ = writeln!(xml, "  <LENGTH>{}</LENGTH>", pdu.length);
             if let Some(mapping) = self.comm.contained_mapping(pdu.id).cloned()
                 && let Some(container) = self.comm.pdu(mapping.container)
             {
@@ -1556,9 +1579,15 @@ impl<'a> MatrixWriter<'a> {
                 "CAN-FRAME"
             };
             let mut xml = format!(
-                "<{tag}>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <FRAME-LENGTH>{}</FRAME-LENGTH>\n",
-                frame.length
+                "<{tag}>\n  <SHORT-NAME>{short}</SHORT-NAME>\n"
             );
+            if let Some(text) = self
+                .comm
+                .description(Key::new(Kind::Frame, frame.id))
+            {
+                xml.push_str(&description_xml(text, "  "));
+            }
+            let _ = writeln!(xml, "  <FRAME-LENGTH>{}</FRAME-LENGTH>", frame.length);
             if let Some(pdu_id) = self.frame_pdu.get(&frame.id).copied()
                 && (tag == "CAN-FRAME" || tag == "ETHERNET-FRAME")
                 && let Some(pdu_path) = self.pdu_paths.get(&pdu_id)
@@ -1673,6 +1702,12 @@ impl<'a> MatrixWriter<'a> {
                 .collect();
 
             let mut xml = format!("<ECU-INSTANCE>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
+            if let Some(text) = self
+                .comm
+                .description(Key::new(Kind::Ecu, ecu.id))
+            {
+                xml.push_str(&description_xml(text, "  "));
+            }
             if tx.is_some() || rx.is_some() {
                 xml.push_str("  <ASSOCIATED-COM-I-PDU-GROUP-REFS>\n");
                 for name in [tx, rx].into_iter().flatten() {

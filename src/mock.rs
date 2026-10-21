@@ -692,6 +692,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             networks,
             ecu_network_relations,
             ecu_vlan_memberships: vec![],
+            descriptions: vec![],
             frames,
             pdus: pdu_items,
             signals,

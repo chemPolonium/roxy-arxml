@@ -9,6 +9,7 @@ import { HelpPage } from "./components/HelpPage";
 import { ExportPreview } from "./components/ExportPreview";
 import { MatrixEditor } from "./components/MatrixEditor";
 import { CatalogEditor } from "./components/CatalogEditor";
+import { GeneratedEditor, type GeneratedEdit } from "./components/GeneratedEditor";
 import { Reports, reportHeadline, type BottomTab } from "./components/Reports";
 import { CommunicationMatrix } from "./components/CommunicationMatrix";
 import {
@@ -16,6 +17,7 @@ import {
   PAGES,
   countFor,
   isCatalogKind,
+  isGeneratedKind,
   isMatrixKind,
   kindLabel,
   nameOf,
@@ -405,6 +407,26 @@ export function App() {
     void run(() => api.updateElement(id, edit));
   };
 
+  const saveDescription = (key: Key, text: string) => {
+    void run(() => api.updateDescription(key.kind, key.id, text));
+  };
+
+  const saveGenerated = async (payload: GeneratedEdit): Promise<string | null> => {
+    try {
+      const next =
+        payload.kind === "Interface"
+          ? await api.updateInterface(payload.edit)
+          : payload.kind === "DataElement"
+            ? await api.updateElement(payload.edit.id, payload.edit)
+            : await api.updateDataType(payload.edit);
+      setSnapshot(next);
+      setSelected({ kind: payload.kind, id: payload.edit.id });
+      return null;
+    } catch (reason) {
+      return reason instanceof Error ? reason.message : String(reason);
+    }
+  };
+
   const saveMatrixEdit = async (edit: MatrixEdit): Promise<string | null> => {    if (!editor) return "The matrix form is not open.";
     try {
       if (editor.editKey == null) {
@@ -774,6 +796,7 @@ export function App() {
           types={snapshot.model.types.map((type) => ({ id: type.id, name: type.name }))}
           busy={busy}
           onElementEdit={saveElement}
+          onDescriptionEdit={saveDescription}
           onSelect={focusObject}
           onEdit={(key) => setEditor({ kind: key.kind, editKey: key })}
           onRename={renameSelected}
@@ -791,7 +814,16 @@ export function App() {
         onSelect={focusObject}
       />
       {editor && (
-        isCatalogKind(editor.kind) ? (
+        isGeneratedKind(editor.kind) ? (
+          <GeneratedEditor
+            key={`${editor.kind}-${editor.editKey?.id ?? "new"}`}
+            kind={editor.kind as "Interface" | "DataElement" | "DataType"}
+            editKey={editor.editKey}
+            snapshot={snapshot}
+            onClose={() => setEditor(null)}
+            onSave={saveGenerated}
+          />
+        ) : isCatalogKind(editor.kind) ? (
           <CatalogEditor
             key={`${editor.kind}-${editor.editKey?.id ?? "new"}`}
             kind={editor.kind === "Unit" ? "Unit" : "CompuMethod"}

@@ -33,6 +33,233 @@ fn add_door_twins(project: &mut Project) -> [IsignalId; 2] {
     ids
 }
 
+/// Interface names, type fields and an element's owner are interface-model
+/// decisions; regeneration must keep them and say so.
+#[test]
+fn hand_edited_interfaces_types_and_element_owners_survive_regeneration() {
+    let mut project = sample();
+    apply_generation(&mut project);
+    let from = project
+        .model
+        .interfaces
+        .iter()
+        .max_by_key(|interface| interface.elements.len())
+        .map(|interface| interface.id)
+        .expect("an interface with elements");
+    let to = project
+        .model
+        .interfaces
+        .iter()
+        .find(|interface| interface.id != from && !interface.elements.is_empty())
+        .map(|interface| interface.id)
+        .expect("a second interface with elements");
+    let to_name = project.model.interface(to).unwrap().name.clone();
+    let element_id = project.model.interface(from).unwrap().elements[0];
+    let source = project.model.element(element_id).unwrap().source_signal;
+    let type_id = project.model.element(element_id).unwrap().data_type.unwrap();
+
+    edit_interface(&mut project, from.get(), "HandPickedInterface").unwrap();
+    edit_data_type(
+        &mut project,
+        type_id.get(),
+        "HandPickedType",
+        "uint64",
+        Some("rpm"),
+        2.0,
+        1.0,
+    )
+    .unwrap();
+    edit_element(
+        &mut project,
+        element_id.get(),
+        None,
+        None,
+        Some(to.get()),
+        Some("Moved by hand"),
+    )
+    .unwrap();
+
+    let report = apply_generation(&mut project);
+    let interface = project
+        .model
+        .interfaces
+        .iter()
+        .find(|interface| interface.name == "HandPickedInterface")
+        .expect("the edited interface");
+    let target = project
+        .model
+        .interfaces
+        .iter()
+        .find(|interface| interface.name == to_name)
+        .expect("the target interface");
+    let moved = project
+        .model
+        .elements
+        .iter()
+        .find(|element| element.source_signal == source)
+        .expect("the moved element");
+    assert_eq!(moved.interface_id, target.id);
+    assert_eq!(moved.note.as_deref(), Some("Moved by hand"));
+    let data_type = moved
+        .data_type
+        .and_then(|id| project.model.data_type(id))
+        .expect("the edited type");
+    assert_eq!(data_type.name, "HandPickedType");
+    assert_eq!(data_type.impl_type, "uint64");
+    assert_eq!(data_type.unit.as_deref(), Some("rpm"));
+    assert_eq!(data_type.factor, Some(2.0));
+    assert_eq!(data_type.offset, Some(1.0));
+    assert!(data_type.edited);
+    assert!(interface.edited);
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-2205"
+                && line.object == Some(Key::new(Kind::Interface, interface.id))),
+        "the kept interface has to be reported: {:?}",
+        codes(&report)
+    );
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-2205"
+                && line.object == Some(Key::new(Kind::DataType, data_type.id))),
+        "the kept data type has to be reported: {:?}",
+        codes(&report)
+    );
+}
+
+#[test]
+fn hand_edited_descriptions_survive_regeneration() {
+    let mut project = sample();
+    apply_generation(&mut project);
+    let interface = project.model.interfaces[0].id;
+    let element = project.model.interface(interface).unwrap().elements[0];
+    let source = project.model.element(element).unwrap().source_signal;
+    let type_id = project.model.element(element).unwrap().data_type.unwrap();
+    let interface_name = project.model.interface(interface).unwrap().name.clone();
+    let type_name = project.model.data_type(type_id).unwrap().name.clone();
+    project
+        .model
+        .interfaces
+        .iter_mut()
+        .find(|item| item.id == interface)
+        .unwrap()
+        .comment = Some("Interface description".into());
+    project
+        .model
+        .interfaces
+        .iter_mut()
+        .find(|item| item.id == interface)
+        .unwrap()
+        .edited = true;
+    project.model.element_mut(element).unwrap().comment = Some("Element description".into());
+    project.model.element_mut(element).unwrap().status = GenStatus::Modified;
+    project
+        .model
+        .types
+        .iter_mut()
+        .find(|item| item.id == type_id)
+        .unwrap()
+        .comment = Some("Type description".into());
+    project
+        .model
+        .types
+        .iter_mut()
+        .find(|item| item.id == type_id)
+        .unwrap()
+        .edited = true;
+
+    apply_generation(&mut project);
+    let interface = project
+        .model
+        .interfaces
+        .iter()
+        .find(|item| item.name == interface_name)
+        .expect("the kept interface");
+    assert_eq!(interface.comment.as_deref(), Some("Interface description"));
+    let element = project
+        .model
+        .elements
+        .iter()
+        .find(|item| item.source_signal == source)
+        .expect("the kept element");
+    assert_eq!(element.comment.as_deref(), Some("Element description"));
+    let data_type = project
+        .model
+        .types
+        .iter()
+        .find(|item| item.name == type_name)
+        .expect("the kept type");
+    assert_eq!(data_type.comment.as_deref(), Some("Type description"));
+}
+
+#[test]
+fn generated_type_edits_are_validated() {
+    let mut project = sample();
+    apply_generation(&mut project);
+    let element = project
+        .model
+        .elements
+        .iter()
+        .find(|element| {
+            element
+                .source_signal
+                .and_then(|id| project.comm.signal(id))
+                .is_some_and(|signal| signal.length > 8)
+        })
+        .expect("a signal wider than one byte");
+    let type_id = element.data_type.unwrap();
+    assert!(
+        edit_data_type(
+            &mut project,
+            type_id.get(),
+            "TooNarrow",
+            "uint8",
+            None,
+            1.0,
+            0.0,
+        )
+        .is_err(),
+        "a type cannot become narrower than its source signal"
+    );
+    assert!(
+        edit_data_type(
+            &mut project,
+            type_id.get(),
+            "ZeroFactor",
+            "uint64",
+            None,
+            0.0,
+            0.0,
+        )
+        .is_err(),
+        "a zero factor is not a scaling"
+    );
+    let other_name = project
+        .model
+        .types
+        .iter()
+        .find(|data_type| data_type.id != type_id)
+        .map(|data_type| data_type.name.clone())
+        .unwrap();
+    assert!(
+        edit_data_type(
+            &mut project,
+            type_id.get(),
+            &other_name,
+            "uint64",
+            None,
+            1.0,
+            0.0,
+        )
+        .is_err(),
+        "type names are unique in the package"
+    );
+}
+
 #[test]
 fn the_sample_generates_without_warnings() {
     let mut project = mock::sample(None);

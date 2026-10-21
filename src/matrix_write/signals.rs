@@ -254,8 +254,13 @@ impl<'a> MatrixWriter<'a> {
                 ));
                 continue;
             }
+            let description = self
+                .comm
+                .description(Key::new(Kind::SignalGroup, group.id))
+                .map(|text| description_xml(text, "  "))
+                .unwrap_or_default();
             let xml = format!(
-                "<I-SIGNAL-GROUP>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <I-SIGNAL-REFS>\n{refs}  </I-SIGNAL-REFS>\n</I-SIGNAL-GROUP>"
+                "<I-SIGNAL-GROUP>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <I-SIGNAL-REFS>\n{refs}  </I-SIGNAL-REFS>\n</I-SIGNAL-GROUP>"
             );
             self.tree.push(&["Matrix", "SignalGroups"], xml);
             self.written_groups += 1;

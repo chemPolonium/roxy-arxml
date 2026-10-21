@@ -445,10 +445,16 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
         let implementation_path =
             format!("{}/ImplementationDataTypes/{}", writer.base(), name);
         if application {
+            let description = description_xml(
+                project,
+                Key::new(Kind::DataType, data_type.id),
+                "        ",
+            );
             let _ = write!(
                 appl_body,
-                "      <APPLICATION-PRIMITIVE-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>VALUE</CATEGORY>\n        <SW-DATA-DEF-PROPS>\n          <SW-DATA-DEF-PROPS-VARIANTS>\n            <SW-DATA-DEF-PROPS-CONDITIONAL>\n              <SW-ADDR-METHOD-REF DEST=\"SW-ADDR-METHOD\">{}/VAR</SW-ADDR-METHOD-REF>\n              <SW-CALIBRATION-ACCESS>NOT-ACCESSIBLE</SW-CALIBRATION-ACCESS>\n              {}\n              {}\n            </SW-DATA-DEF-PROPS-CONDITIONAL>\n          </SW-DATA-DEF-PROPS-VARIANTS>\n        </SW-DATA-DEF-PROPS>\n      </APPLICATION-PRIMITIVE-DATA-TYPE>",
+                "      <APPLICATION-PRIMITIVE-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <CATEGORY>VALUE</CATEGORY>\n        <SW-DATA-DEF-PROPS>\n          <SW-DATA-DEF-PROPS-VARIANTS>\n            <SW-DATA-DEF-PROPS-CONDITIONAL>\n              <SW-ADDR-METHOD-REF DEST=\"SW-ADDR-METHOD\">{}/VAR</SW-ADDR-METHOD-REF>\n              <SW-CALIBRATION-ACCESS>NOT-ACCESSIBLE</SW-CALIBRATION-ACCESS>\n              {}\n              {}\n            </SW-DATA-DEF-PROPS-CONDITIONAL>\n          </SW-DATA-DEF-PROPS-VARIANTS>\n        </SW-DATA-DEF-PROPS>\n      </APPLICATION-PRIMITIVE-DATA-TYPE>",
                 escape(&name),
+                description,
                 escape(&addr),
                 compu
                     .as_ref()
@@ -647,10 +653,16 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
                 &element.name,
                 &element_name,
             );
+            let description = description_xml(
+                project,
+                Key::new(Kind::DataElement, element.id),
+                "          ",
+            );
             let _ = write!(
                 elements,
-                "        <VARIABLE-DATA-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n          <CATEGORY>VALUE</CATEGORY>\n          <SW-DATA-DEF-PROPS>\n            <SW-DATA-DEF-PROPS-VARIANTS>\n              <SW-DATA-DEF-PROPS-CONDITIONAL>\n                <SW-ADDR-METHOD-REF DEST=\"SW-ADDR-METHOD\">{}/VAR</SW-ADDR-METHOD-REF>\n                <SW-CALIBRATION-ACCESS>READ-ONLY</SW-CALIBRATION-ACCESS>\n                <SW-IMPL-POLICY>STANDARD</SW-IMPL-POLICY>\n              </SW-DATA-DEF-PROPS-CONDITIONAL>\n            </SW-DATA-DEF-PROPS-VARIANTS>\n          </SW-DATA-DEF-PROPS>\n          <TYPE-TREF DEST=\"{dest}\">{}</TYPE-TREF>\n        </VARIABLE-DATA-PROTOTYPE>",
+                "        <VARIABLE-DATA-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <CATEGORY>VALUE</CATEGORY>\n          <SW-DATA-DEF-PROPS>\n            <SW-DATA-DEF-PROPS-VARIANTS>\n              <SW-DATA-DEF-PROPS-CONDITIONAL>\n                <SW-ADDR-METHOD-REF DEST=\"SW-ADDR-METHOD\">{}/VAR</SW-ADDR-METHOD-REF>\n                <SW-CALIBRATION-ACCESS>READ-ONLY</SW-CALIBRATION-ACCESS>\n                <SW-IMPL-POLICY>STANDARD</SW-IMPL-POLICY>\n              </SW-DATA-DEF-PROPS-CONDITIONAL>\n            </SW-DATA-DEF-PROPS-VARIANTS>\n          </SW-DATA-DEF-PROPS>\n          <TYPE-TREF DEST=\"{dest}\">{}</TYPE-TREF>\n        </VARIABLE-DATA-PROTOTYPE>",
                 escape(&element_name),
+                description,
                 escape(&addr),
                 escape(type_ref)
             );
@@ -677,10 +689,16 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
             &interface.name,
             &interface_name,
         );
+        let description = description_xml(
+            project,
+            Key::new(Kind::Interface, interface.id),
+            "        ",
+        );
         let _ = write!(
             interfaces,
-            "      <SENDER-RECEIVER-INTERFACE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <IS-SERVICE>false</IS-SERVICE>\n        <DATA-ELEMENTS>\n{}\n        </DATA-ELEMENTS>\n      </SENDER-RECEIVER-INTERFACE>",
+            "      <SENDER-RECEIVER-INTERFACE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <IS-SERVICE>false</IS-SERVICE>\n        <DATA-ELEMENTS>\n{}\n        </DATA-ELEMENTS>\n      </SENDER-RECEIVER-INTERFACE>",
             escape(&interface_name),
+            description,
             elements.trim_end()
         );
         written_interfaces += 1;
@@ -789,6 +807,18 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
             lines,
         },
     )
+}
+
+fn description_xml(project: &model::Project, key: Key, indent: &str) -> String {
+    project
+        .description(key)
+        .map(|text| {
+            format!(
+                "{indent}<DESC>\n{indent}  <L-2 L=\"FOR-ALL\">{}</L-2>\n{indent}</DESC>\n",
+                escape(text)
+            )
+        })
+        .unwrap_or_default()
 }
 
 /// The file name the export dialog offers.

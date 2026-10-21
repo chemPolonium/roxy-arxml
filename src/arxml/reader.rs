@@ -27,6 +27,7 @@ impl<'a> Reader<'a> {
                 name: short_name(node),
                 ethernet_mac,
             });
+            comm.set_description(Key::new(Kind::Ecu, id), desc(node).as_deref());
         }
         for (_, node) in self.nodes("CAN-CLUSTER") {
             // Vector writes the bit rate as SPEED, some tools as BAUDRATE.
@@ -47,6 +48,8 @@ impl<'a> Reader<'a> {
                 vlans: vec![],
                 physical_layer: None,
             });
+            let id = NetworkId(comm.networks.len() as u32 - 1);
+            comm.set_description(Key::new(Kind::Network, id), desc(node).as_deref());
         }
         for (path, node) in self.nodes("ETHERNET-CLUSTER") {
             let physical_layer = self.read_physical_layer(node, &path);
@@ -71,6 +74,8 @@ impl<'a> Reader<'a> {
                 vlans,
                 physical_layer,
             });
+            let id = NetworkId(comm.networks.len() as u32 - 1);
+            comm.set_description(Key::new(Kind::Network, id), desc(node).as_deref());
         }
         let mut frame_nodes = self.nodes("CAN-FRAME");
         frame_nodes.extend(self.nodes("ETHERNET-FRAME"));
@@ -92,6 +97,8 @@ impl<'a> Reader<'a> {
                 ethernet: is_ethernet.then(|| Self::read_ethernet_frame(*node)),
                 vlan_id: None,
             });
+            let id = FrameId(comm.frames.len() as u32 - 1);
+            comm.set_description(Key::new(Kind::Frame, id), desc(*node).as_deref());
         }
         for (_, node) in self.nodes("I-SIGNAL-I-PDU") {
             comm.pdus.push(Pdu {
@@ -102,6 +109,8 @@ impl<'a> Reader<'a> {
                 header_type: ContainerHeaderType::Short,
                 selector: None,
             });
+            let id = PduId(comm.pdus.len() as u32 - 1);
+            comm.set_description(Key::new(Kind::Pdu, id), desc(node).as_deref());
         }
         // The system description separates the logical signal from the network
         // signal. Several I-SIGNALs may name one SYSTEM-SIGNAL, which is fan-out;
@@ -129,6 +138,8 @@ impl<'a> Reader<'a> {
                 header_type,
                 selector: None,
             });
+            let id = PduId(comm.pdus.len() as u32 - 1);
+            comm.set_description(Key::new(Kind::Pdu, id), desc(*node).as_deref());
         }
         let multiplexed = self.nodes("MULTIPLEXED-I-PDU");
         for (_, node) in &multiplexed {
@@ -150,6 +161,8 @@ impl<'a> Reader<'a> {
                     signal: None,
                 }),
             });
+            let id = PduId(comm.pdus.len() as u32 - 1);
+            comm.set_description(Key::new(Kind::Pdu, id), desc(*node).as_deref());
         }
 
         let ecu_ids: HashMap<String, u32> = ids(&comm.ecus);

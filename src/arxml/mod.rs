@@ -33,8 +33,8 @@ mod xml;
 
 pub(crate) use xml::declared_base;
 pub(super) use xml::{
-    ancestor_cluster, ancestor_ecu, below, character_array, child_text, comment, index, number,
-    reference, references, short_name, unsupported_base_reason,
+    ancestor_cluster, ancestor_ecu, below, character_array, child_text, comment, desc, index,
+    number, reference, references, short_name, unsupported_base_reason,
 };
 
 /// Which file format a read pass came from. The model is the same; only the

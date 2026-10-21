@@ -30,6 +30,7 @@ export function Checklist({
   summary,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const [menuUp, setMenuUp] = useState(false);
   const [menuLimit, setMenuLimit] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -50,8 +51,20 @@ export function Checklist({
   const text =
     summary?.(selected, options) ??
     (names.length === 0 ? placeholder : names.join(", "));
+  const ordered = [...options].sort((left, right) =>
+    left.label.localeCompare(right.label, undefined, {
+      numeric: true,
+      sensitivity: "base",
+    }),
+  );
+  const needle = query.trim().toLocaleLowerCase();
+  const shown = needle
+    ? ordered.filter((option) => option.label.toLocaleLowerCase().includes(needle))
+    : ordered;
+  const searchable = options.length > 8;
 
   const toggle = () => {
+    if (!open) setQuery("");
     if (!open && root.current) {
       const rect = root.current.getBoundingClientRect();
       const inModal = rect.width > 0 && root.current.closest(".modal") != null;
@@ -90,7 +103,21 @@ export function Checklist({
           role="listbox"
           aria-multiselectable="true"
         >
-          {options.map((option) => (
+          {searchable && (
+            <input
+              className="search-select-input"
+              value={query}
+              placeholder="Filter by name…"
+              autoFocus
+              onInput={(event) =>
+                setQuery((event.currentTarget as HTMLInputElement).value)
+              }
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setOpen(false);
+              }}
+            />
+          )}
+          {shown.map((option) => (
             <label className="checklist-option" key={option.id}>
               <input
                 type="checkbox"
@@ -107,6 +134,9 @@ export function Checklist({
               {option.label}
             </label>
           ))}
+          {shown.length === 0 && (
+            <span className="search-select-empty">No match.</span>
+          )}
         </div>
       )}
     </div>

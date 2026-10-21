@@ -187,18 +187,24 @@ pub fn reset_to_rules(project: &mut Project, element_id: u32) -> Option<String> 
 }
 
 /// Hand-edit one generated data element. The status becomes `Modified`, so the
-/// generator keeps the name, type and comment and reports RXA-2205.
+/// generator keeps the name, type, owner and comment and reports RXA-2205.
 pub fn edit_element(
     project: &mut Project,
     id: u32,
     name: Option<&str>,
     data_type: Option<u32>,
+    interface: Option<u32>,
     comment: Option<&str>,
 ) -> Result<(), String> {
     let Some(current) = project.model.element(id) else {
         return Err("That data element is no longer in the model.".into());
     };
-    let interface_id = current.interface_id;
+    let interface_id = interface
+        .map(InterfaceId)
+        .unwrap_or(current.interface_id);
+    if project.model.interface(interface_id).is_none() {
+        return Err("That interface is not in the model.".into());
+    }
     if let Some(name) = name {
         let name = name.trim();
         if name.is_empty() {
@@ -211,12 +217,21 @@ pub fn edit_element(
         }) {
             return Err("Another data element in this interface already uses that name.".into());
         }
+    } else if interface_id != current.interface_id
+        && project.model.elements.iter().any(|other| {
+            other.id != id
+                && other.interface_id == interface_id
+                && other.name.eq_ignore_ascii_case(&current.name)
+        })
+    {
+        return Err("Another data element in this interface already uses that name.".into());
     }
     if let Some(type_id) = data_type
         && project.model.data_type(type_id).is_none()
     {
         return Err("That data type is not in the model.".into());
     }
+    let old_interface = current.interface_id;
     let Some(element) = project.model.element_mut(id) else {
         return Err("That data element is no longer in the model.".into());
     };
@@ -234,7 +249,117 @@ pub fn edit_element(
             Some(comment.to_string())
         };
     }
+    element.interface_id = interface_id;
     element.status = GenStatus::Modified;
+    if old_interface != interface_id {
+        if let Some(old) = project.model.interfaces.iter_mut().find(|item| item.id == old_interface)
+        {
+            old.elements.retain(|element_id| element_id.get() != id);
+        }
+        if let Some(new) = project
+            .model
+            .interfaces
+            .iter_mut()
+            .find(|item| item.id == interface_id)
+            && !new.elements.iter().any(|element_id| element_id.get() == id)
+        {
+            new.elements.push(DataElementId(id));
+        }
+    }
+    project.dirty = true;
+    project.touch();
+    Ok(())
+}
+
+/// Rename one generated interface. Generation keeps the name and reports
+/// RXA-2205 rather than replacing it with the grouping rule's name.
+pub fn edit_interface(project: &mut Project, id: u32, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("An interface needs a name.".into());
+    }
+    if project.model.interfaces.iter().any(|other| {
+        other.id.get() != id && other.name.eq_ignore_ascii_case(name)
+    }) {
+        return Err("Another interface already uses that name.".into());
+    }
+    let Some(interface) = project.model.interfaces.iter_mut().find(|item| item.id.get() == id)
+    else {
+        return Err("That interface is no longer in the model.".into());
+    };
+    interface.name = name.to_string();
+    interface.edited = true;
+    project.dirty = true;
+    project.touch();
+    Ok(())
+}
+
+/// Change the fields of one generated application type. The source signals
+/// stay untouched; this is an interface type decision, not a matrix edit.
+pub fn edit_data_type(
+    project: &mut Project,
+    id: u32,
+    name: &str,
+    base_type: &str,
+    unit: Option<&str>,
+    factor: f64,
+    offset: f64,
+) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("A data type needs a name.".into());
+    }
+    if project.model.types.iter().any(|other| {
+        other.id.get() != id && other.name.eq_ignore_ascii_case(name)
+    }) {
+        return Err("Another data type already uses that name.".into());
+    }
+    if !super::build::known_base(base_type) {
+        return Err(format!("{base_type} is not a platform base type."));
+    }
+    if !factor.is_finite() || factor == 0.0 {
+        return Err("A data type needs a finite, non-zero factor.".into());
+    }
+    if !offset.is_finite() {
+        return Err("A data type needs a finite offset.".into());
+    }
+    let bits = super::generation::name_bits(base_type);
+    for element in project
+        .model
+        .elements
+        .iter()
+        .filter(|element| element.data_type.is_some_and(|type_id| type_id.get() == id))
+    {
+        let Some(signal) = element
+            .source_signal
+            .and_then(|signal_id| project.comm.signal(signal_id))
+        else {
+            continue;
+        };
+        if signal.length > 1 && signal.length > bits {
+            return Err(format!(
+                "Base type {base_type} is only {bits} bit and cannot carry signal {} ({} bit).",
+                signal.name, signal.length
+            ));
+        }
+    }
+    let Some(data_type) = project.model.types.iter_mut().find(|item| item.id.get() == id)
+    else {
+        return Err("That data type is no longer in the model.".into());
+    };
+    data_type.name = name.to_string();
+    data_type.category = TypeCategory::Application;
+    data_type.impl_type = base_type.to_string();
+    data_type.size_bits = bits;
+    data_type.unit = unit
+        .map(str::trim)
+        .filter(|unit| !unit.is_empty())
+        .map(str::to_string);
+    data_type.factor = (factor != 1.0).then_some(factor);
+    data_type.offset = (offset != 0.0).then_some(offset);
+    data_type.needs_review = false;
+    data_type.edited = true;
+    super::catalog::sync(project);
     project.dirty = true;
     project.touch();
     Ok(())

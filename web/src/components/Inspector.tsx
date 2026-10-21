@@ -1,5 +1,6 @@
 import type { ElementEdit, InspectResponse, Key, Row, Value } from "../types";
-import { isCatalogKind, isMatrixKind } from "../pages";
+import { isCatalogKind, isGeneratedKind, isMatrixKind } from "../pages";
+import { SearchSelect } from "./SearchSelect";
 
 interface Props {
   inspect: InspectResponse | null;
@@ -8,6 +9,7 @@ interface Props {
   types: { id: number; name: string }[];
   busy: boolean;
   onElementEdit: (id: number, edit: ElementEdit) => void;
+  onDescriptionEdit: (key: Key, text: string) => void;
   onSelect: (key: Key) => void;
   onEdit: (key: Key) => void;
   onRename: (key: Key) => void;
@@ -21,6 +23,7 @@ export function Inspector({
   types,
   busy,
   onElementEdit,
+  onDescriptionEdit,
   onSelect,
   onEdit,
   onRename,
@@ -45,7 +48,8 @@ export function Inspector({
 
   const matrixKind = isMatrixKind(selected.kind);
   const catalogKind = isCatalogKind(selected.kind);
-  const editable = matrixKind || catalogKind;
+  const generatedKind = isGeneratedKind(selected.kind);
+  const editable = matrixKind || catalogKind || generatedKind;
 
   return (
     <aside className="inspector">
@@ -56,9 +60,11 @@ export function Inspector({
           <span className="inspector-actions">
             <button onClick={() => onEdit(selected)}>Edit</button>
             {matrixKind && <button onClick={() => onRename(selected)}>Rename</button>}
-            <button className="danger" onClick={() => onDelete(selected)}>
-              Delete
-            </button>
+            {!generatedKind && (
+              <button className="danger" onClick={() => onDelete(selected)}>
+                Delete
+              </button>
+            )}
           </span>
         )}
       </div>
@@ -74,6 +80,7 @@ export function Inspector({
                   types={types}
                   busy={busy}
                   onElementEdit={onElementEdit}
+                  onDescriptionEdit={onDescriptionEdit}
                   onSelect={onSelect}
                 />
               </div>
@@ -100,12 +107,14 @@ function FieldValue({
   types,
   busy,
   onElementEdit,
+  onDescriptionEdit,
   onSelect,
 }: {
   row: Row;
   types: { id: number; name: string }[];
   busy: boolean;
   onElementEdit: (id: number, edit: ElementEdit) => void;
+  onDescriptionEdit: (key: Key, text: string) => void;
   onSelect: (key: Key) => void;
 }) {
   if (row.editable === "None") {
@@ -137,22 +146,39 @@ function FieldValue({
         ? String(row.value.Ref.target.id)
         : "";
     return (
-      <select
-        className="inline-edit"
+      <SearchSelect
         value={current}
         disabled={busy}
-        onChange={(event) => {
-          const value = event.currentTarget.value;
+        placeholder="(none)"
+        onChange={(value) => {
           if (value !== "") onElementEdit(id, { data_type: Number(value) });
         }}
-      >
-        {current === "" && <option value="">(none)</option>}
-        {types.map((type) => (
-          <option value={type.id} key={type.id}>
-            {type.name}
-          </option>
-        ))}
-      </select>
+        options={[
+          ...(current === "" ? [{ value: "", label: "(none)" }] : []),
+          ...types.map((type) => ({
+            value: String(type.id),
+            label: type.name,
+          })),
+        ]}
+      />
+    );
+  }
+  if ("Description" in row.editable) {
+    const key = row.editable.Description;
+    const text = rowValueText(row);
+    return (
+      <textarea
+        className="inline-edit description-edit"
+        key={`description-${key.kind}-${key.id}-${text}`}
+        defaultValue={text}
+        rows={3}
+        placeholder="Describe what this object means…"
+        disabled={busy}
+        onBlur={(event) => {
+          const value = event.currentTarget.value.trim();
+          if (value !== text.trim()) onDescriptionEdit(key, value);
+        }}
+      />
     );
   }
   if ("ElementComment" in row.editable) {

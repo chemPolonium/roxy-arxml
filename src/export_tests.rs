@@ -883,3 +883,19 @@ fn signals_with_different_text_tables_get_their_own_types() {
         "each enumeration needs its own compu method"
     );
 }
+
+/// Interface, data element and application type descriptions are written as
+/// AUTOSAR DESC paragraphs, not as LONG-NAME.
+#[test]
+fn generated_descriptions_are_written_as_desc() {
+    let mut project = generated();
+    project.model.interfaces[0].comment = Some("Interface explained".into());
+    project.model.elements[0].comment = Some("Element explained".into());
+    project.model.types[0].comment = Some("Type explained".into());
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(text.contains("<L-2 L=\"FOR-ALL\">Interface explained</L-2>"));
+    assert!(text.contains("<L-2 L=\"FOR-ALL\">Element explained</L-2>"));
+    assert!(text.contains("<L-2 L=\"FOR-ALL\">Type explained</L-2>"));
+}

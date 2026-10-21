@@ -85,8 +85,12 @@ export function HelpPage() {
         <li>No software component, ports or internal behavior: build those in System Composer and point the component's data type mapping reference at <code>&lt;package&gt;/DataTypeMappings/RoxyDataTypeMappings</code>.</li>
       </ul>
       <p className="hint">
-        The data element's Name, Type and Note can be edited in Properties; a hand
-        edit is kept across Generate and reported as RXA-2205.
+        Interfaces, data elements and data types can be edited from Properties.
+        Interface names, element owner/type/note and data type names, base types,
+        units and scaling are kept across Generate and reported as RXA-2205.
+        The Description field on matrix and generated objects is the AUTOSAR
+        <code>DESC</code> paragraph, written as language-tagged L-2 text; it is
+        separate from LONG-NAME and generic ANNOTATIONS.
       </p>
 
       <h2>AUTOSAR naming guide</h2>

@@ -210,6 +210,7 @@ export interface DataType {
   factor: number | null;
   offset: number | null;
   needs_review: boolean;
+  edited?: boolean;
 }
 
 export interface DataElement {
@@ -229,6 +230,7 @@ export interface Interface {
   package: string;
   elements: number[];
   source: string;
+  edited?: boolean;
 }
 
 export interface IfModel {
@@ -279,7 +281,22 @@ export interface Rules {
 export interface ElementEdit {
   name?: string;
   data_type?: number;
+  interface?: number;
   comment?: string;
+}
+
+export interface InterfaceEdit {
+  id: number;
+  name: string;
+}
+
+export interface DataTypeEdit {
+  id: number;
+  name: string;
+  base_type: string;
+  unit: string | null;
+  factor: number;
+  offset: number;
 }
 
 export interface MatrixEdit {  name?: string;
@@ -456,7 +473,8 @@ export type Field =
   | "None"
   | { ElementName: number }
   | { ElementComment: number }
-  | { ElementType: number };
+  | { ElementType: number }
+  | { Description: Key };
 
 export interface Row {
   label: string;
