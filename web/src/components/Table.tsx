@@ -7,9 +7,10 @@ interface Props {
   selected: Key | null;
   filter: string;
   onSelect: (key: Key) => void;
+  onContextMenu?: (key: Key, event: MouseEvent) => void;
 }
 
-export function DataTable({ model, selected, filter, onSelect }: Props) {
+export function DataTable({ model, selected, filter, onSelect, onContextMenu }: Props) {
   const [sort, setSort] = useState<{ column: number; descending: boolean } | null>(null);
 
   const rows = useMemo(() => {
@@ -65,6 +66,11 @@ export function DataTable({ model, selected, filter, onSelect }: Props) {
                 key={`${row.key.kind}-${row.key.id}`}
                 className={isSelected ? "selected" : ""}
                 onClick={() => onSelect(row.key)}
+                onContextMenu={(event) => {
+                  if (!onContextMenu) return;
+                  event.preventDefault();
+                  onContextMenu(row.key, event);
+                }}
               >
                 {row.cells.map((cell, index) => (
                   <td

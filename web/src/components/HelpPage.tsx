@@ -15,6 +15,16 @@ export function HelpPage() {
         The scope stays active while you move between those pages; Clear removes it,
         and the count shows how many rows remain.
       </p>
+      <h3>Context menus</h3>
+      <p>
+        Right-click a table row or a message in the Communication Matrix. The menu
+        edits or renames the object, copies its name, opens related Frames, PDUs,
+        payloads, Data Elements, Data Types and Interfaces, narrows the Scope to a
+        Network or ECU, and lists the signals of a PDU. Data Type, Unit and Base Type
+        rows can also show the objects that use them. Arrow keys move between items;
+        Escape, an outside click, or a resize closes the menu. Delete stays last and
+        keeps its confirmation.
+      </p>
       <h3>AUTOSAR layers</h3>
       <table className="help-table">
         <thead>

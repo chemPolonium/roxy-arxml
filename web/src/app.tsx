@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { CompuMethod, ElementEdit, Key, Kind, MatrixEdit, PlanResponse, RuleOptionsResponse, Rules, Snapshot, Unit } from "./types";
 import { api, download, readBase64 } from "./api";
 import { DataTable } from "./components/Table";
@@ -12,6 +12,8 @@ import { CatalogEditor } from "./components/CatalogEditor";
 import { GeneratedEditor, type GeneratedEdit } from "./components/GeneratedEditor";
 import { Reports, reportHeadline, type BottomTab } from "./components/Reports";
 import { CommunicationMatrix } from "./components/CommunicationMatrix";
+import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
+import { RenameDialog } from "./components/RenameDialog";
 import {
   EMPTY_SCOPE,
   PAGES,
@@ -82,6 +84,12 @@ export function App() {
   const [options, setOptions] = useState<RuleOptionsResponse | null>(null);
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [editor, setEditor] = useState<{ kind: Kind; editKey: Key | null } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<Key | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    key: Key;
+    x: number;
+    y: number;
+  } | null>(null);
   const [bottom, setBottom] = useState<BottomTab>("problems");
   const [filter, setFilter] = useState("");
   const [scopeNetwork, setScopeNetwork] = useState("");
@@ -112,7 +120,12 @@ export function App() {
     setScopeNetwork("");
     setScopeEcu("");
     setScopeDirection("either");
+    setRenameTarget(null);
   }, [matrixIdentity]);
+
+  useEffect(() => {
+    setContextMenu(null);
+  }, [page, editor, busy, matrixIdentity]);
 
   useEffect(() => {
     if (!snapshot) return;
@@ -257,7 +270,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (editor != null || busy || !snapshot) return;
+      if (editor != null || renameTarget != null || busy || !snapshot) return;
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
@@ -273,7 +286,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, editor, snapshot]);
+  }, [busy, editor, renameTarget, snapshot]);
 
   const generate = (next: Snapshot) => {
     const ask = next.generation?.lines.find(
@@ -377,10 +390,32 @@ export function App() {
 
   const renameSelected = (key: Key) => {
     if (!snapshot) return;
-    const current = nameOf(snapshot, key);
-    const name = window.prompt(`New name for ${current || key.kind}`, current);
-    if (name == null || name.trim() === "" || name.trim() === current) return;
-    void run(() => api.rename(key.kind, key.id, name.trim()));
+    setRenameTarget(key);
+  };
+
+  const saveRename = async (name: string): Promise<string | null> => {
+    if (!renameTarget || !snapshot) return "No object is being renamed.";
+    const taken = <T extends { id: number; name: string }>(items: T[]) =>
+      items.some((item) => item.id !== renameTarget.id && item.name === name);
+    const comm = snapshot.comm;
+    const duplicate =
+      (renameTarget.kind === "Ecu" && taken(comm.ecus)) ||
+      (renameTarget.kind === "Network" && taken(comm.networks)) ||
+      (renameTarget.kind === "Frame" && taken(comm.frames)) ||
+      (renameTarget.kind === "Pdu" && taken(comm.pdus)) ||
+      (renameTarget.kind === "Signal" && taken(comm.signals)) ||
+      (renameTarget.kind === "SignalGroup" && taken(comm.groups));
+    if (duplicate) {
+      return `${name} is already used by another ${kindLabel(renameTarget.kind)}.`;
+    }
+    try {
+      const next = await api.rename(renameTarget.kind, renameTarget.id, name);
+      setSnapshot(next);
+      setSelected(renameTarget);
+      return null;
+    } catch (reason) {
+      return reason instanceof Error ? reason.message : String(reason);
+    }
   };
 
   const deleteSelected = (key: Key) => {
@@ -500,6 +535,311 @@ export function App() {
     setSelected(key);
     const target = PAGES.find((item) => item.kind === key.kind);
     if (target) setPage(target.id);
+  };
+
+  const revealObject = (key: Key) => {
+    setFilter("");
+    clearScope();
+    focusObject(key);
+  };
+
+  const showFiltered = (next: PageId, text: string) => {
+    clearScope();
+    setPage(next);
+    setFilter(text);
+    setSelected(null);
+  };
+
+  const filterByNetwork = (id: number, next: "frames" | "pdus") => {
+    setPage(next);
+    setFilter("");
+    setSelected(null);
+    setScopeNetwork(String(id));
+    setScopeEcu("");
+    setScopeDirection("either");
+  };
+
+  const filterByEcu = (
+    id: number,
+    direction: ScopeDirection,
+    next: "frames" | "signals",
+  ) => {
+    setPage(next);
+    setFilter("");
+    setSelected(null);
+    setScopeNetwork("");
+    setScopeEcu(String(id));
+    setScopeDirection(direction);
+  };
+
+  const copyName = (text: string) => {
+    if (!text) return;
+    const fallback = () => {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      let copied = false;
+      try {
+        copied = document.execCommand("copy");
+      } catch {
+        copied = false;
+      }
+      area.remove();
+      if (!copied) setError("Could not copy the name to the clipboard.");
+    };
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).catch(fallback);
+    } else {
+      fallback();
+    }
+  };
+
+  const openContextMenu = (key: Key, event: MouseEvent) => {
+    if (busy) return;
+    event.preventDefault();
+    setSelected(key);
+    setContextMenu({ key, x: event.clientX, y: event.clientY });
+  };
+  const closeContextMenu = useCallback(() => setContextMenu(null), []);
+
+  const contextItemsFor = (key: Key): ContextMenuItem[] => {
+    const name = nameOf(snapshot, key);
+    const items: ContextMenuItem[] = [];
+    const editable =
+      isMatrixKind(key.kind) ||
+      isCatalogKind(key.kind) ||
+      isGeneratedKind(key.kind);
+    if (editable) {
+      items.push({
+        label: "Edit",
+        action: () => setEditor({ kind: key.kind, editKey: key }),
+      });
+    }
+    if (isMatrixKind(key.kind)) {
+      items.push({ label: "Rename", action: () => renameSelected(key) });
+    }
+    if (name) {
+      items.push({ label: "Copy name", action: () => copyName(name) });
+    }
+
+    const navigation: ContextMenuItem[] = [];
+    const open = (kind: Kind, id: number, label: string, hint: string) =>
+      navigation.push({
+        label,
+        hint,
+        action: () => revealObject({ kind, id }),
+      });
+    if (key.kind === "Frame") {
+      const frame = snapshot.comm.frames.find((item) => item.id === key.id);
+      const pdu =
+        frame?.pdu == null
+          ? null
+          : snapshot.comm.pdus.find((item) => item.id === frame.pdu) ?? null;
+      if (pdu) open("Pdu", pdu.id, "Open PDU", pdu.name);
+      if (page !== "communication") {
+        navigation.push({
+          label: "Open in Communication Matrix",
+          action: () => {
+            setFilter("");
+            setPage("communication");
+            setSelected(key);
+          },
+        });
+      }
+    } else if (key.kind === "Pdu") {
+      const pdu = snapshot.comm.pdus.find((item) => item.id === key.id);
+      if (pdu) {
+        const frame =
+          pdu.frame == null
+            ? null
+            : snapshot.comm.frames.find((item) => item.id === pdu.frame) ?? null;
+        if (frame) open("Frame", frame.id, "Open frame", frame.name);
+        if (pdu.container != null) {
+          const parent = snapshot.comm.pdus.find(
+            (item) => item.id === pdu.container,
+          );
+          if (parent) open("Pdu", parent.id, "Open container", parent.name);
+        }
+        if (pdu.multiplexed_parent != null) {
+          const parent = snapshot.comm.pdus.find(
+            (item) => item.id === pdu.multiplexed_parent,
+          );
+          if (parent) open("Pdu", parent.id, "Open multiplexed PDU", parent.name);
+        }
+        if (pdu.secured_parent != null) {
+          const parent = snapshot.comm.pdus.find(
+            (item) => item.id === pdu.secured_parent,
+          );
+          if (parent) open("Pdu", parent.id, "Open secured PDU", parent.name);
+        }
+        if (pdu.secured_payload != null) {
+          const payload = snapshot.comm.pdus.find(
+            (item) => item.id === pdu.secured_payload,
+          );
+          if (payload) open("Pdu", payload.id, "Open payload", payload.name);
+        }
+        const signalPdu =
+          pdu.kind === "Signal"
+            ? pdu
+            : pdu.kind === "Secured" && !pdu.secured?.use_as_cryptographic_ipdu
+              ? snapshot.comm.pdus.find((item) => item.id === pdu.secured_payload) ??
+                null
+              : null;
+        if (signalPdu && signalPdu.signals.length > 0) {
+          navigation.push({
+            label: "Show signals",
+            hint: signalPdu.name,
+            action: () => showFiltered("signals", signalPdu.name),
+          });
+        }
+      }
+    } else if (key.kind === "Signal") {
+      const signal = snapshot.comm.signals.find((item) => item.id === key.id);
+      if (signal) {
+        const pdu = snapshot.comm.pdus.find((item) => item.id === signal.pdu);
+        if (pdu) open("Pdu", pdu.id, "Open PDU", pdu.name);
+        const element = snapshot.model.elements.find(
+          (item) => item.source_signal === key.id,
+        );
+        if (element) open("DataElement", element.id, "Open data element", element.name);
+      }
+    } else if (key.kind === "Network") {
+      const network = snapshot.comm.networks.find((item) => item.id === key.id);
+      if (network) {
+        navigation.push(
+          {
+            label: "Show frames on this network",
+            hint: network.name,
+            action: () => filterByNetwork(network.id, "frames"),
+          },
+          {
+            label: "Show PDUs on this network",
+            hint: network.name,
+            action: () => filterByNetwork(network.id, "pdus"),
+          },
+          {
+            label: "Show ECUs on this network",
+            action: () => {
+              clearScope();
+              setPage("ecus");
+              setFilter(network.name);
+              setSelected(null);
+            },
+          },
+        );
+      }
+    } else if (key.kind === "Ecu") {
+      const ecu = snapshot.comm.ecus.find((item) => item.id === key.id);
+      if (ecu) {
+        navigation.push(
+          {
+            label: "Show sent frames",
+            hint: ecu.name,
+            action: () => filterByEcu(ecu.id, "sent", "frames"),
+          },
+          {
+            label: "Show received frames",
+            hint: ecu.name,
+            action: () => filterByEcu(ecu.id, "received", "frames"),
+          },
+          {
+            label: "Show sent signals",
+            hint: ecu.name,
+            action: () => filterByEcu(ecu.id, "sent", "signals"),
+          },
+          {
+            label: "Show received signals",
+            hint: ecu.name,
+            action: () => filterByEcu(ecu.id, "received", "signals"),
+          },
+          {
+            label: "Show its networks",
+            action: () => {
+              clearScope();
+              setPage("networks");
+              setFilter(ecu.name);
+              setSelected(null);
+            },
+          },
+        );
+      }
+    } else if (key.kind === "Interface") {
+      const interfaceItem = snapshot.model.interfaces.find(
+        (item) => item.id === key.id,
+      );
+      if (interfaceItem) {
+        navigation.push({
+          label: "Show data elements",
+          hint: interfaceItem.name,
+          action: () => showFiltered("elements", interfaceItem.name),
+        });
+      }
+    } else if (key.kind === "DataElement") {
+      const element = snapshot.model.elements.find((item) => item.id === key.id);
+      if (element) {
+        if (element.source_signal != null) {
+          const signal = snapshot.comm.signals.find(
+            (item) => item.id === element.source_signal,
+          );
+          if (signal) open("Signal", signal.id, "Open source signal", signal.name);
+        }
+        if (element.data_type != null) {
+          const type = snapshot.model.types.find(
+            (item) => item.id === element.data_type,
+          );
+          if (type) open("DataType", type.id, "Open data type", type.name);
+        }
+        const interfaceItem = snapshot.model.interfaces.find(
+          (item) => item.id === element.interface_id,
+        );
+        if (interfaceItem) {
+          open("Interface", interfaceItem.id, "Open interface", interfaceItem.name);
+        }
+      }
+    } else if (key.kind === "DataType") {
+      const type = snapshot.model.types.find((item) => item.id === key.id);
+      if (type) {
+        navigation.push({
+          label: "Show data elements using it",
+          hint: type.name,
+          action: () => showFiltered("elements", type.name),
+        });
+      }
+    } else if (key.kind === "Unit") {
+      const unit = snapshot.comm.units.find((item) => item.id === key.id);
+      if (unit?.display_name) {
+        navigation.push({
+          label: "Show signals using this unit",
+          hint: unit.display_name,
+          action: () => showFiltered("signals", unit.display_name),
+        });
+      }
+    } else if (key.kind === "BaseType") {
+      const base = snapshot.comm.base_types.find((item) => item.id === key.id);
+      if (base) {
+        navigation.push({
+          label: "Show signals using this type",
+          hint: base.name,
+          action: () => showFiltered("signals", base.name),
+        });
+      }
+    }
+
+    navigation.forEach((item, index) => {
+      items.push({ ...item, separated: index === 0 });
+    });
+    if (isMatrixKind(key.kind) || isCatalogKind(key.kind)) {
+      items.push({
+        label: "Delete",
+        danger: true,
+        separated: true,
+        action: () => deleteSelected(key),
+      });
+    }
+    return items;
   };
   const matrixKind =
     pageInfo?.kind != null && isMatrixKind(pageInfo.kind) ? pageInfo.kind : null;
@@ -751,7 +1091,11 @@ export function App() {
                 onExportEcus={(ecus) => void setExportEcus(ecus)}
               />
             ) : page === "communication" ? (
-              <CommunicationMatrix snapshot={snapshot} onSelect={focusObject} />
+              <CommunicationMatrix
+                snapshot={snapshot}
+                onSelect={focusObject}
+                onContextMenu={openContextMenu}
+              />
             ) : page === "rules" ? (
               <RulesPage
                 snapshot={snapshot}
@@ -775,6 +1119,7 @@ export function App() {
                 selected={selected}
                 filter={filter}
                 onSelect={focusObject}
+                onContextMenu={openContextMenu}
               />
             )}
           </div>
@@ -813,6 +1158,15 @@ export function App() {
         onTab={setBottom}
         onSelect={focusObject}
       />
+      {renameTarget && (
+        <RenameDialog
+          key={`${renameTarget.kind}-${renameTarget.id}`}
+          kind={kindLabel(renameTarget.kind)}
+          current={nameOf(snapshot, renameTarget)}
+          onClose={() => setRenameTarget(null)}
+          onSave={saveRename}
+        />
+      )}
       {editor && (
         isGeneratedKind(editor.kind) ? (
           <GeneratedEditor
@@ -842,6 +1196,14 @@ export function App() {
             onSave={saveMatrixEdit}
           />
         )
+      )}
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={contextItemsFor(contextMenu.key)}
+          onClose={closeContextMenu}
+        />
       )}
       {busy && <div className="busy">Working…</div>}
     </div>

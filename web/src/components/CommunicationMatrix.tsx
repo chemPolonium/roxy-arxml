@@ -4,6 +4,7 @@ import type { Key, Snapshot } from "../types";
 interface Props {
   snapshot: Snapshot;
   onSelect: (key: Key) => void;
+  onContextMenu?: (key: Key, event: MouseEvent) => void;
 }
 
 function Envelope() {
@@ -25,7 +26,7 @@ function Envelope() {
   );
 }
 
-export function CommunicationMatrix({ snapshot, onSelect }: Props) {
+export function CommunicationMatrix({ snapshot, onSelect, onContextMenu }: Props) {
   const { comm, communication_matrix: matrix } = snapshot;
   const [cell, setCell] = useState<{ sender: number; receiver: number } | null>(() => {
     const first = matrix.links[0];
@@ -173,6 +174,11 @@ export function CommunicationMatrix({ snapshot, onSelect }: Props) {
                     key={message.frame}
                     title={`Open ${frameName(message.frame)}`}
                     onClick={() => onSelect({ kind: "Frame", id: message.frame })}
+                    onContextMenu={(event) => {
+                      if (!onContextMenu) return;
+                      event.preventDefault();
+                      onContextMenu({ kind: "Frame", id: message.frame }, event);
+                    }}
                   >
                     <span className="comm-message-icon">
                       <Envelope />
@@ -209,6 +215,11 @@ export function CommunicationMatrix({ snapshot, onSelect }: Props) {
                     className="link"
                     key={id}
                     onClick={() => onSelect({ kind: "Frame", id })}
+                    onContextMenu={(event) => {
+                      if (!onContextMenu) return;
+                      event.preventDefault();
+                      onContextMenu({ kind: "Frame", id }, event);
+                    }}
                   >
                     {frameName(id)}
                   </button>
@@ -225,6 +236,11 @@ export function CommunicationMatrix({ snapshot, onSelect }: Props) {
                     className="link"
                     key={id}
                     onClick={() => onSelect({ kind: "Frame", id })}
+                    onContextMenu={(event) => {
+                      if (!onContextMenu) return;
+                      event.preventDefault();
+                      onContextMenu({ kind: "Frame", id }, event);
+                    }}
                   >
                     {frameName(id)}
                   </button>

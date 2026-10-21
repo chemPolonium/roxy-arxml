@@ -113,7 +113,11 @@ System Composer 中建立；导出报告的信息行 `RXA-3212` 会说明这一�
 内置示例矩阵刻意覆盖完整功能面：44 个全局唯一命名的 Signal、10 个 Frame/PDU、6 个 ECU、4 个 Network（CAN、CAN FD、Ethernet）、4 个 Signal Group，以及独立的 Unit / CompuMethod 目录。它同时包含 Standard / Extended CAN ID、24 字节 CAN FD 帧、Ethernet 帧、LINEAR 和 TEXTTABLE 编码，生成时保持 0 warnings。
 
 页面表格支持按列排序和文本过滤；右侧 `PROPERTIES` 显示所选对象的详情，引用项和
-`Used by` 列表均可点击跳转，能指向另一个对象的名称也显示为链接。
+`Used by` 列表均可点击跳转，能指向另一个对象的名称也显示为链接。表格行和
+Communication Matrix 的消息也支持右键菜单：`Edit` / `Rename` / `Copy name`，打开关联的
+Frame、PDU、Secured payload、Data Element、Data Type 或 Interface，按 Network/ECU 设置
+Scope，显示某个 PDU 的信号，或从 Data Type / Unit / Base Type 反查使用它的对象。菜单在
+视口边缘会向内收，方向键移动，Escape、点击空白或窗口变化关闭；删除仍在菜单最后并保留确认。
 
 AUTOSAR 中给人看的说明用 `DESC`（`MULTI-LANGUAGE-OVERVIEW-PARAGRAPH`，语言段落如 `L-2`），
 `LONG-NAME` 是人类可读名称，`ANNOTATIONS` 用于结构化/工具特定附加信息。本工具在 Properties

@@ -915,5 +915,8 @@ export function nameOf(snapshot: Snapshot, key: Key): string {
   if (key.kind === "CompuMethod") {
     return snapshot.comm.compu_methods.find((item) => item.id === key.id)?.name ?? "";
   }
+  if (key.kind === "BaseType") {
+    return snapshot.comm.base_types.find((item) => item.id === key.id)?.name ?? "";
+  }
   return "";
 }
