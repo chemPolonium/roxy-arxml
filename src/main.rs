@@ -540,7 +540,7 @@ fn selfcheck() -> i32 {
         groups: 4,
         interfaces: 10,
         elements: 44,
-        types: 23,
+        types: 44,
     };
     if counts != expected {
         let _ = writeln!(out, "MISMATCH: expected {expected:?}");
@@ -550,15 +550,16 @@ fn selfcheck() -> i32 {
     // type, and the one duplicate is left out by an Info line rather than a
     // warning. Under the default grouping its two same-named door signals ride
     // in two frames, so each frame gets its own element and no collision is left.
+    // Each of the 44 elements owns one application type, so types equal elements.
     let levels = (
         level(model::Severity::Error),
         level(model::Severity::Warning),
         level(model::Severity::Info),
     );
-    if levels != (0, 0, 31) || report.lines.len() != 31 {
+    if levels != (0, 0, 28) || report.lines.len() != 28 {
         let _ = writeln!(
             out,
-            "MISMATCH: levels {levels:?} of {} rows, expected (0, 0, 31) of 31",
+            "MISMATCH: levels {levels:?} of {} rows, expected (0, 0, 28) of 28",
             report.lines.len()
         );
         return 1;

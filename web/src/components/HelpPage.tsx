@@ -62,8 +62,11 @@ export function HelpPage() {
       </p>
       <p className="hint">
         A Compu Method can be Linear, Text Table, or Linear + Text Table. The
-        combined form writes one linear scale plus exact text values, and is
-        exported as an application type with a data type mapping.
+        combined form writes one linear scale plus exact text values. Every
+        generated data element gets its own ApplicationDataType, named after its
+        signal (EngineSpeed), paired with a same-named implementation type
+        through a DATA-TYPE-MAP, so one element's type can change without
+        touching another.
       </p>
       <p className="hint">
         Ethernet VLAN IDs and the physical layer are edited on the Network; each VLAN
@@ -75,8 +78,8 @@ export function HelpPage() {
       <h3>What the export contains</h3>
       <ul>
         <li>Sender-receiver interfaces with their data elements.</li>
-        <li>Application and implementation data types, units, compu methods and data constraints.</li>
-        <li>The data type mapping set; only types with factor/offset are application types and need a map.</li>
+        <li>An ApplicationDataType for every data element, plus same-named implementation types, units, compu methods and data constraints.</li>
+        <li>The data type mapping set, with one DATA-TYPE-MAP per application type.</li>
         <li>No software component, ports or internal behavior: build those in System Composer and point the component's data type mapping reference at <code>&lt;package&gt;/DataTypeMappings/RoxyDataTypeMappings</code>.</li>
       </ul>
       <p className="hint">
@@ -110,7 +113,7 @@ export function HelpPage() {
           <tr><td>Signal</td><td>Physical field name; instance prefix only when ambiguous</td><td>EngineSpeed, Mcu1Speed</td></tr>
           <tr><td>Interface</td><td>Content name, no kind prefix or instance</td><td>EngineStatus, WheelSpeed</td></tr>
           <tr><td>Data element</td><td>Field name</td><td>EngineSpeed, DoorLockStatus</td></tr>
-          <tr><td>Data type</td><td>Base + unit or signal meaning, CamelCase</td><td>uint16Rpm, uint8DegC, uint16GearRatio</td></tr>
+          <tr><td>Data type</td><td>Signal meaning, no base type or kind prefix</td><td>EngineSpeed, GearPosition, GearRatio</td></tr>
           <tr><td>Unit</td><td>Readable ASCII name, original in DISPLAY-NAME</td><td>rpm, Nm, Pct, kmPerH</td></tr>
         </tbody>
       </table>

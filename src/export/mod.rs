@@ -327,12 +327,10 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
         let scaled = data_type.factor.is_some()
             || data_type.offset.is_some()
             || data_type.unit.is_some();
-        // A text table or a unit alone is written as an implementation type with
-        // a compu method. Only a factor or offset needs an application type, and
-        // therefore a data type map. This matches what Simulink writes for a
-        // component whose code generation works: plain, enum and unit-only
-        // elements point at implementation types, scaled elements at application
-        // types with a mapping.
+        // Generated types are application types: every data element owns one and
+        // is therefore mapped to a local implementation type. A model saved under
+        // the old shared-type rules can still carry implementation-only types,
+        // which keep their previous form.
         let application = data_type.export_form() == ExportForm::ApplicationWithMapping;
         // Units and compu methods are settled before the type is written, because
         // the data constraint references the same unit.
@@ -490,7 +488,7 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
                 format!("Data type {}", data_type.name),
                 if data_type.needs_review {
                     format!(
-                        "Written as an application type over implementation type {name}; its scaling is still unconfirmed."
+                        "Written as an application type over implementation type {name}; its storage type is still unconfirmed."
                     )
                 } else {
                     format!(

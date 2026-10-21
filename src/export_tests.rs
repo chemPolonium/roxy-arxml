@@ -78,7 +78,7 @@ fn the_export_leaves_the_application_component_to_system_composer() {
     assert!(
         row.reason
             .contains("DataTypeMappings/RoxyDataTypeMappings"),
-        "with scaled types the row must name the mapping set the component has to reference: {}",
+        "the row must name the mapping set the component has to reference: {}",
         row.reason
     );
 }
@@ -127,12 +127,13 @@ fn every_application_type_written_is_reachable_from_the_mapping_set() {
     );
 }
 
-/// A model whose types all fit an implementation type needs no mapping set, and
-/// the report must say that instead of naming a path that the file does not hold.
+/// A legacy model whose types are implementation types needs no mapping set,
+/// and the report must say that instead of naming a path the file does not hold.
 #[test]
 fn a_model_without_application_types_plans_no_mapping() {
     let mut project = generated();
     for data_type in &mut project.model.types {
+        data_type.category = model::TypeCategory::Implementation;
         data_type.factor = None;
         data_type.offset = None;
         data_type.values.clear();
@@ -157,96 +158,82 @@ fn a_model_without_application_types_plans_no_mapping() {
     );
 }
 
-/// A data element's type reference has to take the form the inspector promises:
-/// a scaled type is an application type with a map, an enum or unit-only type
-/// is a local implementation type with a compu method, and a plain type points
-/// straight at the platform. All three forms must be in the sample, or the
-/// check proves nothing.
+/// Every element points at its own application type, and every one of those
+/// types has a DATA-TYPE-MAP to a same-named implementation type. This is the
+/// form the inspector promises and the form System Composer binds.
 #[test]
-fn each_types_export_form_matches_the_written_file() {
+fn every_element_points_at_its_own_application_type() {
     let project = generated();
     let plan = model::plan_export(&project);
     let (text, report) = export::arxml(&project, &plan);
     assert!(!text.is_empty(), "{}", report.headline());
     let base = project.rules.package.trim_end_matches('/');
-    let mut seen = [0usize; 3];
+    let mut seen: Vec<model::DataTypeId> = vec![];
     for item in &plan.types {
         let Some(data_type) = project.model.data_type(item.key.id) else {
             continue;
         };
-        let element = project
+        assert_eq!(
+            data_type.export_form(),
+            model::ExportForm::ApplicationWithMapping,
+            "{} must be an application type",
+            data_type.name
+        );
+        let elements: Vec<&model::DataElement> = project
             .model
             .elements
             .iter()
-            .find(|element| {
+            .filter(|element| {
                 element.data_type == Some(data_type.id)
                     && plan.elements.iter().any(|item| item.key.id == element.id)
             })
-            .expect("every planned type is used by a planned element");
-        let element_name = export::identifier(&element.name);
+            .collect();
+        assert_eq!(
+            elements.len(),
+            1,
+            "{} must belong to exactly one exported element",
+            data_type.name
+        );
+        let element_name = export::identifier(&elements[0].name);
         let block = text
             .split("<VARIABLE-DATA-PROTOTYPE>")
             .skip(1)
             .find(|block| block.contains(&format!("<SHORT-NAME>{element_name}</SHORT-NAME>")))
             .unwrap_or_else(|| panic!("data element {element_name}"));
         let written_type = export::identifier(&data_type.name);
-        match data_type.export_form() {
-            model::ExportForm::ApplicationWithMapping => {
-                let path = format!("{base}/ApplDataTypes/{written_type}");
-                assert!(
-                    block.contains(&format!(
-                        "<TYPE-TREF DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\">{path}</TYPE-TREF>"
-                    )),
-                    "{} must be an application type: {block}",
-                    data_type.name
-                );
-                assert!(
-                    text.contains(&format!(
-                        "<APPLICATION-DATA-TYPE-REF DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\">{path}</APPLICATION-DATA-TYPE-REF>"
-                    )),
-                    "{} has no DATA-TYPE-MAP though the inspector promises one",
-                    data_type.name
-                );
-                seen[0] += 1;
-            }
-            model::ExportForm::ImplementationWithCompu => {
-                let path = format!("{base}/ImplementationDataTypes/{written_type}");
-                assert!(
-                    block.contains(&format!(
-                        "<TYPE-TREF DEST=\"IMPLEMENTATION-DATA-TYPE\">{path}</TYPE-TREF>"
-                    )),
-                    "{} must be a local implementation type: {block}",
-                    data_type.name
-                );
-                assert!(
-                    !text.contains(&format!("{base}/ApplDataTypes/{written_type}")),
-                    "{} is an implementation type, not an application type",
-                    data_type.name
-                );
-                seen[1] += 1;
-            }
-            model::ExportForm::PlatformImplementation => {
-                let base_name = export::identifier(&data_type.impl_type);
-                let path = format!("/AUTOSAR_Platform/ImplementationDataTypes/{base_name}");
-                assert!(
-                    block.contains(&format!(
-                        "<TYPE-TREF DEST=\"IMPLEMENTATION-DATA-TYPE\">{path}</TYPE-TREF>"
-                    )),
-                    "{} must point straight at the platform type: {block}",
-                    data_type.name
-                );
-                assert!(
-                    !text.contains(&format!("{base}/ImplementationDataTypes/{written_type}</TYPE-TREF>")),
-                    "{} needs no local implementation type",
-                    data_type.name
-                );
-                seen[2] += 1;
-            }
-        }
+        let application_path = format!("{base}/ApplDataTypes/{written_type}");
+        assert!(
+            block.contains(&format!(
+                "<TYPE-TREF DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\">{application_path}</TYPE-TREF>"
+            )),
+            "{} must be referenced as an application type: {block}",
+            data_type.name
+        );
+        assert!(
+            text.contains(&format!(
+                "<APPLICATION-DATA-TYPE-REF DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\">{application_path}</APPLICATION-DATA-TYPE-REF>"
+            )),
+            "{} has no DATA-TYPE-MAP",
+            data_type.name
+        );
+        assert!(
+            text.contains(&format!(
+                "<IMPLEMENTATION-DATA-TYPE-REF DEST=\"IMPLEMENTATION-DATA-TYPE\">{base}/ImplementationDataTypes/{written_type}</IMPLEMENTATION-DATA-TYPE-REF>"
+            )),
+            "{} is not mapped to its implementation type",
+            data_type.name
+        );
+        assert!(
+            !seen.contains(&data_type.id),
+            "two elements share data type {}",
+            data_type.name
+        );
+        seen.push(data_type.id);
     }
-    assert!(
-        seen.iter().all(|count| *count > 0),
-        "the sample must exercise all three export forms, got {seen:?}"
+    assert_eq!(
+        seen.len(),
+        plan.types.len(),
+        "every planned type is used by its own element"
     );
 }
 
@@ -258,38 +245,31 @@ fn data_constr<'a>(text: &'a str, short: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no data constraint named {short}"))
 }
 
-/// A scaled type used by at least two signals, preferring one that states a
-/// unit, so the range and unit assertions exercise both branches.
-fn application_type_with_signals(
+/// A confirmed application type and the single signal behind its data element,
+/// preferring one that states a unit so the range assertions also exercise the
+/// `UNIT-REF` branch.
+fn application_type_with_signal(
     project: &model::Project,
-) -> (model::DataTypeId, String, Option<String>, Vec<model::IsignalId>) {
+) -> (model::DataTypeId, String, Option<String>, model::IsignalId) {
     let mut fallback = None;
-    for data_type in project
-        .model
-        .types
-        .iter()
-        .filter(|data_type| {
-            data_type.export_form() == model::ExportForm::ApplicationWithMapping
-                && !data_type.needs_review
-        })
-    {
-        let mut signals: Vec<model::IsignalId> = vec![];
-        for element in &project.model.elements {
-            if element.data_type == Some(data_type.id)
-                && let Some(signal) = element.source_signal
-                && !signals.contains(&signal)
-            {
-                signals.push(signal);
-            }
-        }
-        if signals.len() < 2 {
+    for data_type in project.model.types.iter().filter(|data_type| {
+        data_type.export_form() == model::ExportForm::ApplicationWithMapping
+            && !data_type.needs_review
+    }) {
+        let Some(signal) = project
+            .model
+            .elements
+            .iter()
+            .find(|element| element.data_type == Some(data_type.id))
+            .and_then(|element| element.source_signal)
+        else {
             continue;
-        }
+        };
         let entry = (
             data_type.id,
             data_type.name.clone(),
             data_type.unit.clone(),
-            signals,
+            signal,
         );
         if data_type.unit.is_some() {
             return entry;
@@ -298,7 +278,7 @@ fn application_type_with_signals(
             fallback = Some(entry);
         }
     }
-    fallback.expect("the sample has a scaled type used by at least two signals")
+    fallback.expect("the sample has a confirmed application type")
 }
 
 /// A stated physical range belongs in the type's `DATA-CONSTR`, together with
@@ -307,13 +287,10 @@ fn application_type_with_signals(
 #[test]
 fn a_stated_physical_range_becomes_the_data_constraint() {
     let mut project = generated();
-    let (_, name, unit, signals) = application_type_with_signals(&project);
-    assert!(!signals.is_empty(), "the sample type must have signals");
-    for id in &signals {
-        let signal = project.comm.signal_mut(*id).expect("signal");
-        signal.min = -40.0;
-        signal.max = 85.0;
-    }
+    let (_, name, unit, id) = application_type_with_signal(&project);
+    let signal = project.comm.signal_mut(id).expect("signal");
+    signal.min = -40.0;
+    signal.max = 85.0;
     let plan = model::plan_export(&project);
     let (text, report) = export::arxml(&project, &plan);
     assert!(!text.is_empty(), "{}", report.headline());
@@ -354,26 +331,15 @@ fn a_stated_physical_range_becomes_the_data_constraint() {
     }
 }
 
-/// One signal without a stated range leaves the whole type open. Taking the
-/// bound from its siblings would be a claim the matrix never made.
+/// A type whose signal states no range leaves the constraint open. Inventing a
+/// bound would be a claim the matrix never made.
 #[test]
 fn an_unstated_range_keeps_the_data_constraint_open() {
     let mut project = generated();
-    let (_, name, _, signals) = application_type_with_signals(&project);
-    assert!(
-        signals.len() >= 2,
-        "the sample type must be shared to prove the mixed case"
-    );
-    for (index, id) in signals.iter().enumerate() {
-        let signal = project.comm.signal_mut(*id).expect("signal");
-        if index == 0 {
-            signal.min = 0.0;
-            signal.max = 100.0;
-        } else {
-            signal.min = 0.0;
-            signal.max = 0.0;
-        }
-    }
+    let (_, name, _, id) = application_type_with_signal(&project);
+    let signal = project.comm.signal_mut(id).expect("signal");
+    signal.min = 0.0;
+    signal.max = 0.0;
     let plan = model::plan_export(&project);
     let (text, report) = export::arxml(&project, &plan);
     assert!(!text.is_empty(), "{}", report.headline());
@@ -467,14 +433,11 @@ fn the_written_file_resolves_every_reference() {
         .model
         .types
         .iter()
-        .filter(|data_type| {
-            data_type.values.is_empty()
-                && (data_type.factor.is_some() || data_type.offset.is_some())
-        })
+        .filter(|data_type| data_type.needs_mapping())
         .count();
     assert_eq!(
         maps, application_types,
-        "only a scaled type needs an application type and a map to an implementation type"
+        "every generated application type needs a map to its implementation type"
     );
     let element = |name: &str| {
         text.split("<VARIABLE-DATA-PROTOTYPE>")
@@ -482,18 +445,12 @@ fn the_written_file_resolves_every_reference() {
             .find(|block| block.contains(&format!("<SHORT-NAME>{name}</SHORT-NAME>")))
             .unwrap_or_else(|| panic!("the data element {name}"))
     };
-    assert!(
-        element("BrakeSwitch").contains("DEST=\"IMPLEMENTATION-DATA-TYPE\""),
-        "an unscaled signal is an implementation type, so Simulink needs no mapping for it"
-    );
-    assert!(
-        element("EngineSpeed").contains("DEST=\"IMPLEMENTATION-DATA-TYPE\""),
-        "a unit alone is carried by an implementation type with a compu method"
-    );
-    assert!(
-        element("EngineTemperature").contains("DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\""),
-        "a scaled signal stays an application type with a mapping"
-    );
+    for name in ["BrakeSwitch", "EngineSpeed", "EngineTemperature"] {
+        assert!(
+            element(name).contains("DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\""),
+            "every data element points at its own application type: {name}"
+        );
+    }
     let interfaces = text.matches("<SENDER-RECEIVER-INTERFACE>").count();
     assert_eq!(interfaces, report.interfaces);
     let elements = text.matches("<VARIABLE-DATA-PROTOTYPE>").count();
@@ -726,11 +683,11 @@ fn a_text_table_becomes_an_enumerated_type() {
         .expect("the enumerated type");
     assert_eq!(
         data_type.category,
-        model::TypeCategory::Implementation,
-        "an enum is written as an implementation type with a text table"
+        model::TypeCategory::Application,
+        "every generated type is an application type"
     );
     assert_eq!(
-        data_type.name, "uint8GearPosition",
+        data_type.name, "GearPosition",
         "an enumerated type needs a name of its own, not the bare base type"
     );
     assert_eq!(data_type.values.len(), 4);
@@ -741,7 +698,7 @@ fn a_text_table_becomes_an_enumerated_type() {
     assert!(!report.blocked(), "{}", report.headline());
     assert_eq!(export::check_references(&text), Vec::<String>::new());
 
-    let method = compu_method(&text, "uint8GearPosition");
+    let method = compu_method(&text, "GearPosition");
     assert!(method.contains("<CATEGORY>TEXTTABLE</CATEGORY>"));
     assert!(
         !method.contains("COMPU-RATIONAL-COEFFS"),
@@ -773,16 +730,21 @@ fn a_text_table_becomes_an_enumerated_type() {
         .find(|block| block.contains("<SHORT-NAME>GearPosition</SHORT-NAME>"))
         .expect("the GearPosition element");
     assert!(
-        element.contains("DEST=\"IMPLEMENTATION-DATA-TYPE\""),
-        "an enum element points directly at an implementation type"
+        element.contains("DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\""),
+        "an enum element points at its application type"
     );
     assert!(
-        text.contains("/ImplementationDataTypes/uint8GearPosition"),
-        "the enum implementation type must exist"
+        text.contains("/ApplDataTypes/GearPosition"),
+        "the enum application type must exist"
     );
     assert!(
-        !text.contains("/ApplDataTypes/uint8GearPosition"),
-        "an enum must not create an application type that needs a mapping"
+        text.contains("/ImplementationDataTypes/GearPosition"),
+        "the application type needs a same-named implementation type"
+    );
+    assert!(
+        text.contains("<APPLICATION-DATA-TYPE-REF DEST=\"APPLICATION-PRIMITIVE-DATA-TYPE\">")
+            && text.contains("<IMPLEMENTATION-DATA-TYPE-REF DEST=\"IMPLEMENTATION-DATA-TYPE\">"),
+        "the enum type needs a DATA-TYPE-MAP"
     );
     assert!(
         !report.lines.iter().any(|line| line.code == "RXA-3209"),
@@ -825,7 +787,7 @@ fn a_text_table_and_a_scaling_are_written_together() {
     assert!(!text.is_empty(), "{}", report.headline());
     assert!(!report.blocked(), "{}", report.headline());
     assert_eq!(export::check_references(&text), Vec::<String>::new());
-    let method = compu_method(&text, "uint8GearPosition");
+    let method = compu_method(&text, "GearPosition");
     assert!(
         method.contains("<CATEGORY>SCALE_LINEAR_AND_TEXTTABLE</CATEGORY>"),
         "{method}"
@@ -868,7 +830,7 @@ fn a_text_table_scale_states_a_symbol_even_when_the_text_is_not_an_identifier() 
     let plan = model::plan_export(&project);
     let (text, report) = export::arxml(&project, &plan);
     assert!(!text.is_empty(), "{}", report.headline());
-    let method = compu_method(&text, "uint8GearPosition");
+    let method = compu_method(&text, "GearPosition");
 
     assert!(method.contains("<SYMBOL>Value0</SYMBOL>"));
     assert!(

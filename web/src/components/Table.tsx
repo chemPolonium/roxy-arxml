@@ -72,24 +72,12 @@ export function DataTable({ model, selected, filter, onSelect }: Props) {
                     title={cell.title}
                     className={[
                       cell.right ? "right" : "",
-                      cell.mono ? "mono" : "",
                       cell.tone ? `tone-${cell.tone}` : "",
                     ]
                       .filter(Boolean)
                       .join(" ")}
                   >
-                    {cell.usedBy != null ? (
-                      <button
-                        className="count-button"
-                        title={`Show the data elements that use this type`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onSelect(cell.usedBy!);
-                        }}
-                      >
-                        {cell.count ?? cell.text}
-                      </button>
-                    ) : cell.ref ? (
+                    {cell.ref ? (
                       <button
                         className="link"
                         onClick={(event) => {

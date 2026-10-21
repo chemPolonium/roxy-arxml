@@ -29,66 +29,107 @@ fn validation_does_not_repeat_what_the_report_already_explained() {
     );
 }
 
-/// A type may only be shared by signals that agree on the scaling it has to
-/// carry, under either mapping rule: the exported application type is the one
-/// place a `numerictype` factor and offset can live, so a type holding two of
-/// them would have to drop one.
+/// Every data element owns an ApplicationDataType, under either mapping rule.
+/// The type still carries the element's scaling, unit and text table, so making
+/// it independent cannot drop the encoding.
 #[test]
-fn no_type_is_shared_by_signals_that_disagree_on_scaling() {
+fn each_element_gets_its_own_application_type() {
     for rule in [TypeMapping::Conservative, TypeMapping::WithApplicationTypes] {
         let mut project = sample();
         project.rules.type_mapping = rule;
         let (model, report) = plan_generation(&project);
+        assert_eq!(
+            model.types.len(),
+            model.elements.len(),
+            "{rule:?}: every element must get one type"
+        );
+        let mut names: Vec<&str> = vec![];
         for data_type in &model.types {
-            let mut seen: Option<(f64, f64, Option<String>)> = None;
-            for element in model
+            assert_eq!(
+                data_type.category,
+                TypeCategory::Application,
+                "{rule:?}: generated type {} is not an application type",
+                data_type.name
+            );
+            assert!(
+                data_type
+                    .name
+                    .starts_with(|ch: char| ch.is_ascii_alphabetic())
+                    && data_type.name.chars().all(|ch| ch.is_ascii_alphanumeric()),
+                "{rule:?}: type name {} must be a valid C identifier",
+                data_type.name
+            );
+            assert!(
+                data_type.name.len() <= 128,
+                "{rule:?}: type name {} exceeds the ARXML limit",
+                data_type.name
+            );
+            assert!(
+                !names
+                    .iter()
+                    .any(|other| other.eq_ignore_ascii_case(&data_type.name)),
+                "{rule:?}: type name {} differs only by case from another type",
+                data_type.name
+            );
+            names.push(&data_type.name);
+            let used: Vec<&DataElement> = model
                 .elements
                 .iter()
                 .filter(|element| element.data_type == Some(data_type.id))
-            {
-                let Some(signal) = element.source_signal.and_then(|id| project.comm.signal(id))
-                else {
-                    continue;
-                };
-                let form = (signal.factor, signal.offset, signal.unit.clone());
-                if let Some(previous) = seen {
-                    assert_eq!(
-                        previous, form,
-                        "{rule:?}: type {} carries two different scalings",
-                        data_type.name
-                    );
-                }
-                seen = Some(form);
-            }
-            if let Some((factor, offset, unit)) = seen {
-                assert_eq!(
-                    data_type.unit, unit,
-                    "{rule:?}: type {} lost or invented a unit",
-                    data_type.name
-                );
-                assert_eq!(
-                    data_type.factor.unwrap_or(1.0),
-                    factor,
-                    "{rule:?}: type {} does not carry its signals' factor",
-                    data_type.name
-                );
-                assert_eq!(
-                    data_type.offset.unwrap_or(0.0),
-                    offset,
-                    "{rule:?}: type {} does not carry its signals' offset",
-                    data_type.name
-                );
-            }
+                .collect();
+            assert_eq!(
+                used.len(),
+                1,
+                "{rule:?}: type {} is shared by {} elements",
+                data_type.name,
+                used.len()
+            );
+            let signal = used[0]
+                .source_signal
+                .and_then(|id| project.comm.signal(id))
+                .expect("a generated element has a source signal");
+            assert_eq!(
+                data_type.unit, signal.unit,
+                "{rule:?}: type {} lost or invented a unit",
+                data_type.name
+            );
+            assert_eq!(
+                data_type.factor.unwrap_or(1.0),
+                signal.factor,
+                "{rule:?}: type {} does not carry its signal's factor",
+                data_type.name
+            );
+            assert_eq!(
+                data_type.offset.unwrap_or(0.0),
+                signal.offset,
+                "{rule:?}: type {} does not carry its signal's offset",
+                data_type.name
+            );
         }
-        assert!(
-            model.types.len() > 4,
-            "{rule:?}: the sample's scalings should make more than the four base types, \
-             got {}",
-            model.types.len()
+        let type_for = |signal_name: &str| {
+            model.types.iter().find(|data_type| {
+                model.elements.iter().any(|element| {
+                    element.data_type == Some(data_type.id)
+                        && element
+                            .source_signal
+                            .and_then(|id| project.comm.signal(id))
+                            .is_some_and(|signal| signal.name == signal_name)
+                })
+            })
+        };
+        assert_eq!(
+            type_for("EngineSpeed").map(|data_type| data_type.name.as_str()),
+            Some("EngineSpeed"),
+            "{rule:?}: the type name must not carry the base type or a sequence number"
+        );
+        assert_eq!(
+            type_for("GearPosition").map(|data_type| data_type.name.as_str()),
+            Some("GearPosition"),
+            "{rule:?}: the type name must match the signal's meaning"
         );
         assert!(
             report.lines.iter().any(|line| line.code == "RXA-2213"),
-            "{rule:?}: splitting a base type has to be reported"
+            "{rule:?}: one type per element has to be reported"
         );
     }
 }
@@ -113,7 +154,7 @@ fn an_enumerated_type_carries_its_table_into_the_inspector() {
         .iter()
         .find(|data_type| data_type.values.iter().any(|(_, label)| label == "Park"))
         .expect("the GearPosition enumerated type");
-    assert_eq!(data_type.category, TypeCategory::Implementation);
+    assert_eq!(data_type.category, TypeCategory::Application);
     assert_eq!(scaling_of(data_type), "text table, 2 values");
 
     let groups = properties(&project, Key::new(Kind::DataType, data_type.id));
@@ -130,7 +171,7 @@ fn an_enumerated_type_carries_its_table_into_the_inspector() {
 }
 
 /// The inspector's `Used by` is a list of the data elements, not a count: the
-/// engineer can read which fields will change when the type changes.
+/// engineer can read which field will change when the type changes.
 #[test]
 fn the_type_inspector_lists_the_elements_that_use_it() {
     let mut project = sample();
@@ -144,11 +185,9 @@ fn the_type_inspector_lists_the_elements_that_use_it() {
                 .model
                 .elements
                 .iter()
-                .filter(|element| element.data_type == Some(data_type.id))
-                .count()
-                > 1
+                .any(|element| element.data_type == Some(data_type.id))
         })
-        .expect("a type shared by more than one data element");
+        .expect("a type used by a data element");
     let expected: Vec<(String, Key)> = project
         .model
         .elements
@@ -173,7 +212,7 @@ fn the_type_inspector_lists_the_elements_that_use_it() {
         "the Used by row must be a list of clickable element references, got {:?}",
         row.value
     );
-    assert!(expected.len() > 1, "the row must not be a bare count");
+    assert!(!expected.is_empty(), "the row must not be a bare count");
 }
 
 #[test]

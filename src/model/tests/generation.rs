@@ -113,6 +113,28 @@ fn a_name_conflict_names_both_source_signals() {
 /// data element, not a collision - that is what a matrix carrying the same
 /// signal in two frames means. Give them different encodings and the
 /// collision is real, and stays reported.
+/// A matrix that really repeats a signal name is malformed; only then may the
+/// generator fall back to a visible suffix so the type names stay unique.
+#[test]
+fn duplicate_semantic_type_names_fall_back_to_a_marked_suffix() {
+    let mut project = sample();
+    add_door_twins(&mut project);
+    let (model, report) = plan_generation(&project);
+    let mut names: Vec<&str> = model
+        .types
+        .iter()
+        .filter(|data_type| data_type.name.starts_with("DoorLockStatus"))
+        .map(|data_type| data_type.name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["DoorLockStatus", "DoorLockStatusX2"]);
+    assert!(
+        report.lines.iter().any(|line| line.code == "RXA-2208"),
+        "the fallback suffix has to be reported: {:?}",
+        codes(&report)
+    );
+}
+
 #[test]
 fn one_signal_in_two_frames_becomes_one_element() {
     let mut project = sample();

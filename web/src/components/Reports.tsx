@@ -183,7 +183,7 @@ function Problems({
               <td className={`tone-${diagnostic.severity.toLowerCase()}`}>
                 {diagnostic.severity}
               </td>
-              <td className="mono">{diagnostic.code}</td>
+              <td>{diagnostic.code}</td>
               <td>
                 {diagnostic.object ? (
                   <button className="link" onClick={() => onSelect(diagnostic.object!)}>
@@ -221,7 +221,7 @@ function ReportView({
           {lines.map((line, index) => (
             <div className={`report-line tone-${severityOf(line.kind)}`} key={index}>
               <span className="report-kind">{line.kind}</span>
-              <span className="report-code mono">{line.code}</span>
+              <span className="report-code">{line.code}</span>
               {line.object ? (
                 <button className="link" onClick={() => onSelect(line.object!)}>
                   {line.subject}

@@ -1918,7 +1918,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               )}
               <div className="field span-2">
                 <span>Bit rates</span>
-                <div className="preview-line mono">{clusterReadable || "—"}</div>
+                <div className="preview-line">{clusterReadable || "—"}</div>
                 <span className="inline-note">
                   {ethernetMedium
                     ? "The writer expects Ethernet, <link speed> bit/s."

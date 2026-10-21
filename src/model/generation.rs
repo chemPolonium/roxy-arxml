@@ -75,10 +75,10 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
     let mut lines: Vec<ReportLine> = vec![];
     let mut created = 0usize;
     // What is already placed in an interface: `(interface, element name)` to the
-    // data element, its type and the bit length it was made from. A matrix that
-    // carries the same signal in two frames must produce one data element, not
-    // a name collision.
-    let mut placed: HashMap<(InterfaceId, String), (DataElementId, DataTypeId, u32)> = HashMap::new();
+    // data element, the encoding it was made from and its bit length. A matrix
+    // that carries the same signal in two frames must produce one data element,
+    // not a name collision, and that element gets one application type.
+    let mut placed: HashMap<(InterfaceId, String), (DataElementId, String, u32)> = HashMap::new();
 
     if let Some(line) = grouping_cause(rules, project) {
         lines.push(line);
@@ -196,7 +196,7 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
         let (type_name, size_bits, declared) =
             candidate_type(&project.comm, signal, rules.preserve_signal_width);
         let review = !declared && rules.type_mapping == TypeMapping::Conservative;
-        let type_id = build.data_type(&type_name, size_bits, review, signal);
+        let type_shape = type_fingerprint(&type_name, signal);
 
         let name = element_name(rules, project, signal, sender);
 
@@ -205,8 +205,8 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
         } else {
             "readWrite"
         };
-        if let Some((kept, kept_type, kept_length)) = placed.get(&(interface_id, name.clone()))
-            && *kept_type == type_id
+        if let Some((kept, kept_shape, kept_length)) = placed.get(&(interface_id, name.clone()))
+            && *kept_shape == type_shape
             && *kept_length == signal.length
         {
             lines.push(
@@ -226,10 +226,11 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
             );
             continue;
         }
+        let type_id = build.data_type(&type_name, size_bits, review, signal);
         let element_id = build.element(name.clone(), interface_id, type_id, signal.id, access);
         placed.insert(
             (interface_id, name.clone()),
-            (element_id, type_id, signal.length),
+            (element_id, type_shape, signal.length),
         );
         created += 1;
 
@@ -297,40 +298,26 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
 
     let mut model = build.finish();
     rename_duplicate_types(&mut model, &mut lines);
-    // Folding every signal of one bit length onto one type used to throw the
-    // scaling away. The types are split now, so say once per base type what each
-    // of them carries - the count moved without the operator asking for it.
-    let mut bases: Vec<(String, Vec<usize>)> = vec![];
-    for data_type in &model.types {
-        match bases
-            .iter_mut()
-            .find(|(base, _)| *base == data_type.impl_type)
-        {
-            Some((_, ids)) => ids.push(data_type.id.get() as usize),
-            None => bases.push((
-                data_type.impl_type.clone(),
-                vec![data_type.id.get() as usize],
-            )),
-        }
-    }
-    for (base, ids) in bases {
-        if ids.len() < 2 {
-            continue;
-        }
-        let listed = ids
+    // Every element owns its application type, so the type count tracks the
+    // element count rather than the number of distinct encodings. Say so once:
+    // the operator should not have to infer it from a changed headline.
+    if !model.types.is_empty() {
+        let mut bases: Vec<&str> = model
+            .types
             .iter()
-            .filter_map(|id| model.data_type(*id as u32))
-            .map(|data_type| format!("{} ({})", data_type.name, scaling_of(data_type)))
-            .collect::<Vec<_>>()
-            .join(", ");
+            .map(|data_type| data_type.impl_type.as_str())
+            .collect();
+        bases.sort_unstable();
+        bases.dedup();
         lines.push(ReportLine::new(
             ReportKind::Created,
             "RXA-2213",
             None,
-            format!("Base type {base}"),
+            "Application data types".to_string(),
             format!(
-                "The signals on {base} do not share one scaling or unit, so each form became its \
-                 own type and keeps its own: {listed}."
+                "Every data element gets its own ApplicationDataType, named after its signal: {} type(s) over {} implementation base type(s), each with a DATA-TYPE-MAP.",
+                model.types.len(),
+                bases.len()
             ),
         ));
     }
@@ -528,42 +515,51 @@ fn grouping_note(
     )
 }
 
-/// The name a type carries: its base type, plus what sets it apart from the other
-/// types built on that base - the unit, or the signal whose text table or
-/// unstated scaling gives the type its meaning. A raw `X0001` scaling suffix is
-/// not a name: AUTOSAR asks a short name to document its meaning.
-fn type_display(name: &str, signal: &Signal) -> String {
-    if !signal.values.is_empty() {
-        return format!("{name}{}", upper_camel(&signal.name));
-    }
-    match signal
-        .unit
-        .as_deref()
-        .map(|unit| upper_camel(&crate::export::identifier(unit)))
-    {
-        Some(unit) if !unit.is_empty() => format!("{name}{unit}"),
-        _ => format!("{name}{}", upper_camel(&signal.name)),
+/// AUTOSAR model short names start with a capital letter; the guide's examples
+/// are CamelCase, and a leading capital also keeps a signal called `int` from
+/// becoming a C keyword.
+fn upper_first(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
     }
 }
 
-/// Two encodings can collapse onto one type name; the second gets a numeric
-/// suffix and a report line, because the name is now the only thing telling the
-/// engineer the types differ.
+/// The application type is named after the signal, which is the element's
+/// source of meaning. With one element per signal and signal short names unique
+/// in the matrix, no sequence number is needed. The fallback for a malformed
+/// matrix that really repeats a name is the old marked `X2` rename.
+fn type_name(signal: &Signal) -> String {
+    let name = upper_first(&crate::export::identifier(&signal.name));
+    if name.is_empty() {
+        "Signal".into()
+    } else {
+        name.chars().take(128).collect()
+    }
+}
+
+/// Two data elements can still produce the same type name if the matrix repeats
+/// a signal short name. The later type gets a visible suffix and a review row;
+/// a normal matrix never reaches this.
 fn rename_duplicate_types(model: &mut IfModel, lines: &mut Vec<ReportLine>) {
     let mut seen: HashMap<String, usize> = HashMap::new();
     for index in 0..model.types.len() {
         let name = model.types[index].name.clone();
         if let Some(first) = seen.get(&name).copied() {
             let first_name = model.types[first].name.clone();
+            let stem: String = name.chars().take(120).collect();
             let mut suffix = 2;
             let renamed = loop {
-                let candidate = format!("{name}X{suffix}");
-                if !seen.contains_key(&candidate) {
+                let candidate = format!("{stem}X{suffix}");
+                if !seen
+                    .keys()
+                    .any(|taken| taken.eq_ignore_ascii_case(&candidate))
+                {
                     break candidate;
                 }
                 suffix += 1;
             };
-            let impl_type = model.types[index].impl_type.clone();
             model.types[index].name = renamed.clone();
             seen.insert(renamed.clone(), index);
             lines.push(ReportLine::new(
@@ -572,10 +568,10 @@ fn rename_duplicate_types(model: &mut IfModel, lines: &mut Vec<ReportLine>) {
                 Some(Key::new(Kind::DataType, model.types[index].id)),
                 format!("Data type {first_name}"),
                 format!(
-                    "Two encodings produced the same name from base type {impl_type}; the later one is now \"{renamed}\"."
+                    "Two data elements produced the same type name {name}; the later one is now \"{renamed}\"."
                 ),
             )
-            .action("Rename them, or merge the signals onto one type."));
+            .action("Rename one of the source signals so the matrix names are unique."));
         } else {
             seen.insert(name, index);
         }
@@ -664,6 +660,19 @@ fn multiplex_summary(comm: &Comm, pdu: &Pdu) -> String {
     format!("selector = {selector}; {}", branches.join("; "))
 }
 
+/// The encoding a data type has to carry. Two signals that agree on it may be
+/// folded into one data element in one interface; the element then still gets
+/// one type of its own.
+fn type_fingerprint(base: &str, signal: &Signal) -> String {
+    format!(
+        "{base}|{}|{}|{}|{:?}",
+        trim_number(signal.factor),
+        trim_number(signal.offset),
+        signal.unit.clone().unwrap_or_default(),
+        signal.values
+    )
+}
+
 /// The type a signal gets: the base type the matrix named, when this tool can
 /// write it as a platform type; otherwise a guess from the bit length. The third
 /// value says which of the two it was - only a guess is worth asking about.
@@ -735,7 +744,6 @@ struct Builder {
     elements: Vec<DataElement>,
     types: Vec<DataType>,
     interface_index: HashMap<String, InterfaceId>,
-    type_index: HashMap<String, DataTypeId>,
 }
 
 impl Builder {
@@ -755,41 +763,23 @@ impl Builder {
         id
     }
 
-    /// Two signals share a type only when they agree on everything the type has
-    /// to carry: base type, factor, offset and unit. The base type's own name
-    /// already states the width and the sign, so the signal's bit length is not
-    /// part of the type's identity - it belongs to the data element. That is what
-    /// lets the type keep its scaling: the exported application type is the only
-    /// place a `numerictype` slope and offset can live, so a type shared by two
-    /// different scalings would have to drop one of them.
-    fn data_type(&mut self, name: &str, size_bits: u32, review: bool, signal: &Signal) -> DataTypeId {
-        let key = format!(
-            "{name}|{}|{}|{}|{:?}",
-            trim_number(signal.factor),
-            trim_number(signal.offset),
-            signal.unit.clone().unwrap_or_default(),
-            signal.values
-        );
-        if let Some(index) = self.type_index.get(&key) {
-            let index = index.index();
-            self.types[index].needs_review |= review;
-            return self.types[index].id;
-        }
-        let display = type_display(name, signal);
-        // A unit-only or plain enum type is written as an implementation type with
-        // a compu method. Any physical scaling needs an application type and a data
-        // type mapping, including an enum that also carries factor/offset.
-        let physical = signal.factor != 1.0 || signal.offset != 0.0;
+    /// Every element gets a fresh application type, even when two elements have
+    /// the same base type and scaling. That keeps a later edit to one element's
+    /// type from silently changing another; the type still carries its signal's
+    /// scaling, unit, text table and base type.
+    fn data_type(
+        &mut self,
+        name: &str,
+        size_bits: u32,
+        review: bool,
+        signal: &Signal,
+    ) -> DataTypeId {
+        let display = type_name(signal);
         let id = DataTypeId(self.types.len() as u32);
-        self.type_index.insert(key, id);
         self.types.push(DataType {
             id,
             name: display,
-            category: if physical {
-                TypeCategory::Application
-            } else {
-                TypeCategory::Implementation
-            },
+            category: TypeCategory::Application,
             impl_type: name.to_string(),
             size_bits,
             unit: signal.unit.clone(),

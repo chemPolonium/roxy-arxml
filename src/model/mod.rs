@@ -2529,8 +2529,10 @@ impl DataType {
     /// Whether the exporter writes this type as an application type and
     /// therefore owes a `DATA-TYPE-MAP`. The writer, the export preview and the
     /// inspector all ask this, so they cannot promise different files.
+    /// Generated types are always application types; an implementation type is
+    /// only possible for a model saved under the old shared-type rules.
     pub fn needs_mapping(&self) -> bool {
-        self.factor.is_some() || self.offset.is_some()
+        self.category == TypeCategory::Application
     }
 
     /// The AUTOSAR object the interface export writes for this type.

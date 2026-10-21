@@ -78,7 +78,8 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
    Frames / PDUs / Signal Groups / Signals 页共用一条 Scope 栏，可按 Network、ECU 和
    Sent/Received 过滤；范围在页面间保持，`Clear` 清除，右侧显示 `4 of 10 frames` 这样的计数。
 3. 在 `Mapping Rules` 选择分组、命名、类型映射，设置包路径、接口前缀和排除的 PDU。
-4. `Generate Interfaces`：生成 Interface、Data Element、Data Type，并显示逐条报告。
+4. `Generate Interfaces`：生成 Interface、Data Element，并为每个 Data Element 生成独立的
+   ApplicationDataType，显示逐条报告。
 5. 在 `Interfaces / Data Elements / Data Types` 检查结果；类型是按位宽猜测的会标
    `Needs Review`，可一次性 `Confirm N data types`。
 6. `Validate`，在 Problems 面板处理 Error/Warning。
@@ -94,18 +95,20 @@ Info 级事实留在对应的日志里。
 发起导出，写出也会被拒绝，不会生成带非法 ARXML 名称的文件。
 
 导出的接口文件只包含绑定 interface 所需的内容：Sender-Receiver Interface 及其数据元素、
-应用/实现数据类型、基础类型、单位、计算方法、数据约束和数据映射集。软件组件、端口和内部行为
-不在这里生成，它们在 Simulink System Composer 中建立；导出报告的信息行 `RXA-3212` 会说明
-这一点，并给出组件需要引用的数据映射集路径。
+每个数据元素各自的 ApplicationDataType、同名 ImplementationDataType、基础类型、单位、
+计算方法、数据约束和数据映射集。软件组件、端口和内部行为不在这里生成，它们在 Simulink
+System Composer 中建立；导出报告的信息行 `RXA-3212` 会说明这一点，并给出组件需要引用的
+数据映射集路径。
 
 ### 交给 System Composer
 
-- 普通、枚举和只有单位的元素直接引用实现数据类型，不需要映射；带 factor/offset 的元素是应用
-  数据类型，旁边有一条同名实现类型的 `DATA-TYPE-MAP`。
+- 生成器为每个 Data Element 建立一个独立的 ApplicationDataType；即使两个元素的基础类型和
+  编码相同，也不共享类型，便于逐个元素修改而不影响其他元素。类型名取信号的语义名（如
+  `EngineSpeed`）；基础类型和位宽只写在同名实现类型上。每个应用类型都配一条
+  `DATA-TYPE-MAP`，枚举、单位和 factor/offset 都写在应用类型上。
 - 在 System Composer 中建立组件并把 `DATA-TYPE-MAPPING-REF` 指向
-  `<包路径>/DataTypeMappings/RoxyDataTypeMappings`，应用数据类型才能参与代码生成。没有应用
-  数据类型时文件不写映射集，也不需要这条引用。
-- 报告里的 `RXA-3212` 列出本文件没有组件这一事实；出现应用数据类型时还会写明映射集的完整路径。
+  `<包路径>/DataTypeMappings/RoxyDataTypeMappings`，应用数据类型才能参与代码生成。
+- 报告里的 `RXA-3212` 列出本文件没有组件这一事实，并写明映射集的完整路径。
 
 内置示例矩阵刻意覆盖完整功能面：44 个全局唯一命名的 Signal、10 个 Frame/PDU、6 个 ECU、4 个 Network（CAN、CAN FD、Ethernet）、4 个 Signal Group，以及独立的 Unit / CompuMethod 目录。它同时包含 Standard / Extended CAN ID、24 字节 CAN FD 帧、Ethernet 帧、LINEAR 和 TEXTTABLE 编码，生成时保持 0 warnings。
 
@@ -214,8 +217,8 @@ Signal 的 `Minimum [physical]` / `Maximum [physical]` 是物理值；写回通�
 factor/offset 换算成原始码值，负 factor 仍按小到大写出上下限。未声明量程的信号不写
 `LOWER-LIMIT` / `UPPER-LIMIT`，保持开区间，避免被当成只允许一个原始值。换算得到的数值按
 15 位有效数字写出，不带二进制浮点尾巴（例如 102.3 不会写成 102.30000000000001）。导出接口时，
-只有使用同一数据类型的每个信号都声明了量程，才把该类型的物理范围连同单位写进
-`DATA-CONSTR`；任一信号没有量程就保持开区间，不把未声明的边界当成事实。
+数据元素的信号声明了量程，就把物理范围连同单位写进该应用类型的 `DATA-CONSTR`；没有量程就
+保持开区间，不把未声明的边界当成事实。
 
 Signal 的 `Initial value (raw)` 是原始码值，写到 `I-SIGNAL/INIT-VALUE`，导入时也读回；
 `Update bit` 写到该信号 `I-SIGNAL-TO-I-PDU-MAPPING` 的 `UPDATE-INDICATION-BIT-POSITION`，
@@ -348,7 +351,11 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 - SW-C 命名约定不允许下划线；词边界用大写字母。
 - 不添加 `If_`、`CM_`、`DC_`、`P_` 等元素种类前缀。
 - 名称大小写不敏感唯一。
-- 数据类型名可作为 C typedef；不把 factor/offset 编码进名称。
+- 数据类型名可作为 C typedef；不把 factor/offset 或基础类型编码进名称。
+- ApplicationDataType 使用信号语义名（如 `EngineSpeed`），不写基础类型或 `ADT_`、`t_` 等
+  种类前缀。一个 Data Element 对应一个 Signal，正常矩阵里 Signal 短名唯一，因此类型名也唯一；
+  按这一模型约束不追加 R23-11 建模指南要求的结尾序号。
+- 只有在异常矩阵真的重复 Signal 短名时，后一个类型才临时加 `X2` 并报告 `RXA-2208`。
 - 标准包名 `AUTOSAR_Platform` 保留其标准拼写。
 
 源文件中的名称如果必须改写才能写出，报告为 Info `RXA-3210`，并同时给出原名和实际写出的名字。
@@ -442,12 +449,12 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-2205 | Kept | 手工改过的对象被保留 |
 | RXA-2206 | Blocked | 规则输入非法，本次没有写入任何对象 |
 | RXA-2207 | Removed | 原来有的对象在当前规则下不再产生 |
-| RXA-2208 | Needs Review | 两个编码得到同名类型，后一个已加序号 |
+| RXA-2208 | Needs Review | 异常矩阵重复 Signal 短名，后一个类型临时加 X2，需改名 |
 | RXA-2209 | Info | 这条类型复核决定已经做过，只留记录 |
 | RXA-2210 | Changed | 改规则后元素的名字、类型或所属接口与上次不同 |
 | RXA-2211 | Needs Review | 类型只按位长和符号猜出，等待确认 |
 | RXA-2212 | Needs Review | 当前分组方式这份矩阵无法满足，或帧名重复导致合并 |
-| RXA-2213 | Created | 同一基础类型按不同缩放/单位拆成多个类型 |
+| RXA-2213 | Created | 每个数据元素生成独立的 ApplicationDataType（按信号语义命名），并配同名实现类型和 DATA-TYPE-MAP |
 | RXA-2214 | Info | 同名同编码信号在同一接口里再次出现，只生成一个元素 |
 | RXA-2215 | Info | 多路复用 PDU 的所有分支都生成数据元素；报告按 Selector/code 列出分支信号，条件尚未门控 |
 
@@ -475,7 +482,7 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-3208 | 文本表写成 TEXTTABLE；若同时有 factor/offset，则写成 SCALE_LINEAR_AND_TEXTTABLE |
 | RXA-3210 | 源文件名称被改写以符合命名规则 |
 | RXA-3211 | 保留非标准位宽，写出自定义 SW-BASE-TYPE；确认目标导入器支持 |
-| RXA-3212 | 文件不含应用组件；组件在 System Composer 中建立，带缩放的类型需让组件引用数据映射集 |
+| RXA-3212 | 文件不含应用组件；组件在 System Composer 中建立，并让其数据映射引用指向数据映射集 |
 
 ### 矩阵写出
 

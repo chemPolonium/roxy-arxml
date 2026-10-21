@@ -91,9 +91,6 @@ export interface Cell {
   text: string;
   tone?: Tone;
   ref?: Key;
-  usedBy?: Key;
-  count?: number;
-  mono?: boolean;
   right?: boolean;
   title?: string;
   /// A muted second line for an optional value that should not take a column.
@@ -331,7 +328,6 @@ export function tableFor(
             { text: names(ecu.networks, networkName), tone: "muted" },
             {
               text: ecu.ethernet_mac ?? "—",
-              mono: ecu.ethernet_mac != null,
               tone: "muted",
             },
           ],
@@ -428,7 +424,6 @@ export function tableFor(
                   ? "—"
                   : `0x${frame.can_id.toString(16).toUpperCase()}${frame.extended ? " ext" : ""}${frame.can_fd ? " · FD" : ""}`,
                 title: ethernet ? "Ethernet frames have no CAN ID" : undefined,
-                mono: !ethernet,
                 tone: ethernet ? "muted" : undefined,
               },
               { text: `${frame.length} B`, right: true },
@@ -557,9 +552,9 @@ export function tableFor(
                 text: `${signal.signed ? "signed" : "unsigned"} · ${signal.byte_order === "MostSignificantFirst" ? "Motorola" : "Intel"}`,
                 tone: "muted",
               },
-              { text: `${fmt(signal.factor)} / ${fmt(signal.offset)}`, mono: true },
+              { text: `${fmt(signal.factor)} / ${fmt(signal.offset)}` },
               { text: signal.unit ?? "—" },
-              { text: signal.base_type ?? "—", mono: true },
+              { text: signal.base_type ?? "—" },
             ],
           };
         }),
@@ -601,7 +596,7 @@ export function tableFor(
             key: { kind: "Interface", id: item.id },
             cells: [
               { text: item.name },
-              { text: item.package, mono: true },
+              { text: item.package },
               { text: `${item.elements.length}`, right: true },
               { text: labelForIssue(issue), tone: issue },
               { text: item.source, tone: "muted" },
@@ -636,7 +631,6 @@ export function tableFor(
                 : {
                     text: typeName(element.data_type),
                     ref: { kind: "DataType", id: element.data_type },
-                    mono: true,
                   },
               source == null
                 ? { text: "manual", tone: "muted" }
@@ -667,9 +661,9 @@ export function tableFor(
           return {
             key: { kind: "DataType", id: type.id },
             cells: [
-              { text: type.name, mono: true },
+              { text: type.name },
               { text: type.category },
-              { text: type.impl_type, mono: true },
+              { text: type.impl_type },
               { text: `${type.size_bits}`, right: true },
               { text: scalingOf(type), tone: "muted" },
               { text: type.unit ?? "—" },
@@ -677,7 +671,7 @@ export function tableFor(
                 text: type.needs_review ? "Needs Review" : "Valid",
                 tone: type.needs_review ? "warning" : "success",
               },
-              { text: `${used}`, count: used, usedBy: { kind: "DataType", id: type.id } },
+              { text: `${used}` },
             ],
           };
         }),
@@ -711,11 +705,11 @@ export function tableFor(
           return {
             key: { kind: "BaseType", id: base.id },
             cells: [
-              { text: base.name, mono: true },
+              { text: base.name },
               { text: `${base.size} bit`, right: true },
-              { text: base.encoding, mono: true },
-              { text: platform, mono: true },
-              { text: `${used}`, count: used, usedBy: { kind: "BaseType", id: base.id } },
+              { text: base.encoding },
+              { text: platform },
+              { text: `${used}` },
             ],
           };
         }),
@@ -735,11 +729,11 @@ export function tableFor(
           return {
             key: { kind: "Unit", id: unit.id },
             cells: [
-              { text: unit.short_name, mono: true },
+              { text: unit.short_name },
               { text: unit.display_name },
               { text: unit.long_name, tone: "muted" },
-              { text: fmt(unit.factor_si_to_unit), right: true, mono: true },
-              { text: fmt(unit.offset_si_to_unit), right: true, mono: true },
+              { text: fmt(unit.factor_si_to_unit), right: true },
+              { text: fmt(unit.offset_si_to_unit), right: true },
               { text: `${used}`, right: true },
             ],
           };
@@ -762,7 +756,7 @@ export function tableFor(
           return {
             key: { kind: "CompuMethod", id: method.id },
             cells: [
-              { text: method.name, mono: true },
+              { text: method.name },
               {
                 text:
                   method.category === "TextTable"
@@ -777,8 +771,8 @@ export function tableFor(
                     ref: { kind: "Unit", id: unit.id },
                   }
                 : { text: "—", tone: "muted" },
-              { text: fmt(method.factor), right: true, mono: true },
-              { text: fmt(method.offset), right: true, mono: true },
+              { text: fmt(method.factor), right: true },
+              { text: fmt(method.offset), right: true },
               {
                 text:
                   method.values.length > 0

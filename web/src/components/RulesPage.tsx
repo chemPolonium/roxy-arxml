@@ -169,6 +169,13 @@ export function RulesPage({ snapshot, options, busy, onSave }: Props) {
         {options?.sections.map((section, sectionIndex) => (
           <section className="rule-section" key={section.title}>
             <h3>{section.title}</h3>
+            {section.title === "Data type mapping" && (
+              <p className="hint rule-hint">
+                Every data element gets its own ApplicationDataType, named after
+                its signal, and a DATA-TYPE-MAP. These choices only decide
+                whether a guessed storage type waits for review.
+              </p>
+            )}
             {section.options.map((option, index) => (
               <button
                 key={option.name}
