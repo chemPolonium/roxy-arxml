@@ -121,7 +121,7 @@ fn physical_range(
     project: &model::Project,
     plan: &ExportPlan,
     type_id: model::DataTypeId,
-) -> Option<(f64, f64)> {
+) -> Option<(Option<f64>, Option<f64>, bool, bool)> {
     let mut signals: Vec<model::IsignalId> = vec![];
     for item in &plan.elements {
         let Some(element) = project.model.element(item.key.id) else {
@@ -140,25 +140,57 @@ fn physical_range(
     if signals.is_empty() {
         return None;
     }
-    let mut min = f64::INFINITY;
-    let mut max = f64::NEG_INFINITY;
+    let mut lower: Option<Option<f64>> = None;
+    let mut lower_open = false;
+    let mut upper: Option<Option<f64>> = None;
+    let mut upper_open = false;
     for id in signals {
         let Some(signal) = project.comm.signal(id) else {
             return None;
         };
-        let (Some(min_value), Some(max_value)) = (signal.min, signal.max) else {
-            return None;
-        };
-        if max_value < min_value
-            || !min_value.is_finite()
-            || !max_value.is_finite()
-        {
-            return None;
+        match signal.min {
+            Some(value) if value.is_finite() => match lower {
+                None => {
+                    lower = Some(Some(value));
+                    lower_open = signal.min_open;
+                }
+                Some(None) => {}
+                Some(Some(current)) if value < current => {
+                    lower = Some(Some(value));
+                    lower_open = signal.min_open;
+                }
+                _ => {}
+            },
+            _ => {
+                lower = Some(None);
+                lower_open = false;
+            }
         }
-        min = min.min(min_value);
-        max = max.max(max_value);
+        match signal.max {
+            Some(value) if value.is_finite() => match upper {
+                None => {
+                    upper = Some(Some(value));
+                    upper_open = signal.max_open;
+                }
+                Some(None) => {}
+                Some(Some(current)) if value > current => {
+                    upper = Some(Some(value));
+                    upper_open = signal.max_open;
+                }
+                _ => {}
+            },
+            _ => {
+                upper = Some(None);
+                upper_open = false;
+            }
+        }
     }
-    Some((min, max))
+    Some((
+        lower.unwrap_or(None),
+        upper.unwrap_or(None),
+        lower_open,
+        upper_open,
+    ))
 }
 
 /// Build the ARXML text for the objects in `plan`, plus the report of what was
@@ -419,11 +451,25 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
         let constr = if application && !data_type.needs_review {
             let dc = constr_names.unique(&name);
             let mut limits = match physical_range(project, plan, data_type.id) {
-                Some((min, max)) => format!(
-                    "<LOWER-LIMIT INTERVAL-TYPE=\"CLOSED\">{}</LOWER-LIMIT>\n              <UPPER-LIMIT INTERVAL-TYPE=\"CLOSED\">{}</UPPER-LIMIT>",
-                    number(min),
-                    number(max)
-                ),
+                Some((min, max, min_open, max_open)) => {
+                    let lower = match min {
+                        Some(value) => format!(
+                            "<LOWER-LIMIT INTERVAL-TYPE=\"{}\">{}</LOWER-LIMIT>",
+                            if min_open { "OPEN" } else { "CLOSED" },
+                            number(value)
+                        ),
+                        None => "<LOWER-LIMIT>-INF</LOWER-LIMIT>".to_string(),
+                    };
+                    let upper = match max {
+                        Some(value) => format!(
+                            "<UPPER-LIMIT INTERVAL-TYPE=\"{}\">{}</UPPER-LIMIT>",
+                            if max_open { "OPEN" } else { "CLOSED" },
+                            number(value)
+                        ),
+                        None => "<UPPER-LIMIT>INF</UPPER-LIMIT>".to_string(),
+                    };
+                    format!("{lower}\n              {upper}")
+                }
                 None => "<LOWER-LIMIT>-INF</LOWER-LIMIT>\n              <UPPER-LIMIT>INF</UPPER-LIMIT>"
                     .to_string(),
             };

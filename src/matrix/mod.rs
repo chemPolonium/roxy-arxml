@@ -558,6 +558,8 @@ pub fn add_signal(
         offset: 0.0,
         min: None,
         max: None,
+        min_open: false,
+        max_open: false,
         unit: None,
         compu_method: None,
         values: vec![],

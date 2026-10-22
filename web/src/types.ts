@@ -174,6 +174,8 @@ export interface Signal {
   offset: number;
   min: number | null;
   max: number | null;
+  min_open?: boolean;
+  max_open?: boolean;
   unit: string | null;
   values: [number, string][];
   compu_method: number | null;
@@ -355,6 +357,8 @@ export interface MatrixEdit {  name?: string;
   offset?: number;
   min?: number | null;
   max?: number | null;
+  min_open?: boolean;
+  max_open?: boolean;
   values?: [number, string][];
   unit?: string | null;
   compu_method?: number | null;

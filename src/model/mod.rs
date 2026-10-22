@@ -770,6 +770,10 @@ pub struct Signal {
     /// a range and must not be shown as one.
     pub min: Option<f64>,
     pub max: Option<f64>,
+    /// Whether the stated lower/upper bound is open. Meaningful only when the
+    /// corresponding bound is present.
+    pub min_open: bool,
+    pub max_open: bool,
     pub unit: Option<String>,
     /// The encoding catalog entry this signal uses.
     pub compu_method: Option<CompuMethodId>,
@@ -940,6 +944,10 @@ struct SignalWire {
     offset: f64,
     min: Option<f64>,
     max: Option<f64>,
+    #[serde(default)]
+    min_open: bool,
+    #[serde(default)]
+    max_open: bool,
     unit: Option<String>,
     #[serde(default)]
     compu_method: Option<CompuMethodId>,
@@ -1144,6 +1152,8 @@ impl From<&Comm> for CommWire {
                     offset: signal.offset,
                     min: signal.min,
                     max: signal.max,
+                    min_open: signal.min_open,
+                    max_open: signal.max_open,
                     unit: signal.unit.clone(),
                     compu_method: signal.compu_method,
                     values: signal.values.clone(),
@@ -1493,6 +1503,8 @@ impl From<CommWire> for Comm {
                     offset: signal.offset,
                     min: signal.min,
                     max: signal.max,
+                    min_open: signal.min_open,
+                    max_open: signal.max_open,
                     unit: signal.unit,
                     compu_method: signal.compu_method,
                     values: signal.values,

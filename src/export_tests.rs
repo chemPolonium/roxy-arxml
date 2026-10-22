@@ -354,6 +354,30 @@ fn an_unstated_range_keeps_the_data_constraint_open() {
     );
 }
 
+/// An open bound must stay open in the generated DATA-CONSTR.
+#[test]
+fn an_open_range_is_exported_as_an_open_data_constraint() {
+    let mut project = generated();
+    let (_, name, _, id) = application_type_with_signal(&project);
+    let signal = project.comm.signal_mut(id).expect("signal");
+    signal.min = Some(10.0);
+    signal.max = Some(50.0);
+    signal.min_open = true;
+    signal.max_open = false;
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    let dc = data_constr(&text, &export::identifier(&name));
+    assert!(
+        dc.contains("<LOWER-LIMIT INTERVAL-TYPE=\"OPEN\">10</LOWER-LIMIT>"),
+        "the open lower bound must stay open: {dc}"
+    );
+    assert!(
+        dc.contains("<UPPER-LIMIT INTERVAL-TYPE=\"CLOSED\">50</UPPER-LIMIT>"),
+        "the closed upper bound must stay closed: {dc}"
+    );
+}
+
 /// An invalid rule input is refused by generation, but a model generated under
 /// the old rules could otherwise still be exported with the bad path in every
 /// reference. The export has to stop at the rule, not at the XML.

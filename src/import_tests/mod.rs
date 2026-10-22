@@ -83,6 +83,7 @@ mod ethernet;
 mod manual;
 mod multiplexed;
 mod parse;
+mod range;
 mod real;
 mod reopen;
 mod secured;

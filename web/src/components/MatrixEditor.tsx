@@ -225,6 +225,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [max, setMax] = useState(
     signal?.max != null ? String(signal.max) : "",
   );
+  const [minOpen, setMinOpen] = useState(signal?.min_open ?? false);
+  const [maxOpen, setMaxOpen] = useState(signal?.max_open ?? false);
   const [compuMethodId, setCompuMethodId] = useState(
     signal?.compu_method != null ? String(signal.compu_method) : "",
   );
@@ -515,11 +517,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       if (minText === "" && maxText === "") {
         edit.min = null;
         edit.max = null;
-      } else if (minText === "" || maxText === "") {
-        problem = "Set both the physical minimum and maximum, or leave both empty.";
+        edit.min_open = false;
+        edit.max_open = false;
       } else {
-        edit.min = num(minText, "Minimum");
-        edit.max = num(maxText, "Maximum");
+        edit.min = minText === "" ? null : num(minText, "Minimum");
+        edit.max = maxText === "" ? null : num(maxText, "Maximum");
+        edit.min_open = minText !== "" && minOpen;
+        edit.max_open = maxText !== "" && maxOpen;
       }
       edit.signed = signed;
       edit.byte_order = byteOrder;
@@ -1022,9 +1026,24 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   type="number"
                   step="any"
                   value={min}
-                  placeholder="Not specified"
-                  onInput={(event) => setMin((event.currentTarget as HTMLInputElement).value)}
+                  placeholder="Unbounded"
+                  onInput={(event) => {
+                    const value = (event.currentTarget as HTMLInputElement).value;
+                    setMin(value);
+                    if (value.trim() === "") setMinOpen(false);
+                  }}
                 />
+                <span className="check bound-open">
+                  <input
+                    type="checkbox"
+                    checked={minOpen && min.trim() !== ""}
+                    disabled={min.trim() === ""}
+                    onChange={(event) =>
+                      setMinOpen((event.currentTarget as HTMLInputElement).checked)
+                    }
+                  />
+                  Open bound
+                </span>
               </label>
               <label className="field">
                 <span>Maximum [physical]</span>
@@ -1032,15 +1051,29 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   type="number"
                   step="any"
                   value={max}
-                  placeholder="Not specified"
-                  onInput={(event) => setMax((event.currentTarget as HTMLInputElement).value)}
+                  placeholder="Unbounded"
+                  onInput={(event) => {
+                    const value = (event.currentTarget as HTMLInputElement).value;
+                    setMax(value);
+                    if (value.trim() === "") setMaxOpen(false);
+                  }}
                 />
+                <span className="check bound-open">
+                  <input
+                    type="checkbox"
+                    checked={maxOpen && max.trim() !== ""}
+                    disabled={max.trim() === ""}
+                    onChange={(event) =>
+                      setMaxOpen((event.currentTarget as HTMLInputElement).checked)
+                    }
+                  />
+                  Open bound
+                </span>
               </label>
               <p className="hint span-2">
-                Leave both empty when the matrix states no physical range; an
-                unspecified range is not the same as the Compu Method's offset. A
-                stated range is written as the type's DATA-CONSTR, not into the
-                Compu Method.
+                Leave both empty when the matrix states no physical range; leave one
+                side empty for -INF or INF. An open bound excludes its value. A stated
+                range is written as the type's DATA-CONSTR, not into the Compu Method.
               </p>
               <h3 className="frame-section-title span-2">Relations</h3>
               {signalGroup ? (

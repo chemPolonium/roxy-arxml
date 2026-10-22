@@ -69,6 +69,9 @@ pub struct MatrixEdit {
     pub min: Option<Option<f64>>,
     #[serde(default, deserialize_with = "double_option")]
     pub max: Option<Option<f64>>,
+    /// Whether the stated bound is open. `None` keeps the current flag.
+    pub min_open: Option<bool>,
+    pub max_open: Option<bool>,
     /// The full enum table; `None` leaves it alone, `Some(vec![])` clears it.
     pub values: Option<Vec<(i64, String)>>,
     /// The catalog entry this signal should use. The fields above remain the
@@ -581,13 +584,15 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
         Some(value) => *value,
         None => signal.max,
     };
-    if min.is_some() != max.is_some() {
-        return Err("Set both the minimum and maximum, or leave both unspecified.".into());
-    }
-    if let (Some(min), Some(max)) = (min, max)
-        && min > max
-    {
-        return Err(format!("The minimum {min} is above the maximum {max}."));
+    let min_open = min.is_some() && edit.min_open.unwrap_or(signal.min_open);
+    let max_open = max.is_some() && edit.max_open.unwrap_or(signal.max_open);
+    if let (Some(min), Some(max)) = (min, max) {
+        if min > max {
+            return Err(format!("The minimum {min} is above the maximum {max}."));
+        }
+        if min == max && (min_open || max_open) {
+            return Err("An open range with equal minimum and maximum is empty.".into());
+        }
     }
     let values = match &edit.values {
         Some(values) => normalize_values(values)?,
@@ -710,6 +715,8 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
         item.offset = edit.offset.unwrap_or(signal.offset);
         item.min = min;
         item.max = max;
+        item.min_open = min_open;
+        item.max_open = max_open;
         item.values = values;
         item.base_type = selected_base.as_ref().map(|base| base.id);
         if let Some(unit) = &edit.unit {

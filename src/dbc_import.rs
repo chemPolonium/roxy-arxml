@@ -379,6 +379,8 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                 offset: signal.offset,
                 min: Some(numeric_to_f64(&signal.min)),
                 max: Some(numeric_to_f64(&signal.max)),
+                min_open: false,
+                max_open: false,
                 unit: (!unit.is_empty()).then(|| unit.to_string()),
                 compu_method: None,
                 values,

@@ -525,6 +525,8 @@ pub fn sample(source_file: Option<String>) -> Project {
             offset: raw.offset,
             min: raw.range.then_some(raw.min),
             max: raw.range.then_some(raw.max),
+            min_open: false,
+            max_open: false,
             unit: raw.unit.map(Into::into),
             compu_method: None,
             values: raw

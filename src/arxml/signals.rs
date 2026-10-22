@@ -130,8 +130,20 @@ impl<'a> Reader<'a> {
             }
             let scaling = match compu_node {
                 Some(node) => self.scaling(node, &name, &path),
-                None => (1.0, 0.0, None, None, None),
+                None => (1.0, 0.0, None, None, None, false, false),
             };
+            let constraint = self
+                .data_constraint(node, &name, &path)
+                .or_else(|| {
+                    system_ref
+                        .as_deref()
+                        .and_then(|target| self.objects.get(target).copied())
+                        .and_then(|system| {
+                            self.data_constraint(system, &name, &path)
+                        })
+                });
+            let (min, max, min_open, max_open) = constraint
+                .unwrap_or((scaling.3, scaling.4, scaling.5, scaling.6));
             let values = compu_node
                 .map(|node| self.text_table(node))
                 .unwrap_or_default();
@@ -217,8 +229,10 @@ impl<'a> Reader<'a> {
                 signed,
                 factor: scaling.0,
                 offset: scaling.1,
-                min: scaling.3,
-                max: scaling.4,
+                min,
+                max,
+                min_open,
+                max_open,
                 unit: scaling.2,
                 compu_method: None,
                 values,
@@ -318,6 +332,53 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// An explicit `DATA-CONSTR-REF` on the I-Signal or its SystemSignal wins
+    /// over the CompuMethod scale limits. Bounds are physical values; `-INF`
+    /// and `INF` mean unbounded, and `INTERVAL-TYPE=OPEN` excludes the bound.
+    fn data_constraint(
+        &mut self,
+        node: Node,
+        signal: &str,
+        path: &str,
+    ) -> Option<(Option<f64>, Option<f64>, bool, bool)> {
+        let target = reference(node, "DATA-CONSTR-REF")?;
+        let Some(data_constr) = self.objects.get(&target).copied() else {
+            self.report(
+                Severity::Warning,
+                "RXA-1101",
+                format!(
+                    "Signal {signal} refers to data constraint {target}, which is not defined by the files read; its range falls back to the CompuMethod."
+                ),
+                path,
+            );
+            return None;
+        };
+        let physical = below(data_constr, "PHYS-CONSTRS")?;
+        let limit = |tag: &str| -> Option<(Option<f64>, bool)> {
+            let element = below(physical, tag)?;
+            let text = element.text()?.trim();
+            let open = element
+                .attribute("INTERVAL-TYPE")
+                .is_some_and(|kind| kind == "OPEN" || kind == "INFINITE");
+            let value = match text {
+                "-INF" | "INF" | "INFINITE" => None,
+                _ => Some(text.parse::<f64>().ok()?),
+            };
+            Some((value, open))
+        };
+        let lower = limit("LOWER-LIMIT");
+        let upper = limit("UPPER-LIMIT");
+        if lower.is_none() && upper.is_none() {
+            return None;
+        }
+        Some((
+            lower.and_then(|(value, _)| value),
+            upper.and_then(|(value, _)| value),
+            lower.is_some_and(|(_, open)| open),
+            upper.is_some_and(|(_, open)| open),
+        ))
+    }
+
     /// `factor`, `offset`, `unit`, `min`, `max` from a COMPU-METHOD. A pure text
     /// table (`COMPU-CONST`) carries no scaling; a combined linear + text table
     /// uses its one linear scale, which is the part our model can carry.
@@ -326,7 +387,7 @@ impl<'a> Reader<'a> {
         node: Node,
         signal: &str,
         path: &str,
-    ) -> (f64, f64, Option<String>, Option<f64>, Option<f64>) {
+    ) -> (f64, f64, Option<String>, Option<f64>, Option<f64>, bool, bool) {
         let unit = reference(node, "UNIT-REF")
             .as_deref()
             .and_then(|path| self.objects.get(path))
@@ -357,10 +418,22 @@ impl<'a> Reader<'a> {
         let Some(scale) = linear.first().copied() else {
             // A pure text table carries meanings, not a physical scaling or a
             // physical range. Its values are read separately as the value table.
-            return (1.0, 0.0, unit, None, None);
+            return (1.0, 0.0, unit, None, None, false, false);
         };
-        let lower = number(scale, "LOWER-LIMIT");
-        let upper = number(scale, "UPPER-LIMIT");
+        let limit = |tag: &str| -> Option<(Option<f64>, bool)> {
+            let element = below(scale, tag)?;
+            let text = element.text()?.trim();
+            let open = element
+                .attribute("INTERVAL-TYPE")
+                .is_some_and(|kind| kind == "OPEN" || kind == "INFINITE");
+            let value = match text {
+                "-INF" | "INF" | "INFINITE" => None,
+                _ => Some(text.parse::<f64>().ok()?),
+            };
+            Some((value, open))
+        };
+        let mut lower = limit("LOWER-LIMIT").unwrap_or((None, false));
+        let mut upper = limit("UPPER-LIMIT").unwrap_or((None, false));
         let numerator: Vec<f64> = below(scale, "COMPU-NUMERATOR")
             .into_iter()
             .flat_map(|node| node.children())
@@ -373,15 +446,16 @@ impl<'a> Reader<'a> {
             .unwrap_or(1.0);
         let offset = numerator.first().copied().unwrap_or_default() / denominator;
         let factor = numerator.get(1).copied().unwrap_or(1.0) / denominator;
-        let (Some(lower), Some(upper)) = (lower, upper) else {
+        if lower.0.is_none() && upper.0.is_none() {
             // One or both limits absent: the matrix did not state a range.
             // Computing it from the missing value as zero would turn the
             // offset into a fake minimum/maximum.
-            return (factor, offset, unit, None, None);
-        };
-        let a = offset + factor * lower;
-        let b = offset + factor * upper;
-        (factor, offset, unit, Some(a.min(b)), Some(a.max(b)))
+            return (factor, offset, unit, None, None, false, false);
+        }
+        if factor < 0.0 {
+            std::mem::swap(&mut lower, &mut upper);
+        }
+        (factor, offset, unit, lower.0.map(|value| offset + factor * value), upper.0.map(|value| offset + factor * value), lower.1, upper.1)
     }
 
     /// The value→text pairs of a TEXTTABLE compu method, in the matrix's order.

@@ -540,6 +540,8 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         offset: 0.0,
         min: Some(0.0),
         max: Some(255.0),
+        min_open: false,
+        max_open: false,
         unit: Some("fps".into()),
         compu_method: None,
         values: vec![],
@@ -891,6 +893,46 @@ fn an_unstated_range_writes_no_limits() {
     );
 }
 
+/// Open and unbounded bounds survive a matrix write and read.
+#[test]
+fn an_open_unbounded_range_survives_a_matrix_write_and_read() {
+    let mut project = sample();
+    {
+        let signal = project
+            .comm
+            .signals
+            .iter_mut()
+            .find(|signal| signal.name == "EngineTemperature")
+            .expect("the temperature signal");
+        signal.factor = 1.0;
+        signal.offset = 0.0;
+        signal.min = Some(10.0);
+        signal.max = None;
+        signal.min_open = true;
+        signal.max_open = false;
+    }
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    assert!(
+        text.contains("<LOWER-LIMIT INTERVAL-TYPE=\"OPEN\">10</LOWER-LIMIT>"),
+        "an open lower bound must retain its interval type"
+    );
+    assert!(
+        text.contains("<UPPER-LIMIT>INF</UPPER-LIMIT>"),
+        "an unbounded upper side must be written as INF"
+    );
+    let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");
+    let written = back
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "EngineTemperature")
+        .expect("the temperature signal");
+    assert_eq!((written.min, written.max), (Some(10.0), None));
+    assert!(written.min_open);
+    assert!(!written.max_open);
+}
+
 /// A computed raw limit must not carry binary noise into the file.
 #[test]
 fn computed_raw_limits_lose_binary_noise() {
@@ -1061,6 +1103,8 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 offset: 0.0,
                 min: Some(0.0),
                 max: Some(255.0),
+                min_open: false,
+                max_open: false,
                 unit: None,
                 compu_method: None,
                 values: vec![],
@@ -1079,6 +1123,8 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 offset: 0.0,
                 min: Some(0.0),
                 max: Some(255.0),
+                min_open: false,
+                max_open: false,
                 unit: None,
                 compu_method: None,
                 values: vec![],

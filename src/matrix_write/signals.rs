@@ -134,29 +134,46 @@ impl<'a> MatrixWriter<'a> {
             }
         }
         if combined || signal.values.is_empty() {
-            let limits = match (signal.min, signal.max) {
+            let limits = if signal.min.is_none() && signal.max.is_none() {
                 // No stated range: leave the scale open. Writing the raw value
                 // that happens to map to the offset would claim it is the only
                 // value the signal can take.
-                (Some(min), Some(max)) => {
-                    let (mut lower, mut upper) = if signal.factor != 0.0 {
-                        (
-                            (min - signal.offset) / signal.factor,
-                            (max - signal.offset) / signal.factor,
-                        )
-                    } else {
-                        (min, max)
-                    };
-                    if lower > upper {
-                        std::mem::swap(&mut lower, &mut upper);
-                    }
-                    format!(
-                        "        <LOWER-LIMIT>{}</LOWER-LIMIT>\n        <UPPER-LIMIT>{}</UPPER-LIMIT>\n",
-                        number(lower),
-                        number(upper)
-                    )
+                String::new()
+            } else {
+                let mut lower = signal.min;
+                let mut upper = signal.max;
+                let mut lower_open = signal.min_open;
+                let mut upper_open = signal.max_open;
+                if signal.factor < 0.0 {
+                    std::mem::swap(&mut lower, &mut upper);
+                    std::mem::swap(&mut lower_open, &mut upper_open);
                 }
-                _ => String::new(),
+                let raw = |value: f64| {
+                    if signal.factor != 0.0 {
+                        (value - signal.offset) / signal.factor
+                    } else {
+                        value
+                    }
+                };
+                let lower_text = lower
+                    .map(|value| number(raw(value)))
+                    .unwrap_or_else(|| "-INF".into());
+                let upper_text = upper
+                    .map(|value| number(raw(value)))
+                    .unwrap_or_else(|| "INF".into());
+                let lower_open = if lower.is_some() && lower_open {
+                    " INTERVAL-TYPE=\"OPEN\""
+                } else {
+                    ""
+                };
+                let upper_open = if upper.is_some() && upper_open {
+                    " INTERVAL-TYPE=\"OPEN\""
+                } else {
+                    ""
+                };
+                format!(
+                    "        <LOWER-LIMIT{lower_open}>{lower_text}</LOWER-LIMIT>\n        <UPPER-LIMIT{upper_open}>{upper_text}</UPPER-LIMIT>\n"
+                )
             };
             let _ = write!(
                 xml,

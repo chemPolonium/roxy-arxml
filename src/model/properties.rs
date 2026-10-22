@@ -350,10 +350,14 @@ fn signal_properties(project: &Project, id: IsignalId) -> Vec<Group> {
         Row::new(
             "Range",
             match (signal.min, signal.max) {
-                (Some(min), Some(max)) if max >= min => {
-                    Value::Text(format!("{} … {}", num(min), num(max)))
-                }
-                _ => Value::Text("not specified".into()),
+                (None, None) => Value::Text("not specified".into()),
+                (min, max) => Value::Text(format!(
+                    "{}{} … {}{}",
+                    if min.is_none() || signal.min_open { "(" } else { "[" },
+                    min.map(num).unwrap_or_else(|| "-INF".into()),
+                    max.map(num).unwrap_or_else(|| "INF".into()),
+                    if max.is_none() || signal.max_open { ")" } else { "]" }
+                )),
             },
         ),
         Row::new("Unit", unit_ref(project, signal.unit.as_deref())),

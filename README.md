@@ -271,13 +271,17 @@ constr_3516 强制一帧一个 PDU；本模型的 PDU 与 Frame 因此保持一�
 一个 PDU 处理。
 
 Signal 的 `Minimum [physical]` / `Maximum [physical]` 是物理值；写回通信矩阵时按
-factor/offset 换算成原始码值，负 factor 仍按小到大写出上下限。未声明量程的信号 `min`/`max`
+factor/offset 换算成原始码值，负 factor 仍按小到大写出上下限。量程可以来自 I-Signal 或
+SystemSignal 的 `DATA-CONSTR-REF`（读取 `PHYS-CONSTRS`），显式 DATA-CONSTR 优先于
+Compu Method；支持 `INTERVAL-TYPE` 的 `OPEN`/`CLOSED` 和 `-INF`/`INF` 无界侧，编辑器可勾选
+Open bound。没有 DATA-CONSTR 时才使用 Compu Method 的上下限。未声明量程的信号 `min`/`max`
 为空，Properties 显示 `not specified`，编辑框保持空白；不能把 Compu Method 的 offset 当成
-上下限。编辑时两项要么同时填写，要么同时清空。未声明量程的信号不写 `LOWER-LIMIT` /
-`UPPER-LIMIT`，保持开区间，避免被当成只允许一个原始值。换算得到的数值按
+上下限。编辑时两侧可以同时填写，也可以只填一侧表示无界；全空表示未声明。未声明量程的信号
+不写 `LOWER-LIMIT` / `UPPER-LIMIT`，保持开区间，避免被当成只允许一个原始值。换算得到的数值按
 15 位有效数字写出，不带二进制浮点尾巴（例如 102.3 不会写成 102.30000000000001）。导出接口时，
-数据元素的信号声明了量程，就把物理范围连同单位写进该应用类型的 `DATA-CONSTR`；没有量程就
-保持开区间，不把未声明的边界当成事实。
+数据元素的信号声明了量程，就把物理范围、开闭区间和单位写进该应用类型的 `DATA-CONSTR`；
+没有量程就保持开区间，不把未声明的边界当成事实。仅直接挂在 I-Signal/SystemSignal 上的
+DATA-CONSTR 会读取；由 ApplicationDataType 间接引用的约束当前不导入。
 
 Signal 的 `Initial value (raw)` 是原始码值，写到 `I-SIGNAL/INIT-VALUE`，导入时也读回；
 `Update bit` 写到该信号 `I-SIGNAL-TO-I-PDU-MAPPING` 的 `UPDATE-INDICATION-BIT-POSITION`，
