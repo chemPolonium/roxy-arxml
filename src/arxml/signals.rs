@@ -133,13 +133,36 @@ impl<'a> Reader<'a> {
                 None => (1.0, 0.0, None, None, None, false, false),
             };
             let constraint = self
-                .data_constraint(node, &name, &path)
+                .data_constraint(node, &name, &path, scaling.0, scaling.1)
                 .or_else(|| {
                     system_ref
                         .as_deref()
                         .and_then(|target| self.objects.get(target).copied())
                         .and_then(|system| {
-                            self.data_constraint(system, &name, &path)
+                            self.data_constraint(
+                                system,
+                                &name,
+                                &path,
+                                scaling.0,
+                                scaling.1,
+                            )
+                        })
+                })
+                .or_else(|| {
+                    self.type_constraint(node, &name, &path, scaling.0, scaling.1)
+                })
+                .or_else(|| {
+                    system_ref
+                        .as_deref()
+                        .and_then(|target| self.objects.get(target).copied())
+                        .and_then(|system| {
+                            self.type_constraint(
+                                system,
+                                &name,
+                                &path,
+                                scaling.0,
+                                scaling.1,
+                            )
                         })
                 });
             let (min, max, min_open, max_open) = constraint
@@ -147,6 +170,10 @@ impl<'a> Reader<'a> {
             let values = compu_node
                 .map(|node| self.text_table(node))
                 .unwrap_or_default();
+            let base_type = base_path
+                .as_deref()
+                .and_then(|path| self.base_type_ids.get(path))
+                .copied();
 
             let mapping = self.mappings.get(&path).copied();
             let Some(mapping) = mapping else {
@@ -203,7 +230,7 @@ impl<'a> Reader<'a> {
             }
 
             let id = IsignalId(comm.signals.len() as u32);
-            self.signal_ids.insert(path, id);
+            self.signal_ids.insert(path.clone(), id);
             let byte_order = if mapping.big_endian {
                 ByteOrder::MostSignificantFirst
             } else {
@@ -220,6 +247,10 @@ impl<'a> Reader<'a> {
             let init_value = below(node, "INIT-VALUE")
                 .and_then(|value| below(value, "VALUE"))
                 .and_then(|value| value.text()?.trim().parse::<f64>().ok());
+            self.validate_signal_range(
+                comm, &name, &path, scaling.0, scaling.1, length, signed, base_type, min, max,
+                min_open, max_open, init_value,
+            );
             comm.signals.push(Signal {
                 id,
                 name,
@@ -236,10 +267,7 @@ impl<'a> Reader<'a> {
                 unit: scaling.2,
                 compu_method: None,
                 values,
-                base_type: base_path
-                    .as_deref()
-                    .and_then(|path| self.base_type_ids.get(path))
-                    .copied(),
+                base_type,
                 comment: comment(node),
                 duplicate_of,
             });
@@ -332,6 +360,156 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Report a stated range that cannot be true or cannot fit the signal.
+    /// These are matrix facts the operator should repair, not import blockers.
+    #[allow(clippy::too_many_arguments)]
+    fn validate_signal_range(
+        &mut self,
+        comm: &Comm,
+        signal: &str,
+        path: &str,
+        factor: f64,
+        offset: f64,
+        length: u32,
+        signed: bool,
+        base_type: Option<BaseTypeId>,
+        min: Option<f64>,
+        max: Option<f64>,
+        min_open: bool,
+        max_open: bool,
+        init_value: Option<f64>,
+    ) {
+        if min.is_none() && max.is_none() {
+            return;
+        }
+        let lower_text = min
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "-INF".into());
+        let upper_text = max
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "INF".into());
+        let range = format!("{lower_text} … {upper_text}");
+        if let (Some(lower), Some(upper)) = (min, max) {
+            if lower > upper {
+                self.report_action(
+                    Severity::Warning,
+                    "RXA-1149",
+                    format!(
+                        "Signal {signal} states a range whose lower bound {lower} is above its upper bound {upper}."
+                    ),
+                    path,
+                    "Correct the DATA-CONSTR or CompuMethod limits in the source or in the Signal editor.",
+                );
+                return;
+            }
+            if lower == upper && (min_open || max_open) {
+                self.report_action(
+                    Severity::Warning,
+                    "RXA-1149",
+                    format!(
+                        "Signal {signal} has an open range with equal bounds ({range}), which contains no value."
+                    ),
+                    path,
+                    "Close the bound or widen the range in the Signal editor.",
+                );
+                return;
+            }
+        }
+        let float = base_type
+            .and_then(|id| comm.base_type(id))
+            .is_some_and(|base| {
+                base.platform_name()
+                    .is_some_and(|name| name.starts_with("float"))
+            });
+        // The raw domain is the signal's own bit width. A base type may be
+        // wider than the signal, so using its size would miss a real overflow.
+        // Wider-than-64-bit integer signals are left alone: the platform type
+        // catalog cannot express their domain.
+        let bits = length;
+        if bits == 0 || bits > 64 || factor == 0.0 {
+            return;
+        }
+        let convert = |value: f64| (value - offset) / factor;
+        let mut raw_lower = min.map(convert);
+        let mut raw_upper = max.map(convert);
+        if factor < 0.0 {
+            std::mem::swap(&mut raw_lower, &mut raw_upper);
+        }
+        let (domain_lower, domain_upper) = if signed {
+            (
+                -(2f64.powi(bits as i32 - 1)),
+                2f64.powi(bits as i32 - 1) - 1.0,
+            )
+        } else {
+            (0.0, 2f64.powi(bits as i32) - 1.0)
+        };
+        if !float
+            && (raw_lower.is_some_and(|value| value < domain_lower)
+                || raw_upper.is_some_and(|value| value > domain_upper))
+        {
+            self.report_action(
+                Severity::Warning,
+                "RXA-1149",
+                format!(
+                    "Signal {signal} has physical range {range}, which converts to a raw range outside its {bits}-bit {} domain.",
+                    if signed { "signed" } else { "unsigned" }
+                ),
+                path,
+                "Widen the base type/bit length or narrow the stated range.",
+            );
+        }
+        if let Some(initial) = init_value {
+            let below = raw_lower.is_some_and(|lower| {
+                initial < lower || (min_open && initial == lower)
+            });
+            let above = raw_upper.is_some_and(|upper| {
+                initial > upper || (max_open && initial == upper)
+            });
+            if below || above {
+                self.report_action(
+                    Severity::Warning,
+                    "RXA-1149",
+                    format!(
+                        "Signal {signal} has initial value {initial}, which is outside its stated physical range {range}."
+                    ),
+                    path,
+                    "Change the initial value or the range in the Signal editor.",
+                );
+            }
+        }
+    }
+
+    /// A type-level DATA-CONSTR applies when the I-Signal or SystemSignal
+    /// references an application/implementation data type that carries one.
+    fn type_constraint(
+        &mut self,
+        node: Node,
+        signal: &str,
+        path: &str,
+        factor: f64,
+        offset: f64,
+    ) -> Option<(Option<f64>, Option<f64>, bool, bool)> {
+        for tag in [
+            "APPLICATION-DATA-TYPE-REF",
+            "IMPLEMENTATION-DATA-TYPE-REF",
+            "DATA-TYPE-REF",
+            "TYPE-TREF",
+        ] {
+            let Some(target) = reference(node, tag) else {
+                continue;
+            };
+            let Some(type_node) = self.objects.get(&target).copied() else {
+                continue;
+            };
+            if let Some(constraint) =
+                self.data_constraint(type_node, signal, path, factor, offset)
+            {
+                return Some(constraint);
+            }
+        }
+        None
+    }
+
     /// An explicit `DATA-CONSTR-REF` on the I-Signal or its SystemSignal wins
     /// over the CompuMethod scale limits. Bounds are physical values; `-INF`
     /// and `INF` mean unbounded, and `INTERVAL-TYPE=OPEN` excludes the bound.
@@ -340,6 +518,8 @@ impl<'a> Reader<'a> {
         node: Node,
         signal: &str,
         path: &str,
+        factor: f64,
+        offset: f64,
     ) -> Option<(Option<f64>, Option<f64>, bool, bool)> {
         let target = reference(node, "DATA-CONSTR-REF")?;
         let Some(data_constr) = self.objects.get(&target).copied() else {
@@ -353,30 +533,76 @@ impl<'a> Reader<'a> {
             );
             return None;
         };
-        let physical = below(data_constr, "PHYS-CONSTRS")?;
-        let limit = |tag: &str| -> Option<(Option<f64>, bool)> {
-            let element = below(physical, tag)?;
+        let read_limit = |constraints: Node, tag: &str| -> Option<(Option<f64>, bool)> {
+            let element = below(constraints, tag)?;
             let text = element.text()?.trim();
             let open = element
                 .attribute("INTERVAL-TYPE")
                 .is_some_and(|kind| kind == "OPEN" || kind == "INFINITE");
             let value = match text {
-                "-INF" | "INF" | "INFINITE" => None,
+                "-INF" | "INF" | "+INF" | "INFINITE" => None,
                 _ => Some(text.parse::<f64>().ok()?),
             };
             Some((value, open))
         };
-        let lower = limit("LOWER-LIMIT");
-        let upper = limit("UPPER-LIMIT");
-        if lower.is_none() && upper.is_none() {
-            return None;
+        let read_pair = |constraints: Node| -> Option<(Option<f64>, Option<f64>, bool, bool)> {
+            let lower = read_limit(constraints, "LOWER-LIMIT");
+            let upper = read_limit(constraints, "UPPER-LIMIT");
+            if lower.is_none() && upper.is_none() {
+                return None;
+            }
+            Some((
+                lower.and_then(|(value, _)| value),
+                upper.and_then(|(value, _)| value),
+                lower.is_some_and(|(_, open)| open),
+                upper.is_some_and(|(_, open)| open),
+            ))
+        };
+        let mut combined: Option<(Option<f64>, Option<f64>, bool, bool)> = None;
+        for rule in data_constr
+            .descendants()
+            .filter(|node| node.has_tag_name("DATA-CONSTR-RULE"))
+        {
+            let (constraints, internal) = if let Some(physical) = below(rule, "PHYS-CONSTRS") {
+                (physical, false)
+            } else if let Some(internal) = below(rule, "INTERNAL-CONSTRS") {
+                (internal, true)
+            } else {
+                continue;
+            };
+            let Some((mut lower, mut upper, mut lower_open, mut upper_open)) =
+                read_pair(constraints)
+            else {
+                continue;
+            };
+            if internal && factor != 0.0 {
+                lower = lower.map(|value| offset + factor * value);
+                upper = upper.map(|value| offset + factor * value);
+                if factor < 0.0 {
+                    std::mem::swap(&mut lower, &mut upper);
+                    std::mem::swap(&mut lower_open, &mut upper_open);
+                }
+            }
+            combined = Some(match combined {
+                None => (lower, upper, lower_open, upper_open),
+                Some((current_lower, current_upper, current_lower_open, current_upper_open)) => {
+                    let (lower, lower_open) = match (current_lower, lower) {
+                        (None, _) | (_, None) => (None, false),
+                        (Some(a), Some(b)) if b > a => (Some(b), lower_open),
+                        (Some(a), Some(b)) if a > b => (Some(a), current_lower_open),
+                        (Some(a), Some(_)) => (Some(a), current_lower_open || lower_open),
+                    };
+                    let (upper, upper_open) = match (current_upper, upper) {
+                        (None, _) | (_, None) => (None, false),
+                        (Some(a), Some(b)) if b < a => (Some(b), upper_open),
+                        (Some(a), Some(b)) if a < b => (Some(a), current_upper_open),
+                        (Some(a), Some(_)) => (Some(a), current_upper_open || upper_open),
+                    };
+                    (lower, upper, lower_open, upper_open)
+                }
+            });
         }
-        Some((
-            lower.and_then(|(value, _)| value),
-            upper.and_then(|(value, _)| value),
-            lower.is_some_and(|(_, open)| open),
-            upper.is_some_and(|(_, open)| open),
-        ))
+        combined
     }
 
     /// `factor`, `offset`, `unit`, `min`, `max` from a COMPU-METHOD. A pure text
