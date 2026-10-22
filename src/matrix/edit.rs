@@ -64,8 +64,11 @@ pub struct MatrixEdit {
     pub byte_order: Option<ByteOrder>,
     pub factor: Option<f64>,
     pub offset: Option<f64>,
-    pub min: Option<f64>,
-    pub max: Option<f64>,
+    /// `Some(None)` clears the physical range; `None` leaves it alone.
+    #[serde(default, deserialize_with = "double_option")]
+    pub min: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub max: Option<Option<f64>>,
     /// The full enum table; `None` leaves it alone, `Some(vec![])` clears it.
     pub values: Option<Vec<(i64, String)>>,
     /// The catalog entry this signal should use. The fields above remain the
@@ -570,9 +573,20 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
     if factor == 0.0 {
         return Err("A factor of 0 would make every physical value the offset.".into());
     }
-    let min = edit.min.unwrap_or(signal.min);
-    let max = edit.max.unwrap_or(signal.max);
-    if min > max {
+    let min = match &edit.min {
+        Some(value) => *value,
+        None => signal.min,
+    };
+    let max = match &edit.max {
+        Some(value) => *value,
+        None => signal.max,
+    };
+    if min.is_some() != max.is_some() {
+        return Err("Set both the minimum and maximum, or leave both unspecified.".into());
+    }
+    if let (Some(min), Some(max)) = (min, max)
+        && min > max
+    {
         return Err(format!("The minimum {min} is above the maximum {max}."));
     }
     let values = match &edit.values {

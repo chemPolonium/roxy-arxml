@@ -538,8 +538,8 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         signed: false,
         factor: 1.0,
         offset: 0.0,
-        min: 0.0,
-        max: 255.0,
+        min: Some(0.0),
+        max: Some(255.0),
         unit: Some("fps".into()),
         compu_method: None,
         values: vec![],
@@ -831,7 +831,7 @@ fn compu_method<'a, 'input>(
 }
 
 /// A signal with no stated range must not be written as a single raw value:
-/// `min == max == 0` is the model's "no range", not a point at physical 0.
+/// `None` is the model's "no range", not a point at physical 0.
 #[test]
 fn an_unstated_range_does_not_become_a_raw_point() {
     let project = sample();
@@ -865,6 +865,32 @@ fn an_unstated_range_does_not_become_a_raw_point() {
     );
 }
 
+/// A signal without a stated physical range writes an open compu scale; the
+/// offset must not be mistaken for a lower or upper limit.
+#[test]
+fn an_unstated_range_writes_no_limits() {
+    let mut project = sample();
+    {
+        let signal = project
+            .comm
+            .signals
+            .iter_mut()
+            .find(|signal| signal.name == "EngineTemperature")
+            .expect("the temperature signal");
+        signal.min = None;
+        signal.max = None;
+    }
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!text.is_empty(), "{}", report.headline());
+    let doc = roxmltree::Document::parse(&text).expect("matrix");
+    let compu = compu_method(&doc, "EngineTemperature");
+    assert!(
+        compu.descendants().all(|node| !node.has_tag_name("LOWER-LIMIT")
+            && !node.has_tag_name("UPPER-LIMIT")),
+        "an unspecified range must stay open"
+    );
+}
+
 /// A computed raw limit must not carry binary noise into the file.
 #[test]
 fn computed_raw_limits_lose_binary_noise() {
@@ -878,8 +904,8 @@ fn computed_raw_limits_lose_binary_noise() {
             .expect("the temperature signal");
         signal.factor = 0.1;
         signal.offset = 0.0;
-        signal.min = 0.0;
-        signal.max = 102.30000000000001;
+        signal.min = Some(0.0);
+        signal.max = Some(102.30000000000001);
     }
     let (text, report) = matrix_write::arxml(&project);
     assert!(!text.is_empty(), "{}", report.headline());
@@ -907,8 +933,8 @@ fn a_negative_factor_keeps_raw_limits_ordered_and_reads_back() {
             .expect("the temperature signal");
         signal.factor = -0.5;
         signal.offset = 100.0;
-        signal.min = 10.0;
-        signal.max = 50.0;
+        signal.min = Some(10.0);
+        signal.max = Some(50.0);
     }
     let (text, report) = matrix_write::arxml(&project);
     assert!(!text.is_empty(), "{}", report.headline());
@@ -943,8 +969,13 @@ fn a_negative_factor_keeps_raw_limits_ordered_and_reads_back() {
     assert_eq!(written.factor, -0.5);
     assert_eq!(written.offset, 100.0);
     assert!(
-        (written.min - 10.0).abs() < 1e-9 && (written.max - 50.0).abs() < 1e-9,
-        "the physical range must come back in order: {}..{}",
+        written
+            .min
+            .is_some_and(|min| (min - 10.0).abs() < 1e-9)
+            && written
+                .max
+                .is_some_and(|max| (max - 50.0).abs() < 1e-9),
+        "the physical range must come back in order: {:?}..{:?}",
         written.min,
         written.max
     );
@@ -1028,8 +1059,8 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 signed: false,
                 factor: 1.0,
                 offset: 0.0,
-                min: 0.0,
-                max: 255.0,
+                min: Some(0.0),
+                max: Some(255.0),
                 unit: None,
                 compu_method: None,
                 values: vec![],
@@ -1046,8 +1077,8 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 signed: false,
                 factor: 1.0,
                 offset: 0.0,
-                min: 0.0,
-                max: 255.0,
+                min: Some(0.0),
+                max: Some(255.0),
                 unit: None,
                 compu_method: None,
                 values: vec![],

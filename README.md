@@ -33,7 +33,8 @@ target\release\roxy-arxml.exe
 可以只打印地址、不启动浏览器。
 
 - 默认只监听本机回环地址；需要让同一局域网访问时，设置
-  `ROXY_ADDR=0.0.0.0:3000`。
+  `ROXY_ADDR=0.0.0.0:3000`。服务没有登录或鉴权，这个地址会把编辑 API 暴露给局域网，
+  只应在可信网络使用。前端与 API 同源提供，服务不再开启跨域访问。
 - 空工程从 `Import Matrix` 开始；`Load Sample` 载入内置示例矩阵。
 - `pnpm build` 生成 `web/dist`，`cargo build` 通过 `rust-embed` 把它编入可执行文件。
   改前端后需要重新执行 `pnpm build` 和 `cargo build`。
@@ -270,8 +271,10 @@ constr_3516 强制一帧一个 PDU；本模型的 PDU 与 Frame 因此保持一�
 一个 PDU 处理。
 
 Signal 的 `Minimum [physical]` / `Maximum [physical]` 是物理值；写回通信矩阵时按
-factor/offset 换算成原始码值，负 factor 仍按小到大写出上下限。未声明量程的信号不写
-`LOWER-LIMIT` / `UPPER-LIMIT`，保持开区间，避免被当成只允许一个原始值。换算得到的数值按
+factor/offset 换算成原始码值，负 factor 仍按小到大写出上下限。未声明量程的信号 `min`/`max`
+为空，Properties 显示 `not specified`，编辑框保持空白；不能把 Compu Method 的 offset 当成
+上下限。编辑时两项要么同时填写，要么同时清空。未声明量程的信号不写 `LOWER-LIMIT` /
+`UPPER-LIMIT`，保持开区间，避免被当成只允许一个原始值。换算得到的数值按
 15 位有效数字写出，不带二进制浮点尾巴（例如 102.3 不会写成 102.30000000000001）。导出接口时，
 数据元素的信号声明了量程，就把物理范围连同单位写进该应用类型的 `DATA-CONSTR`；没有量程就
 保持开区间，不把未声明的边界当成事实。
@@ -432,6 +435,9 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | POST | `/api/sample` | 载入内置示例矩阵 |
 | POST | `/api/import` | 上传文件（JSON 中为 Base64 字节） |
 | POST | `/api/import/add` | 追加 ARXML 文件并合并进当前矩阵 |
+
+导入请求的 JSON 体允许到 128 MiB（Base64 编码后），避免大型矩阵或多文件追加被 Axum 默认的
+2 MiB 请求体限制截断。前端与 API 同源，服务不再返回跨域许可头。
 | POST | `/api/generate` | 生成接口模型 |
 | POST | `/api/validate` | 校验模型 |
 | POST | `/api/types/confirm` | 确认猜测的数据类型并重新生成 |

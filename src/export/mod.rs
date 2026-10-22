@@ -115,9 +115,8 @@ fn name_note(
 }
 
 /// The physical range stated by every exported signal that uses this type.
-/// `None` when any of them states no range (`min == max`) or has no source
-/// signal: a bound inferred from the others would be a claim the matrix never
-/// made.
+/// `None` when any of them states no range or has no source signal: a bound
+/// inferred from the others would be a claim the matrix never made.
 fn physical_range(
     project: &model::Project,
     plan: &ExportPlan,
@@ -147,14 +146,17 @@ fn physical_range(
         let Some(signal) = project.comm.signal(id) else {
             return None;
         };
-        if !(signal.max > signal.min)
-            || !signal.min.is_finite()
-            || !signal.max.is_finite()
+        let (Some(min_value), Some(max_value)) = (signal.min, signal.max) else {
+            return None;
+        };
+        if max_value < min_value
+            || !min_value.is_finite()
+            || !max_value.is_finite()
         {
             return None;
         }
-        min = min.min(signal.min);
-        max = max.max(signal.max);
+        min = min.min(min_value);
+        max = max.max(max_value);
     }
     Some((min, max))
 }

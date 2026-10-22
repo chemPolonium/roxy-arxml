@@ -289,8 +289,8 @@ fn a_stated_physical_range_becomes_the_data_constraint() {
     let mut project = generated();
     let (_, name, unit, id) = application_type_with_signal(&project);
     let signal = project.comm.signal_mut(id).expect("signal");
-    signal.min = -40.0;
-    signal.max = 85.0;
+    signal.min = Some(-40.0);
+    signal.max = Some(85.0);
     let plan = model::plan_export(&project);
     let (text, report) = export::arxml(&project, &plan);
     assert!(!text.is_empty(), "{}", report.headline());
@@ -338,8 +338,8 @@ fn an_unstated_range_keeps_the_data_constraint_open() {
     let mut project = generated();
     let (_, name, _, id) = application_type_with_signal(&project);
     let signal = project.comm.signal_mut(id).expect("signal");
-    signal.min = 0.0;
-    signal.max = 0.0;
+    signal.min = None;
+    signal.max = None;
     let plan = model::plan_export(&project);
     let (text, report) = export::arxml(&project, &plan);
     assert!(!text.is_empty(), "{}", report.headline());

@@ -765,8 +765,11 @@ pub struct Signal {
     pub signed: bool,
     pub factor: f64,
     pub offset: f64,
-    pub min: f64,
-    pub max: f64,
+    /// Physical range stated by the matrix. Both are `None` when the
+    /// compu method carries no `LOWER-LIMIT`/`UPPER-LIMIT`; the offset is not
+    /// a range and must not be shown as one.
+    pub min: Option<f64>,
+    pub max: Option<f64>,
     pub unit: Option<String>,
     /// The encoding catalog entry this signal uses.
     pub compu_method: Option<CompuMethodId>,
@@ -935,8 +938,8 @@ struct SignalWire {
     signed: bool,
     factor: f64,
     offset: f64,
-    min: f64,
-    max: f64,
+    min: Option<f64>,
+    max: Option<f64>,
     unit: Option<String>,
     #[serde(default)]
     compu_method: Option<CompuMethodId>,

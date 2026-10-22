@@ -134,27 +134,29 @@ impl<'a> MatrixWriter<'a> {
             }
         }
         if combined || signal.values.is_empty() {
-            let limits = if signal.min == signal.max {
+            let limits = match (signal.min, signal.max) {
                 // No stated range: leave the scale open. Writing the raw value
-                // that happens to map physical 0 would claim it is the only one.
-                String::new()
-            } else {
-                let (mut lower, mut upper) = if signal.factor != 0.0 {
-                    (
-                        (signal.min - signal.offset) / signal.factor,
-                        (signal.max - signal.offset) / signal.factor,
+                // that happens to map to the offset would claim it is the only
+                // value the signal can take.
+                (Some(min), Some(max)) => {
+                    let (mut lower, mut upper) = if signal.factor != 0.0 {
+                        (
+                            (min - signal.offset) / signal.factor,
+                            (max - signal.offset) / signal.factor,
+                        )
+                    } else {
+                        (min, max)
+                    };
+                    if lower > upper {
+                        std::mem::swap(&mut lower, &mut upper);
+                    }
+                    format!(
+                        "        <LOWER-LIMIT>{}</LOWER-LIMIT>\n        <UPPER-LIMIT>{}</UPPER-LIMIT>\n",
+                        number(lower),
+                        number(upper)
                     )
-                } else {
-                    (signal.min, signal.max)
-                };
-                if lower > upper {
-                    std::mem::swap(&mut lower, &mut upper);
                 }
-                format!(
-                    "        <LOWER-LIMIT>{}</LOWER-LIMIT>\n        <UPPER-LIMIT>{}</UPPER-LIMIT>\n",
-                    number(lower),
-                    number(upper)
-                )
+                _ => String::new(),
             };
             let _ = write!(
                 xml,

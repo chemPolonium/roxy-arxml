@@ -811,16 +811,20 @@ fn parse_rate(cluster: &str) -> Option<u64> {
 }
 
 fn physical_range(signals: &[&Signal]) -> (Option<f64>, Option<f64>) {
-    if signals.is_empty() || signals.iter().any(|signal| signal.min == signal.max) {
+    if signals.is_empty() {
         return (None, None);
     }
-    let min = signals
-        .iter()
-        .map(|signal| signal.min)
-        .fold(f64::INFINITY, f64::min);
-    let max = signals
-        .iter()
-        .map(|signal| signal.max)
-        .fold(f64::NEG_INFINITY, f64::max);
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    for signal in signals {
+        let (Some(lower), Some(upper)) = (signal.min, signal.max) else {
+            return (None, None);
+        };
+        if upper < lower || !lower.is_finite() || !upper.is_finite() {
+            return (None, None);
+        }
+        min = min.min(lower);
+        max = max.max(upper);
+    }
     (Some(min), Some(max))
 }

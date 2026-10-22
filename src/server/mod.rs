@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use rust_embed::RustEmbed;
 use tokio::sync::{Mutex, RwLock};
-use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::model::Project;
@@ -127,7 +127,9 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .nest("/api", api)
         .fallback(static_file)
-        .layer(CorsLayer::permissive())
+        // Matrices arrive as base64 inside JSON; the 2 MiB extractor default
+        // rejects a single large ARXML or a multi-file append.
+        .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
         .layer(TraceLayer::new_for_http())
 }
 

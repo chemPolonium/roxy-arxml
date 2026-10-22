@@ -30,6 +30,7 @@ struct Raw<'a> {
     intel: bool,
     factor: f64,
     offset: f64,
+    range: bool,
     min: f64,
     max: f64,
     unit: Option<&'a str>,
@@ -48,6 +49,7 @@ const fn sig(name: &str, pdu: u32, start: u32, length: u32) -> Raw<'_> {
         intel: false,
         factor: 1.0,
         offset: 0.0,
+        range: false,
         min: 0.0,
         max: 0.0,
         unit: None,
@@ -79,6 +81,7 @@ impl<'a> Raw<'a> {
     }
 
     const fn range(mut self, min: f64, max: f64) -> Self {
+        self.range = true;
         self.min = min;
         self.max = max;
         self
@@ -520,8 +523,8 @@ pub fn sample(source_file: Option<String>) -> Project {
             signed: raw.signed,
             factor: raw.factor,
             offset: raw.offset,
-            min: raw.min,
-            max: raw.max,
+            min: raw.range.then_some(raw.min),
+            max: raw.range.then_some(raw.max),
             unit: raw.unit.map(Into::into),
             compu_method: None,
             values: raw

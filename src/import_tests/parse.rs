@@ -52,8 +52,28 @@ fn physical_values_come_from_the_referenced_compu_method() {
     assert_eq!(signal.factor, 0.5);
     assert_eq!(signal.offset, -10.0);
     assert_eq!(signal.unit.as_deref(), Some("degC"));
-    assert_eq!(signal.min, -10.0);
-    assert_eq!(signal.max, 40.0);
+    assert_eq!(signal.min, Some(-10.0));
+    assert_eq!(signal.max, Some(40.0));
+}
+
+#[test]
+fn missing_compu_limits_leave_the_range_unspecified() {
+    let no_limits = MATRIX.replace(
+        "<LOWER-LIMIT>0</LOWER-LIMIT><UPPER-LIMIT>100</UPPER-LIMIT>",
+        "",
+    );
+    let import = read(&no_limits);
+    let signal = &import.comm.signals[0];
+    assert_eq!(signal.factor, 0.5);
+    assert_eq!(signal.offset, -10.0);
+    assert_eq!(
+        signal.min, None,
+        "the missing lower limit must not become the offset"
+    );
+    assert_eq!(
+        signal.max, None,
+        "the missing upper limit must not become the offset"
+    );
 }
 
 #[test]

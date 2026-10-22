@@ -130,7 +130,7 @@ impl<'a> Reader<'a> {
             }
             let scaling = match compu_node {
                 Some(node) => self.scaling(node, &name, &path),
-                None => (1.0, 0.0, None, 0.0, 0.0),
+                None => (1.0, 0.0, None, None, None),
             };
             let values = compu_node
                 .map(|node| self.text_table(node))
@@ -326,7 +326,7 @@ impl<'a> Reader<'a> {
         node: Node,
         signal: &str,
         path: &str,
-    ) -> (f64, f64, Option<String>, f64, f64) {
+    ) -> (f64, f64, Option<String>, Option<f64>, Option<f64>) {
         let unit = reference(node, "UNIT-REF")
             .as_deref()
             .and_then(|path| self.objects.get(path))
@@ -354,14 +354,13 @@ impl<'a> Reader<'a> {
                 path,
             );
         }
-        let Some(scale) = linear.first().copied().or_else(|| scales.first().copied()) else {
-            return (1.0, 0.0, unit, 0.0, 0.0);
+        let Some(scale) = linear.first().copied() else {
+            // A pure text table carries meanings, not a physical scaling or a
+            // physical range. Its values are read separately as the value table.
+            return (1.0, 0.0, unit, None, None);
         };
-        let lower = number(scale, "LOWER-LIMIT").unwrap_or_default();
-        let upper = number(scale, "UPPER-LIMIT").unwrap_or_default();
-        if below(scale, "COMPU-CONST").is_some() {
-            return (1.0, 0.0, unit, lower, upper);
-        }
+        let lower = number(scale, "LOWER-LIMIT");
+        let upper = number(scale, "UPPER-LIMIT");
         let numerator: Vec<f64> = below(scale, "COMPU-NUMERATOR")
             .into_iter()
             .flat_map(|node| node.children())
@@ -374,9 +373,15 @@ impl<'a> Reader<'a> {
             .unwrap_or(1.0);
         let offset = numerator.first().copied().unwrap_or_default() / denominator;
         let factor = numerator.get(1).copied().unwrap_or(1.0) / denominator;
+        let (Some(lower), Some(upper)) = (lower, upper) else {
+            // One or both limits absent: the matrix did not state a range.
+            // Computing it from the missing value as zero would turn the
+            // offset into a fake minimum/maximum.
+            return (factor, offset, unit, None, None);
+        };
         let a = offset + factor * lower;
         let b = offset + factor * upper;
-        (factor, offset, unit, a.min(b), a.max(b))
+        (factor, offset, unit, Some(a.min(b)), Some(a.max(b)))
     }
 
     /// The value→text pairs of a TEXTTABLE compu method, in the matrix's order.

@@ -349,7 +349,12 @@ fn signal_properties(project: &Project, id: IsignalId) -> Vec<Group> {
         Row::new("Offset", Value::Text(num(signal.offset))),
         Row::new(
             "Range",
-            Value::Text(format!("{} … {}", num(signal.min), num(signal.max))),
+            match (signal.min, signal.max) {
+                (Some(min), Some(max)) if max >= min => {
+                    Value::Text(format!("{} … {}", num(min), num(max)))
+                }
+                _ => Value::Text("not specified".into()),
+            },
         ),
         Row::new("Unit", unit_ref(project, signal.unit.as_deref())),
         Row::new(

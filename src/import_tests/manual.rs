@@ -269,8 +269,8 @@ fn a_scaling_stated_on_the_system_signal_is_read() {
         signal.offset, -100.0,
         "offset from the system signal's compu method"
     );
-    assert_eq!(signal.min, -100.0, "physical minimum");
-    assert_eq!(signal.max, 100.0, "physical maximum");
+    assert_eq!(signal.min, Some(-100.0), "physical minimum");
+    assert_eq!(signal.max, Some(100.0), "physical maximum");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -477,6 +477,11 @@ fn a_text_table_is_kept_on_the_signal() {
     );
     assert_eq!(signal.factor, 1.0, "a text table is not a scaling");
     assert_eq!(signal.offset, 0.0);
+    assert_eq!(
+        (signal.min, signal.max),
+        (None, None),
+        "the first enum value is not a physical range"
+    );
     assert!(
         import
             .diagnostics
@@ -540,8 +545,8 @@ fn a_combined_compu_method_keeps_scaling_and_text() {
         signal.values,
         vec![(0, "Off".to_string()), (1, "On".to_string())]
     );
-    assert_eq!(signal.min, 5.0);
-    assert_eq!(signal.max, 21.0);
+    assert_eq!(signal.min, Some(5.0));
+    assert_eq!(signal.max, Some(21.0));
 }
 
 /// The Matrix Log is part of the project: reopening still shows what the last

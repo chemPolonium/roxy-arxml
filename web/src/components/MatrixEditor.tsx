@@ -219,8 +219,12 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [byteOrder, setByteOrder] = useState<ByteOrder>(
     signal?.byte_order ?? "LeastSignificantFirst",
   );
-  const [min, setMin] = useState(String(signal?.min ?? 0));
-  const [max, setMax] = useState(String(signal?.max ?? 0));
+  const [min, setMin] = useState(
+    signal?.min != null ? String(signal.min) : "",
+  );
+  const [max, setMax] = useState(
+    signal?.max != null ? String(signal.max) : "",
+  );
   const [compuMethodId, setCompuMethodId] = useState(
     signal?.compu_method != null ? String(signal.compu_method) : "",
   );
@@ -506,8 +510,17 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.update_bit =
         updateBit.trim() === "" ? null : num(updateBit, "Update bit");
       edit.system_signal = systemSignal.trim() === "" ? null : systemSignal.trim();
-      edit.min = num(min, "Minimum");
-      edit.max = num(max, "Maximum");
+      const minText = min.trim();
+      const maxText = max.trim();
+      if (minText === "" && maxText === "") {
+        edit.min = null;
+        edit.max = null;
+      } else if (minText === "" || maxText === "") {
+        problem = "Set both the physical minimum and maximum, or leave both empty.";
+      } else {
+        edit.min = num(minText, "Minimum");
+        edit.max = num(maxText, "Maximum");
+      }
       edit.signed = signed;
       edit.byte_order = byteOrder;
       edit.base_type = baseTypeId === "" ? null : Number(baseTypeId);
@@ -1009,6 +1022,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   type="number"
                   step="any"
                   value={min}
+                  placeholder="Not specified"
                   onInput={(event) => setMin((event.currentTarget as HTMLInputElement).value)}
                 />
               </label>
@@ -1018,12 +1032,15 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   type="number"
                   step="any"
                   value={max}
+                  placeholder="Not specified"
                   onInput={(event) => setMax((event.currentTarget as HTMLInputElement).value)}
                 />
               </label>
               <p className="hint span-2">
-                The physical range is written as the type's DATA-CONSTR; it is not part
-                of the Compu Method.
+                Leave both empty when the matrix states no physical range; an
+                unspecified range is not the same as the Compu Method's offset. A
+                stated range is written as the type's DATA-CONSTR, not into the
+                Compu Method.
               </p>
               <h3 className="frame-section-title span-2">Relations</h3>
               {signalGroup ? (

@@ -79,6 +79,65 @@ fn a_wildcard_listener_opens_the_loopback_workbench() {
 }
 
 #[tokio::test]
+async fn a_matrix_larger_than_the_json_default_limit_can_be_imported() {
+    let app = app();
+    let padding = format!("<!--{}-->", "x".repeat(2_200_000));
+    let text = crate::import_tests::append::FIRST.replace("</AUTOSAR>", &format!("{padding}</AUTOSAR>"));
+    let data = BASE64.encode(text);
+    assert!(data.len() > 2 * 1024 * 1024);
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/import",
+        json!({"files": [{"name": "large.arxml", "data": data}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["counts"]["signals"], 1, "{body}");
+}
+
+#[tokio::test]
+async fn a_signal_range_can_be_stated_and_cleared_through_the_api() {
+    let app = app();
+    let (status, state) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = state["comm"]["signals"][0]["id"].as_u64().expect("signal id");
+    let (status, state) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Signal", "id": id, "edit": {"min": null, "max": null}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    let signal = state["comm"]["signals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|signal| signal["id"].as_u64() == Some(id))
+        .expect("the signal");
+    assert!(signal["min"].is_null(), "{signal}");
+    assert!(signal["max"].is_null(), "{signal}");
+
+    let (status, state) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Signal", "id": id, "edit": {"min": -5, "max": 5}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    let signal = state["comm"]["signals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|signal| signal["id"].as_u64() == Some(id))
+        .expect("the signal");
+    assert_eq!(signal["min"], -5.0, "{signal}");
+    assert_eq!(signal["max"], 5.0, "{signal}");
+}
+
+#[tokio::test]
 async fn arxml_files_can_be_appended_through_the_api() {
     let app = app();
     let first = BASE64.encode(crate::import_tests::append::FIRST);
