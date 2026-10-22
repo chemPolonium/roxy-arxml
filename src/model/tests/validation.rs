@@ -200,6 +200,94 @@ fn a_flagged_type_appears_in_the_problems_once() {
     );
 }
 
+/// Validation and generation use the same range facts as the editor, so a
+/// signal that cannot honor its stated range is named once, not once per phase.
+#[test]
+fn a_range_problem_is_named_once_across_validation_and_generation() {
+    let mut project = sample();
+    let id = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "EngineTemperature")
+        .expect("the sample has a scaled temperature signal")
+        .id;
+    let key = Key::new(Kind::Signal, id);
+    let signal = project.comm.signal_mut(id).expect("the signal");
+    signal.min = Some(0.0);
+    signal.max = Some(300.0);
+
+    validate(&mut project);
+    let warnings: Vec<&Diagnostic> = project
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)
+        })
+        .collect();
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    assert_eq!(warnings[0].phase, Phase::Validation);
+
+    apply_generation(&mut project);
+    let report = project.generation.as_ref().expect("a report");
+    assert!(
+        report.lines.iter().any(|line| {
+            line.kind == ReportKind::NeedsReview
+                && line.code == "RXA-1149"
+                && line.object == Some(key)
+        }),
+        "the generation log must still ask for a review: {:?}",
+        report.lines
+    );
+    let warnings = project
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)
+        })
+        .count();
+    assert_eq!(warnings, 1, "the Problems list must not repeat the row");
+}
+
+/// Generation is a pre-check as well: a range no earlier phase reported still
+/// becomes a Needs Review row instead of an error.
+#[test]
+fn generation_flags_a_range_that_no_earlier_phase_reported() {
+    let mut project = sample();
+    let id = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "EngineTemperature")
+        .expect("the sample has a scaled temperature signal")
+        .id;
+    let key = Key::new(Kind::Signal, id);
+    let signal = project.comm.signal_mut(id).expect("the signal");
+    signal.min = Some(0.0);
+    signal.max = Some(300.0);
+
+    apply_generation(&mut project);
+    let report = project.generation.as_ref().expect("a report");
+    assert!(
+        report.lines.iter().any(|line| {
+            line.kind == ReportKind::NeedsReview
+                && line.code == "RXA-1149"
+                && line.object == Some(key)
+        }),
+        "{:?}",
+        report.lines
+    );
+    let warnings: Vec<&Diagnostic> = project
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)
+        })
+        .collect();
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    assert_eq!(warnings[0].phase, Phase::Generation);
+}
+
 /// The decision walk has to lead with what is actually broken, visit each
 /// object once, and be empty before anything was generated.
 #[test]

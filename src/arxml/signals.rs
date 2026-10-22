@@ -247,13 +247,9 @@ impl<'a> Reader<'a> {
             let init_value = below(node, "INIT-VALUE")
                 .and_then(|value| below(value, "VALUE"))
                 .and_then(|value| value.text()?.trim().parse::<f64>().ok());
-            self.validate_signal_range(
-                comm, &name, &path, scaling.0, scaling.1, length, signed, base_type, min, max,
-                min_open, max_open, init_value,
-            );
-            comm.signals.push(Signal {
+            let signal = Signal {
                 id,
-                name,
+                name: name.clone(),
                 system_signal,
                 length,
                 init_value,
@@ -270,7 +266,17 @@ impl<'a> Reader<'a> {
                 base_type,
                 comment: comment(node),
                 duplicate_of,
-            });
+            };
+            for issue in crate::model::signal_range_issues(comm, &signal) {
+                self.report_action(
+                    Severity::Warning,
+                    "RXA-1149",
+                    format!("Signal {}: {}", signal.name, issue.reason),
+                    &path,
+                    issue.action,
+                );
+            }
+            comm.signals.push(signal);
         }
     }
 
@@ -357,125 +363,6 @@ impl<'a> Reader<'a> {
                 ),
                 "/",
             );
-        }
-    }
-
-    /// Report a stated range that cannot be true or cannot fit the signal.
-    /// These are matrix facts the operator should repair, not import blockers.
-    #[allow(clippy::too_many_arguments)]
-    fn validate_signal_range(
-        &mut self,
-        comm: &Comm,
-        signal: &str,
-        path: &str,
-        factor: f64,
-        offset: f64,
-        length: u32,
-        signed: bool,
-        base_type: Option<BaseTypeId>,
-        min: Option<f64>,
-        max: Option<f64>,
-        min_open: bool,
-        max_open: bool,
-        init_value: Option<f64>,
-    ) {
-        if min.is_none() && max.is_none() {
-            return;
-        }
-        let lower_text = min
-            .map(|value| value.to_string())
-            .unwrap_or_else(|| "-INF".into());
-        let upper_text = max
-            .map(|value| value.to_string())
-            .unwrap_or_else(|| "INF".into());
-        let range = format!("{lower_text} … {upper_text}");
-        if let (Some(lower), Some(upper)) = (min, max) {
-            if lower > upper {
-                self.report_action(
-                    Severity::Warning,
-                    "RXA-1149",
-                    format!(
-                        "Signal {signal} states a range whose lower bound {lower} is above its upper bound {upper}."
-                    ),
-                    path,
-                    "Correct the DATA-CONSTR or CompuMethod limits in the source or in the Signal editor.",
-                );
-                return;
-            }
-            if lower == upper && (min_open || max_open) {
-                self.report_action(
-                    Severity::Warning,
-                    "RXA-1149",
-                    format!(
-                        "Signal {signal} has an open range with equal bounds ({range}), which contains no value."
-                    ),
-                    path,
-                    "Close the bound or widen the range in the Signal editor.",
-                );
-                return;
-            }
-        }
-        let float = base_type
-            .and_then(|id| comm.base_type(id))
-            .is_some_and(|base| {
-                base.platform_name()
-                    .is_some_and(|name| name.starts_with("float"))
-            });
-        // The raw domain is the signal's own bit width. A base type may be
-        // wider than the signal, so using its size would miss a real overflow.
-        // Wider-than-64-bit integer signals are left alone: the platform type
-        // catalog cannot express their domain.
-        let bits = length;
-        if bits == 0 || bits > 64 || factor == 0.0 {
-            return;
-        }
-        let convert = |value: f64| (value - offset) / factor;
-        let mut raw_lower = min.map(convert);
-        let mut raw_upper = max.map(convert);
-        if factor < 0.0 {
-            std::mem::swap(&mut raw_lower, &mut raw_upper);
-        }
-        let (domain_lower, domain_upper) = if signed {
-            (
-                -(2f64.powi(bits as i32 - 1)),
-                2f64.powi(bits as i32 - 1) - 1.0,
-            )
-        } else {
-            (0.0, 2f64.powi(bits as i32) - 1.0)
-        };
-        if !float
-            && (raw_lower.is_some_and(|value| value < domain_lower)
-                || raw_upper.is_some_and(|value| value > domain_upper))
-        {
-            self.report_action(
-                Severity::Warning,
-                "RXA-1149",
-                format!(
-                    "Signal {signal} has physical range {range}, which converts to a raw range outside its {bits}-bit {} domain.",
-                    if signed { "signed" } else { "unsigned" }
-                ),
-                path,
-                "Widen the base type/bit length or narrow the stated range.",
-            );
-        }
-        if let Some(initial) = init_value {
-            let below = raw_lower.is_some_and(|lower| {
-                initial < lower || (min_open && initial == lower)
-            });
-            let above = raw_upper.is_some_and(|upper| {
-                initial > upper || (max_open && initial == upper)
-            });
-            if below || above {
-                self.report_action(
-                    Severity::Warning,
-                    "RXA-1149",
-                    format!(
-                        "Signal {signal} has initial value {initial}, which is outside its stated physical range {range}."
-                    ),
-                    path,
-                    "Change the initial value or the range in the Signal editor.",
-                );
-            }
         }
     }
 

@@ -243,6 +243,18 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
             );
             continue;
         };
+        for issue in signal_range_issues(&project.comm, signal) {
+            lines.push(
+                ReportLine::new(
+                    ReportKind::NeedsReview,
+                    "RXA-1149",
+                    Some(Key::new(Kind::Signal, signal.id)),
+                    format!("Signal {}", signal.name),
+                    issue.reason,
+                )
+                .action(issue.action),
+            );
+        }
         let sender = pdu_senders_for_signal(project, pdu)
             .first()
             .copied()

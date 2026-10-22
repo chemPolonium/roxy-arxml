@@ -17,11 +17,26 @@ pub fn apply_generation(project: &mut Project) -> GenerationReport {
     };
 
     report.applied = true;
+    // Import and the editor already name range problems. The generation row
+    // still explains the decision, but Problems does not repeat a range
+    // problem another phase has already filed.
+    let range_reported: std::collections::HashSet<Key> = project
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "RXA-1149")
+        .filter_map(|diagnostic| diagnostic.object)
+        .collect();
     project.diagnostics.extend(
         report
             .lines
             .iter()
             .filter(|line| line.issue() != Issue::Ok)
+            .filter(|line| {
+                line.code != "RXA-1149"
+                    || !line
+                        .object
+                        .is_some_and(|key| range_reported.contains(&key))
+            })
             .map(ReportLine::diagnostic),
     );
     project.model = model;

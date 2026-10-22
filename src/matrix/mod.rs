@@ -229,6 +229,7 @@ pub fn delete(project: &mut Project, key: Key) -> Removal {
     // that decides what an orphaned reference means, so the rule cannot drift.
     project.matrix_edited = true;
     removal.notes = repair(project);
+    crate::model::prune_signal_range_diagnostics(project);
     project.touch();
     removal
 }

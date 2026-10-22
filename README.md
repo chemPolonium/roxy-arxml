@@ -284,7 +284,10 @@ Compu Method 的上下限。未声明量程的信号 `min`/`max` 为空，Proper
 （例如 102.3 不会写成 102.30000000000001）。导出接口时，数据元素的信号声明了量程，就把物理
 范围、开闭区间和单位写进该应用类型的 `DATA-CONSTR`；没有量程就保持开区间，不把未声明的边界
 当成事实。导入时会用 `RXA-1149` 报告下限高于上限、开区间上下限相等、原始范围超出信号位宽或
-初始值越界。
+初始值越界。同一套检查也在 Signal 保存后和每次生成前运行：导入、编辑和生成不会各用一套标准。
+保存不会被这类问题阻断，Problems 中不会因阶段不同重复同一信号的范围问题；生成报告另以
+`Needs Review` 列出并进入复核队列，但不会在 Problems 中重复计数。初始值按 factor/offset 换算成物理值后与
+物理量程比较；修正范围或初始值后，对应的 `RXA-1149` 会立即消失。
 
 Signal 的 `Initial value (raw)` 是原始码值，写到 `I-SIGNAL/INIT-VALUE`，导入时也读回；
 `Update bit` 写到该信号 `I-SIGNAL-TO-I-PDU-MAPPING` 的 `UPDATE-INDICATION-BIT-POSITION`，
@@ -518,7 +521,7 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-1146 | Multiplexed-I-PDU 结构无效：选择器、动态/静态子 PDU、选择器值或选择器信号 |
 | RXA-1147 | ECU CouplingPort 的 VLAN 成员或默认 VLAN 引用无效；无标签成员当前不建模，导入时忽略 |
 | RXA-1148 | SecuredIPdu 结构无效：payload 引用或类型、长度、与 Frame 映射的关系不合法 |
-| RXA-1149 | 信号 DATA-CONSTR/CompuMethod 范围无效：下限高于上限、开区间上下限相等、原始范围超出信号位宽或初始值越界 |
+| RXA-1149 | 信号 DATA-CONSTR/CompuMethod 范围无效：下限高于上限、开区间上下限相等、原始范围超出信号位宽或初始值越界；导入、保存和生成共用同一条检查 |
 
 ### 生成报告
 

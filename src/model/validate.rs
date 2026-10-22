@@ -19,7 +19,25 @@ pub fn validate(project: &mut Project) {
         .filter_map(|d| d.object.filter(|key| key.kind == Kind::Signal))
         .map(|key| IsignalId(key.id))
         .collect();
+    // Import, editing and generation all use the same range facts. A signal the
+    // import or the editor already named keeps that row; validation only adds
+    // what no earlier phase has reported.
+    let range_reported: std::collections::HashSet<Key> = project
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "RXA-1149")
+        .filter_map(|d| d.object)
+        .collect();
     for signal in &project.comm.signals {
+        let key = Key::new(Kind::Signal, signal.id);
+        if !range_reported.contains(&key) {
+            let issues = signal_range_issues(&project.comm, signal);
+            project.diagnostics.extend(signal_range_diagnostics(
+                signal,
+                &issues,
+                Phase::Validation,
+            ));
+        }
         // A duplicate the generator left out is already explained at Info by
         // RXA-2201; validation must not turn the same source decision into a
         // warning about the generated model.

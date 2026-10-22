@@ -127,7 +127,7 @@ const SIGNALS: &[Raw<'_>] = &[
         .signed()
         .scale(0.1, 0.0)
         .unit("Nm")
-        .range(-500.0, 500.0),
+        .range(-400.0, 400.0),
     sig("OilPressure", 0, 48, 8)
         .base("uint8")
         .scale(0.2, 0.0)

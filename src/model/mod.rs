@@ -3646,6 +3646,7 @@ mod catalog;
 mod export;
 mod generation;
 mod properties;
+mod range;
 mod report;
 mod rules;
 #[cfg(test)]
@@ -3666,6 +3667,9 @@ pub use generation::plan_generation;
 #[cfg(test)]
 pub use properties::Value;
 pub use properties::{Group, properties};
+pub use range::{
+    prune_signal_range_diagnostics, signal_range_diagnostics, signal_range_issues,
+};
 pub use report::{Fix, GenerationReport, ReportKind, ReportLine};
 pub use rules::RuleOption;
 pub use rules::{

@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::model::{
-    ContainerHeaderType, EcuId, EthernetPhysicalLayer, FrameId, IsignalId, PduId, PduKind,
-    SecuredPdu, SecuredPduHeader, SystemSignal, SystemSignalId,
+    ContainerHeaderType, EcuId, EthernetPhysicalLayer, FrameId, IsignalId, PduId, PduKind, Phase,
+    SecuredPdu, SecuredPduHeader, SystemSignal, SystemSignalId, signal_range_diagnostics,
+    signal_range_issues,
 };
 use std::collections::HashSet;
 
@@ -525,6 +526,24 @@ fn container_used(
     }
 }
 
+/// Recheck one signal's stated range after an edit. A matrix may carry a range
+/// that does not fit its scaling or bit width; that is a fact to review, not a
+/// reason to refuse the edit, so the problem replaces any stale report for the
+/// same signal instead of blocking the save.
+fn refresh_signal_range_diagnostics(project: &mut Project, signal_id: IsignalId) {
+    let key = Key::new(Kind::Signal, signal_id.get());
+    project
+        .diagnostics
+        .retain(|diagnostic| !(diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)));
+    let Some(signal) = project.comm.signal(signal_id).cloned() else {
+        return;
+    };
+    let issues = signal_range_issues(&project.comm, &signal);
+    project
+        .diagnostics
+        .extend(signal_range_diagnostics(&signal, &issues, Phase::Validation));
+}
+
 fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {
     let Some(signal) = project.comm.signal(key.id).cloned() else {
         return Err("That signal is no longer in the matrix.".into());
@@ -779,6 +798,7 @@ fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(),
     if edit.system_signal.is_some() {
         set_system_signal(project, key.id, system_signal_name.as_deref());
     }
+    refresh_signal_range_diagnostics(project, IsignalId(key.id));
     project.matrix_edited = true;
     project.touch();
     Ok(())

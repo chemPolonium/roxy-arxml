@@ -501,6 +501,115 @@ fn choosing_a_base_type_sets_signedness_and_checks_width() {
 }
 
 #[test]
+fn a_signal_range_that_cannot_fit_is_saved_as_a_warning() {
+    let mut project = project();
+    let signal = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "EngineTemperature")
+        .cloned()
+        .expect("the sample has a scaled temperature signal");
+    let key = Key::new(Kind::Signal, signal.id);
+    apply_edit(
+        &mut project,
+        key,
+        &MatrixEdit {
+            min: Some(Some(0.0)),
+            max: Some(Some(300.0)),
+            ..Default::default()
+        },
+    )
+    .expect("an out-of-domain range is reviewable, not a refused edit");
+    let warnings: Vec<&model::Diagnostic> = project
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)
+        })
+        .collect();
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    assert_eq!(warnings[0].phase, model::Phase::Validation);
+    assert!(
+        warnings[0].message.contains("8-bit unsigned"),
+        "{}",
+        warnings[0].message
+    );
+
+    apply_edit(
+        &mut project,
+        key,
+        &MatrixEdit {
+            max: Some(Some(80.0)),
+            ..Default::default()
+        },
+    )
+    .expect("the range now fits the signal");
+    assert!(
+        !project
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "RXA-1149"
+                && diagnostic.object == Some(key)),
+        "fixing the range must clear the warning"
+    );
+
+    apply_edit(
+        &mut project,
+        key,
+        &MatrixEdit {
+            init_value: Some(Some(250.0)),
+            ..Default::default()
+        },
+    )
+    .expect("the raw initial value fits the signal width");
+    let warning = project
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)
+        })
+        .expect("the raw initial value maps outside the physical range");
+    assert!(
+        warning.message.contains("physical 85"),
+        "{}",
+        warning.message
+    );
+}
+
+#[test]
+fn deleting_a_signal_drops_its_range_warning() {
+    let mut project = project();
+    let signal = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "EngineTemperature")
+        .cloned()
+        .expect("the sample has a scaled temperature signal");
+    let key = Key::new(Kind::Signal, signal.id);
+    apply_edit(
+        &mut project,
+        key,
+        &MatrixEdit {
+            min: Some(Some(0.0)),
+            max: Some(Some(300.0)),
+            ..Default::default()
+        },
+    )
+    .expect("the range is reviewable");
+    delete(&mut project, key);
+    assert!(
+        !project
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "RXA-1149"
+                && diagnostic.object == Some(key)),
+        "a warning about a deleted signal must not survive it"
+    );
+}
+
+#[test]
 fn a_frame_and_its_pdu_agree_in_both_directions() {
     let mut project = project();
     let pdu = project.comm.pdus[0].id;
