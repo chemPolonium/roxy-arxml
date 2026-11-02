@@ -33,7 +33,8 @@ async fn call(app: &Router, method: Method, uri: &str, body: Value) -> (StatusCo
     let value = if bytes.is_empty() {
         Value::Null
     } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
     };
     (status, value)
 }
@@ -82,7 +83,8 @@ fn a_wildcard_listener_opens_the_loopback_workbench() {
 async fn a_matrix_larger_than_the_json_default_limit_can_be_imported() {
     let app = app();
     let padding = format!("<!--{}-->", "x".repeat(2_200_000));
-    let text = crate::import_tests::append::FIRST.replace("</AUTOSAR>", &format!("{padding}</AUTOSAR>"));
+    let text =
+        crate::import_tests::append::FIRST.replace("</AUTOSAR>", &format!("{padding}</AUTOSAR>"));
     let data = BASE64.encode(text);
     assert!(data.len() > 2 * 1024 * 1024);
     let (status, body) = call(
@@ -101,7 +103,9 @@ async fn a_signal_range_can_be_stated_and_cleared_through_the_api() {
     let app = app();
     let (status, state) = call(&app, Method::POST, "/api/sample", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    let id = state["comm"]["signals"][0]["id"].as_u64().expect("signal id");
+    let id = state["comm"]["signals"][0]["id"]
+        .as_u64()
+        .expect("signal id");
     let (status, state) = call(
         &app,
         Method::POST,
@@ -178,17 +182,194 @@ async fn arxml_files_can_be_appended_through_the_api() {
 }
 
 #[tokio::test]
+async fn traceability_reaches_from_a_signal_to_its_interface_material() {
+    let app = app();
+    let (status, _) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, Method::POST, "/api/generate", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, rows) = call(&app, Method::GET, "/api/traceability", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{rows}");
+    let engine = rows
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["signal_name"] == "EngineSpeed"))
+        .expect("EngineSpeed trace");
+    assert_eq!(engine["pdu"], "EngineStatus");
+    assert_eq!(engine["frame"], "EngineStatus");
+    assert_eq!(engine["network"], "CanPt");
+    assert_eq!(engine["interface_name"], "EngineStatus");
+    assert_eq!(engine["element_name"], "EngineSpeed");
+    assert_eq!(engine["data_type_name"], "EngineSpeed");
+    assert_eq!(engine["status"], "Mapped");
+    assert_eq!(engine["exported"], true);
+}
+
+#[tokio::test]
+async fn a_mapping_baseline_reports_change_impact_through_the_api() {
+    let app = app();
+    let (status, _) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, generated) = call(&app, Method::POST, "/api/generate", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, diff) = call(&app, Method::POST, "/api/baseline", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{diff}");
+    assert_eq!(diff["changed"], 0);
+    assert!(diff["unchanged"].as_u64().unwrap_or(0) > 0);
+
+    let data_type = generated["model"]["types"]
+        .as_array()
+        .and_then(|types| types.first())
+        .expect("the sample has a generated type");
+    let id = data_type["id"].as_u64().expect("type id");
+    let name = data_type["name"].as_str().expect("type name");
+    let base_type = data_type["impl_type"].as_str().expect("impl type");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/data-type/update",
+        json!({
+            "id": id,
+            "name": format!("{name}Changed"),
+            "base_type": base_type,
+            "unit": data_type["unit"],
+            "factor": data_type["factor"].as_f64().unwrap_or(1.0),
+            "offset": data_type["offset"].as_f64().unwrap_or(0.0),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, plan) = call(&app, Method::GET, "/api/export-plan", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert!(
+        plan["baseline"]["changed"].as_u64().unwrap_or(0) > 0,
+        "{plan}"
+    );
+}
+
+#[tokio::test]
+async fn network_traffic_is_computed_from_the_matrix() {
+    let app = app();
+    let (status, _) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, report) = call(&app, Method::GET, "/api/network-load", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    let canpt = report["networks"]
+        .as_array()
+        .and_then(|networks| networks.iter().find(|network| network["name"] == "CanPt"))
+        .expect("CanPt traffic");
+    assert_eq!(canpt["nominal_rate"], 500_000);
+    assert!(canpt["cyclic_frames"].as_u64().unwrap_or(0) > 0, "{canpt}");
+    assert!(
+        canpt["utilization_percent"].as_f64().unwrap_or(0.0) > 0.0,
+        "{canpt}"
+    );
+    assert!(
+        canpt["frames"]
+            .as_array()
+            .is_some_and(|frames| frames.iter().any(|frame| frame["name"] == "EngineStatus")),
+        "{canpt}"
+    );
+}
+
+#[tokio::test]
+async fn a_can_network_can_be_exported_as_dbc_through_the_api() {
+    let app = app();
+    let (status, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let network = sample["comm"]["networks"]
+        .as_array()
+        .and_then(|networks| networks.iter().find(|network| network["medium"] == "CAN"))
+        .and_then(|network| network["id"].as_u64())
+        .expect("the sample has a CAN network");
+    let (status, file) = call(
+        &app,
+        Method::POST,
+        "/api/export-dbc",
+        json!({"network": network}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let content = file["content"].as_str().expect("DBC content");
+    assert!(content.contains("BO_ "), "{content}");
+    assert!(content.contains("SG_ EngineSpeed"), "{content}");
+    assert!(file["report"]["frames"].as_u64().unwrap_or(0) > 0);
+    assert!(!file["filename"].as_str().unwrap_or_default().is_empty());
+
+    let ethernet = sample["comm"]["networks"]
+        .as_array()
+        .and_then(|networks| {
+            networks
+                .iter()
+                .find(|network| network["medium"] == "Ethernet")
+        })
+        .and_then(|network| network["id"].as_u64())
+        .expect("the sample has an Ethernet network");
+    let (status, blocked) = call(
+        &app,
+        Method::POST,
+        "/api/export-dbc",
+        json!({"network": ethernet}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(blocked["content"].as_str(), Some(""));
+    assert_eq!(
+        blocked["report"]["lines"]
+            .as_array()
+            .and_then(|lines| lines.iter().find(|line| line["kind"] == "Blocked"))
+            .and_then(|line| line["code"].as_str()),
+        Some("RXA-3400")
+    );
+}
+
+#[tokio::test]
+async fn an_exported_interface_file_can_be_compared_through_the_api() {
+    let app = app();
+    let (status, _) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, Method::POST, "/api/generate", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, exported) = call(&app, Method::POST, "/api/export", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{exported}");
+    let text = exported["content"].as_str().expect("export content");
+    let (status, diff) = call(
+        &app,
+        Method::POST,
+        "/api/interfaces/compare",
+        json!({"file_name": "interfaces.arxml", "text": text}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{diff}");
+    assert_eq!(diff["missing"], 0, "{diff}");
+    assert_eq!(diff["extra"], 0, "{diff}");
+    assert_eq!(diff["changed"], 0, "{diff}");
+    assert_eq!(
+        diff["matching"].as_u64(),
+        diff["model_interfaces"].as_u64(),
+        "{diff}"
+    );
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/interfaces/compare",
+        json!({"file_name": "component.arxml", "text": "<AUTOSAR/>"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn the_sample_can_be_loaded_and_generated_from_the_api() {
     let app = app();
     let (status, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(sample["counts"]["signals"], 44);
+    assert_eq!(sample["counts"]["signals"], 55);
     assert_eq!(sample["mock"], true);
 
     let (status, generated) = call(&app, Method::POST, "/api/generate", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(generated["counts"]["interfaces"], 10);
-    assert_eq!(generated["counts"]["elements"], 44);
+    assert_eq!(generated["counts"]["interfaces"], 14);
+    assert_eq!(generated["counts"]["elements"], 55);
     assert!(
         generated["generation"]["lines"]
             .as_array()
@@ -239,14 +420,18 @@ async fn the_communication_matrix_pairs_every_frame_sender_with_every_receiver()
             .collect()
     };
 
-    assert_eq!(links.len(), 11);
+    assert_eq!(links.len(), 13);
     assert_eq!(
         messages(ecu_id("EngineControl"), ecu_id("ClusterDisplay")),
         ["EngineStatus", "DiagResponse"]
     );
     assert_eq!(
         messages(ecu_id("SafetyController"), ecu_id("ClusterDisplay")),
-        ["WheelSpeed", "HighVoltageStatus"]
+        ["WheelSpeed", "HighVoltageStatus", "SensorContainer"]
+    );
+    assert_eq!(
+        messages(ecu_id("BodyControl"), ecu_id("ClusterDisplay")),
+        ["DoorLayout", "LockStatus", "BodyCommand"]
     );
     assert!(links.iter().all(|link| link["sender"] != link["receiver"]));
     let camera_frame = frames
@@ -1635,7 +1820,11 @@ async fn system_signal_fanout_and_signal_state_are_editable_through_the_api() {
         })
         .collect();
     let update_bit = (0..pdu_length)
-        .find(|bit| !occupied.iter().any(|(start, end)| start <= bit && bit < end))
+        .find(|bit| {
+            !occupied
+                .iter()
+                .any(|(start, end)| start <= bit && bit < end)
+        })
         .expect("a free bit in the PDU");
     let second = signals
         .iter()
@@ -1722,4 +1911,205 @@ async fn system_signal_fanout_and_signal_state_are_editable_through_the_api() {
         .expect("the edited frame");
     assert_eq!(written["pdu_start_position"], 0);
     assert_eq!(written["pdu_byte_order"], "MostSignificantFirst");
+}
+
+#[tokio::test]
+async fn a_pure_ethernet_matrix_can_be_built_and_saved_from_scratch() {
+    let app = app();
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Network", "edit": {
+            "name": "Eth",
+            "cluster": "Ethernet, 100000000 bit/s",
+            "medium": "Ethernet",
+            "vlans": [3],
+            "physical_layer": "Base100T1"
+        }}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let network = created["id"].as_u64().expect("network id");
+
+    let (_, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Ecu", "edit": {"name": "A"}}),
+    )
+    .await;
+    let a = created["id"].as_u64().expect("ECU A");
+    let (_, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Ecu", "edit": {"name": "B"}}),
+    )
+    .await;
+    let b = created["id"].as_u64().expect("ECU B");
+    for ecu in [a, b] {
+        let (status, updated) = call(
+            &app,
+            Method::POST,
+            "/api/matrix/update",
+            json!({"kind": "Ecu", "id": ecu, "edit": {
+                "networks": [network],
+                "vlan_configs": [{"network": network, "vlans": [3], "default_vlan": 3}]
+            }}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+    }
+
+    let (_, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Pdu", "edit": {"name": "P", "length": 8}}),
+    )
+    .await;
+    let pdu = created["id"].as_u64().expect("PDU");
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Signal", "edit": {
+            "name": "S", "pdu": pdu, "start_bit": 0, "length": 8
+        }}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, updated) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Pdu", "id": pdu, "edit": {
+            "senders": [a],
+            "receivers": [b]
+        }}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/soad/socket",
+        json!({
+            "name": "AepA",
+            "network": network,
+            "vlan_id": 3,
+            "ecu": a,
+            "ip_address": "10.0.0.1",
+            "network_mask": "255.255.255.0",
+            "address_source": "FIXED",
+            "transport": "UDP",
+            "port": 5000
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let client = created["id"].as_u64().expect("client socket");
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/soad/socket",
+        json!({
+            "name": "AepB",
+            "network": network,
+            "vlan_id": 3,
+            "ecu": b,
+            "ip_address": "10.0.0.2",
+            "network_mask": "255.255.255.0",
+            "address_source": "FIXED",
+            "transport": "UDP",
+            "port": 5000
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let server = created["id"].as_u64().expect("server socket");
+
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/soad/bundle",
+        json!({
+            "name": "Bundle",
+            "network": network,
+            "vlan_id": 3,
+            "client": client,
+            "server": server,
+            "pdus": [{"pdu": pdu, "header_id": 7, "routing_groups": ["/Test/Group"]}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let bundle = created["id"].as_u64().expect("bundle");
+
+    let (_, state) = call(&app, Method::GET, "/api/state", Value::Null).await;
+    assert!(
+        state["communication_matrix"]["links"]
+            .as_array()
+            .expect("links")
+            .iter()
+            .any(|link| link["sender"] == a
+                && link["receiver"] == b
+                && link["messages"]
+                    .as_array()
+                    .expect("messages")
+                    .iter()
+                    .any(|message| message["bundle"] == bundle)),
+        "the SoAd bundle must appear as a matrix message: {state}"
+    );
+    assert!(
+        !state["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .any(|item| item["code"] == "RXA-1153" || item["code"] == "RXA-1154"),
+        "the from-scratch SoAd definition must be consistent: {state}"
+    );
+
+    let (status, file) = call(&app, Method::POST, "/api/matrix/save", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let content = file["content"].as_str().expect("matrix ARXML");
+    assert!(content.contains("<SO-AD-CONFIG>"), "{content}");
+    assert!(content.contains("<COMM-CONNECTORS>"), "{content}");
+    assert!(content.contains("<I-PDU-PORT-REFS>"), "{content}");
+    assert!(content.contains("<SO-AD-ROUTING-GROUP>"), "{content}");
+
+    let back = crate::arxml::parse_all(&[("scratch.arxml".to_string(), content.to_string())])
+        .expect("read the written matrix");
+    assert_eq!(back.comm.socket_addresses.len(), 2);
+    assert_eq!(back.comm.soad_bundles.len(), 1);
+    let back_pdu = back
+        .comm
+        .pdus
+        .iter()
+        .find(|pdu| pdu.name == "P")
+        .expect("PDU P")
+        .id;
+    let back_a = back
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "A")
+        .expect("ECU A")
+        .id;
+    let back_b = back
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "B")
+        .expect("ECU B")
+        .id;
+    assert!(back.comm.pdu_senders(back_pdu).contains(&back_a));
+    assert!(back.comm.pdu_receivers(back_pdu).contains(&back_b));
+    assert!(
+        back.comm.soad_diagnostics().is_empty(),
+        "{:?}",
+        back.comm.soad_diagnostics()
+    );
 }

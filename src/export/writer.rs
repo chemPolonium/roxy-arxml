@@ -280,10 +280,7 @@ pub(super) fn base_type_shape(name: &str) -> (u32, &'static str) {
         "float32" => (32, "IEEE754"),
         "float64" => (64, "IEEE754"),
         other => {
-            let digits: String = other
-                .chars()
-                .filter(char::is_ascii_digit)
-                .collect();
+            let digits: String = other.chars().filter(char::is_ascii_digit).collect();
             let size = digits
                 .parse::<u32>()
                 .ok()
@@ -328,4 +325,3 @@ pub(super) fn number(value: f64) -> String {
         format!("{rounded}")
     }
 }
-

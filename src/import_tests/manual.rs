@@ -169,18 +169,14 @@ fn the_real_matrix_declares_every_numeric_base_type() {
         "character arrays are not numeric storage types"
     );
     assert!(
-        import
-            .comm
-            .signals
-            .iter()
-            .any(|signal| {
-                signal
-                    .base_type
-                    .and_then(|id| import.comm.base_type(id))
-                    .and_then(model::BaseType::platform_name)
-                    .as_deref()
-                    == Some("uint16")
-            }),
+        import.comm.signals.iter().any(|signal| {
+            signal
+                .base_type
+                .and_then(|id| import.comm.base_type(id))
+                .and_then(model::BaseType::platform_name)
+                .as_deref()
+                == Some("uint16")
+        }),
         "the 16-bit signals must come back as uint16"
     );
     assert!(
@@ -676,3 +672,34 @@ fn a_signal_group_is_read_as_membership() {
     assert!(missing.suggested_action.is_some());
 }
 
+
+#[test]
+fn supplier_file_records_survive_a_reopen() {
+    let mut project = crate::mock::sample(None);
+    project
+        .supplier_files
+        .push(crate::model::SupplierFileRecord {
+            name: "supplier.arxml".into(),
+            fingerprint: "0123456789abcdef".into(),
+            at: "2026-11-02 12:00".into(),
+            added: 1,
+            changed: 2,
+            missing: 3,
+            applied: "2 changed object(s)".into(),
+            networks: vec!["Can".into()],
+        });
+
+    let dir =
+        std::env::temp_dir().join(format!("roxy-arxml-supplier-record-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join("supplier.roxyproj");
+    crate::project::save(&file, &project).expect("save the project");
+    let loaded = crate::project::load(&file).expect("load it back");
+    let record = loaded.supplier_files.first().expect("the supplier record");
+    assert_eq!(record.name, "supplier.arxml");
+    assert_eq!(record.fingerprint, "0123456789abcdef");
+    assert_eq!((record.added, record.changed, record.missing), (1, 2, 3));
+    assert_eq!(record.applied, "2 changed object(s)");
+    assert_eq!(record.networks, vec!["Can".to_string()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

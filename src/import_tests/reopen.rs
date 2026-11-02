@@ -28,6 +28,52 @@ fn project_from(paths: &[PathBuf], name: &str) -> Project {
     source
 }
 
+/// An appended matrix has no source path left to re-read. Its source texts must
+/// survive the project file, or Add ARXML cannot continue after a reopen.
+#[test]
+fn appended_source_documents_survive_a_reopen() {
+    let mut source = crate::mock::sample(None);
+    source.source_documents = vec![crate::model::SourceDocument {
+        name: "body.arxml".into(),
+        text: std::sync::Arc::from("<AUTOSAR><AR-PACKAGES/></AUTOSAR>"),
+    }];
+    source.source_paths.clear();
+    source.matrix_edited = true;
+
+    let dir = dir("documents");
+    let file = dir.join("documents.roxyproj");
+    project::save(&file, &source).expect("save");
+    let loaded = project::load(&file).expect("load");
+
+    assert_eq!(loaded.source_documents.len(), 1);
+    assert_eq!(loaded.source_documents[0].name, "body.arxml");
+    assert_eq!(
+        loaded.source_documents[0].text.as_ref(),
+        "<AUTOSAR><AR-PACKAGES/></AUTOSAR>"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The change-impact baseline is part of the handoff, not a session-only view.
+#[test]
+fn a_mapping_baseline_survives_a_reopen() {
+    let mut source = crate::mock::sample(None);
+    model::apply_generation(&mut source);
+    source.mapping_baseline = Some(model::capture_baseline(&source));
+    source.matrix_edited = true;
+
+    let dir = dir("baseline");
+    let file = dir.join("baseline.roxyproj");
+    project::save(&file, &source).expect("save");
+    let loaded = project::load(&file).expect("load");
+
+    let baseline = loaded.mapping_baseline.as_ref().expect("baseline");
+    let diff = baseline.diff(&loaded);
+    assert_eq!(diff.changed, 0);
+    assert_eq!(diff.unchanged, loaded.model.interfaces.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A merge is only worth reading if a reopen can read all of it back.
 #[test]
 fn a_project_saved_from_two_matrices_re_reads_both() {
@@ -342,8 +388,8 @@ fn a_saved_project_carries_the_table_layout() {
     project::save(&file, &source).expect("save");
     let text = std::fs::read_to_string(&file).expect("read the project file");
     assert!(
-        text.contains("\"format_version\": 4"),
-        "a saved project is version 4: {text}"
+        text.contains(&format!("\"format_version\": {}", project::FORMAT_VERSION)),
+        "a saved project uses the current format version: {text}"
     );
 
     let loaded = project::load(&file).expect("load");

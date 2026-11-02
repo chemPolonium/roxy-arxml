@@ -48,10 +48,14 @@ pub(crate) fn index<'a>(
             && matches!(
                 child.tag_name().name(),
                 "I-SIGNAL-PORT"
+                    | "I-PDU-PORT"
                     | "I-SIGNAL-TRIGGERING"
                     | "PDU-TRIGGERING"
                     | "CAN-FRAME-TRIGGERING"
                     | "ETHERNET-FRAME-TRIGGERING"
+                    | "NETWORK-ENDPOINT"
+                    | "SOCKET-ADDRESS"
+                    | "SOCKET-CONNECTION-BUNDLE"
             )
         {
             nested.push(child);

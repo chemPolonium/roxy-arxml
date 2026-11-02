@@ -159,7 +159,7 @@ pub fn validate(project: &mut Project) {
     for data_type in &project.model.types {
         if !data_type.needs_review {
             continue;
-        }        // The generation report already named this type (RXA-2211), so repeating
+        } // The generation report already named this type (RXA-2211), so repeating
         // it here would give the same object two problem rows.
         let named = project.diagnostics.iter().any(|d| {
             d.phase == Phase::Generation

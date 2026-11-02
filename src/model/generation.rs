@@ -32,6 +32,14 @@ fn pdu_receivers_for_signal(project: &Project, pdu: &Pdu) -> Vec<EcuId> {
 /// The interface group a signal's rule choice puts it in. Generation and the rules
 /// page example both ask this, so the example cannot name an interface the
 /// generator would not have written.
+fn soad_bundle_for<'a>(project: &'a Project, pdu: &Pdu) -> Option<&'a SoAdBundle> {
+    project
+        .comm
+        .soad_bundles
+        .iter()
+        .find(|bundle| bundle.pdus.iter().any(|route| route.pdu == pdu.id))
+}
+
 pub(crate) fn group_key(rules: &Rules, project: &Project, signal: &Signal, pdu: &Pdu) -> String {
     let frame = project
         .comm
@@ -44,6 +52,7 @@ pub(crate) fn group_key(rules: &Rules, project: &Project, signal: &Signal, pdu: 
     match rules.grouping {
         Grouping::PerFrame => frame
             .map(|frame| frame.name.clone())
+            .or_else(|| soad_bundle_for(project, pdu).map(|bundle| bundle.name.clone()))
             .unwrap_or_else(|| "Unframed".into()),
         Grouping::PerSendingEcu if sender.is_none() => "Unassigned".into(),
         Grouping::PerSendingEcu => project
@@ -304,7 +313,13 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
             );
             continue;
         }
-        let type_id = build.data_type(&type_name, size_bits, review, signal);
+        let type_id = build.data_type(
+            &type_name,
+            size_bits,
+            review,
+            signal,
+            rules.data_type_sharing,
+        );
         let element_id = build.element(name.clone(), interface_id, type_id, signal.id, access);
         placed.insert(
             (interface_id, name.clone()),
@@ -393,7 +408,12 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
             None,
             "Application data types".to_string(),
             format!(
-                "Every data element gets its own ApplicationDataType, named after its signal: {} type(s) over {} implementation base type(s), each with a DATA-TYPE-MAP.",
+                "{}: {} type(s) over {} implementation base type(s), each with a DATA-TYPE-MAP.",
+                if rules.data_type_sharing == DataTypeSharing::PerEncoding {
+                    "Elements with the same encoding share an ApplicationDataType, named after the first signal that uses it"
+                } else {
+                    "Every data element gets its own ApplicationDataType, named after its signal"
+                },
                 model.types.len(),
                 bases.len()
             ),
@@ -553,9 +573,13 @@ fn grouping_note(
         .copied()
         .unwrap_or(EcuId::NONE);
     let (missing, hint) = match rules.grouping {
-        Grouping::PerFrame if project.comm.carrying_frame(pdu.id).is_none() => (
-            "This PDU is not mapped to a frame, so it has no frame to group by".into(),
-            "Map the PDU to a frame in the matrix, or group by sending ECU instead.",
+        Grouping::PerFrame
+            if project.comm.carrying_frame(pdu.id).is_none()
+                && soad_bundle_for(project, pdu).is_none() =>
+        (
+            "This PDU is not mapped to a frame or a SoAd bundle, so it has no message to group by"
+                .into(),
+            "Map the PDU to a frame or SoAd bundle, or group by sending ECU instead.",
         ),
         Grouping::PerSendingEcu if sender.is_none() => (
             "No ECU sends this PDU in the matrix".into(),
@@ -816,6 +840,7 @@ struct Builder {
     elements: Vec<DataElement>,
     types: Vec<DataType>,
     interface_index: HashMap<String, InterfaceId>,
+    shared_types: HashMap<String, DataTypeId>,
 }
 
 impl Builder {
@@ -853,9 +878,22 @@ impl Builder {
         size_bits: u32,
         review: bool,
         signal: &Signal,
+        sharing: DataTypeSharing,
     ) -> DataTypeId {
         let display = type_name(signal);
+        let key = format!(
+            "{name}|{size_bits}|{review}|{}|{}|{:?}|{:?}",
+            signal.factor, signal.offset, signal.unit, signal.values
+        );
+        if sharing == DataTypeSharing::PerEncoding
+            && let Some(id) = self.shared_types.get(&key)
+        {
+            return *id;
+        }
         let id = DataTypeId(self.types.len() as u32);
+        if sharing == DataTypeSharing::PerEncoding {
+            self.shared_types.insert(key, id);
+        }
         self.types.push(DataType {
             id,
             name: display,

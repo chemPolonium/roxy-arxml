@@ -18,7 +18,9 @@ use crate::model::{
 /// Version 3 adds the table layout (sort, state chip, dragged widths).
 /// Version 4 stores the communication matrix itself once it has been edited, so a
 /// reopen shows the operator's matrix instead of re-reading the files over it.
-pub const FORMAT_VERSION: u32 = 4;
+/// Version 5 keeps the appended ARXML texts so Add ARXML still works after a reopen.
+/// Version 6 stores the interface baseline used for change-impact reporting.
+pub const FORMAT_VERSION: u32 = 6;
 pub const PROJECT_EXTENSION: &str = "roxyproj";
 
 #[derive(Serialize, Deserialize)]
@@ -68,6 +70,22 @@ struct ProjectFile {
     /// `(kind, id, the name it had when read)` for every renamed matrix object.
     #[serde(default)]
     matrix_origin: Vec<(crate::model::Kind, u32, String)>,
+    /// Source texts kept only when the project has no files to re-read (an
+    /// appended matrix). This is what lets Add ARXML continue after a reopen.
+    #[serde(default)]
+    source_documents: Vec<SourceDocumentFile>,
+    /// Interface model captured at the last export or by hand.
+    #[serde(default)]
+    mapping_baseline: Option<crate::model::MappingBaseline>,
+    /// Supplier files compared and applied to this project, newest first.
+    #[serde(default)]
+    supplier_files: Vec<crate::model::SupplierFileRecord>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SourceDocumentFile {
+    name: String,
+    text: String,
 }
 
 impl ProjectFile {
@@ -95,6 +113,20 @@ impl ProjectFile {
             comm: project.matrix_edited.then(|| project.comm.clone()),
             matrix_edited: project.matrix_edited,
             matrix_origin: project.matrix_origin.clone(),
+            source_documents: if project.source_paths.is_empty() {
+                project
+                    .source_documents
+                    .iter()
+                    .map(|document| SourceDocumentFile {
+                        name: document.name.clone(),
+                        text: document.text.to_string(),
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
+            mapping_baseline: project.mapping_baseline.clone(),
+            supplier_files: project.supplier_files.clone(),
         }
     }
 }
@@ -140,6 +172,14 @@ pub fn load(path: &Path) -> Result<Project, String> {
         .iter()
         .filter(|path| path.is_file())
         .cloned()
+        .collect();
+    let source_documents: Vec<crate::model::SourceDocument> = file
+        .source_documents
+        .iter()
+        .map(|document| crate::model::SourceDocument {
+            name: document.name.clone(),
+            text: std::sync::Arc::from(document.text.as_str()),
+        })
         .collect();
 
     // A matrix edited here is the project's own. The files it was read from are only
@@ -216,24 +256,24 @@ pub fn load(path: &Path) -> Result<Project, String> {
             read
         }
         None if present.is_empty() => {
-        let mut sample = crate::mock::sample(file.source_file.clone());
-        let reason = if recorded.is_empty() {
-            "This project records no matrix file".to_string()
-        } else {
-            format!(
-                "None of the {} matrix file(s) this project records is where it was",
-                recorded.len()
-            )
-        };
-        sample.log(
+            let mut sample = crate::mock::sample(file.source_file.clone());
+            let reason = if recorded.is_empty() {
+                "This project records no matrix file".to_string()
+            } else {
+                format!(
+                    "None of the {} matrix file(s) this project records is where it was",
+                    recorded.len()
+                )
+            };
+            sample.log(
             Phase::Import,
             format!(
                 "{reason}, so the built-in sample was re-created; the matrix was not parsed from ARXML, and the saved model may point at signals that are not in it."
             ),
         );
-        sample
-    }
-    None => match crate::import::parse_files(&present) {
+            sample
+        }
+        None => match crate::import::parse_files(&present) {
             Ok(import) => {
                 let mut read = Project::default();
                 read.name = file.name.clone();
@@ -276,7 +316,7 @@ pub fn load(path: &Path) -> Result<Project, String> {
                 );
                 fallback
             }
-        }
+        },
     };
     project.name = file.name;
     project.path = Some(path.to_path_buf());
@@ -291,6 +331,9 @@ pub fn load(path: &Path) -> Result<Project, String> {
     project.layout = file.layout;
     project.matrix_edited = file.matrix_edited;
     project.matrix_origin = file.matrix_origin;
+    project.source_documents = source_documents;
+    project.mapping_baseline = file.mapping_baseline;
+    project.supplier_files = file.supplier_files;
     project.dirty = false;
     project.log(
         Phase::Import,

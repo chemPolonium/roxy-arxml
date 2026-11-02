@@ -12,8 +12,9 @@ use std::fmt::Write as _;
 use crate::export::{enum_label, escape, identifier, identifier_ok};
 use crate::model::{
     ByteOrder, Comm, ContainedPduMapping, ContainerHeaderType, EcuId, Frame, FrameId, IsignalId,
-    Key, Kind, NetworkId, Pdu, PduId, PduKind, Project, ReportKind, ReportLine,
-    SecureAuthenticationPropsId, SecureFreshnessPropsId, Signal, SignalGroupId, SystemSignalId,
+    Key, Kind, Network, NetworkId, Pdu, PduId, PduKind, Project, ReportKind, ReportLine,
+    SecureAuthenticationPropsId, SecureFreshnessPropsId, Signal, SignalGroupId, SoAdBundle,
+    SoAdBundleId, SocketAddressId, SystemSignalId,
 };
 
 /// A `DESC` paragraph at the given indentation. The matrix text is free-form;
@@ -212,6 +213,24 @@ struct MatrixWriter<'a> {
     ecu_ports: HashMap<EcuId, Vec<(FrameId, String)>>,
     /// The outgoing and incoming PDU groups one ECU owns.
     ecu_groups: HashMap<EcuId, (Option<String>, Option<String>)>,
+    socket_names: Names,
+    socket_short: HashMap<SocketAddressId, String>,
+    socket_paths: HashMap<SocketAddressId, String>,
+    socket_endpoint_short: HashMap<SocketAddressId, String>,
+    network_endpoint_names: Names,
+    network_endpoint_short: HashMap<SocketAddressId, String>,
+    network_endpoint_paths: HashMap<SocketAddressId, String>,
+    bundle_names: Names,
+    bundle_short: HashMap<SoAdBundleId, String>,
+    bundle_paths: HashMap<SoAdBundleId, String>,
+    soad_trigger_names: Names,
+    soad_trigger_short: HashMap<PduId, String>,
+    soad_trigger_paths: HashMap<PduId, String>,
+    routing_group_names: Names,
+    /// Original routing-group reference to the path this writer defines.
+    routing_group_paths: BTreeMap<String, String>,
+    /// `I-PDU-PORT` instances per ECU for SoAd-routed PDUs, in name order.
+    pdu_ports: BTreeMap<EcuId, Vec<(PduId, String, bool)>>,
 }
 
 mod signals;

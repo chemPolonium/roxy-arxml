@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import type { CompuMethod, ElementEdit, Key, Kind, MatrixEdit, PlanResponse, RuleOptionsResponse, Rules, Snapshot, Unit } from "./types";
+import type { CompuMethod, ElementEdit, Key, Kind, MatrixEdit, PlanResponse, RuleOptionsResponse, Rules, Snapshot, SupplierDiff, TrafficReport, Unit } from "./types";
 import { api, download, readBase64 } from "./api";
+import { toCsv } from "./csv";
 import { DataTable } from "./components/Table";
 import { Checklist } from "./components/Checklist";
 import { Inspector } from "./components/Inspector";
@@ -12,6 +13,12 @@ import { CatalogEditor } from "./components/CatalogEditor";
 import { GeneratedEditor, type GeneratedEdit } from "./components/GeneratedEditor";
 import { Reports, reportHeadline, type BottomTab } from "./components/Reports";
 import { CommunicationMatrix } from "./components/CommunicationMatrix";
+import { NetworkTraffic } from "./components/NetworkTraffic";
+import { EthernetPage } from "./components/EthernetPage";
+import { GatewayPage } from "./components/GatewayPage";
+import { GatewayEditor } from "./components/GatewayEditor";
+import { SoadEditor, type SoadKind } from "./components/SoadEditor";
+import { SupplierDiffDialog } from "./components/SupplierDiffDialog";
 import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { RenameDialog } from "./components/RenameDialog";
 import {
@@ -83,7 +90,18 @@ export function App() {
   const [inspectLoading, setInspectLoading] = useState(false);
   const [options, setOptions] = useState<RuleOptionsResponse | null>(null);
   const [plan, setPlan] = useState<PlanResponse | null>(null);
+  const [traffic, setTraffic] = useState<TrafficReport | null>(null);
   const [editor, setEditor] = useState<{ kind: Kind; editKey: Key | null } | null>(null);
+  const [soadEditor, setSoadEditor] = useState<{
+    kind: SoadKind;
+    id: number | null;
+  } | null>(null);
+  const [gatewayEditor, setGatewayEditor] = useState<number | null | undefined>(undefined);
+  const [routingGroupRename, setRoutingGroupRename] = useState<string | null>(null);
+  const [supplierDiff, setSupplierDiff] = useState<SupplierDiff | null>(null);
+  const [supplierFiles, setSupplierFiles] = useState<
+    { name: string; data: string }[] | null
+  >(null);
   const [renameTarget, setRenameTarget] = useState<Key | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     key: Key;
@@ -99,6 +117,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const addFileInput = useRef<HTMLInputElement>(null);
+  const compareFileInput = useRef<HTMLInputElement>(null);
   const [layout, setLayout] = useState<PanelLayout>(loadLayout);
   const dragStart = useRef<{
     axis: PanelAxis;
@@ -241,6 +260,15 @@ export function App() {
       .catch((reason: unknown) => setError(String(reason)));
   }, [page, snapshot]);
 
+  useEffect(() => {
+    if (page !== "traffic" || !snapshot) return;
+    setTraffic(null);
+    api
+      .networkLoad()
+      .then(setTraffic)
+      .catch((reason: unknown) => setError(String(reason)));
+  }, [page, snapshot]);
+
   const run = async (work: () => Promise<Snapshot>, after?: (next: Snapshot) => void) => {
     setBusy(true);
     setError(null);
@@ -360,6 +388,26 @@ export function App() {
     }
   };
 
+  const compareSupplierFile = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const uploaded = await Promise.all(
+        Array.from(files).map(async (file) => ({
+          name: file.name,
+          data: await readBase64(file),
+        })),
+      );
+      setSupplierFiles(uploaded);
+      setSupplierDiff(await api.compareFiles(uploaded));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const validate = () =>
     run(api.validate, () => setBottom("problems"));
 
@@ -394,6 +442,110 @@ export function App() {
       const next = await api.state();
       setSnapshot(next);
       setBottom("matrix");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setBaseline = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const baseline = await api.setBaseline();
+      setPlan((current) =>
+        current == null ? current : { ...current, baseline },
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const downloadTraceability = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const rows = await api.traceability();
+      const csv = toCsv([
+        [
+          "Signal",
+          "PDU",
+          "Frame",
+          "Network",
+          "Senders",
+          "Receivers",
+          "Interface",
+          "DataElement",
+          "DataType",
+          "Status",
+          "Exported",
+        ],
+        ...rows.map((row) => [
+          row.signal_name,
+          row.pdu ?? "",
+          row.frame ?? "",
+          row.network ?? "",
+          row.senders.join("; "),
+          row.receivers.join("; "),
+          row.interface_name ?? "",
+          row.element_name ?? "",
+          row.data_type_name ?? "",
+          row.status,
+          row.exported ? "yes" : "no",
+        ]),
+      ]);
+      download(
+        "traceability.csv",
+        `\uFEFF${csv}`,
+        "text/csv;charset=utf-8",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportDbc = async (network: number) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const file = await api.exportDbc(network);
+      if (!file.content) {
+        const blocked = file.report.lines.find((line) => line.kind === "Blocked");
+        setError(
+          blocked
+            ? `${blocked.code} ${blocked.reason}`
+            : file.report.lines[0]?.reason ?? "DBC export produced no file.",
+        );
+        return;
+      }
+      download(file.filename, file.content, "text/plain;charset=utf-8");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportScopedMatrix = async (networks: number[]) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const file = await api.saveMatrixScope(networks);
+      if (!file.content) {
+        const blocked = file.report.lines.find((line) => line.kind === "Blocked");
+        setError(
+          blocked
+            ? `${blocked.code} ${blocked.reason}`
+            : file.report.lines[0]?.reason ?? "Scoped matrix export produced no file.",
+        );
+        return;
+      }
+      download(file.filename, file.content);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -554,7 +706,16 @@ export function App() {
     setScopeDirection("either");
   };
   const pageInfo = PAGES.find((item) => item.id === page);
-  const tablePage = !["overview", "communication", "rules", "help", "export"].includes(page);
+  const tablePage = ![
+    "overview",
+    "communication",
+    "traffic",
+    "ethernet",
+    "gateways",
+    "rules",
+    "help",
+    "export",
+  ].includes(page);
   const focusObject = (key: Key) => {
     setSelected(key);
     const target = PAGES.find((item) => item.kind === key.kind);
@@ -948,6 +1109,28 @@ export function App() {
           >
             Add ARXML
           </button>
+          <input
+            ref={compareFileInput}
+            type="file"
+            accept=".arxml,.xml,.dbc"
+            multiple
+            hidden
+            onChange={(event) => {
+              void compareSupplierFile((event.currentTarget as HTMLInputElement).files);
+              (event.currentTarget as HTMLInputElement).value = "";
+            }}
+          />
+          <button
+            disabled={busy || snapshot.counts.signals === 0}
+            title={
+              snapshot.counts.signals === 0
+                ? "Import a master matrix first"
+                : "Compare a supplier ARXML or DBC with the master matrix without changing it"
+            }
+            onClick={() => compareFileInput.current?.click()}
+          >
+            Compare File
+          </button>
           <button disabled={busy} onClick={() => void loadSample()}>
             Load Sample
           </button>
@@ -1157,14 +1340,42 @@ export function App() {
             {page === "overview" ? (
               <Overview
                 snapshot={snapshot}
+                busy={busy}
                 onGenerate={() => void generateNow()}
                 onExportEcus={(ecus) => void setExportEcus(ecus)}
+                onExportDbc={(network) => void exportDbc(network)}
+                onExportScopedArxml={(networks) => void exportScopedMatrix(networks)}
               />
             ) : page === "communication" ? (
               <CommunicationMatrix
                 snapshot={snapshot}
                 onSelect={focusObject}
                 onContextMenu={openContextMenu}
+                onOpenEthernet={() => setPage("ethernet")}
+              />
+            ) : page === "traffic" ? (
+              <NetworkTraffic report={traffic} onSelect={focusObject} />
+            ) : page === "gateways" ? (
+              <GatewayPage
+                snapshot={snapshot}
+                onEdit={(id) => setGatewayEditor(id)}
+              />
+            ) : page === "ethernet" ? (
+              <EthernetPage
+                snapshot={snapshot}
+                onSelect={focusObject}
+                onEditSocket={(id) => setSoadEditor({ kind: "socket", id })}
+                onEditBundle={(id) => setSoadEditor({ kind: "bundle", id })}
+                onRenameRoutingGroup={setRoutingGroupRename}
+                onDeleteRoutingGroup={(name) => {
+                  if (
+                    window.confirm(
+                      `Delete routing group ${name} from every SoAd route?`,
+                    )
+                  ) {
+                    void run(() => api.deleteRoutingGroup(name));
+                  }
+                }}
               />
             ) : page === "rules" ? (
               <RulesPage
@@ -1179,8 +1390,11 @@ export function App() {
               <ExportPreview
                 plan={plan?.plan ?? null}
                 summary={plan?.summary ?? "No export plan yet."}
+                baseline={plan?.baseline ?? null}
                 busy={busy}
                 onExport={() => void exportArxml()}
+                onSetBaseline={() => void setBaseline()}
+                onTraceability={() => void downloadTraceability()}
                 onSelect={focusObject}
               />
             ) : (
@@ -1237,6 +1451,60 @@ export function App() {
           onSave={saveRename}
         />
       )}
+      {supplierDiff && (
+        <SupplierDiffDialog
+          report={supplierDiff}
+          onClose={() => setSupplierDiff(null)}
+          onApply={async (rows) => {
+            if (!supplierFiles) return "The compared file is no longer available.";
+            try {
+              const next = await api.mergeChanges(supplierFiles, rows, false, {
+                added: supplierDiff?.added ?? 0,
+                changed: supplierDiff?.changed ?? 0,
+                missing: supplierDiff?.missing ?? 0,
+              });
+              setSnapshot(next);
+              setBottom("problems");
+              return null;
+            } catch (reason) {
+              return reason instanceof Error ? reason.message : String(reason);
+            }
+          }}
+          onAddAll={async () => {
+            if (!supplierFiles) return "The compared file is no longer available.";
+            try {
+              const next = await api.mergeChanges(supplierFiles, [], true, {
+                added: supplierDiff?.added ?? 0,
+                changed: supplierDiff?.changed ?? 0,
+                missing: supplierDiff?.missing ?? 0,
+              });
+              setSnapshot(next);
+              setBottom("import");
+              return null;
+            } catch (reason) {
+              return reason instanceof Error ? reason.message : String(reason);
+            }
+          }}
+        />
+      )}
+      {routingGroupRename != null && (
+        <RenameDialog
+          key={`routing-group-${routingGroupRename}`}
+          kind="routing group"
+          current={routingGroupRename}
+          note="Every SoAd route that references this group is updated; the writer defines the new name in /Matrix/RoutingGroups."
+          onClose={() => setRoutingGroupRename(null)}
+          onSave={async (name) => {
+            try {
+              const next = await api.renameRoutingGroup(routingGroupRename, name);
+              setSnapshot(next);
+              return null;
+            } catch (reason) {
+              return reason instanceof Error ? reason.message : String(reason);
+            }
+          }}
+        />
+      )}
       {editor && (
         isGeneratedKind(editor.kind) ? (
           <GeneratedEditor
@@ -1267,6 +1535,31 @@ export function App() {
           />
         )
       )}
+      {gatewayEditor !== undefined && (
+        <GatewayEditor
+          key={`gateway-${gatewayEditor ?? "new"}`}
+          id={gatewayEditor}
+          snapshot={snapshot}
+          onClose={() => setGatewayEditor(undefined)}
+          onSaved={(next) => {
+            setSnapshot(next);
+            setBottom("problems");
+          }}
+        />
+      )}
+      {soadEditor && (
+        <SoadEditor
+          key={`${soadEditor.kind}-${soadEditor.id ?? "new"}`}
+          kind={soadEditor.kind}
+          id={soadEditor.id}
+          snapshot={snapshot}
+          onClose={() => setSoadEditor(null)}
+          onSaved={(next) => {
+            setSnapshot(next);
+            setBottom("problems");
+          }}
+        />
+      )}
       {contextMenu && (
         <ContextMenu
           x={contextMenu.x}
@@ -1282,17 +1575,30 @@ export function App() {
 
 function Overview({
   snapshot,
+  busy,
   onGenerate,
   onExportEcus,
+  onExportDbc,
+  onExportScopedArxml,
 }: {
   snapshot: Snapshot;
+  busy: boolean;
   onGenerate: () => void;
   onExportEcus: (ecus: number[]) => void;
+  onExportDbc: (network: number) => void;
+  onExportScopedArxml: (networks: number[]) => void;
 }) {
   const warnings = snapshot.diagnostics.filter((item) => item.severity === "Warning").length;
   const errors = snapshot.diagnostics.filter((item) => item.severity === "Error").length;
   const [scopeNotice, setScopeNotice] = useState<string | null>(null);
+  const [dbcNetwork, setDbcNetwork] = useState<number | null>(null);
   const allEcus = snapshot.comm.ecus.map((ecu) => ecu.id);
+  const canNetworks = snapshot.comm.networks.filter(
+    (network) => network.medium.toUpperCase() === "CAN",
+  );
+  const selectedDbc = canNetworks.some((network) => network.id === dbcNetwork)
+    ? dbcNetwork
+    : canNetworks[0]?.id ?? null;
   const selectedEcus =
     snapshot.export_ecus.length === 0 ? new Set(allEcus) : new Set(snapshot.export_ecus);
   const cards = [
@@ -1356,6 +1662,133 @@ function Overview({
           </>
         )}
       </section>
+      <section className="panel">
+        <h3>CAN / DBC export</h3>
+        {canNetworks.length === 0 ? (
+          <p className="hint">
+            No CAN or CAN FD network is loaded, so there is no DBC network to write.
+          </p>
+        ) : (
+          <>
+            <p className="hint">
+              Write one CAN/CAN FD network as a Vector DBC for CANoe, test benches
+              or downstream tools. DBC carries the communication matrix, not the
+              generated interface model.
+            </p>
+            <div className="dbc-actions">
+              <label>
+                Network
+                <select
+                  value={selectedDbc ?? ""}
+                  onChange={(event) =>
+                    setDbcNetwork(Number(event.currentTarget.value))
+                  }
+                >
+                  {canNetworks.map((network) => (
+                    <option value={network.id} key={network.id}>
+                      {network.name}
+                      {network.can_fd ? " · CAN FD" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="primary"
+                type="button"
+                disabled={busy || selectedDbc == null}
+                onClick={() => {
+                  if (selectedDbc != null) onExportDbc(selectedDbc);
+                }}
+              >
+                Export DBC
+              </button>
+            </div>
+            <p className="hint">
+              ContainerIPdu blocks DBC export because DBC has no container layer.
+              SecOC structure is not represented; the ARXML remains authoritative.
+            </p>
+          </>
+        )}
+      </section>
+      {snapshot.supplier_files.length > 0 && (
+        <section className="panel">
+          <h3>Supplier files</h3>
+          <p className="hint">
+            Files compared and applied to this project, newest first. The
+            fingerprint identifies the exact file version.
+          </p>
+          <div className="table-wrap compact">
+            <table>
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Applied</th>
+                  <th>Added / Changed / Missing</th>
+                  <th>At</th>
+                  <th>DBC</th>
+                </tr>
+              </thead>
+              <tbody>
+                {snapshot.supplier_files.map((record) => (
+                  <tr key={`${record.name}-${record.at}-${record.fingerprint}`}>
+                    <td style={{ whiteSpace: "normal" }}>
+                      <div>{record.name}</div>
+                      <div className="muted">{record.fingerprint}</div>
+                    </td>
+                    <td>{record.applied}</td>
+                    <td>
+                      {record.added} / {record.changed} / {record.missing}
+                    </td>
+                    <td>{record.at}</td>
+                    <td>
+                      {record.networks.map((name) => {
+                        const network = snapshot.comm.networks.find(
+                          (item) =>
+                            item.name === name &&
+                            item.medium.toUpperCase() === "CAN",
+                        );
+                        return network ? (
+                          <button
+                            key={name}
+                            className="link"
+                            type="button"
+                            onClick={() => onExportDbc(network.id)}
+                          >
+                            {name}
+                          </button>
+                        ) : null;
+                      })}
+                      {(() => {
+                        const scoped = record.networks
+                          .map((name) =>
+                            snapshot.comm.networks.find(
+                              (item) => item.name === name,
+                            ),
+                          )
+                          .filter((item) => item != null);
+                        return scoped.length > 0 ? (
+                          <>
+                            {" "}
+                            <button
+                              className="link"
+                              type="button"
+                              onClick={() =>
+                                onExportScopedArxml(scoped.map((item) => item.id))
+                              }
+                            >
+                              ARXML
+                            </button>
+                          </>
+                        ) : null;
+                      })()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
       <div className="overview-row">
         <section className="panel">
           <h3>Current model</h3>

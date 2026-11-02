@@ -549,7 +549,11 @@ fn system_signal_fanout_and_mapping_properties_are_read() {
     assert_eq!(comm.system_signals.len(), 1);
     assert_eq!(comm.signals[0].system_signal, Some(SystemSignalId(0)));
     assert_eq!(comm.signals[1].system_signal, Some(SystemSignalId(0)));
-    assert_eq!(comm.fanout_of(0).len(), 2, "one SystemSignal, two instances");
+    assert_eq!(
+        comm.fanout_of(0).len(),
+        2,
+        "one SystemSignal, two instances"
+    );
     assert_eq!(comm.signals[0].init_value, Some(3.0));
     assert_eq!(comm.signal_update_bit(comm.signals[0].id), Some(15));
     assert_eq!(comm.signal_start_bit(comm.signals[1].id), Some(8));
@@ -576,7 +580,10 @@ fn system_signal_fanout_and_mapping_properties_are_read() {
         crate::model::ByteOrder::LeastSignificantFirst
     );
     assert!(
-        !import.diagnostics.iter().any(|line| line.severity == Severity::Error),
+        !import
+            .diagnostics
+            .iter()
+            .any(|line| line.severity == Severity::Error),
         "a valid fan-out matrix must read: {:?}",
         codes(&import)
     );
@@ -591,10 +598,13 @@ fn a_saved_project_rebuilds_mapping_tables_and_keeps_signal_state() {
     let signal = project.comm.signals[0].id;
     let frame = project.comm.frames[0].id;
     project.comm.signals[0].init_value = Some(7.0);
-    project.comm.system_signals.push(crate::model::SystemSignal {
-        id: crate::model::SystemSignalId(0),
-        name: "Shared".into(),
-    });
+    project
+        .comm
+        .system_signals
+        .push(crate::model::SystemSignal {
+            id: crate::model::SystemSignalId(0),
+            name: "Shared".into(),
+        });
     project.comm.signals[0].system_signal = Some(crate::model::SystemSignalId(0));
     if let Some(mapping) = project.comm.isignal_pdu_mapping_mut(signal) {
         mapping.update_bit = Some(63);
@@ -607,8 +617,14 @@ fn a_saved_project_rebuilds_mapping_tables_and_keeps_signal_state() {
 
     let json = serde_json::to_value(&project.comm).expect("serialize the matrix");
     assert!(json["signals"][0].get("pdu").is_some(), "flat signal PDU");
-    assert!(json["signals"][0].get("start_bit").is_some(), "flat start bit");
-    assert!(json.get("isignal_pdu_mappings").is_none(), "mapping tables are internal");
+    assert!(
+        json["signals"][0].get("start_bit").is_some(),
+        "flat start bit"
+    );
+    assert!(
+        json.get("isignal_pdu_mappings").is_none(),
+        "mapping tables are internal"
+    );
     assert!(json["frames"][0].get("pdu_start_position").is_some());
 
     let dir = std::env::temp_dir().join(format!("roxy-arxml-state-{}", std::process::id()));
@@ -618,7 +634,10 @@ fn a_saved_project_rebuilds_mapping_tables_and_keeps_signal_state() {
     let loaded = crate::project::load(&file).expect("load it back");
     assert_eq!(loaded.comm.signals[0].init_value, Some(7.0));
     assert_eq!(loaded.comm.signal_update_bit(signal), Some(63));
-    assert_eq!(loaded.comm.signals[0].system_signal, Some(crate::model::SystemSignalId(0)));
+    assert_eq!(
+        loaded.comm.signals[0].system_signal,
+        Some(crate::model::SystemSignalId(0))
+    );
     assert_eq!(
         loaded
             .comm
@@ -626,7 +645,10 @@ fn a_saved_project_rebuilds_mapping_tables_and_keeps_signal_state() {
             .map(|mapping| mapping.byte_order),
         Some(crate::model::ByteOrder::MostSignificantFirst)
     );
-    assert_eq!(loaded.comm.isignal_pdu_mappings.len(), project.comm.isignal_pdu_mappings.len());
+    assert_eq!(
+        loaded.comm.isignal_pdu_mappings.len(),
+        project.comm.isignal_pdu_mappings.len()
+    );
     let first_pdu = loaded.comm.pdus[0].id;
     assert_eq!(
         loaded.comm.pdu_relation_senders(first_pdu),

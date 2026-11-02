@@ -16,8 +16,9 @@ fn read_back(project: &model::Project) -> arxml::Import {
     let (text, report) = matrix_write::arxml(project);
     assert!(
         !text.is_empty(),
-        "the sample matrix must write: {}",
-        report.headline()
+        "the sample matrix must write: {} {:?}",
+        report.headline(),
+        report.lines
     );
     assert!(!report.blocked(), "{}", report.headline());
     assert_eq!(
@@ -125,7 +126,12 @@ fn a_declared_base_type_keeps_its_name_and_shape_on_the_way_back() {
         .find(|signal| signal.length <= 3)
         .expect("the sample has a narrow signal")
         .id;
-    let signal_name = project.comm.signal(signal_id).expect("the signal").name.clone();
+    let signal_name = project
+        .comm
+        .signal(signal_id)
+        .expect("the signal")
+        .name
+        .clone();
     project
         .comm
         .signal_mut(signal_id)
@@ -138,7 +144,10 @@ fn a_declared_base_type_keeps_its_name_and_shape_on_the_way_back() {
         text.contains("<SHORT-NAME>BaseType_Uint3_BE</SHORT-NAME>"),
         "{text}"
     );
-    assert!(text.contains("<BASE-TYPE-SIZE>3</BASE-TYPE-SIZE>"), "{text}");
+    assert!(
+        text.contains("<BASE-TYPE-SIZE>3</BASE-TYPE-SIZE>"),
+        "{text}"
+    );
     assert!(
         text.contains(
             "<BASE-TYPE-REF DEST=\"SW-BASE-TYPE\">/Matrix/BaseTypes/BaseType_Uint3_BE</BASE-TYPE-REF>"
@@ -250,8 +259,7 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
                 .frame_pdu_id(frame.id)
                 .and_then(|id| project.comm.pdu(id))
                 .map(|pdu| &pdu.name),
-            back
-                .comm
+            back.comm
                 .frame_pdu_id(written.id)
                 .and_then(|id| back.comm.pdu(id))
                 .map(|pdu| &pdu.name),
@@ -399,10 +407,7 @@ fn a_text_table_and_a_scaling_are_written_together() {
     assert!(text.contains("<COMPU-RATIONAL-COEFFS>"), "{text}");
     assert!(text.contains("<VT>Off</VT>"), "{text}");
     assert!(
-        !report
-            .lines
-            .iter()
-            .any(|line| line.code == "RXA-3304"),
+        !report.lines.iter().any(|line| line.code == "RXA-3304"),
         "the combined method keeps both meanings"
     );
     let back = arxml::parse_all(&[("written.arxml".into(), text)]).expect("read back");
@@ -592,10 +597,16 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     assert!(text.contains("<ETHERNET-FRAME>"), "{text}");
     assert!(text.contains("<ETHERNET-FRAME-TRIGGERING>"), "{text}");
     assert!(text.contains("<VLAN-CONFIG>"), "{text}");
-    assert!(text.contains("<VLAN-IDENTIFIER>42</VLAN-IDENTIFIER>"), "{text}");
+    assert!(
+        text.contains("<VLAN-IDENTIFIER>42</VLAN-IDENTIFIER>"),
+        "{text}"
+    );
     assert!(text.contains("<COUPLING-PORT>"), "{text}");
     assert_eq!(text.matches("<VLAN-MEMBERSHIP>").count(), 2, "{text}");
-    assert!(text.contains("<DEFAULT-PRIORITY>0</DEFAULT-PRIORITY>"), "{text}");
+    assert!(
+        text.contains("<DEFAULT-PRIORITY>0</DEFAULT-PRIORITY>"),
+        "{text}"
+    );
     assert!(
         text.contains("<VLAN-REF DEST=\"ETHERNET-PHYSICAL-CHANNEL\">/Cluster/EthBackbone/EthBackboneChannel</VLAN-REF>"),
         "{text}"
@@ -639,9 +650,18 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
             Some(42)
         );
     }
-    assert_eq!(back.comm.frame_pdu_id(back.comm.frames[0].id), Some(model::PduId(0)));
-    assert_eq!(back.comm.pdu_senders(back.comm.pdus[0].id), vec![model::EcuId(0)]);
-    assert_eq!(back.comm.pdu_receivers(back.comm.pdus[0].id), vec![model::EcuId(1)]);
+    assert_eq!(
+        back.comm.frame_pdu_id(back.comm.frames[0].id),
+        Some(model::PduId(0))
+    );
+    assert_eq!(
+        back.comm.pdu_senders(back.comm.pdus[0].id),
+        vec![model::EcuId(0)]
+    );
+    assert_eq!(
+        back.comm.pdu_receivers(back.comm.pdus[0].id),
+        vec![model::EcuId(1)]
+    );
 }
 
 /// A frame sender or receiver must be a member of the VLAN that carries the
@@ -654,7 +674,13 @@ fn an_ecu_outside_the_frame_vlan_stops_the_write() {
         .frames
         .iter()
         .find(|frame| frame.vlan_id.is_some())
-        .map(|frame| (frame.id, frame.network, frame.vlan_id.expect("the frame VLAN")))
+        .map(|frame| {
+            (
+                frame.id,
+                frame.network,
+                frame.vlan_id.expect("the frame VLAN"),
+            )
+        })
         .expect("the sample has an Ethernet frame");
     let ecu = project
         .comm
@@ -692,14 +718,17 @@ fn a_dangling_reference_stops_the_write() {
         .max()
         .unwrap_or(0)
         + 1;
-    project.comm.isignal_pdu_mappings.push(model::IsignalPduMapping {
-        id: model::IsignalPduMappingId(next_id),
-        isignal: model::IsignalId(999),
-        pdu,
-        start_bit: 0,
-        byte_order: ByteOrder::LeastSignificantFirst,
-        update_bit: None,
-    });
+    project
+        .comm
+        .isignal_pdu_mappings
+        .push(model::IsignalPduMapping {
+            id: model::IsignalPduMappingId(next_id),
+            isignal: model::IsignalId(999),
+            pdu,
+            start_bit: 0,
+            byte_order: ByteOrder::LeastSignificantFirst,
+            update_bit: None,
+        });
     let (text, report) = matrix_write::arxml(&project);
     assert!(text.is_empty(), "nothing may be written with a dangling id");
     assert!(report.blocked());
@@ -718,7 +747,10 @@ fn a_dangling_reference_stops_the_write() {
 fn a_name_taken_inside_one_pdu_is_made_unique_and_reported() {
     let mut project = sample();
     let first = project.comm.signals[0].id;
-    let pdu = project.comm.signal_pdu_id(first).expect("the signal mapping");
+    let pdu = project
+        .comm
+        .signal_pdu_id(first)
+        .expect("the signal mapping");
     let first_name = project
         .comm
         .signal(first)
@@ -729,9 +761,7 @@ fn a_name_taken_inside_one_pdu_is_made_unique_and_reported() {
         .comm
         .signals
         .iter()
-        .position(|signal| {
-            project.comm.pdu_of(signal.id) == Some(pdu) && signal.id != first
-        })
+        .position(|signal| project.comm.pdu_of(signal.id) == Some(pdu) && signal.id != first)
         .expect("a second signal in the same PDU");
     let second = &mut project.comm.signals[second_index];
     let id = second.id;
@@ -887,8 +917,9 @@ fn an_unstated_range_writes_no_limits() {
     let doc = roxmltree::Document::parse(&text).expect("matrix");
     let compu = compu_method(&doc, "EngineTemperature");
     assert!(
-        compu.descendants().all(|node| !node.has_tag_name("LOWER-LIMIT")
-            && !node.has_tag_name("UPPER-LIMIT")),
+        compu
+            .descendants()
+            .all(|node| !node.has_tag_name("LOWER-LIMIT") && !node.has_tag_name("UPPER-LIMIT")),
         "an unspecified range must stay open"
     );
 }
@@ -1011,12 +1042,8 @@ fn a_negative_factor_keeps_raw_limits_ordered_and_reads_back() {
     assert_eq!(written.factor, -0.5);
     assert_eq!(written.offset, 100.0);
     assert!(
-        written
-            .min
-            .is_some_and(|min| (min - 10.0).abs() < 1e-9)
-            && written
-                .max
-                .is_some_and(|max| (max - 50.0).abs() < 1e-9),
+        written.min.is_some_and(|min| (min - 10.0).abs() < 1e-9)
+            && written.max.is_some_and(|max| (max - 50.0).abs() < 1e-9),
         "the physical range must come back in order: {:?}..{:?}",
         written.min,
         written.max
@@ -1220,6 +1247,9 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
         groups: vec![],
         units: vec![],
         compu_methods: vec![],
+        socket_addresses: vec![],
+        soad_bundles: vec![],
+        gateway_routes: vec![],
     };
 
     let (text, report) = matrix_write::arxml(&project);
@@ -1232,7 +1262,10 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
         text.contains("<UPDATE-INDICATION-BIT-POSITION>15</UPDATE-INDICATION-BIT-POSITION>"),
         "{text}"
     );
-    assert!(text.contains("<START-POSITION>8</START-POSITION>"), "{text}");
+    assert!(
+        text.contains("<START-POSITION>8</START-POSITION>"),
+        "{text}"
+    );
     assert!(
         text.contains("<PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-FIRST</PACKING-BYTE-ORDER>"),
         "{text}"
@@ -1268,7 +1301,10 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
         .find(|frame| frame.name == "F2")
         .expect("the second frame");
     assert_eq!(
-        back.comm.frame_pdu_mapping(second.id).unwrap().start_position,
+        back.comm
+            .frame_pdu_mapping(second.id)
+            .unwrap()
+            .start_position,
         8
     );
 }
@@ -1289,18 +1325,20 @@ fn descriptions_survive_a_matrix_write_and_read() {
     project
         .comm
         .set_description(Key::new(Kind::Network, network), Some("Backbone bus"));
-    project
-        .comm
-        .set_description(Key::new(Kind::Frame, frame), Some("Frame described by hand"));
+    project.comm.set_description(
+        Key::new(Kind::Frame, frame),
+        Some("Frame described by hand"),
+    );
     project
         .comm
         .set_description(Key::new(Kind::Pdu, pdu), Some("PDU description"));
     project
         .comm
         .set_description(Key::new(Kind::Ecu, ecu), Some("Gateway ECU"));
-    project
-        .comm
-        .set_description(Key::new(Kind::SignalGroup, group), Some("Wheel speed group"));
+    project.comm.set_description(
+        Key::new(Kind::SignalGroup, group),
+        Some("Wheel speed group"),
+    );
     project.comm.signal_mut(signal).unwrap().comment = Some("Wheel speed".into());
 
     let network_name = project.comm.network(network).unwrap().name.clone();
@@ -1316,57 +1354,120 @@ fn descriptions_survive_a_matrix_write_and_read() {
     let back = arxml::parse_all(&[("descriptions.arxml".to_string(), text)])
         .expect("read the written descriptions");
     assert_eq!(
-        back
-            .comm
-            .network(back.comm.networks.iter().find(|item| item.name == network_name).unwrap().id)
+        back.comm
+            .network(
+                back.comm
+                    .networks
+                    .iter()
+                    .find(|item| item.name == network_name)
+                    .unwrap()
+                    .id
+            )
             .and_then(|_| back.comm.description(Key::new(
                 Kind::Network,
-                back.comm.networks.iter().find(|item| item.name == network_name).unwrap().id
+                back.comm
+                    .networks
+                    .iter()
+                    .find(|item| item.name == network_name)
+                    .unwrap()
+                    .id
             ))),
         Some("Backbone bus")
     );
     assert_eq!(
-        back
-            .comm
-            .frame(back.comm.frames.iter().find(|item| item.name == frame_name).unwrap().id)
+        back.comm
+            .frame(
+                back.comm
+                    .frames
+                    .iter()
+                    .find(|item| item.name == frame_name)
+                    .unwrap()
+                    .id
+            )
             .and_then(|_| back.comm.description(Key::new(
                 Kind::Frame,
-                back.comm.frames.iter().find(|item| item.name == frame_name).unwrap().id
+                back.comm
+                    .frames
+                    .iter()
+                    .find(|item| item.name == frame_name)
+                    .unwrap()
+                    .id
             ))),
         Some("Frame described by hand")
     );
     assert_eq!(
-        back
-            .comm
-            .pdu(back.comm.pdus.iter().find(|item| item.name == pdu_name).unwrap().id)
+        back.comm
+            .pdu(
+                back.comm
+                    .pdus
+                    .iter()
+                    .find(|item| item.name == pdu_name)
+                    .unwrap()
+                    .id
+            )
             .and_then(|_| back.comm.description(Key::new(
                 Kind::Pdu,
-                back.comm.pdus.iter().find(|item| item.name == pdu_name).unwrap().id
+                back.comm
+                    .pdus
+                    .iter()
+                    .find(|item| item.name == pdu_name)
+                    .unwrap()
+                    .id
             ))),
         Some("PDU description")
     );
     assert_eq!(
-        back
-            .comm
-            .ecu(back.comm.ecus.iter().find(|item| item.name == ecu_name).unwrap().id)
+        back.comm
+            .ecu(
+                back.comm
+                    .ecus
+                    .iter()
+                    .find(|item| item.name == ecu_name)
+                    .unwrap()
+                    .id
+            )
             .and_then(|_| back.comm.description(Key::new(
                 Kind::Ecu,
-                back.comm.ecus.iter().find(|item| item.name == ecu_name).unwrap().id
+                back.comm
+                    .ecus
+                    .iter()
+                    .find(|item| item.name == ecu_name)
+                    .unwrap()
+                    .id
             ))),
         Some("Gateway ECU")
     );
     assert_eq!(
-        back
-            .comm
-            .signal(back.comm.signals.iter().find(|item| item.name == signal_name).unwrap().id)
+        back.comm
+            .signal(
+                back.comm
+                    .signals
+                    .iter()
+                    .find(|item| item.name == signal_name)
+                    .unwrap()
+                    .id
+            )
             .and_then(|signal| signal.comment.as_deref()),
         Some("Wheel speed")
     );
     assert_eq!(
-        back.comm.group(back.comm.groups.iter().find(|item| item.name == group_name).unwrap().id)
+        back.comm
+            .group(
+                back.comm
+                    .groups
+                    .iter()
+                    .find(|item| item.name == group_name)
+                    .unwrap()
+                    .id
+            )
             .and_then(|_| back.comm.description(Key::new(
                 Kind::SignalGroup,
-                back.comm.groups.iter().find(|item| item.name == group_name).unwrap().id
+                back.comm
+                    .groups
+                    .iter()
+                    .find(|item| item.name == group_name)
+                    .unwrap()
+                    .id
             ))),
         Some("Wheel speed group")
     );

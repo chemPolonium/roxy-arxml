@@ -42,9 +42,7 @@ pub fn signal_range_issues(comm: &Comm, signal: &Signal) -> Vec<RangeIssue> {
     if let (Some(lower), Some(upper)) = (signal.min, signal.max) {
         if lower > upper {
             issues.push(RangeIssue {
-                reason: format!(
-                    "its lower bound {lower} is above its upper bound {upper}."
-                ),
+                reason: format!("its lower bound {lower} is above its upper bound {upper}."),
                 action: "Correct the range in the Signal editor or the source matrix.",
             });
             return issues;
@@ -130,13 +128,17 @@ pub fn prune_signal_range_diagnostics(project: &mut Project) {
         .collect();
     project.diagnostics.retain(|diagnostic| {
         diagnostic.code != "RXA-1149"
-            || diagnostic.object.is_none_or(|key| {
-                key.kind != Kind::Signal || present.contains(&key)
-            })
+            || diagnostic
+                .object
+                .is_none_or(|key| key.kind != Kind::Signal || present.contains(&key))
     });
 }
 
-pub fn signal_range_diagnostics(signal: &Signal, issues: &[RangeIssue], phase: Phase) -> Vec<Diagnostic> {
+pub fn signal_range_diagnostics(
+    signal: &Signal,
+    issues: &[RangeIssue],
+    phase: Phase,
+) -> Vec<Diagnostic> {
     issues
         .iter()
         .map(|issue| {

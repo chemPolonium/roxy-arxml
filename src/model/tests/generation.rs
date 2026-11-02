@@ -56,7 +56,12 @@ fn hand_edited_interfaces_types_and_element_owners_survive_regeneration() {
     let to_name = project.model.interface(to).unwrap().name.clone();
     let element_id = project.model.interface(from).unwrap().elements[0];
     let source = project.model.element(element_id).unwrap().source_signal;
-    let type_id = project.model.element(element_id).unwrap().data_type.unwrap();
+    let type_id = project
+        .model
+        .element(element_id)
+        .unwrap()
+        .data_type
+        .unwrap();
 
     edit_interface(&mut project, from.get(), "HandPickedInterface").unwrap();
     edit_data_type(
@@ -112,20 +117,14 @@ fn hand_edited_interfaces_types_and_element_owners_survive_regeneration() {
     assert!(data_type.edited);
     assert!(interface.edited);
     assert!(
-        report
-            .lines
-            .iter()
-            .any(|line| line.code == "RXA-2205"
-                && line.object == Some(Key::new(Kind::Interface, interface.id))),
+        report.lines.iter().any(|line| line.code == "RXA-2205"
+            && line.object == Some(Key::new(Kind::Interface, interface.id))),
         "the kept interface has to be reported: {:?}",
         codes(&report)
     );
     assert!(
-        report
-            .lines
-            .iter()
-            .any(|line| line.code == "RXA-2205"
-                && line.object == Some(Key::new(Kind::DataType, data_type.id))),
+        report.lines.iter().any(|line| line.code == "RXA-2205"
+            && line.object == Some(Key::new(Kind::DataType, data_type.id))),
         "the kept data type has to be reported: {:?}",
         codes(&report)
     );

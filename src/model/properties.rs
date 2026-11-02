@@ -353,10 +353,18 @@ fn signal_properties(project: &Project, id: IsignalId) -> Vec<Group> {
                 (None, None) => Value::Text("not specified".into()),
                 (min, max) => Value::Text(format!(
                     "{}{} … {}{}",
-                    if min.is_none() || signal.min_open { "(" } else { "[" },
+                    if min.is_none() || signal.min_open {
+                        "("
+                    } else {
+                        "["
+                    },
                     min.map(num).unwrap_or_else(|| "-INF".into()),
                     max.map(num).unwrap_or_else(|| "INF".into()),
-                    if max.is_none() || signal.max_open { ")" } else { "]" }
+                    if max.is_none() || signal.max_open {
+                        ")"
+                    } else {
+                        "]"
+                    }
                 )),
             },
         ),

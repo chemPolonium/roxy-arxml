@@ -1,7 +1,16 @@
 # Roxy ARXML
 
-把通信矩阵（AUTOSAR Classic ARXML 或 Vector DBC）变成可交给 MATLAB System Composer 的
-Sender-Receiver 接口模型：浏览矩阵、按规则生成接口、数据元素和数据类型，检查问题，再导出 ARXML。
+AUTOSAR Classic 的整车通信矩阵与接口绑定工作台：以工具内矩阵为主数据，编制和编辑 CAN、
+CAN FD 与车载以太网通信，供应商 ARXML/DBC 可导入或追加为输入；按规则生成 MATLAB System
+Composer 可导入的 Sender-Receiver 接口、数据元素和数据类型，检查问题，再输出 DBC 或新的
+matrix ARXML。
+
+软件只负责到“制定 DBC / 通信矩阵”和“导出 Interface ARXML”为止；SWC、组件端口和软件架构
+在 System Composer 中定义，RTE/BSW/ECUC 与代码生成由后续 AUTOSAR 工具链完成。
+
+- [软件定位与流程边界](docs/POSITIONING.md)
+- [System Composer / Simulink 能力边界](docs/SYSTEM-COMPOSER-BOUNDARY.md)
+- [后续能力](docs/ROADMAP.md)
 
 Rust 后端负责解析、生成、校验和写出；Preact + TypeScript 前端只负责页面、表格和交互。
 最终程序在本机暴露一个端口，浏览器直接访问；Vite 只参与开发与构建，不进入运行时。
@@ -64,6 +73,7 @@ roxy-arxml.exe --selfcheck
 roxy-arxml.exe --import <矩阵.arxml|dbc…>
 roxy-arxml.exe --import <矩阵.arxml|dbc…> --generate
 roxy-arxml.exe --export-arxml <出.arxml> <矩阵.arxml|dbc…>
+roxy-arxml.exe --export-dbc <出.dbc> [--network <名称>] <矩阵.arxml|dbc…>
 roxy-arxml.exe --export-sample <出.arxml>
 roxy-arxml.exe --write-matrix <出.arxml> <矩阵.arxml|dbc…>
 roxy-arxml.exe --write-sample-matrix <出.arxml>
@@ -74,9 +84,11 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 
 ## 使用流程
 
-1. `Import Matrix` 选择 ARXML/DBC（可多选），或 `Load Sample`。已导入的 ARXML 工程可以用
-   `Add ARXML` 继续追加一个或多个文件。
-2. 在左侧页面按 Communication Matrix → Networks → ECUs → Frames → PDUs → Signal Groups → Signals → Compu Methods → Base Types → Units 的顺序检查矩阵。
+1. 从空工程用 `New` 建立整车矩阵，或 `Import Matrix` 选择供应商 ARXML/DBC（可多选），
+   也可以 `Load Sample`（示例会直接生成接口，适合逐页查看全部功能）。已导入的 ARXML
+   工程可以用 `Add ARXML` 继续追加供应商文件，
+   或用 `Compare File` 先做只读对账。
+2. 在左侧页面按 Communication Matrix → Networks → Ethernet → ECUs → Frames → PDUs → Signal Groups → Signals → Compu Methods → Base Types → Units 的顺序检查矩阵。
    Frames / PDUs / Signal Groups / Signals 页共用一条 Scope 栏，可按 Network、ECU 和
    Sent/Received 过滤；范围在页面间保持，`Clear` 清除，右侧显示 `4 of 10 frames` 这样的计数。
 3. 在 `Mapping Rules` 选择分组、命名、类型映射，设置包路径、接口前缀和排除的 PDU。
@@ -85,23 +97,96 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 5. 在 `Interfaces / Data Elements / Data Types` 检查结果；类型是按位宽猜测的会标
    `Needs Review`，可一次性 `Confirm N data types`。
 6. `Validate`，在 Problems 面板处理 Error/Warning。
-7. `Export Preview` 检查将写出的对象和排除原因，然后 `Export ARXML` 下载文件。
-8. `Save Matrix` 把当前内存中的通信矩阵写成新的 ARXML；不会覆盖源文件。
+7. `Export Preview` 检查将写出的对象、排除原因、每个 ECU 的端口映射和相对基线的变化；可上传
+   System Composer 使用的 interface ARXML 做 drift 对比，然后 `Export ARXML` 下载文件。
+8. `Overview → CAN / DBC export` 或 `Save Matrix`：前者把一个 CAN/CAN FD 网络写成 DBC，
+   后者把当前通信矩阵写成新的 ARXML；都不会覆盖源文件。
 
 底部 `Import Log` 记录本次读取的文件和对象；`Problems` 只列需要处理的 Error/Warning，
 Info 级事实留在对应的日志里。
+
+### 页面与常用操作
+
+| 页面 | 用来做什么 |
+|---|---|
+| Overview | 载入示例、查看汇总、按 ECU 或 Network 导出、查看供应商文件记录和最近导出报告。 |
+| Communication Matrix | 按 ECU 行/列查看消息方向和数量；选中格子列出 Frame/SoAd bundle；页尾列出缺少发送方/接收方的消息和网关路由。 |
+| Network Traffic | 按 Network 查看 Frame、周期、负载和发送方，用于检查总线压力。 |
+| Networks | 新建/修改/删除 Network；设置 CAN/CAN FD 速率、Ethernet VLAN 列表和 PHY。 |
+| Ethernet | 查看和编辑 SocketAddress、IPv4/掩码/网关、UDP/TCP 端口、SoAd Connection Bundle、PDU 路由和 routing group；校验问题进入 Problems。 |
+| Gateways | 新建/修改/删除 PDU 级网关路由；查看源/目标网络、PDU 和周期；导出 CSV。 |
+| ECUs | 维护 ECU、所属 Network、Ethernet MAC、VLAN 成员和默认 VLAN。 |
+| Frames | 维护 Frame、CAN ID、长度、周期、发送方、Ethernet VLAN；Scope 栏按 Network/ECU/方向过滤。 |
+| PDUs | 维护 PDU 类型（Signal、Container、Multiplexed、Secured）、长度、父 PDU、发送方/接收方和帧映射。 |
+| Signals | 维护信号布局、位宽、字节序、因子/偏移、量程、单位、编码、初始值和 update bit。 |
+| Signal Groups | 维护信号组成员和组发送方。 |
+| Compu Methods | 查看/编辑缩放和文本表；导入或生成时会自动建立信号对应的计算方法。 |
+| Base Types | 查看平台基础类型和每个信号的存储类型。 |
+| Units | 维护单位、显示名和 SI 换算。 |
+| Interfaces / Data Elements / Data Types | 检查生成结果、确认需要复核的类型、修改数据元素和类型引用。 |
+| Export Preview | 检查将写出的对象、排除项、ECU port map、网关路由、基线变化和 interface drift，然后导出 ARXML。 |
+| Mapping Rules | 设置接口分组、命名、包路径、接口前缀、类型映射和排除的 PDU。 |
+| Help | 查看命名、编码和诊断说明。 |
+
+表格行支持右键菜单（检查、编辑、重命名、删除、在关联页面打开）；选中对象后右侧
+`Properties` 面板可编辑字段或查看引用。所有编辑都在内存中完成，`Undo` / `Redo` 可回退；
+只有 `Save Matrix`、`Export ARXML` 或 `Export DBC` 才写文件。
 
 `Add ARXML` 把新文件追加到当前矩阵，而不是替换工程。当前工程优先：已有对象的字段、手工改名、
 手工增删和已有关系都保留；按 ARXML 路径匹配已有对象，路径相同的新定义忽略并报告 `RXA-1114`，
 没有匹配的新对象及其相关关联才追加。新文件对已有对象内部的映射或关系的修改不会覆盖当前值。
 追加后 `Mapping Rules` 和生成对象的手工编辑保留，Stage 回到 `Imported`，`Validate` /
-`Export ARXML` 暂时禁用，需要再次 `Generate Interfaces` 才会把新信号加入接口。源 ARXML 文本
-保存在当前会话以支持连续追加；DBC 是自包含矩阵，不能用 `Add ARXML` 混合追加。
+`Export ARXML` 暂时禁用，需要再次 `Generate Interfaces` 才会把新信号加入接口。追加后的源
+ARXML 文本会随工程文件保存（仅在没有可重读的源路径时），重开工程后仍可继续 `Add ARXML`；
+普通从文件读取的工程仍只记录源路径，避免工程文件重复嵌入矩阵。SocketAddress/SoAd bundle
+也按对象名合并，新的 bundle 路由会重映射到当前矩阵的 PDU。DBC 是自包含矩阵，不能用
+`Add ARXML` 混合追加。
+
+当前 `Add ARXML` 以主数据优先：新对象追加，供应商文件对已有对象的内部修改不会覆盖当前值。
+`Compare File` 先把供应商 ARXML/DBC 与主数据做对象级只读对比，列出 Added / Changed /
+Conflict / Missing 及字段变化，并可 `Download CSV`。无法自动合并的变化（PDU 类型或
+Container/Multiplexed/Secured 结构、主数据中不存在的 CompuMethod/PDU/ECU/网络引用）标为
+**Conflict**，不能勾选应用。对比后可以勾选 **Changed** 对象执行
+`Apply selected`：Changed 对象按对象整体合并，全部成功或全部回滚，引用按名称映射到主数据；
+Added 对象可逐项选择，选中对象所需的依赖会自动一起加入。也可用 `Add all new objects`
+一次追加全部新增对象；`Missing` 只提示不删除。
+PDU 类型或 Container/Multiplexed/Secured 结构变化、无法自动映射的 CompuMethod 会拒绝自动合并，
+需要人工复核。每次成功合并会记录供应商文件名、指纹、时间、对比计数、应用内容和文件涉及的 Network，并在
+Overview 的 Supplier files 中保留，随工程文件保存；记录中的 CAN/CAN FD 网络可直接链接到
+DBC 导出，`ARXML` 链接会按记录涉及的 Network 生成范围化的 matrix ARXML（只含这些网络、
+其 Frame/PDU/Signal/ECU/SoAd 及依赖）。
 
 `Export Preview` 的导出范围至少保留一个 ECU：取消最后一个勾选会被拒绝并提示原因，
 因为“一个都不选”在工程文件里表示“全部 ECU”。范围摘要同时给出需要数据映射的应用数据类型数量。
 规则输入（包路径或接口前缀）非法时，预览会列出 `RXA-2206` 并禁用导出按钮；即使从工具栏
 发起导出，写出也会被拒绝，不会生成带非法 ARXML 名称的文件。
+
+`Export Preview` 还按当前选中的 ECU 列出 **ECU port map**：每个 ECU 需要作为 System Composer
+组件端口的 Send (Tx) / Receive (Rx) Interface、每个 Interface 包含的数据元素数量，以及“信号
+已经到达该 ECU 但没有生成数据元素”的缺口。它把通信矩阵、生成的 Interface 和组件端口对应起来，
+但只导出 Interface；组件、端口和内部行为仍由 System Composer 建立。端口映射与导出使用同一组
+发送者/接收者关系：优先采用 I-Signal 的发送者覆盖，其次沿 Container/Multiplexed/Secured 父 PDU
+汇总，最后在 PDU 没有关系时回退到所属 Frame 的发送者。端口表可 `Download CSV`，列为
+`Ecu, Direction, Interface, Package, Name, Exported, Note`；未映射信号以 `Missing` 行列出，
+便于在 MATLAB/Excel 中继续处理。Export Preview 顶部的 `Traceability CSV` 导出逐 Signal 的
+`Signal, PDU, Frame, Network, Senders, Receivers, Interface, DataElement, DataType, Status,
+Exported`，用于评审和确认矩阵信号没有在生成/导出过程中丢失；数据由 `GET /api/traceability`
+返回。
+
+同一页的 **Interface drift check** 可上传 System Composer 当前使用的 interface ARXML。工具按
+`SENDER-RECEIVER-INTERFACE` 短名、`VARIABLE-DATA-PROTOTYPE` 短名和 `TYPE-TREF` 的最后一段与
+当前生成的模型比较，报告改名、增删数据元素和类型引用变化；它只做差异检查，不会把外部文件合并
+进当前工程。这样“矩阵 → 生成 Interface → 在 System Composer 中建组件 → 修改后回流检查”有
+了一个闭环入口，组件和端口仍由 System Composer 负责。
+
+**Changes since baseline** 在每次成功 `Export ARXML` 时自动记录当前 Interface/DataElement/
+Type 映射，也可用 `Set baseline` 手工设基线。之后修改矩阵或生成对象，Export Preview 会列出
+Changed / Added / Removed 的 Interface 及具体变化（例如 `element EngineSpeed type A → B` 或
+source signal 改变），同时比较每个 ECU 的 Tx/Rx 端口列表和通信矩阵关键字段：
+Signal 的 PDU/Frame/Network、length、factor/offset、min/max、unit、init value、base type；
+Frame 的 network、length、cycle、CAN ID 和 senders。端口变化显示如
+`Tx -EngineStatus` / `Tx +EngineStatus`。基线随工程文件保存，面板可 `Download CSV` 导出
+`Kind, Name, Status, Change` 的变更清单。API 为 `POST /api/baseline`。
 
 导出的接口文件只包含绑定 interface 所需的内容：Sender-Receiver Interface 及其数据元素、
 每个数据元素各自的 ApplicationDataType、同名 ImplementationDataType、基础类型、单位、
@@ -109,7 +194,40 @@ Info 级事实留在对应的日志里。
 System Composer 中建立；导出报告的信息行 `RXA-3212` 会说明这一点，并给出组件需要引用的
 数据映射集路径。
 
+### DBC 导出
+
+`Overview` 的 **CAN / DBC export** 按网络写出一个 Vector DBC，可选任意 CAN 或 CAN FD 网络
+（`POST /api/export-dbc`，请求体 `{ "network": <network id> }`）。写出内容：
+
+- `BU_` 节点表、`BO_` 报文（扩展帧 ID 带 `0x80000000`）、`SG_` 信号；
+- AUTOSAR 与 DBC 的起始位约定相同（Motorola 为最高有效位、Intel 为最低有效位），因此不改写
+  起始位；`@0` 表示 Motorola、`@1` 表示 Intel，`+`/`-` 表示无/有符号；
+- factor/offset、物理上下限、单位、`VAL_` 值表、`CM_` 注释、信号组、`GenMsgCycleTime`、
+  `VFrameFormat`、`GenSigStartValue` 和浮点 `SIG_VALTYPE_`；
+- 没有声明物理范围时写 `[0|0]`，重新导入时按“未声明范围”处理，不会变成真实量程；
+- 一个帧有多个发送 ECU 时，DBC 只能写一个 transmitter，报告 `RXA-3403`；
+- 无 header 的 ContainerIPdu 按显式 offset 展平为普通信号，并报告 `RXA-3407`；Short/Long
+  header 的容器没有稳定 offset，导出被阻断（`RXA-3402`），不会静默丢失子 PDU；
+- SecOC 结构不进入 DBC，只写应用信号或认证帧本身，报告 `RXA-3404`。
+
+CLI 也可在 CI/测试台架生成：
+
+```text
+roxy-arxml.exe --export-dbc out.dbc --network CanPt matrix.arxml
+```
+
+只给一个 CAN 网络时可省略 `--network`；工程有多个 CAN 网络而未指定时命令列出网络名并以
+退出码 2 结束；网络名不存在同样以退出码 2 结束。写出前会打印 `RXA-340x` 报告。
+
+DBC 只描述通信矩阵，不包含生成的 Interface/ADT；需要 System Composer 时仍使用 Export ARXML。
+
 ### 交给 System Composer
+
+导出优先级服从 System Composer / Simulink 的能力边界：数据接口、数据元素、ValueType、Unit、
+Range 和 Data Type Map 有直接对应物，优先导出；Client-Server 服务接口、数组/记录属于
+System Composer 可表达但本工具尚未生成的部分；Frame/PDU、SoAd、SOME/IP SD、SecOC/E2E/NM/
+TSN 等通信部署元素留在矩阵/DBC/ARXML，不强行生成架构接口。完整映射见
+[System Composer / Simulink 能力边界](docs/SYSTEM-COMPOSER-BOUNDARY.md)。
 
 - 生成器为每个 Data Element 建立一个独立的 ApplicationDataType；即使两个元素的基础类型和
   编码相同，也不共享类型，便于逐个元素修改而不影响其他元素。类型名取信号的语义名（如
@@ -119,11 +237,11 @@ System Composer 中建立；导出报告的信息行 `RXA-3212` 会说明这一�
   `<包路径>/DataTypeMappings/RoxyDataTypeMappings`，应用数据类型才能参与代码生成。
 - 报告里的 `RXA-3212` 列出本文件没有组件这一事实，并写明映射集的完整路径。
 
-内置示例矩阵刻意覆盖完整功能面：44 个全局唯一命名的 Signal、10 个 Frame/PDU、6 个 ECU、4 个 Network（CAN、CAN FD、Ethernet）、4 个 Signal Group，以及独立的 Unit / CompuMethod 目录。它同时包含 Standard / Extended CAN ID、24 字节 CAN FD 帧、Ethernet 帧、LINEAR 和 TEXTTABLE 编码，生成时保持 0 warnings。
+内置示例矩阵覆盖完整功能面：55 个全局唯一命名的 Signal、13 个 Frame、20 个 PDU、6 个 ECU、4 个 Network（CAN、CAN FD、Ethernet）、5 个 Signal Group，以及独立的 Unit / CompuMethod 目录。它包含 Standard / Extended CAN ID、CAN FD 帧、Ethernet 帧、LINEAR 与 TEXTTABLE 编码、ContainerIPdu（SensorContainer）、Multiplexed I-PDU（BodyCommand）、Secured I-PDU（SecurePowertrain）、SoAd SocketAddress/Connection Bundle/routing group、两个 Ethernet VLAN 和一条跨总线网关路由。`Load Sample` 会同时生成 Interface/Data Element/DataType，打开后各页面和 Export Preview 都有内容；生成保持 0 warnings。
 
 页面表格支持按列排序和文本过滤；右侧 `PROPERTIES` 显示所选对象的详情，引用项和
 `Used by` 列表均可点击跳转，能指向另一个对象的名称也显示为链接。表格行和
-Communication Matrix 的消息也支持右键菜单：`Edit` / `Rename` / `Copy name`，打开关联的
+Communication Matrix 的 Frame 消息也支持右键菜单：`Edit` / `Rename` / `Copy name`，打开关联的
 Frame、PDU、Secured payload、Data Element、Data Type 或 Interface，按 Network/ECU 设置
 Scope，显示某个 PDU 的信号，或从 Data Type / Unit / Base Type 反查使用它的对象。菜单在
 视口边缘会向内收，方向键移动，Escape、点击空白或窗口变化关闭；删除仍在菜单最后并保留确认。
@@ -147,18 +265,35 @@ Signal Group 编辑页先选 `Members`，再选由成员 PDU 推导出的 `Sende
 可输入筛选的单选下拉；多选清单（PDU 范围、Sender/Receiver、ECU 导出范围等）超过 8 项时
 也提供同样的筛选框。
 
-`Communication Matrix` 页按 `Frame_ECU_Relation` 把通信摊成 ECU × ECU 网格：行是发送方，
-列是接收方，蓝色信封格显示该方向上的 Frame 数量。Frame 的接收方来自它承载的 PDU 的接收方
-（当前模型一个 Frame 承载一个 PDU）。选中格子后列出 Frame 及其 PDU、Network、长度、周期和
-信号数，点 Frame 名称进入 Frame 检查器。ECU 发给自己的通信不占格子；缺少发送方或接收方的
-Frame 不会悄悄消失，而是列在页尾 `Frames outside the matrix`，点击同样跳到 Frame。
-矩阵由后端从当前 Frame 的 sender/receiver 推导，页面上的数量与 Frame 页一致。
+`Communication Matrix` 页按 `Frame_ECU_Relation` 和 SoAd bundle 把通信摊成 ECU × ECU 网格：
+行是发送方，列是接收方，蓝色信封格显示该方向上的消息数量。Frame 的接收方来自它承载的 PDU
+的接收方（当前模型一个 Frame 承载一个 PDU）。Ethernet 的 PDU 方向优先读取 PDU triggering 的
+`I-PDU-PORT-REFS` 及其 `COMMUNICATION-DIRECTION`；没有端口方向时，按 SoAd bundle 的
+server/client socket 角色补成 server→client，并由 `RXA-1152` 说明。SoAd bundle 作为独立消息
+显示，选中格子后列出 bundle 名称及其 PDU、Network 和信号数；点 bundle 进入 Ethernet 页，
+点 Frame 进入 Frame 检查器。ECU 发给自己的通信不占格子；缺少发送方或接收方的 Frame 和
+SoAd bundle 不会悄悄消失，而是列在页尾 `Messages outside the matrix`。矩阵由后端从当前
+Frame 和 SoAd sender/receiver 推导，页面上的数量与矩阵对象一致。
 矩阵对象（ECU、Network、Frame、PDU、Signal、Signal Group）
 可以直接 `New` 新建，或从属性面板 `Edit` 修改字段、`Rename` 改名、`Delete` 删除。
 Network 的 Cluster 不要求手写字符串：编辑器用 `Medium`（CAN / Ethernet）和 `Nominal bit rate`
 生成速率文本；CAN 勾选 `Supports CAN FD` 后，再单独填写 `CAN FD data bit rate`，
 表格显示为 `500 kbit/s nominal / 2 Mbit/s data`，不再需要数零。只有选择
 “Advanced: raw cluster text”时才直接编辑原文。
+
+`Network Traffic` 页按网络给出周期负载的一阶估算：每个 Frame 的 CAN ID/扩展帧、Cycle、帧率、
+Payload B/s、Payload share、Bus share，以及网络的 Payload、Capacity、Payload load、Bus load、
+标准/扩展 ID 数量、最长单帧总线时间和 `OK` / `High load` / `Over capacity` 状态。页首还列出
+`Gateway candidates`：连接多个网络的 ECU 及其 Tx/Rx 帧数；它只表示拓扑候选，不表示已建模的
+转发/路由规则。CAN 使用 Cluster 中的 nominal bit rate，Bus load
+按 47/67 + 8N bit（标准/扩展帧，含 IFS）计算；Ethernet 使用 PHY 速率，并按 PDU 长度加 38 B
+帧开销估算；CAN FD 使用 data-phase rate，但只给 payload 口径，因为完整 bus load 还需要
+arbitration/data 位时序和 BRS 位置。超过 80% 标为 High，超过 100% 标为 Over。页首和每个网络
+都明确说明：**这是估算，不是 CANoe/CANalyzer 认证的 bus load**；bit stuffing、网关转发和重传
+未计入，发布决策仍应使用总线分析或时序模型。一个没有正 Cycle 的 Frame 按 event 处理，不计入
+周期负载。数据由 `GET /api/network-load` 返回；页面可 `Download CSV`，逐 Frame 导出网络、
+状态、标称/数据速率、负载口径、CAN ID/扩展帧、长度、周期、帧率、Payload/S share、Bus bit/
+share 和单帧 Bus time。
 
 `Compu Methods` 的 `Text Table` 和 `Linear + Text Table` 可以增删值表行：值是原始整数，
 标签是枚举名。后者把值表写成精确例外，其余原始值仍按 Factor/Offset 线性换算。
@@ -167,6 +302,11 @@ Network 的 Cluster 不要求手写字符串：编辑器用 `Medium`（CAN / Eth
 `Values` 行，确认后重新生成即可。
 
 默认导出把信号位宽向上取到 8/16/32/64 bit 的 AUTOSAR 平台类型，以便兼容通用工具。
+`Mapping Rules` 的 `Share data types with the same encoding` 默认关闭：每个 DataElement 拥有
+自己的 ApplicationDataType，编辑一个类型不会影响另一个。打开后，基础类型、位宽、factor/offset、
+单位和文本表相同的元素共用一个类型，类型名取第一个使用它的信号；报告 `RXA-2213` 会说明采用
+哪种策略。
+
 `Mapping Rules` 的 `Preserve exact signal width in numerictype` 开关会改用精确位宽的自定义
 `SW-BASE-TYPE`（例如 3 bit 的 `uint3`、12 bit 的 `sint12`），让 Simulink 导入后得到对应的
 非标准 `numerictype`。该模式面向 Simulink 工作流，默认关闭；启用后应先在目标 AUTOSAR
@@ -378,13 +518,17 @@ Ethernet, 100000000 bit/s
 
 支持的基本模型：
 
-- 导入 `ETHERNET-CLUSTER`、`ETHERNET-FRAME`、`ETHERNET-FRAME-TRIGGERING`；
+- 导入 `ETHERNET-CLUSTER`、`ETHERNET-PHYSICAL-CHANNEL`、`ETHERNET-FRAME`、
+  `ETHERNET-FRAME-TRIGGERING`、`COMM-CONNECTORS`、`PDU-TRIGGERING` 和 `SO-AD-CONFIG`；
 - 同时识别并写回标准的 `GENERIC-ETHERNET-FRAME`、`USER-DEFINED-ETHERNET-FRAME` 和
-  `IEEE-1722-TP-ETHERNET-FRAME`；这些帧没有 PDU，只作为帧列出（`RXA-1141`）；
+  `IEEE-1722-TP-ETHERNET-FRAME`；没有 PDU 映射的标准帧只作为帧列出（`RXA-1141`），
+  PDU 交换由 SoAd 路由承载；
 - 帧只使用 `FRAME-LENGTH`，不使用 CAN ID；AUTOSAR 的 `ETHERNET-FRAME` 没有
   `FRAME-TYPE`，本工具不再写这个标签，`frame_type` 只作为导入后的显示标签；
-- 帧仍然映射一个 `I-SIGNAL-I-PDU`，信号、PDU、信号组和生成/导出流程与 CAN 共用；
-- 写出 `ETHERNET-CLUSTER`、`ETHERNET-FRAME`、Ethernet ECU controller/connector；
+- 帧在工具内仍映射一个 `I-SIGNAL-I-PDU`，信号、PDU、信号组和生成/导出流程与 CAN 共用；
+  这是本工具的往返扩展，标准以太网路由同时写在 SoAd 中（`RXA-3310`）；
+- 写出 `ETHERNET-CLUSTER`、physical channel、`VLAN-CONFIG`、Ethernet frames、
+  `COMM-CONNECTORS`、Ethernet ECU controller/connector，以及受支持的 SoAd 子集；
 - Ethernet 帧最长 9000 字节，PDU 最长 1500 字节；
 - Ethernet Network 可填写多个逗号分隔的 `VLAN ID`（0..4095，空表示 untagged）；每个 VLAN
   写成一个独立的 `ETHERNET-PHYSICAL-CHANNEL/VLAN-CONFIG/VLAN-IDENTIFIER`；
@@ -402,8 +546,9 @@ Ethernet, 100000000 bit/s
   `ETHERNET-COMMUNICATION-CONTROLLER/MAC-UNICAST-ADDRESS`；同一矩阵内 MAC 必须唯一；
 
 AUTOSAR 的 `ETHERNET-FRAME` 本身不能携带 `PDU-TO-FRAME-MAPPING`。本工具为了保存和重新读取矩阵，
-仍把这一帧→PDU 链接写进文件，并在 Matrix Log 中用 `RXA-3310` 说明；严格的以太网通信应在 ECU
-配置中用 `SocketAddress` / `SoAd` 描述 PDU 交换。
+仍把这一帧→PDU 链接写进文件（`RXA-3310`），同时把 SoAd PDU 路由写成标准的
+`SOCKET-CONNECTION-IPDU-IDENTIFIER` / `PDU-TRIGGERING` 对象；两部分都保留，便于在不同工具链间
+往返。
 
 `EthernetCluster` 的 baudrate 对以太网没有意义；链路速率由 CouplingPort 的 physical layer 决定。
 本工具把可识别的速率映射为 PHY 并写到每个 Ethernet ECU 的 coupling port；无法映射时不再写
@@ -415,12 +560,41 @@ stream identifier、sub-type 和 version。无法识别的类型标签才退回�
 VLAN memberships 和 default VLAN；矩阵没有成员信息时按旧行为给每个 ECU 全部 VLAN、第一个为
 default。无标签（untagged）membership 当前不建模，导入时由 `RXA-1147` 说明。
 
-当前不包含 SOME/IP、服务发现（SD）、TSN、交换机配置、IP/socket 和完整 CouplingPort 拓扑。
-VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属于 Ethernet controller。
+Ethernet PDU 的发送/接收方向优先来自 PDU triggering 的 `I-PDU-PORT-REFS`；缺少时按 SoAd bundle
+的 server/client socket 角色补成 server→client（`RXA-1152`），使纯 SOME/IP 矩阵也能进入
+Communication Matrix 和接口 sender/receiver。
+
+`Ethernet` 页列出源矩阵中的 `SOCKET-ADDRESS` 和 `SO-AD-CONFIG`：
+SocketAddress 名称、ECU、Network、IPv4 地址、网掩码、地址来源、默认网关、UDP/TCP 端口、
+SOME/IP provided/consumed 服务，以及 SoAd connection bundle 的 client/server、PDU 路由和
+header ID。Save Matrix 会把受支持的子集写回所属 physical channel：`PDU-TRIGGERINGS`、
+`NETWORK-ENDPOINTS`、`SO-AD-CONFIG` 下的 `SOCKET-ADDRESSS` 与 `CONNECTION-BUNDLES`，
+包括 IPv4 地址、`IPV-4-ADDRESS-SOURCE`、`NETWORK-MASK`、`DEFAULT-GATEWAY`、UDP/TCP 端口、
+client/server 引用、header ID 和 routing group；地址来源缺省时不再擅自写成 `FIXED`。
+routing group 会在 `/Matrix/RoutingGroups` 写成定义，路由引用改指向该定义；只保留短名，
+`EVENT-GROUP-CONTROL-TYPE` 不建模（`RXA-3318`）。物理通道写 `COMM-CONNECTORS`，指向所属
+ECU 的 Ethernet connector；SoAd `PDU-TRIGGERING` 还会带 `I-PDU-PORT-REFS`，对应 ECU connector
+中的 `I-PDU-PORT` 及其 `COMMUNICATION-DIRECTION`。
+SOME/IP 服务实例、服务标识、event group 和 SD 时序不写回，由 `RXA-3315` 说明；
+没有可归属 Ethernet network 的对象由 `RXA-3316` 说明。多播、服务发现、TSN、交换机配置和
+IP/socket 拓扑仍未建模。VLAN 属于 physical channel，帧和 SoAd 对象记录其所属 VLAN；
+MAC 属于 Ethernet controller。Ethernet 页现在可以直接新建、修改、删除 SocketAddress 和
+SoAd connection bundle；点击行打开编辑器，校验问题进入 Problems（`RXA-1153` / `RXA-1154`）。
+路由组在 SoAd 路由中以引用编辑；Ethernet 页的 Routing groups 面板可统一重命名和删除，
+重命名会更新所有引用，写出时在 `/Matrix/RoutingGroups` 生成定义。
+
+`Gateways` 页维护 PDU 级跨总线路由：网关 ECU、源网络/源 PDU、目标网络/目标 PDU。保存前要求
+网关同时连接两侧网络，两个 PDU 分别通过 Frame 或 SoAd bundle 到达对应网络；重复路由和不可达
+路径会被拒绝，已失效的路由进入 Problems（`RXA-1155`）。Communication Matrix 页列出每条路由
+的源端与目标端，路由表可导出 CSV；Export Preview 的 `Gateway mapping` 表列出两侧周期，
+目标帧更慢时提示转发消息会被丢弃。标准 R23-11 SystemTemplate 没有可移植的 gateway-route
+元素，因此 Save Matrix 不写这些路由，由 `RXA-3319` 在报告中说明；按网络导出时只保留两侧都在
+范围内的路由。删除网络、PDU 或 ECU 会同时删除引用它们的路由。
 
 ## AUTOSAR 命名
 
-生成器按 AUTOSAR Classic 平台和 SW-C 建模指南处理名称：
+生成器按 AUTOSAR Classic 建模指南处理 Interface、Data Element 和数据类型的名称。
+本工具不生成 SW-C；下面引用 SW-C 命名规则只是为了保证接口材料能被下游工具接受：
 
 - 短名以字母开头，只含字母和数字，长度 1–128。
 - SW-C 命名约定不允许下划线；词边界用大写字母。
@@ -445,9 +619,8 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | POST | `/api/sample` | 载入内置示例矩阵 |
 | POST | `/api/import` | 上传文件（JSON 中为 Base64 字节） |
 | POST | `/api/import/add` | 追加 ARXML 文件并合并进当前矩阵 |
-
-导入请求的 JSON 体允许到 128 MiB（Base64 编码后），避免大型矩阵或多文件追加被 Axum 默认的
-2 MiB 请求体限制截断。前端与 API 同源，服务不再返回跨域许可头。
+| POST | `/api/import/compare` | 只读对比供应商 ARXML/DBC 与当前主数据 |
+| POST | `/api/import/merge` | 把选中的 Changed 对象合并进当前主数据 |
 | POST | `/api/generate` | 生成接口模型 |
 | POST | `/api/validate` | 校验模型 |
 | POST | `/api/types/confirm` | 确认猜测的数据类型并重新生成 |
@@ -455,20 +628,40 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | POST | `/api/rules` | 更新映射规则 |
 | GET | `/api/rules/options` | 规则选项及其在当前矩阵上的结果 |
 | POST | `/api/inspect` | 某个对象的属性分组 |
-| GET | `/api/export-plan` | 导出计划、排除项和阻断项 |
+| GET | `/api/export-plan` | 导出计划、排除项、阻断项和基线差异 |
+| POST | `/api/baseline` | 把当前 Interface 模型设为变更基线 |
+| GET | `/api/network-load` | 各网络周期负载的一阶估算 |
+| GET | `/api/traceability` | Signal → PDU/Frame/ECU → Interface/Element/Type 追踪表 |
+| POST | `/api/interfaces/compare` | 把外部 Interface ARXML 与当前生成模型做 drift 对比 |
 | POST | `/api/export` | 生成并返回 ARXML |
+| POST | `/api/export-dbc` | 把一个 CAN/CAN FD 网络写成 DBC |
 | POST | `/api/matrix/save` | 生成并返回新的通信矩阵 ARXML |
+| POST | `/api/matrix/save-scope` | 按 Network 范围生成通信矩阵 ARXML |
 | POST | `/api/export-ecus` | 更新导出 ECU 选择 |
 | POST | `/api/matrix/rename` | 重命名矩阵对象 |
 | POST | `/api/matrix/delete` | 删除矩阵对象 |
 | POST | `/api/matrix/create` | 新建矩阵对象 |
 | POST | `/api/matrix/update` | 修改矩阵对象字段 |
+| POST | `/api/soad/socket` | 新建或修改 SocketAddress |
+| POST | `/api/soad/socket/delete` | 删除 SocketAddress |
+| POST | `/api/soad/bundle` | 新建或修改 SoAd connection bundle |
+| POST | `/api/soad/bundle/delete` | 删除 SoAd connection bundle |
+| POST | `/api/soad/routing-group/rename` | 重命名 routing group 并更新所有引用 |
+| POST | `/api/soad/routing-group/delete` | 从所有路线删除 routing group 引用 |
+| POST | `/api/gateway` | 新建或修改 PDU 级网关路由 |
+| POST | `/api/gateway/delete` | 删除网关路由 |
 | POST | `/api/element/update` | 修改生成的数据元素（名称、接口、类型、备注） |
 | POST | `/api/interface/update` | 重命名生成的接口 |
 | POST | `/api/data-type/update` | 修改生成的数据类型（名称、基础类型、单位、缩放） |
 | POST | `/api/description` | 修改任一对象的 AUTOSAR DESC 说明 |
+| POST | `/api/units` | 新增或修改单位 |
+| POST | `/api/units/delete` | 删除单位 |
+| POST | `/api/compu-methods` | 新增或修改 CompuMethod |
+| POST | `/api/compu-methods/delete` | 删除 CompuMethod |
 
-所有会改变工程的操作返回新的完整快照，前端不需要自行推测变更结果。
+导入请求的 JSON 体允许到 128 MiB（Base64 编码后），避免大型矩阵或多文件追加被 Axum 默认的
+2 MiB 请求体限制截断。前端与 API 同源，服务不再返回跨域许可头。所有会改变工程的操作返回
+新的完整快照，前端不需要自行推测变更结果。
 
 ## 诊断代码
 
@@ -491,7 +684,7 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-1110 | 信号被映射多次 |
 | RXA-1111 | 有 PDU 不含信号 |
 | RXA-1112 | 有 PDU 找不到发送 ECU |
-| RXA-1113 | 文件声明的编码不在支持范围 |
+| RXA-1113 | 文件声明的 AUTOSAR schema 版本未被当前构建测试过；可能缺少对象 |
 | RXA-1114 | 多个文件出现同名 ARXML 路径，先出现的胜出 |
 | RXA-1115 | 本次把哪几份文件当成一张矩阵读取 |
 | RXA-1116 | 重新打开工程时发现磁盘上的矩阵已不是生成模型时的那一份 |
@@ -513,7 +706,7 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-1138 | DBC 属性除 `GenMsgCycleTime`/`CycleTime` 与 `GenSigStartValue` 外不导入；环境变量和信号类型不在通信矩阵模型内 |
 | RXA-1139 | 非 UTF-8 的 DBC 按 GBK/ANSI 或 Windows-1252 读取 |
 | RXA-1140 | ContainerIPdu 结构无效：引用、Header ID、长度、offset 或非 CAN FD 帧 |
-| RXA-1141 | 标准 Ethernet 帧类型（Generic/User defined/IEEE1722）或未映射 PDU 的以太网帧，只保留显示、不产生信号 |
+| RXA-1141 | Ethernet 帧没有 PDU 映射（常见于 Generic/User defined/IEEE1722）；帧保留显示，PDU 交换由 SoAd 路由提供 |
 | RXA-1142 | Ethernet VLAN ID 超出 0..4095、PHY 未知，或 ECU MAC 不是合法 unicast EUI-48；导入时忽略 |
 | RXA-1143 | 同一 Ethernet 帧在多个 VLAN 上触发；当前模型保留第一个 |
 | RXA-1144 | 一个 COMPU-METHOD 有多个 linear scale；接口类型只能携带一个，取第一个 |
@@ -521,6 +714,11 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-1146 | Multiplexed-I-PDU 结构无效：选择器、动态/静态子 PDU、选择器值或选择器信号 |
 | RXA-1147 | ECU CouplingPort 的 VLAN 成员或默认 VLAN 引用无效；无标签成员当前不建模，导入时忽略 |
 | RXA-1148 | SecuredIPdu 结构无效：payload 引用或类型、长度、与 Frame 映射的关系不合法 |
+| RXA-1150 | 已读取 SocketAddress/SoAd；Save Matrix 写回 IPv4 配置、端口、bundle、路由、routing group 与端口引用子集 |
+| RXA-1152 | SoAd bundle 路由的 PDU 没有完整的 I-PDU-PORT 方向；按 socket 角色补成 server→client |
+| RXA-1153 | SocketAddress 不一致：名称/IP/端口/掩码/网关/地址来源/ECU/VLAN 冲突或无效 |
+| RXA-1154 | SoAd bundle 不一致：client/server 缺失或跨网络/VLAN，路由 PDU 缺失或重复 |
+| RXA-1155 | 网关路由不一致：网关 ECU 不同时连接源/目标网络，或源/目标 PDU 没有到达对应网络 |
 | RXA-1149 | 信号 DATA-CONSTR/CompuMethod 范围无效：下限高于上限、开区间上下限相等、原始范围超出信号位宽或初始值越界；导入、保存和生成共用同一条检查 |
 
 ### 生成报告
@@ -583,12 +781,26 @@ VLAN 属于 physical channel，帧记录其 triggering 使用的 VLAN；MAC 属�
 | RXA-3306 | 帧没有 PDU，写出空帧 |
 | RXA-3307 | 没有可用成员的信号组不写 |
 | RXA-3308 | 网络 Cluster 文本不是位率写法，或 Ethernet 速率无法映射为 PHY；只写介质、不写 SPEED |
-| RXA-3309 | 文件不携带 SWC/ECUC、UUID、原路径、初始值、数据约束、传输属性和厂商扩展 |
+| RXA-3309 | 文件只写通信矩阵；不携带 SWC/ECUC、UUID、原路径、DATA-CONSTR 传输属性和厂商扩展 |
 | RXA-3314 | SecuredIPdu 结构无效：无 payload、payload 类型或 Frame 关系不合法、长度不足或认证信息装不下 |
-| RXA-3310 | EthernetFrame 的 PDU 映射是本工具的往返扩展；AUTOSAR 要求以太网 PDU 走 SocketAddress/SoAd |
+| RXA-3310 | EthernetFrame 的 PDU 映射是本工具的往返扩展；同一 PDU 的 SoAd 路由按标准对象写出 |
 | RXA-3311 | 无法识别的 Ethernet 帧类型标签按基础 ETHERNET-FRAME 写出 |
 | RXA-3312 | 以太网 ECU 没有 MAC 地址；写出的 Ethernet controller 不带 MAC |
 | RXA-3313 | ECU VLAN 成员/默认 VLAN 非法，或帧的发送/接收 ECU 不是该帧 VLAN 的成员 |
+| RXA-3315 | SocketAddress/SoAd 写回 IPv4 配置、端口、连接 bundle、路由、routing group 与端口引用；SOME/IP 服务实例、标识、event group 与 SD 时序不携带 |
+| RXA-3316 | SocketAddress/SoAd 没有可归属的 Ethernet network；这些对象不写回 |
+| RXA-3317 | SoAd PDU 路由引用的 PDU 不在矩阵中；该路由不写回 |
+| RXA-3318 | SoAd routing group 只按短名写成定义；EVENT-GROUP-CONTROL-TYPE 不在模型中 |
+| RXA-3319 | 网关路由保留在工程和 CSV 中；R23-11 SystemTemplate 没有可移植的 gateway-route 元素，矩阵 ARXML 不写这些路由 |
+| RXA-3400 | DBC 导出汇总；没有 CAN 网络或所选网络不是 CAN/CAN FD 时阻断 |
+| RXA-3401 | DBC 所选网络没有 Frame，只写节点表 |
+| RXA-3402 | 帧携带 ContainerIPdu 或 PDU 不存在，DBC 无法表达并阻断 |
+| RXA-3403 | 多个 ECU 发送同一帧，DBC 只能写一个 transmitter |
+| RXA-3404 | SecOC 结构未写入 DBC；只写应用信号或认证帧本身 |
+| RXA-3405 | 帧在 DBC 中没有应用信号，写成空消息 |
+| RXA-3406 | I-Signal 的发送者覆盖无法写入 DBC，使用帧 transmitter |
+| RXA-3407 | 无 header 的 ContainerIPdu 按显式 offset 展平进 DBC，容器边界不保留 |
+| RXA-3408 | 帧没有 PDU 或信号没有 PDU 映射，写成空消息或跳过 |
 
 ## 源码结构
 
@@ -597,16 +809,22 @@ src/
   main.rs              入口：HTTP 服务 + --selfcheck/--import/--export 等 CLI
   server/              Axum 路由、JSON DTO、静态资源嵌入、HTTP 测试
   model/               领域模型、规则、生成、校验、导出计划、属性面板数据
+  model/baseline.rs    Interface/矩阵/ECU 端口的基线差异
+  model/load.rs        网络周期负载估算
+  model/traceability.rs Signal → Interface 的追踪
   arxml/               AUTOSAR Classic ARXML 读取
+  arxml/interface_diff.rs  外部 Interface ARXML 与当前模型的 drift 对比
   dbc_import.rs        Vector DBC 读取
+  dbc_export.rs        Vector DBC 写出
   import.rs            ARXML/DBC 分派
+  append.rs            追加 ARXML 并合并到当前工程
   matrix/              通信矩阵内存编辑（重命名、删除、创建、字段修改）
   matrix_write/        通信矩阵写成 ARXML
   export/              接口模型写成 System Composer 可读的 ARXML
   mock.rs              内置示例矩阵
 web/
-  src/                 Preact 页面、组件、API 类型
-  src/components/      表格、属性面板、规则页、导出预览、报告面板
+  src/                 Preact 页面、组件、API 类型、CSV 导出
+  src/components/      表格、属性面板、规则页、导出预览、以太网/负载页面
   src/pages.ts         页面定义与表格行构建
   src/styles.css       手写 CSS
   vite.config.ts       开发代理与生产构建

@@ -120,6 +120,22 @@ impl<'a> MatrixWriter<'a> {
             network_short: HashMap::new(),
             ecu_ports: HashMap::new(),
             ecu_groups: HashMap::new(),
+            socket_names: Names::default(),
+            socket_short: HashMap::new(),
+            socket_paths: HashMap::new(),
+            socket_endpoint_short: HashMap::new(),
+            network_endpoint_names: Names::default(),
+            network_endpoint_short: HashMap::new(),
+            network_endpoint_paths: HashMap::new(),
+            bundle_names: Names::default(),
+            bundle_short: HashMap::new(),
+            bundle_paths: HashMap::new(),
+            soad_trigger_names: Names::default(),
+            soad_trigger_short: HashMap::new(),
+            soad_trigger_paths: HashMap::new(),
+            routing_group_names: Names::default(),
+            routing_group_paths: BTreeMap::new(),
+            pdu_ports: BTreeMap::new(),
         }
     }
 
@@ -130,6 +146,8 @@ impl<'a> MatrixWriter<'a> {
         }
         self.prepare_names();
         self.write_clusters();
+        self.write_routing_groups();
+        self.write_soad_notes();
         self.write_pdu_groups();
         self.write_pdus();
         self.write_secure_props();
@@ -1136,6 +1154,103 @@ impl<'a> MatrixWriter<'a> {
             self.note_rename(key, "Network", &network.name, &short);
             self.network_short.insert(network.id, short);
         }
+        for socket in self.comm.socket_addresses.clone() {
+            let short = self
+                .socket_names
+                .unique(&socket.name, &socket.id.to_string());
+            let endpoint = socket
+                .endpoint
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| format!("{short}Aep"));
+            self.socket_endpoint_short.insert(socket.id, endpoint);
+            self.socket_short.insert(socket.id, short.clone());
+            let Some(network) = socket.network.and_then(|id| self.comm.network(id)) else {
+                continue;
+            };
+            let network_short = self.network_short[&network.id].clone();
+            let channel = ethernet_channel_short(
+                &network_short,
+                socket.vlan_id,
+                network.vlans.first().copied(),
+            );
+            self.socket_paths.insert(
+                socket.id,
+                format!("/Cluster/{network_short}/{channel}/{short}"),
+            );
+            if socket
+                .ip_address
+                .as_deref()
+                .is_some_and(|address| !address.trim().is_empty())
+            {
+                let endpoint = self
+                    .network_endpoint_names
+                    .unique(&format!("{short}NetworkEndpoint"), &socket.id.to_string());
+                self.network_endpoint_paths.insert(
+                    socket.id,
+                    format!("/Cluster/{network_short}/{channel}/{endpoint}"),
+                );
+                self.network_endpoint_short.insert(socket.id, endpoint);
+            }
+        }
+        for bundle in self.comm.soad_bundles.clone() {
+            let short = self
+                .bundle_names
+                .unique(&bundle.name, &bundle.id.to_string());
+            self.bundle_short.insert(bundle.id, short.clone());
+            let network = bundle.network.and_then(|id| self.comm.network(id));
+            if let Some(network) = network {
+                let network_short = self.network_short[&network.id].clone();
+                let channel = ethernet_channel_short(
+                    &network_short,
+                    bundle.vlan_id,
+                    network.vlans.first().copied(),
+                );
+                self.bundle_paths.insert(
+                    bundle.id,
+                    format!("/Cluster/{network_short}/{channel}/{short}"),
+                );
+            }
+            for route in &bundle.pdus {
+                if self.soad_trigger_short.contains_key(&route.pdu) {
+                    continue;
+                }
+                let Some(pdu_short) = self.pdu_short.get(&route.pdu).cloned() else {
+                    continue;
+                };
+                let trigger = self.soad_trigger_names.unique(
+                    &format!("{pdu_short}SoAdTriggering"),
+                    &route.pdu.to_string(),
+                );
+                let path = network
+                    .map(|network| {
+                        let network_short = &self.network_short[&network.id];
+                        let channel = ethernet_channel_short(
+                            network_short,
+                            bundle.vlan_id,
+                            network.vlans.first().copied(),
+                        );
+                        format!("/Cluster/{network_short}/{channel}/{trigger}")
+                    })
+                    .unwrap_or_else(|| format!("/Cluster/{trigger}"));
+                self.soad_trigger_paths.insert(route.pdu, path);
+                self.soad_trigger_short.insert(route.pdu, trigger);
+            }
+        }
+        for bundle in self.comm.soad_bundles.clone() {
+            for route in &bundle.pdus {
+                for group in &route.routing_groups {
+                    let group = group.trim();
+                    if group.is_empty() || self.routing_group_paths.contains_key(group) {
+                        continue;
+                    }
+                    let wanted = group.rsplit('/').next().unwrap_or(group);
+                    let short = self.routing_group_names.unique(wanted, group);
+                    self.routing_group_paths
+                        .insert(group.to_string(), format!("/Matrix/RoutingGroups/{short}"));
+                }
+            }
+        }
         for signal in self.comm.signals.clone() {
             let Some(pdu_id) = self.signal_pdu.get(&signal.id).copied() else {
                 continue;
@@ -1194,6 +1309,42 @@ impl<'a> MatrixWriter<'a> {
             let trigger = names.unique(&wanted, &frame.id.to_string());
             self.trigger_short.insert(frame.id, trigger);
         }
+        let mut routed_ids: Vec<PduId> = self
+            .comm
+            .soad_bundles
+            .iter()
+            .flat_map(|bundle| bundle.pdus.iter().map(|route| route.pdu))
+            .collect();
+        routed_ids.sort_unstable();
+        routed_ids.dedup();
+        let soad_pdus: Vec<(PduId, String, Vec<EcuId>, Vec<EcuId>)> = routed_ids
+            .into_iter()
+            .filter_map(|id| {
+                Some((
+                    id,
+                    self.pdu_short.get(&id)?.clone(),
+                    self.comm.pdu_senders(id),
+                    self.comm.pdu_receivers(id),
+                ))
+            })
+            .collect();
+        let ethernet_ecus: HashSet<EcuId> = self
+            .comm
+            .ecus
+            .iter()
+            .filter(|ecu| {
+                self.comm.networks_of_ecu(ecu.id).iter().any(|id| {
+                    self.comm
+                        .network(*id)
+                        .is_some_and(|network| network.medium.eq_ignore_ascii_case("Ethernet"))
+                }) || self
+                    .comm
+                    .socket_addresses
+                    .iter()
+                    .any(|socket| socket.ecu == Some(ecu.id))
+            })
+            .map(|ecu| ecu.id)
+            .collect();
         for ecu in self.comm.ecus.clone() {
             let mut ports = vec![];
             let ecu_networks = self.comm.networks_of_ecu(ecu.id);
@@ -1209,6 +1360,22 @@ impl<'a> MatrixWriter<'a> {
                 ports.push((frame.id, port));
             }
             self.ecu_ports.insert(ecu.id, ports);
+            let mut pdu_ports = vec![];
+            if ethernet_ecus.contains(&ecu.id) {
+                for (pdu, short, senders, receivers) in &soad_pdus {
+                    if senders.contains(&ecu.id) {
+                        let names = self.port_names.entry(ecu.id).or_insert_with(Names::default);
+                        let port = names.unique(&format!("{short}Out"), &pdu.to_string());
+                        pdu_ports.push((*pdu, port, true));
+                    }
+                    if receivers.contains(&ecu.id) {
+                        let names = self.port_names.entry(ecu.id).or_insert_with(Names::default);
+                        let port = names.unique(&format!("{short}In"), &pdu.to_string());
+                        pdu_ports.push((*pdu, port, false));
+                    }
+                }
+            }
+            self.pdu_ports.insert(ecu.id, pdu_ports);
         }
         for ecu in self.comm.ecus.clone() {
             let sent = self.comm.pdus.iter().any(|pdu| {
@@ -1287,21 +1454,35 @@ impl<'a> MatrixWriter<'a> {
                 .map(|frame| self.triggering_xml(frame))
                 .collect();
             if ethernet {
-                let mut by_vlan: BTreeMap<Option<u16>, Vec<&Frame>> = BTreeMap::new();
+                let mut by_vlan: BTreeMap<Option<u16>, Vec<Frame>> = BTreeMap::new();
                 for frame in self
                     .comm
                     .frames
                     .iter()
                     .filter(|frame| frame.network == network.id)
                 {
-                    by_vlan.entry(frame.vlan_id).or_default().push(frame);
+                    by_vlan
+                        .entry(frame.vlan_id)
+                        .or_default()
+                        .push(frame.clone());
                 }
-                let needs_untagged = by_vlan.contains_key(&None);
-                let mut channels: Vec<Option<u16>> =
+                let mut channels: BTreeSet<Option<u16>> =
                     network.vlans.iter().copied().map(Some).collect();
-                if needs_untagged || (network.vlans.is_empty() && !triggerings.is_empty()) {
-                    channels.push(None);
-                }
+                channels.extend(by_vlan.keys().copied());
+                channels.extend(
+                    self.comm
+                        .socket_addresses
+                        .iter()
+                        .filter(|socket| socket.network == Some(network.id))
+                        .map(|socket| socket.vlan_id),
+                );
+                channels.extend(
+                    self.comm
+                        .soad_bundles
+                        .iter()
+                        .filter(|bundle| bundle.network == Some(network.id))
+                        .map(|bundle| bundle.vlan_id),
+                );
                 if !channels.is_empty() {
                     let primary = network.vlans.first().copied();
                     cluster.push_str("      <PHYSICAL-CHANNELS>\n");
@@ -1309,16 +1490,27 @@ impl<'a> MatrixWriter<'a> {
                         let channel = ethernet_channel_short(&short, vlan, primary);
                         cluster.push_str("        <ETHERNET-PHYSICAL-CHANNEL>\n");
                         let _ = writeln!(cluster, "          <SHORT-NAME>{channel}</SHORT-NAME>");
-                        let frames = by_vlan.get(&vlan);
-                        if let Some(frames) = frames
-                            && !frames.is_empty()
-                        {
+                        let connectors = self.channel_connectors(&network, vlan);
+                        if !connectors.is_empty() {
+                            cluster.push_str("          <COMM-CONNECTORS>\n");
+                            for ecu in connectors {
+                                let ecu_short = &self.ecu_short[&ecu];
+                                let _ = writeln!(
+                                    cluster,
+                                    "            <COMMUNICATION-CONNECTOR-REF-CONDITIONAL>\n              <COMMUNICATION-CONNECTOR-REF DEST=\"ETHERNET-COMMUNICATION-CONNECTOR\">/ECU/{ecu_short}/{ecu_short}EthernetConnector</COMMUNICATION-CONNECTOR-REF>\n            </COMMUNICATION-CONNECTOR-REF-CONDITIONAL>"
+                                );
+                            }
+                            cluster.push_str("          </COMM-CONNECTORS>\n");
+                        }
+                        let frames = by_vlan.get(&vlan).cloned().unwrap_or_default();
+                        if !frames.is_empty() {
                             cluster.push_str("          <FRAME-TRIGGERINGS>\n");
-                            for frame in frames {
+                            for frame in &frames {
                                 cluster.push_str(&indent_lines(&self.triggering_xml(frame), 12));
                             }
                             cluster.push_str("          </FRAME-TRIGGERINGS>\n");
                         }
+                        cluster.push_str(&indent_lines(&self.channel_soad_xml(&network, vlan), 10));
                         if let Some(vlan) = vlan {
                             let _ = write!(
                                 cluster,
@@ -1392,6 +1584,426 @@ impl<'a> MatrixWriter<'a> {
                 );
             }
             self.tree.push(&["Cluster"], cluster);
+        }
+    }
+
+    /// Ethernet connectors that belong to one physical channel. A connector
+    /// with no VLAN information is kept on every channel, matching the legacy
+    /// behaviour of the cluster writer.
+    fn channel_connectors(&self, network: &Network, vlan: Option<u16>) -> Vec<EcuId> {
+        let mut ecus = vec![];
+        for ecu in &self.comm.ecus {
+            let attached =
+                self.comm.networks_of_ecu(ecu.id).contains(&network.id)
+                    || self.comm.socket_addresses.iter().any(|socket| {
+                        socket.ecu == Some(ecu.id) && socket.network == Some(network.id)
+                    });
+            if !attached {
+                continue;
+            }
+            let memberships = self.comm.ecu_vlans(ecu.id, network.id);
+            let default = self.comm.default_vlan(ecu.id, network.id);
+            let unspecified = memberships.is_empty() && default.is_none();
+            let socket_here = self.comm.socket_addresses.iter().any(|socket| {
+                socket.ecu == Some(ecu.id)
+                    && socket.network == Some(network.id)
+                    && socket.vlan_id == vlan
+            });
+            let frame_here = self
+                .comm
+                .frames
+                .iter()
+                .filter(|frame| frame.network == network.id && frame.vlan_id == vlan)
+                .any(|frame| {
+                    self.comm.frame_senders(frame.id).contains(&ecu.id)
+                        || self.comm.frame_receivers(frame.id).contains(&ecu.id)
+                });
+            let member = unspecified
+                || socket_here
+                || frame_here
+                || match vlan {
+                    Some(vlan) => memberships.contains(&vlan) || default == Some(vlan),
+                    None => false,
+                };
+            if member {
+                ecus.push(ecu.id);
+            }
+        }
+        ecus.sort_unstable();
+        ecus
+    }
+
+    /// The SoAd objects owned by one Ethernet physical channel, at zero
+    /// indentation. PDU triggerings come first because the connection bundles
+    /// reference them.
+    fn channel_soad_xml(&mut self, network: &Network, vlan: Option<u16>) -> String {
+        let sockets: Vec<crate::model::SocketAddress> = self
+            .comm
+            .socket_addresses
+            .iter()
+            .filter(|socket| socket.network == Some(network.id) && socket.vlan_id == vlan)
+            .cloned()
+            .collect();
+        let bundles: Vec<SoAdBundle> = self
+            .comm
+            .soad_bundles
+            .iter()
+            .filter(|bundle| bundle.network == Some(network.id) && bundle.vlan_id == vlan)
+            .cloned()
+            .collect();
+        if sockets.is_empty() && bundles.is_empty() {
+            return String::new();
+        }
+
+        let mut routed: Vec<PduId> = bundles
+            .iter()
+            .flat_map(|bundle| bundle.pdus.iter().map(|route| route.pdu))
+            .collect();
+        routed.sort_unstable();
+        routed.dedup();
+        let mut pdus = vec![];
+        for id in routed {
+            let (Some(short), Some(path)) = (
+                self.soad_trigger_short.get(&id).cloned(),
+                self.pdu_paths.get(&id).cloned(),
+            ) else {
+                continue;
+            };
+            let Some(pdu) = self.comm.pdu(id) else {
+                continue;
+            };
+            let tag = pdu_tag(pdu);
+            let mut port_refs = vec![];
+            for (ecu, ports) in &self.pdu_ports {
+                let attached = self.comm.networks_of_ecu(*ecu).contains(&network.id)
+                    || self.comm.socket_addresses.iter().any(|socket| {
+                        socket.ecu == Some(*ecu) && socket.network == Some(network.id)
+                    });
+                if !attached {
+                    continue;
+                }
+                for (pdu_id, port, _) in ports {
+                    if *pdu_id != id {
+                        continue;
+                    }
+                    let ecu_short = &self.ecu_short[ecu];
+                    port_refs.push(format!(
+                        "<I-PDU-PORT-REF DEST=\"I-PDU-PORT\">/ECU/{ecu_short}/{ecu_short}EthernetConnector/{port}</I-PDU-PORT-REF>"
+                    ));
+                }
+            }
+            let mut item = format!("<PDU-TRIGGERING>\n  <SHORT-NAME>{short}</SHORT-NAME>");
+            if !port_refs.is_empty() {
+                item.push_str("\n  <I-PDU-PORT-REFS>\n");
+                for port in port_refs {
+                    let _ = writeln!(item, "    {port}");
+                }
+                item.push_str("  </I-PDU-PORT-REFS>");
+            }
+            let _ = write!(
+                item,
+                "\n  <I-PDU-REF DEST=\"{tag}\">{path}</I-PDU-REF>\n</PDU-TRIGGERING>"
+            );
+            pdus.push(item);
+        }
+
+        let mut endpoints = vec![];
+        for socket in &sockets {
+            let Some(short) = self.network_endpoint_short.get(&socket.id).cloned() else {
+                continue;
+            };
+            let Some(address) = socket
+                .ip_address
+                .as_deref()
+                .map(str::trim)
+                .filter(|address| !address.is_empty())
+            else {
+                continue;
+            };
+            let mut xml = format!(
+                "<NETWORK-ENDPOINT>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <NETWORK-ENDPOINT-ADDRESSES>\n    <IPV-4-CONFIGURATION>\n      <IPV-4-ADDRESS>{}</IPV-4-ADDRESS>\n",
+                escape(address)
+            );
+            if let Some(source) = socket
+                .address_source
+                .as_deref()
+                .map(str::trim)
+                .filter(|source| !source.is_empty())
+            {
+                let _ = writeln!(
+                    xml,
+                    "      <IPV-4-ADDRESS-SOURCE>{}</IPV-4-ADDRESS-SOURCE>",
+                    escape(source)
+                );
+            }
+            if let Some(mask) = socket
+                .network_mask
+                .as_deref()
+                .map(str::trim)
+                .filter(|mask| !mask.is_empty())
+            {
+                let _ = writeln!(xml, "      <NETWORK-MASK>{}</NETWORK-MASK>", escape(mask));
+            }
+            if let Some(gateway) = socket
+                .default_gateway
+                .as_deref()
+                .map(str::trim)
+                .filter(|gateway| !gateway.is_empty())
+            {
+                let _ = writeln!(
+                    xml,
+                    "      <DEFAULT-GATEWAY>{}</DEFAULT-GATEWAY>",
+                    escape(gateway)
+                );
+            }
+            xml.push_str(
+                "    </IPV-4-CONFIGURATION>\n  </NETWORK-ENDPOINT-ADDRESSES>\n</NETWORK-ENDPOINT>",
+            );
+            endpoints.push(xml);
+        }
+
+        let mut socket_xml = vec![];
+        for socket in &sockets {
+            let Some(short) = self.socket_short.get(&socket.id).cloned() else {
+                continue;
+            };
+            let endpoint = self
+                .socket_endpoint_short
+                .get(&socket.id)
+                .cloned()
+                .unwrap_or_else(|| format!("{short}Aep"));
+            let mut xml = format!(
+                "<SOCKET-ADDRESS>\n  <SHORT-NAME>{short}</SHORT-NAME>\n  <APPLICATION-ENDPOINT>\n    <SHORT-NAME>{}</SHORT-NAME>\n",
+                escape(&endpoint)
+            );
+            if let Some(path) = self.network_endpoint_paths.get(&socket.id) {
+                let _ = writeln!(
+                    xml,
+                    "    <NETWORK-ENDPOINT-REF DEST=\"NETWORK-ENDPOINT\">{path}</NETWORK-ENDPOINT-REF>"
+                );
+            }
+            if let Some(port) = socket.port {
+                let tag = if socket.transport.eq_ignore_ascii_case("TCP") {
+                    Some(("TCP-TP", "TCP-TP-PORT"))
+                } else if socket.transport.eq_ignore_ascii_case("UDP") {
+                    Some(("UDP-TP", "UDP-TP-PORT"))
+                } else {
+                    None
+                };
+                if let Some((tp, port_tag)) = tag {
+                    let _ = write!(
+                        xml,
+                        "    <TP-CONFIGURATION>\n      <{tp}>\n        <{port_tag}>\n          <PORT-NUMBER>{port}</PORT-NUMBER>\n        </{port_tag}>\n      </{tp}>\n    </TP-CONFIGURATION>\n"
+                    );
+                }
+            }
+            xml.push_str("  </APPLICATION-ENDPOINT>\n");
+            if let Some(ecu) = socket.ecu.and_then(|id| self.comm.ecu(id))
+                && let Some(ecu_short) = self.ecu_short.get(&ecu.id)
+            {
+                let _ = writeln!(
+                    xml,
+                    "  <CONNECTOR-REF DEST=\"ETHERNET-COMMUNICATION-CONNECTOR\">/ECU/{ecu_short}/{ecu_short}EthernetConnector</CONNECTOR-REF>"
+                );
+            }
+            xml.push_str("</SOCKET-ADDRESS>");
+            socket_xml.push(xml);
+        }
+
+        let mut bundle_xml = vec![];
+        for bundle in &bundles {
+            let Some(short) = self.bundle_short.get(&bundle.id).cloned() else {
+                continue;
+            };
+            let mut xml =
+                format!("<SOCKET-CONNECTION-BUNDLE>\n  <SHORT-NAME>{short}</SHORT-NAME>\n");
+            if let Some(client) = bundle.client.and_then(|id| self.socket_paths.get(&id)) {
+                let _ = write!(
+                    xml,
+                    "  <BUNDLED-CONNECTIONS>\n    <SOCKET-CONNECTION>\n      <CLIENT-PORT-REF DEST=\"SOCKET-ADDRESS\">{client}</CLIENT-PORT-REF>\n    </SOCKET-CONNECTION>\n  </BUNDLED-CONNECTIONS>\n"
+                );
+            }
+            let mut routes = vec![];
+            let mut missing = 0;
+            for route in &bundle.pdus {
+                let Some(path) = self.soad_trigger_paths.get(&route.pdu).cloned() else {
+                    missing += 1;
+                    continue;
+                };
+                let mut item = String::from("<SOCKET-CONNECTION-IPDU-IDENTIFIER>\n");
+                if let Some(header) = route.header_id {
+                    let _ = writeln!(item, "  <HEADER-ID>{header}</HEADER-ID>");
+                }
+                let _ = writeln!(
+                    item,
+                    "  <PDU-TRIGGERING-REF DEST=\"PDU-TRIGGERING\">{path}</PDU-TRIGGERING-REF>"
+                );
+                let groups: Vec<&str> = route
+                    .routing_groups
+                    .iter()
+                    .map(|group| {
+                        self.routing_group_paths
+                            .get(group)
+                            .map(String::as_str)
+                            .unwrap_or(group)
+                    })
+                    .filter(|group| !group.trim().is_empty())
+                    .collect();
+                if !groups.is_empty() {
+                    item.push_str("  <ROUTING-GROUP-REFS>\n");
+                    for group in groups {
+                        let _ = writeln!(
+                            item,
+                            "    <ROUTING-GROUP-REF DEST=\"SO-AD-ROUTING-GROUP\">{}</ROUTING-GROUP-REF>",
+                            escape(group)
+                        );
+                    }
+                    item.push_str("  </ROUTING-GROUP-REFS>\n");
+                }
+                item.push_str("</SOCKET-CONNECTION-IPDU-IDENTIFIER>");
+                routes.push(item);
+            }
+            if !routes.is_empty() {
+                xml.push_str("  <PDUS>\n");
+                for route in routes {
+                    xml.push_str(&indent_lines(&route, 4));
+                }
+                xml.push_str("  </PDUS>\n");
+            }
+            if missing > 0 {
+                self.lines.push(ReportLine::new(
+                    ReportKind::Note,
+                    "RXA-3317",
+                    None,
+                    format!("SoAd bundle {}", bundle.name),
+                    format!(
+                        "{missing} PDU route(s) name a PDU the matrix does not contain; they are not written."
+                    ),
+                ));
+            }
+            if let Some(server) = bundle.server.and_then(|id| self.socket_paths.get(&id)) {
+                let _ = writeln!(
+                    xml,
+                    "  <SERVER-PORT-REF DEST=\"SOCKET-ADDRESS\">{server}</SERVER-PORT-REF>"
+                );
+            }
+            xml.push_str("</SOCKET-CONNECTION-BUNDLE>");
+            bundle_xml.push(xml);
+        }
+
+        let mut xml = String::new();
+        if !pdus.is_empty() {
+            xml.push_str("<PDU-TRIGGERINGS>\n");
+            for pdu in pdus {
+                xml.push_str(&indent_lines(&pdu, 2));
+            }
+            xml.push_str("</PDU-TRIGGERINGS>\n");
+        }
+        if !endpoints.is_empty() {
+            xml.push_str("<NETWORK-ENDPOINTS>\n");
+            for endpoint in endpoints {
+                xml.push_str(&indent_lines(&endpoint, 2));
+            }
+            xml.push_str("</NETWORK-ENDPOINTS>\n");
+        }
+        if !bundle_xml.is_empty() || !socket_xml.is_empty() {
+            xml.push_str("<SO-AD-CONFIG>\n");
+            if !bundle_xml.is_empty() {
+                xml.push_str("  <CONNECTION-BUNDLES>\n");
+                for bundle in bundle_xml {
+                    xml.push_str(&indent_lines(&bundle, 4));
+                }
+                xml.push_str("  </CONNECTION-BUNDLES>\n");
+            }
+            if !socket_xml.is_empty() {
+                xml.push_str("  <SOCKET-ADDRESSS>\n");
+                for socket in socket_xml {
+                    xml.push_str(&indent_lines(&socket, 4));
+                }
+                xml.push_str("  </SOCKET-ADDRESSS>\n");
+            }
+            xml.push_str("</SO-AD-CONFIG>\n");
+        }
+        xml
+    }
+
+    /// What the SoAd writeback covers and what it leaves to the source file.
+    fn write_soad_notes(&mut self) {
+        if self.comm.socket_addresses.is_empty() && self.comm.soad_bundles.is_empty() {
+            return;
+        }
+        let unplaced = self
+            .comm
+            .socket_addresses
+            .iter()
+            .filter(|socket| {
+                socket
+                    .network
+                    .is_none_or(|id| self.comm.network(id).is_none())
+            })
+            .count()
+            + self
+                .comm
+                .soad_bundles
+                .iter()
+                .filter(|bundle| {
+                    bundle
+                        .network
+                        .is_none_or(|id| self.comm.network(id).is_none())
+                })
+                .count();
+        if unplaced > 0 {
+            self.lines.push(ReportLine::new(
+                ReportKind::Note,
+                "RXA-3316",
+                None,
+                "SocketAddress/SoAd",
+                format!(
+                    "{unplaced} SocketAddress/SoAd object(s) name no Ethernet network the matrix contains; they are not written."
+                ),
+            ));
+        }
+        self.lines.push(ReportLine::new(
+            ReportKind::Note,
+            "RXA-3315",
+            None,
+            "SocketAddress/SoAd",
+            "Save Matrix writes SocketAddress IPv4 configuration, UDP/TCP ports, connection bundles, PDU routes, routing groups and Ethernet port references; SOME/IP service instances, identifiers, event groups and SD timing are not carried.".to_string(),
+        ));
+        if !self.routing_group_paths.is_empty() {
+            self.lines.push(ReportLine::new(
+                ReportKind::Note,
+                "RXA-3318",
+                None,
+                "SoAd routing groups",
+                "Routing group definitions are written by short name; their EVENT-GROUP-CONTROL-TYPE is not modeled.".to_string(),
+            ));
+        }
+        if !self.comm.gateway_routes.is_empty() {
+            self.lines.push(ReportLine::new(
+                ReportKind::Note,
+                "RXA-3319",
+                None,
+                "Gateway routes",
+                format!(
+                    "{} gateway route(s) are kept in the project; R23-11 SystemTemplate has no portable gateway-route element, so the matrix file does not carry them. Export the route table as CSV from the Gateways page.",
+                    self.comm.gateway_routes.len()
+                ),
+            ));
+        }
+    }
+
+    /// Routing groups referenced by SoAd routes are defined locally so the
+    /// written file does not carry references to objects it does not contain.
+    fn write_routing_groups(&mut self) {
+        for path in self.routing_group_paths.values() {
+            let Some(short) = path.rsplit('/').next() else {
+                continue;
+            };
+            let xml = format!(
+                "<SO-AD-ROUTING-GROUP>\n  <SHORT-NAME>{short}</SHORT-NAME>\n</SO-AD-ROUTING-GROUP>"
+            );
+            self.tree.push(&["Matrix", "RoutingGroups"], xml);
         }
     }
 
@@ -1469,6 +2081,24 @@ impl<'a> MatrixWriter<'a> {
         xml
     }
 
+    /// The cyclic timing of the frame that carries this PDU. Container,
+    /// multiplexed and secured roots carry it the same way a signal PDU does.
+    fn pdu_timing_xml(&self, pdu_id: PduId) -> String {
+        let Some(cycle) = self
+            .comm
+            .frames
+            .iter()
+            .find(|frame| self.frame_pdu.get(&frame.id) == Some(&pdu_id))
+            .and_then(|frame| frame.cycle_ms)
+        else {
+            return String::new();
+        };
+        let seconds = number(cycle as f64 / 1000.0);
+        format!(
+            "  <I-PDU-TIMING-SPECIFICATIONS>\n    <I-PDU-TIMING>\n      <TRANSMISSION-MODE-DECLARATION>\n        <TRANSMISSION-MODE-TRUE-TIMING>\n          <CYCLIC-TIMING>\n            <TIME-OFFSET>\n              <VALUE>0</VALUE>\n            </TIME-OFFSET>\n            <TIME-PERIOD>\n              <VALUE>{seconds}</VALUE>\n            </TIME-PERIOD>\n          </CYCLIC-TIMING>\n        </TRANSMISSION-MODE-TRUE-TIMING>\n      </TRANSMISSION-MODE-DECLARATION>\n    </I-PDU-TIMING>\n  </I-PDU-TIMING-SPECIFICATIONS>\n"
+        )
+    }
+
     fn write_pdus(&mut self) {
         for pdu in self.comm.pdus.clone() {
             let short = self.pdu_short[&pdu.id].clone();
@@ -1500,6 +2130,7 @@ impl<'a> MatrixWriter<'a> {
                 xml.push_str(
                     "  <RX-ACCEPT-CONTAINED-I-PDU>ACCEPT-CONFIGURED</RX-ACCEPT-CONTAINED-I-PDU>\n",
                 );
+                xml.push_str(&self.pdu_timing_xml(pdu.id));
                 xml.push_str("</CONTAINER-I-PDU>");
                 self.tree.push(&["Matrix", "Pdus"], xml);
                 continue;
@@ -1564,6 +2195,7 @@ impl<'a> MatrixWriter<'a> {
                     }
                     xml.push_str("  </STATIC-PARTS>\n");
                 }
+                xml.push_str(&self.pdu_timing_xml(pdu.id));
                 xml.push_str("</MULTIPLEXED-I-PDU>");
                 self.tree.push(&["Matrix", "Pdus"], xml);
                 continue;
@@ -1675,6 +2307,7 @@ impl<'a> MatrixWriter<'a> {
                     xml,
                     "  <USE-SECURED-PDU-HEADER>{header}</USE-SECURED-PDU-HEADER>"
                 );
+                xml.push_str(&self.pdu_timing_xml(pdu.id));
                 xml.push_str("</SECURED-I-PDU>");
                 self.tree.push(&["Matrix", "Pdus"], xml);
                 continue;
@@ -1712,19 +2345,7 @@ impl<'a> MatrixWriter<'a> {
                     }
                 }
             }
-            if let Some(cycle) = self
-                .comm
-                .frames
-                .iter()
-                .find(|frame| self.frame_pdu.get(&frame.id) == Some(&pdu.id))
-                .and_then(|frame| frame.cycle_ms)
-            {
-                let seconds = number(cycle as f64 / 1000.0);
-                let _ = write!(
-                    xml,
-                    "  <I-PDU-TIMING-SPECIFICATIONS>\n    <I-PDU-TIMING>\n      <TRANSMISSION-MODE-DECLARATION>\n        <TRANSMISSION-MODE-TRUE-TIMING>\n          <CYCLIC-TIMING>\n            <TIME-OFFSET>\n              <VALUE>0</VALUE>\n            </TIME-OFFSET>\n            <TIME-PERIOD>\n              <VALUE>{seconds}</VALUE>\n            </TIME-PERIOD>\n          </CYCLIC-TIMING>\n        </TRANSMISSION-MODE-TRUE-TIMING>\n      </TRANSMISSION-MODE-DECLARATION>\n    </I-PDU-TIMING>\n  </I-PDU-TIMING-SPECIFICATIONS>\n"
-                );
-            }
+            xml.push_str(&self.pdu_timing_xml(pdu.id));
             let signals = self.comm.pdu_direct_signal_ids(pdu.id);
             let mut mappings_xml = String::new();
             for id in &signals {
@@ -2015,7 +2636,19 @@ impl<'a> MatrixWriter<'a> {
         for ecu in self.comm.ecus.clone() {
             let short = self.ecu_short[&ecu.id].clone();
             let (tx, rx) = &self.ecu_groups[&ecu.id];
-            let ecu_networks = self.comm.networks_of_ecu(ecu.id);
+            let mut ecu_networks = self.comm.networks_of_ecu(ecu.id);
+            for socket in self
+                .comm
+                .socket_addresses
+                .iter()
+                .filter(|socket| socket.ecu == Some(ecu.id))
+            {
+                if let Some(network) = socket.network
+                    && !ecu_networks.contains(&network)
+                {
+                    ecu_networks.push(network);
+                }
+            }
             let ethernet_networks: Vec<(crate::model::Network, String)> = ecu_networks
                 .iter()
                 .filter_map(|id| {
@@ -2140,7 +2773,7 @@ impl<'a> MatrixWriter<'a> {
                     xml,
                     "    <CAN-COMMUNICATION-CONNECTOR>\n      <SHORT-NAME>{short}Connector</SHORT-NAME>\n      <COMM-CONTROLLER-REF DEST=\"CAN-COMMUNICATION-CONTROLLER\">/ECU/{short}/{short}Controller</COMM-CONTROLLER-REF>\n"
                 );
-                self.write_ports(&mut xml, &can_ports, &ecu);
+                self.write_ports(&mut xml, &can_ports, &ecu, false);
                 xml.push_str("    </CAN-COMMUNICATION-CONNECTOR>\n");
             }
             if has_ethernet {
@@ -2148,7 +2781,7 @@ impl<'a> MatrixWriter<'a> {
                     xml,
                     "    <ETHERNET-COMMUNICATION-CONNECTOR>\n      <SHORT-NAME>{short}EthernetConnector</SHORT-NAME>\n      <COMM-CONTROLLER-REF DEST=\"ETHERNET-COMMUNICATION-CONTROLLER\">/ECU/{short}/{short}EthernetController</COMM-CONTROLLER-REF>\n"
                 );
-                self.write_ports(&mut xml, &ethernet_ports, &ecu);
+                self.write_ports(&mut xml, &ethernet_ports, &ecu, true);
                 xml.push_str("    </ETHERNET-COMMUNICATION-CONNECTOR>\n");
             }
             xml.push_str("  </CONNECTORS>\n</ECU-INSTANCE>");
@@ -2156,8 +2789,22 @@ impl<'a> MatrixWriter<'a> {
         }
     }
 
-    fn write_ports(&self, xml: &mut String, ports: &[(FrameId, String)], ecu: &crate::model::Ecu) {
-        if ports.is_empty() {
+    fn write_ports(
+        &self,
+        xml: &mut String,
+        ports: &[(FrameId, String)],
+        ecu: &crate::model::Ecu,
+        ethernet: bool,
+    ) {
+        let pdu_ports: &[(PduId, String, bool)] = if ethernet {
+            self.pdu_ports
+                .get(&ecu.id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+        } else {
+            &[]
+        };
+        if ports.is_empty() && pdu_ports.is_empty() {
             return;
         }
         xml.push_str("      <ECU-COMM-PORT-INSTANCES>\n");
@@ -2170,6 +2817,13 @@ impl<'a> MatrixWriter<'a> {
                 xml,
                 "        <FRAME-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n        </FRAME-PORT>\n",
                 if direction { "OUT" } else { "IN" }
+            );
+        }
+        for (_, port, sender) in pdu_ports {
+            let _ = write!(
+                xml,
+                "        <I-PDU-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n        </I-PDU-PORT>\n",
+                if *sender { "OUT" } else { "IN" }
             );
         }
         xml.push_str("      </ECU-COMM-PORT-INSTANCES>\n");

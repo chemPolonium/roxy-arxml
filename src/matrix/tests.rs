@@ -1,5 +1,6 @@
 //! Matrix edit tests: ids, relations, refusal paths and generation after an edit.
 
+use super::soad::SoAdRouteEdit;
 use super::*;
 use crate::model;
 
@@ -7,6 +8,141 @@ fn project() -> Project {
     let mut project = crate::mock::sample(None);
     model::apply_generation(&mut project);
     project
+}
+
+#[test]
+fn soad_sockets_and_bundles_are_created_validated_and_deleted() {
+    let mut project = project();
+    let network = project
+        .comm
+        .networks
+        .iter()
+        .find(|network| network.medium.eq_ignore_ascii_case("Ethernet"))
+        .cloned()
+        .expect("the sample has an Ethernet network");
+    let ecu = project
+        .comm
+        .ecus_of_network(network.id)
+        .first()
+        .copied()
+        .expect("the sample has an ECU on Ethernet");
+    let vlan = network.vlans.first().copied();
+
+    let client = save_socket(
+        &mut project,
+        &SoAdSocketEdit {
+            name: "TestClient".into(),
+            network: Some(network.id.get()),
+            vlan_id: vlan,
+            ecu: Some(ecu.get()),
+            endpoint: Some("clientAep".into()),
+            ip_address: Some("10.20.0.1".into()),
+            network_mask: Some("255.255.255.0".into()),
+            address_source: Some("FIXED".into()),
+            default_gateway: Some("10.20.0.254".into()),
+            transport: "UDP".into(),
+            port: Some(40000),
+            ..Default::default()
+        },
+    )
+    .expect("the socket is valid");
+    let server = save_socket(
+        &mut project,
+        &SoAdSocketEdit {
+            name: "TestServer".into(),
+            network: Some(network.id.get()),
+            vlan_id: vlan,
+            ecu: Some(ecu.get()),
+            endpoint: Some("serverAep".into()),
+            ip_address: Some("10.20.0.2".into()),
+            network_mask: Some("255.255.255.0".into()),
+            address_source: Some("FIXED".into()),
+            default_gateway: None,
+            transport: "TCP".into(),
+            port: Some(40001),
+            ..Default::default()
+        },
+    )
+    .expect("the second socket is valid");
+    assert!(
+        save_socket(
+            &mut project,
+            &SoAdSocketEdit {
+                name: "DuplicateAddress".into(),
+                network: Some(network.id.get()),
+                vlan_id: vlan,
+                ecu: Some(ecu.get()),
+                ip_address: Some("10.20.0.1".into()),
+                transport: "UDP".into(),
+                port: Some(40002),
+                ..Default::default()
+            },
+        )
+        .is_err(),
+        "a duplicate IPv4 address must be refused"
+    );
+
+    let pdu = project.comm.pdus[0].id;
+    let bundle = save_bundle(
+        &mut project,
+        &SoAdBundleEdit {
+            name: "TestBundle".into(),
+            network: Some(network.id.get()),
+            vlan_id: vlan,
+            client: Some(client),
+            server: Some(server),
+            pdus: vec![SoAdRouteEdit {
+                pdu: pdu.get(),
+                header_id: Some(7),
+                routing_groups: vec!["/Test/Routing".into()],
+            }],
+            ..Default::default()
+        },
+    )
+    .expect("the bundle is valid");
+    assert!(
+        project.comm.soad_diagnostics().is_empty(),
+        "{:?}",
+        project.comm.soad_diagnostics()
+    );
+    assert_eq!(
+        rename_routing_group(&mut project, "Routing", "RenamedGroup").expect("the group is routed"),
+        1
+    );
+    assert_eq!(
+        project.comm.soad_bundle(bundle).expect("bundle").pdus[0].routing_groups,
+        vec!["/Test/RenamedGroup".to_string()]
+    );
+    assert!(rename_routing_group(&mut project, "Missing", "Other").is_err());
+    assert_eq!(
+        delete_routing_group(&mut project, "RenamedGroup").expect("the group is routed"),
+        1
+    );
+    assert!(
+        project.comm.soad_bundle(bundle).expect("bundle").pdus[0]
+            .routing_groups
+            .is_empty()
+    );
+
+    assert!(delete_socket(&mut project, client));
+    assert_eq!(
+        project
+            .comm
+            .soad_bundle(bundle)
+            .and_then(|bundle| bundle.client),
+        None,
+        "deleting the client must clear the bundle reference"
+    );
+    assert!(
+        project
+            .comm
+            .soad_diagnostics()
+            .iter()
+            .any(|issue| issue.code == "RXA-1154"),
+        "the now-incomplete bundle is reported"
+    );
+    assert!(delete_bundle(&mut project, bundle));
+    assert!(project.comm.soad_bundle(bundle).is_none());
 }
 
 #[test]
@@ -76,15 +212,11 @@ fn deleting_a_pdu_takes_its_signals_and_leaves_no_reference_behind() {
         "a signal was left pointing at the deleted PDU"
     );
     assert!(
-        project
+        project.comm.pdus.iter().all(|carried| project
             .comm
-            .pdus
+            .pdu_signal_ids(carried.id)
             .iter()
-            .all(|carried| project
-                .comm
-                .pdu_signal_ids(carried.id)
-                .iter()
-                .all(|id| project.comm.signal(*id).is_some())),
+            .all(|id| project.comm.signal(*id).is_some())),
         "a PDU still lists a signal that is gone"
     );
     assert!(
@@ -137,10 +269,7 @@ fn deleting_an_ecu_clears_the_relations_it_was_in() {
         })
         .cloned()
         .expect("the sample has a PDU with a sender and receivers");
-    let ecu = Key::new(
-        Kind::Ecu,
-        project.comm.pdu_relation_senders(sender.id)[0],
-    );
+    let ecu = Key::new(Kind::Ecu, project.comm.pdu_relation_senders(sender.id)[0]);
     let removal = delete(&mut project, ecu);
     assert!(!removal.is_nothing());
     let after = project.comm.pdu(sender.id).expect("the PDU is still there");
@@ -216,7 +345,10 @@ fn a_relation_is_only_moved_when_both_ends_exist() {
         !move_signal(&mut project, signal.get(), u32::MAX - 7),
         "moving a signal into a PDU that is not in the matrix must be refused"
     );
-    let current = project.comm.signal_pdu_id(signal).expect("the signal mapping");
+    let current = project
+        .comm
+        .signal_pdu_id(signal)
+        .expect("the signal mapping");
     let target = project
         .comm
         .pdus
@@ -312,8 +444,8 @@ fn each_kind_can_be_added_renamed_and_generated_from() {
     );
     assert_eq!(
         project.comm.groups.len(),
-        5,
-        "the sample's four groups plus the new one"
+        6,
+        "the sample's five groups plus the new one"
     );
 }
 
@@ -442,7 +574,10 @@ fn a_deleted_object_frees_its_id_from_every_list_that_holds_ids() {
     let pdu_again = add_pdu(&mut project, "ReusedPdu").expect("a fresh name");
     assert_eq!(pdu_again, pdu);
     assert!(
-        !project.rules.excluded_pdus.contains(&model::PduId(pdu_again)),
+        !project
+            .rules
+            .excluded_pdus
+            .contains(&model::PduId(pdu_again)),
         "a brand new PDU must not inherit the exclusions of the one it replaced"
     );
 }
@@ -473,7 +608,10 @@ fn choosing_a_base_type_sets_signedness_and_checks_width() {
     .expect("a 2-bit signal fits sint8");
     let updated = project.comm.signal(narrow.id).expect("the signal");
     assert_eq!(updated.base_type, Some(sint8));
-    assert!(updated.signed, "the base type's encoding decides signedness");
+    assert!(
+        updated.signed,
+        "the base type's encoding decides signedness"
+    );
 
     let wide = project
         .comm
@@ -497,7 +635,10 @@ fn choosing_a_base_type_sets_signedness_and_checks_width() {
     )
     .expect_err("16 bits do not fit uint8");
     assert!(error.contains("does not fit base type"), "{error}");
-    assert_eq!(project.comm.signal(wide.id).unwrap().base_type, wide.base_type);
+    assert_eq!(
+        project.comm.signal(wide.id).unwrap().base_type,
+        wide.base_type
+    );
 }
 
 #[test]
@@ -524,9 +665,7 @@ fn a_signal_range_that_cannot_fit_is_saved_as_a_warning() {
     let warnings: Vec<&model::Diagnostic> = project
         .diagnostics
         .iter()
-        .filter(|diagnostic| {
-            diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)
-        })
+        .filter(|diagnostic| diagnostic.code == "RXA-1149" && diagnostic.object == Some(key))
         .collect();
     assert_eq!(warnings.len(), 1, "{warnings:#?}");
     assert_eq!(warnings[0].phase, model::Phase::Validation);
@@ -549,8 +688,7 @@ fn a_signal_range_that_cannot_fit_is_saved_as_a_warning() {
         !project
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "RXA-1149"
-                && diagnostic.object == Some(key)),
+            .any(|diagnostic| diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)),
         "fixing the range must clear the warning"
     );
 
@@ -566,9 +704,7 @@ fn a_signal_range_that_cannot_fit_is_saved_as_a_warning() {
     let warning = project
         .diagnostics
         .iter()
-        .find(|diagnostic| {
-            diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)
-        })
+        .find(|diagnostic| diagnostic.code == "RXA-1149" && diagnostic.object == Some(key))
         .expect("the raw initial value maps outside the physical range");
     assert!(
         warning.message.contains("physical 85"),
@@ -603,8 +739,7 @@ fn deleting_a_signal_drops_its_range_warning() {
         !project
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "RXA-1149"
-                && diagnostic.object == Some(key)),
+            .any(|diagnostic| diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)),
         "a warning about a deleted signal must not survive it"
     );
 }
@@ -713,12 +848,9 @@ fn a_pdu_cannot_shrink_over_the_signals_it_carries() {
         .iter()
         .find(|pdu| {
             project.comm.pdu_signal_ids(pdu.id).iter().any(|id| {
-                project
-                    .comm
-                    .signal(*id)
-                    .is_some_and(|signal| {
-                        project.comm.signal_start_bit(*id).unwrap_or(0) + signal.length > 8
-                    })
+                project.comm.signal(*id).is_some_and(|signal| {
+                    project.comm.signal_start_bit(*id).unwrap_or(0) + signal.length > 8
+                })
             })
         })
         .cloned()
@@ -817,7 +949,11 @@ fn the_pdu_form_replaces_the_receiver_list() {
         .ecus
         .iter()
         .find(|ecu| {
-            ecu.id != pdu_sender && !project.comm.pdu_relation_receivers(pdu.id).contains(&ecu.id)
+            ecu.id != pdu_sender
+                && !project
+                    .comm
+                    .pdu_relation_receivers(pdu.id)
+                    .contains(&ecu.id)
         })
         .map(|ecu| ecu.id)
         .expect("an ECU that is neither sender nor receiver yet");
@@ -833,7 +969,10 @@ fn the_pdu_form_replaces_the_receiver_list() {
     )
     .expect("one existing ECU is a valid receiver list");
     let after = project.comm.pdu(pdu.id).expect("the PDU");
-    assert_eq!(project.comm.pdu_relation_receivers(after.id), vec![candidate]);
+    assert_eq!(
+        project.comm.pdu_relation_receivers(after.id),
+        vec![candidate]
+    );
     assert_eq!(
         project.comm.pdu_relation_senders(after.id),
         vec![pdu_sender],
@@ -1063,10 +1202,7 @@ fn ethernet_vlan_and_mac_edits_are_validated_and_normalized() {
         },
     )
     .expect("add a VLAN without dropping the one a frame uses");
-    assert_eq!(
-        project.comm.network(network).unwrap().vlans,
-        vec![100, 200]
-    );
+    assert_eq!(project.comm.network(network).unwrap().vlans, vec![100, 200]);
     for ecu in project.comm.ecus_of_network(network) {
         assert_eq!(
             project.comm.ecu_vlans(ecu, network),
@@ -1108,10 +1244,7 @@ fn ethernet_vlan_and_mac_edits_are_validated_and_normalized() {
         },
     )
     .expect("move the frame to the second VLAN");
-    assert_eq!(
-        project.comm.frame(camera_frame).unwrap().vlan_id,
-        Some(200)
-    );
+    assert_eq!(project.comm.frame(camera_frame).unwrap().vlan_id, Some(200));
     assert!(
         apply_edit(
             &mut project,
@@ -1272,4 +1405,147 @@ fn ethernet_vlan_and_mac_edits_are_validated_and_normalized() {
     .expect("remove the unused VLAN again");
     assert_eq!(project.comm.ecu_vlans(camera, network), vec![200]);
     assert_eq!(project.comm.default_vlan(camera, network), Some(200));
+}
+
+/// A gateway route must name a gateway on both networks and PDUs that actually
+/// reach those networks; the sample route is valid, duplicates and wrong sides
+/// are refused, and deleting it drops it.
+#[test]
+fn gateway_routes_are_validated_created_and_deleted() {
+    let mut project = project();
+    assert!(
+        project.comm.gateway_diagnostics().is_empty(),
+        "the sample gateway route must be consistent: {:?}",
+        project.comm.gateway_diagnostics()
+    );
+    let route = project.comm.gateway_routes[0].clone();
+    let edit = GatewayEdit {
+        id: None,
+        gateway: route.gateway.get(),
+        source_network: route.source_network.get(),
+        source_pdu: route.source_pdu.get(),
+        target_network: route.target_network.get(),
+        target_pdu: route.target_pdu.get(),
+    };
+    assert!(
+        save_gateway(&mut project, &edit).is_err(),
+        "the same route twice must be refused"
+    );
+    let swapped = GatewayEdit {
+        source_network: route.target_network.get(),
+        source_pdu: route.target_pdu.get(),
+        target_network: route.source_network.get(),
+        target_pdu: route.source_pdu.get(),
+        ..edit.clone()
+    };
+    assert!(
+        save_gateway(&mut project, &swapped).is_ok(),
+        "the reverse direction is a different route"
+    );
+    let wrong_side = GatewayEdit {
+        id: None,
+        source_network: route.target_network.get(),
+        source_pdu: route.source_pdu.get(),
+        ..edit.clone()
+    };
+    assert!(
+        save_gateway(&mut project, &wrong_side).is_err(),
+        "a source PDU that does not reach the source network must be refused"
+    );
+    let updated = save_gateway(
+        &mut project,
+        &GatewayEdit {
+            id: Some(route.id.get()),
+            ..edit
+        },
+    );
+    assert_eq!(updated, Ok(route.id.get()));
+    assert!(delete_gateway(&mut project, route.id.get()));
+    assert!(!delete_gateway(&mut project, route.id.get()));
+    assert!(
+        project.comm.gateway_diagnostics().is_empty(),
+        "{:?}",
+        project.comm.gateway_diagnostics()
+    );
+}
+
+/// A route whose network is deleted cannot survive, because no gateway can
+/// forward between a network that is gone and the one that remains.
+#[test]
+fn deleting_a_network_drops_gateway_routes_that_referenced_it() {
+    let mut project = project();
+    let route = project.comm.gateway_routes[0].clone();
+    delete(
+        &mut project,
+        Key::new(Kind::Network, route.source_network.get()),
+    );
+    assert!(
+        project
+            .comm
+            .gateway_routes
+            .iter()
+            .all(|item| item.id != route.id),
+        "the route referencing the deleted network is gone"
+    );
+}
+
+/// A target frame that is slower than the source frame drops forwarded messages;
+/// the route stays valid but is reported, and the export plan lists both sides.
+#[test]
+fn a_slower_gateway_target_is_reported_and_exported() {
+    let mut project = project();
+    let gateway = project
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "ClusterDisplay")
+        .expect("gateway ECU")
+        .id;
+    let source = project
+        .comm
+        .pdus
+        .iter()
+        .find(|pdu| pdu.name == "EngineStatus")
+        .expect("source PDU")
+        .id;
+    let target = project
+        .comm
+        .pdus
+        .iter()
+        .find(|pdu| pdu.name == "DoorLayout")
+        .expect("target PDU")
+        .id;
+    let id = save_gateway(
+        &mut project,
+        &GatewayEdit {
+            id: None,
+            gateway: gateway.get(),
+            source_network: 0,
+            source_pdu: source.get(),
+            target_network: 1,
+            target_pdu: target.get(),
+        },
+    )
+    .expect("the gateway connects both CAN networks");
+
+    let issues = project.comm.gateway_diagnostics();
+    assert!(
+        issues.iter().any(|issue| issue.code == "RXA-1155"
+            && issue.message.contains("dropped")
+            && issue.message.contains("10 ms")
+            && issue.message.contains("100 ms")),
+        "the slower target frame is reported: {issues:?}"
+    );
+
+    let plan = model::plan_export(&project);
+    let route = plan
+        .gateway_routes
+        .iter()
+        .find(|route| route.source_pdu == "EngineStatus" && route.target_pdu == "DoorLayout")
+        .expect("the route is listed in the export plan");
+    assert_eq!(route.source_cycle_ms, Some(10));
+    assert_eq!(route.target_cycle_ms, Some(100));
+    assert_eq!(route.gateway, "ClusterDisplay");
+
+    delete_gateway(&mut project, id);
 }

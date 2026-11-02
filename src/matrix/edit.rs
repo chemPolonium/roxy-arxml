@@ -539,9 +539,11 @@ fn refresh_signal_range_diagnostics(project: &mut Project, signal_id: IsignalId)
         return;
     };
     let issues = signal_range_issues(&project.comm, &signal);
-    project
-        .diagnostics
-        .extend(signal_range_diagnostics(&signal, &issues, Phase::Validation));
+    project.diagnostics.extend(signal_range_diagnostics(
+        &signal,
+        &issues,
+        Phase::Validation,
+    ));
 }
 
 fn edit_signal(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {

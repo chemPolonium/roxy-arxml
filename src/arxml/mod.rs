@@ -25,10 +25,11 @@ use crate::model::{
     FramePduMapping, FramePduMappingId, IsignalId, IsignalPduMapping, IsignalPduMappingId, Key,
     Kind, Network, NetworkId, Pdu, PduId, PduKind, Phase, RelationRole, SecureAuthenticationProps,
     SecureAuthenticationPropsId, SecureFreshnessProps, SecureFreshnessPropsId, SecuredPdu,
-    SecuredPduHeader, SelectorField, Severity, Signal, SignalGroup, SignalGroupId, SystemSignal,
-    SystemSignalId,
+    SecuredPduHeader, SelectorField, Severity, Signal, SignalGroup, SignalGroupId, SoAdBundle,
+    SoAdBundleId, SoAdPduRoute, SocketAddress, SocketAddressId, SystemSignal, SystemSignalId,
 };
 
+pub mod interface_diff;
 mod reader;
 mod signals;
 mod xml;

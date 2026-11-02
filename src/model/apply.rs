@@ -33,9 +33,7 @@ pub fn apply_generation(project: &mut Project) -> GenerationReport {
             .filter(|line| line.issue() != Issue::Ok)
             .filter(|line| {
                 line.code != "RXA-1149"
-                    || !line
-                        .object
-                        .is_some_and(|key| range_reported.contains(&key))
+                    || !line.object.is_some_and(|key| range_reported.contains(&key))
             })
             .map(ReportLine::diagnostic),
     );
@@ -214,9 +212,7 @@ pub fn edit_element(
     let Some(current) = project.model.element(id) else {
         return Err("That data element is no longer in the model.".into());
     };
-    let interface_id = interface
-        .map(InterfaceId)
-        .unwrap_or(current.interface_id);
+    let interface_id = interface.map(InterfaceId).unwrap_or(current.interface_id);
     if project.model.interface(interface_id).is_none() {
         return Err("That interface is not in the model.".into());
     }
@@ -267,7 +263,11 @@ pub fn edit_element(
     element.interface_id = interface_id;
     element.status = GenStatus::Modified;
     if old_interface != interface_id {
-        if let Some(old) = project.model.interfaces.iter_mut().find(|item| item.id == old_interface)
+        if let Some(old) = project
+            .model
+            .interfaces
+            .iter_mut()
+            .find(|item| item.id == old_interface)
         {
             old.elements.retain(|element_id| element_id.get() != id);
         }
@@ -293,12 +293,19 @@ pub fn edit_interface(project: &mut Project, id: u32, name: &str) -> Result<(), 
     if name.is_empty() {
         return Err("An interface needs a name.".into());
     }
-    if project.model.interfaces.iter().any(|other| {
-        other.id.get() != id && other.name.eq_ignore_ascii_case(name)
-    }) {
+    if project
+        .model
+        .interfaces
+        .iter()
+        .any(|other| other.id.get() != id && other.name.eq_ignore_ascii_case(name))
+    {
         return Err("Another interface already uses that name.".into());
     }
-    let Some(interface) = project.model.interfaces.iter_mut().find(|item| item.id.get() == id)
+    let Some(interface) = project
+        .model
+        .interfaces
+        .iter_mut()
+        .find(|item| item.id.get() == id)
     else {
         return Err("That interface is no longer in the model.".into());
     };
@@ -324,9 +331,12 @@ pub fn edit_data_type(
     if name.is_empty() {
         return Err("A data type needs a name.".into());
     }
-    if project.model.types.iter().any(|other| {
-        other.id.get() != id && other.name.eq_ignore_ascii_case(name)
-    }) {
+    if project
+        .model
+        .types
+        .iter()
+        .any(|other| other.id.get() != id && other.name.eq_ignore_ascii_case(name))
+    {
         return Err("Another data type already uses that name.".into());
     }
     if !super::build::known_base(base_type) {
@@ -358,7 +368,11 @@ pub fn edit_data_type(
             ));
         }
     }
-    let Some(data_type) = project.model.types.iter_mut().find(|item| item.id.get() == id)
+    let Some(data_type) = project
+        .model
+        .types
+        .iter_mut()
+        .find(|item| item.id.get() == id)
     else {
         return Err("That data type is no longer in the model.".into());
     };

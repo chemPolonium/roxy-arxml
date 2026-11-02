@@ -106,8 +106,7 @@ impl<'a> MatrixWriter<'a> {
             .as_deref()
             .filter(|unit| !unit.is_empty())
             .map(|unit| self.unit(unit));
-        let combined = !signal.values.is_empty()
-            && (signal.factor != 1.0 || signal.offset != 0.0);
+        let combined = !signal.values.is_empty() && (signal.factor != 1.0 || signal.offset != 0.0);
         let category = if combined {
             "SCALE_LINEAR_AND_TEXTTABLE"
         } else if signal.values.is_empty() {
@@ -340,7 +339,7 @@ impl<'a> MatrixWriter<'a> {
                 "RXA-3310",
                 None,
                 "Ethernet frame PDU links",
-                "AUTOSAR does not define PduToFrameMapping for EthernetFrame. The tool keeps the frame-to-PDU link so Save Matrix can read the file back; model Ethernet PDU exchange through SocketAddress/SoAd configuration.",
+                "AUTOSAR does not define PduToFrameMapping for EthernetFrame. The tool keeps the frame-to-PDU link so Save Matrix can read the file back, and writes SoAd PDU routes separately when the matrix has them.",
             ));
         }
         let mut unknown_frame_kinds: Vec<&str> = vec![];

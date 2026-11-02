@@ -107,9 +107,9 @@ fn a_container_pdu_survives_a_matrix_write_and_read() {
     assert!(text.contains("<CONTAINER-I-PDU>"));
     assert!(text.contains("<HEADER-ID-SHORT-HEADER>1</HEADER-ID-SHORT-HEADER>"));
     assert!(text.contains("<COLLECTION-SEMANTICS>LAST-IS-BEST</COLLECTION-SEMANTICS>"));
-    assert!(text.contains(
-        "<RX-ACCEPT-CONTAINED-I-PDU>ACCEPT-CONFIGURED</RX-ACCEPT-CONTAINED-I-PDU>"
-    ));
+    assert!(
+        text.contains("<RX-ACCEPT-CONTAINED-I-PDU>ACCEPT-CONFIGURED</RX-ACCEPT-CONTAINED-I-PDU>")
+    );
     assert!(text.contains("<PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>"));
     assert!(text.contains("<START-POSITION>0</START-POSITION>"));
     assert!(text.contains("<PDU-TRIGGERING>"));

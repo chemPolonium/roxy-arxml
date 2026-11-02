@@ -803,13 +803,21 @@ pub struct SignalGroupMember {
     pub isignal: IsignalId,
 }
 
-/// One frame a sender ECU addresses to a receiver ECU.
+fn frame_is_none(frame: &FrameId) -> bool {
+    frame.is_none()
+}
+
+/// One frame or SoAd connection a sender ECU addresses to a receiver ECU.
 #[derive(Clone, Debug, Serialize)]
 pub struct MatrixMessage {
+    #[serde(skip_serializing_if = "frame_is_none")]
     pub frame: FrameId,
+    /// Set when this message is a SoAd connection bundle rather than a frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<SoAdBundleId>,
     pub network: Option<NetworkId>,
-    /// The PDUs the frame carries. The current one-to-one mapping has one;
-    /// the list keeps the client shape when a frame carries several.
+    /// The PDUs the message carries. The current frame mapping has one; the
+    /// list keeps the client shape when a frame or bundle carries several.
     pub pdus: Vec<PduId>,
     pub signals: u32,
 }
@@ -829,6 +837,10 @@ pub struct CommunicationMatrix {
     pub without_sender: Vec<FrameId>,
     /// Frames that name no receiver, so they cannot be placed in a cell.
     pub without_receiver: Vec<FrameId>,
+    /// SoAd bundles whose routed PDUs name no sender.
+    pub soad_without_sender: Vec<SoAdBundleId>,
+    /// SoAd bundles whose routed PDUs name no receiver.
+    pub soad_without_receiver: Vec<SoAdBundleId>,
 }
 
 #[derive(Clone, Debug)]
@@ -875,6 +887,68 @@ pub struct Comm {
     pub signal_group_ecu_relations: Vec<SignalGroupEcuRelation>,
     pub units: Vec<Unit>,
     pub compu_methods: Vec<CompuMethod>,
+    /// `SO-AD-CONFIG/SOCKET-ADDRESSS` definitions.
+    pub socket_addresses: Vec<SocketAddress>,
+    /// `SO-AD-CONFIG/CONNECTION-BUNDLES` definitions.
+    pub soad_bundles: Vec<SoAdBundle>,
+    /// PDU routes forwarded by one gateway ECU between two networks.
+    pub gateway_routes: Vec<GatewayRoute>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GatewayRoute {
+    pub id: GatewayRouteId,
+    pub gateway: EcuId,
+    pub source_network: NetworkId,
+    pub source_pdu: PduId,
+    pub target_network: NetworkId,
+    pub target_pdu: PduId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SocketAddress {
+    pub id: SocketAddressId,
+    pub name: String,
+    pub network: Option<NetworkId>,
+    /// VLAN of the physical channel that owns this socket; `None` is untagged.
+    #[serde(default)]
+    pub vlan_id: Option<u16>,
+    pub ecu: Option<EcuId>,
+    pub endpoint: Option<String>,
+    pub ip_address: Option<String>,
+    /// IPv4 network mask, e.g. `255.255.255.0`.
+    #[serde(default)]
+    pub network_mask: Option<String>,
+    /// `FIXED`, `DHCPV4`, `AUTO-IP`, or `AUTO-IP-DOIP`.
+    #[serde(default)]
+    pub address_source: Option<String>,
+    #[serde(default)]
+    pub default_gateway: Option<String>,
+    /// `UDP`, `TCP`, or the TP tag found in the file.
+    pub transport: String,
+    pub port: Option<u16>,
+    pub provided_services: Vec<String>,
+    pub consumed_services: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SoAdPduRoute {
+    pub pdu: PduId,
+    pub header_id: Option<u64>,
+    pub routing_groups: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SoAdBundle {
+    pub id: SoAdBundleId,
+    pub name: String,
+    pub network: Option<NetworkId>,
+    /// VLAN of the physical channel that owns this bundle; `None` is untagged.
+    #[serde(default)]
+    pub vlan_id: Option<u16>,
+    pub client: Option<SocketAddressId>,
+    pub server: Option<SocketAddressId>,
+    pub pdus: Vec<SoAdPduRoute>,
 }
 
 // The JSON/project wire shape flattens the mapping tables back onto the signal
@@ -1124,6 +1198,12 @@ struct CommWire {
     secure_freshness_props: Vec<SecureFreshnessProps>,
     #[serde(default)]
     descriptions: Vec<Description>,
+    #[serde(default)]
+    socket_addresses: Vec<SocketAddress>,
+    #[serde(default)]
+    soad_bundles: Vec<SoAdBundle>,
+    #[serde(default)]
+    gateway_routes: Vec<GatewayRoute>,
 }
 
 impl From<&Comm> for CommWire {
@@ -1298,6 +1378,9 @@ impl From<&Comm> for CommWire {
             secure_authentication_props: comm.secure_authentication_props.clone(),
             secure_freshness_props: comm.secure_freshness_props.clone(),
             descriptions: comm.descriptions.clone(),
+            socket_addresses: comm.socket_addresses.clone(),
+            soad_bundles: comm.soad_bundles.clone(),
+            gateway_routes: comm.gateway_routes.clone(),
         }
     }
 }
@@ -1728,6 +1811,9 @@ impl From<CommWire> for Comm {
             units: wire.units,
             compu_methods: wire.compu_methods,
             descriptions: wire.descriptions,
+            socket_addresses: wire.socket_addresses,
+            soad_bundles: wire.soad_bundles,
+            gateway_routes: wire.gateway_routes,
         }
     }
 }
@@ -1778,6 +1864,9 @@ impl Default for Comm {
             signal_group_ecu_relations: vec![],
             units: vec![],
             compu_methods: vec![],
+            socket_addresses: vec![],
+            soad_bundles: vec![],
+            gateway_routes: vec![],
         }
     }
 }
@@ -2997,6 +3086,7 @@ impl Comm {
             payload.dedup();
             let message = MatrixMessage {
                 frame: frame.id,
+                bundle: None,
                 network: self.network(frame.network).map(|network| network.id),
                 pdus: payload,
                 signals,
@@ -3013,6 +3103,75 @@ impl Comm {
                     if !messages.iter().any(|item| item.frame == frame.id) {
                         messages.push(message.clone());
                     }
+                }
+            }
+        }
+        // An Ethernet matrix may have no frames at all: the SoAd bundles and
+        // their routed PDUs are then the messages between ECUs.
+        for bundle in &self.soad_bundles {
+            let mut pairs: BTreeMap<(EcuId, EcuId), (Vec<PduId>, u32)> = BTreeMap::new();
+            let mut any_sender = false;
+            let mut any_receiver = false;
+            for route in &bundle.pdus {
+                let Some(pdu) = self.pdu(route.pdu) else {
+                    continue;
+                };
+                let senders = self.pdu_senders(route.pdu);
+                let receivers = self.pdu_receivers(route.pdu);
+                any_sender |= !senders.is_empty();
+                any_receiver |= !receivers.is_empty();
+                let mut payload = vec![pdu.id];
+                if pdu.kind == PduKind::Container {
+                    for child in self.container_pdus(pdu.id) {
+                        payload.push(child.id);
+                    }
+                } else if pdu.kind == PduKind::Multiplexed {
+                    for part in self.multiplexed_parts(pdu.id) {
+                        payload.push(part.part);
+                    }
+                } else if pdu.kind == PduKind::Secured
+                    && !pdu
+                        .secured
+                        .as_ref()
+                        .is_some_and(|secured| secured.use_as_cryptographic_ipdu)
+                    && let Some(child) = self.secured_payload(pdu.id)
+                {
+                    payload.push(child);
+                }
+                let signals = self.pdu_signal_ids(pdu.id).len() as u32;
+                for &sender in &senders {
+                    if self.ecu(sender).is_none() {
+                        continue;
+                    }
+                    for &receiver in &receivers {
+                        if sender == receiver || self.ecu(receiver).is_none() {
+                            continue;
+                        }
+                        let slot = pairs.entry((sender, receiver)).or_default();
+                        slot.0.extend(payload.iter().copied());
+                        slot.1 += signals;
+                    }
+                }
+            }
+            if !any_sender {
+                matrix.soad_without_sender.push(bundle.id);
+            }
+            if !any_receiver {
+                matrix.soad_without_receiver.push(bundle.id);
+            }
+            for ((sender, receiver), (mut pdus, signals)) in pairs {
+                pdus.sort_unstable();
+                pdus.dedup();
+                let message = MatrixMessage {
+                    frame: FrameId::NONE,
+                    bundle: Some(bundle.id),
+                    network: bundle.network,
+                    pdus,
+                    signals,
+                };
+                let messages = links.entry((sender, receiver)).or_default();
+                if !messages.iter().any(|item| item.bundle == Some(bundle.id)) {
+                    messages.push(message);
                 }
             }
         }
@@ -3403,6 +3562,23 @@ pub struct SourceDocument {
     pub text: std::sync::Arc<str>,
 }
 
+/// One supplier file that was compared and applied to the master matrix.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SupplierFileRecord {
+    pub name: String,
+    pub fingerprint: String,
+    pub at: String,
+    /// Counts from the comparison shown before the merge.
+    pub added: usize,
+    pub changed: usize,
+    pub missing: usize,
+    /// What this operation applied, e.g. `3 changed object(s)`.
+    pub applied: String,
+    /// Networks the supplier file contains, for per-network DBC delivery.
+    #[serde(default)]
+    pub networks: Vec<String>,
+}
+
 /// What an ARXML reader would produce in Phase 1.
 #[derive(Clone, Default)]
 pub struct Project {
@@ -3434,6 +3610,9 @@ pub struct Project {
     /// shown as one and put back. A deleted object's entry is dropped with it.
     pub matrix_origin: Vec<(Kind, u32, String)>,
     pub model: IfModel,
+    /// Interface model captured at the last export or by hand, used to show
+    /// what changed since the last handoff.
+    pub mapping_baseline: Option<baseline::MappingBaseline>,
     pub rules: Rules,
     pub export_ecus: Vec<EcuId>,
     pub diagnostics: Vec<Diagnostic>,
@@ -3449,6 +3628,8 @@ pub struct Project {
     pub export_report: Option<crate::export::ExportReport>,
     /// What the last `Save Matrix` wrote, and what it could not carry over.
     pub matrix_report: Option<crate::matrix_write::MatrixReport>,
+    /// Supplier files compared and applied to this project, newest first.
+    pub supplier_files: Vec<SupplierFileRecord>,
     pub logs: Vec<LogLine>,
     pub last_export: Option<String>,
     /// How each grid was left — sorted by which column, which state chip is on,
@@ -3641,16 +3822,21 @@ pub(crate) fn scaling_of(data_type: &DataType) -> String {
 // ---------------------------------------------------------------------------
 
 mod apply;
+mod baseline;
 mod build;
 mod catalog;
 mod export;
+pub(crate) mod gateway;
 mod generation;
+mod load;
 mod properties;
 mod range;
 mod report;
 mod rules;
+pub(crate) mod soad;
 #[cfg(test)]
 mod tests;
+mod traceability;
 mod validate;
 
 pub use apply::{
@@ -3659,23 +3845,24 @@ pub use apply::{
 };
 #[cfg(test)]
 pub use apply::{preview_generation, reset_to_rules, review_queue};
+pub use baseline::{BaselineDiff, MappingBaseline, capture as capture_baseline};
 pub use build::build_generation;
 pub(crate) use build::known_base;
 pub use catalog::sync as sync_encoding_catalog;
 pub use export::{ExportPlan, plan_export};
 pub use generation::plan_generation;
+pub use load::{TrafficReport, plan_traffic};
 #[cfg(test)]
 pub use properties::Value;
 pub use properties::{Group, properties};
-pub use range::{
-    prune_signal_range_diagnostics, signal_range_diagnostics, signal_range_issues,
-};
+pub use range::{prune_signal_range_diagnostics, signal_range_diagnostics, signal_range_issues};
 pub use report::{Fix, GenerationReport, ReportKind, ReportLine};
 pub use rules::RuleOption;
 pub use rules::{
-    Grouping, Naming, Rules, TypeMapping, describe_grouping, describe_naming,
+    DataTypeSharing, Grouping, Naming, Rules, TypeMapping, describe_grouping, describe_naming,
     describe_type_mapping, rule_errors, rule_options, rule_preview_example,
 };
+pub use traceability::{TraceRow, traceability};
 pub use validate::{element_status, interface_status, signal_map_status, validate};
 
 pub(crate) use generation::{element_name, group_key};

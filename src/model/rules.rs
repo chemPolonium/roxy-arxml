@@ -28,6 +28,16 @@ pub enum TypeMapping {
     WithApplicationTypes,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DataTypeSharing {
+    /// Every element owns its type; editing one type cannot change another.
+    #[default]
+    PerElement,
+    /// Elements with the same storage type, width, scaling, unit and text table
+    /// share one ApplicationDataType.
+    PerEncoding,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rules {
     pub grouping: Grouping,
@@ -41,6 +51,10 @@ pub struct Rules {
     /// Simulink `numerictype` workflows; off by default for AUTOSAR portability.
     #[serde(default)]
     pub preserve_signal_width: bool,
+    /// Whether each element owns its type or elements with the same encoding
+    /// share one. The default keeps per-element edits isolated.
+    #[serde(default)]
+    pub data_type_sharing: DataTypeSharing,
     /// PDUs the operator took out of generation. Named by id, because the matrix
     /// decides what a PDU is for; the tool never guesses it from the name.
     #[serde(default)]
@@ -59,6 +73,7 @@ impl Default for Rules {
             interface_prefix: String::new(),
             skip_duplicate_signals: true,
             preserve_signal_width: false,
+            data_type_sharing: DataTypeSharing::PerElement,
             excluded_pdus: vec![],
         }
     }
@@ -309,14 +324,28 @@ pub fn rule_preview_example(project: &Project) -> String {
     let Some(signal) = project.comm.signals.first() else {
         return "Import a communication matrix to see an example.".into();
     };
-    let Some(pdu) = project.comm.pdu_of(signal.id).and_then(|id| project.comm.pdu(id)) else {
+    let Some(pdu) = project
+        .comm
+        .pdu_of(signal.id)
+        .and_then(|id| project.comm.pdu(id))
+    else {
         return format!(
             "Signal: {}  →  its PDU is not in the matrix, so nothing can be shown yet.",
             signal.name
         );
     };
     let group = group_key(&project.rules, project, signal, pdu);
-    let name = element_name(&project.rules, project, signal, project.comm.pdu_relation_senders(pdu.id).first().copied().unwrap_or(EcuId::NONE));
+    let name = element_name(
+        &project.rules,
+        project,
+        signal,
+        project
+            .comm
+            .pdu_relation_senders(pdu.id)
+            .first()
+            .copied()
+            .unwrap_or(EcuId::NONE),
+    );
     let mut out = String::new();
     let _ = write!(
         out,

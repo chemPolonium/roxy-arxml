@@ -13,8 +13,11 @@ import type {
 export type PageId =
   | "overview"
   | "communication"
+  | "traffic"
   | "ecus"
   | "networks"
+  | "ethernet"
+  | "gateways"
   | "frames"
   | "pdus"
   | "signals"
@@ -32,7 +35,10 @@ export type PageId =
 export const PAGES: { id: PageId; label: string; kind?: Kind }[] = [
   { id: "overview", label: "Overview" },
   { id: "communication", label: "Communication Matrix" },
+  { id: "traffic", label: "Network Traffic" },
   { id: "networks", label: "Networks", kind: "Network" },
+  { id: "ethernet", label: "Ethernet" },
+  { id: "gateways", label: "Gateways" },
   { id: "ecus", label: "ECUs", kind: "Ecu" },
   { id: "frames", label: "Frames", kind: "Frame" },
   { id: "pdus", label: "PDUs", kind: "Pdu" },
@@ -163,6 +169,12 @@ export function countFor(snapshot: Snapshot, page: PageId): number {
       return counts.signals + counts.pdus + counts.frames + counts.ecus;
     case "communication":
       return snapshot.communication_matrix.links.length;
+    case "traffic":
+      return snapshot.comm.networks.length;
+    case "ethernet":
+      return snapshot.comm.socket_addresses?.length ?? 0;
+    case "gateways":
+      return snapshot.comm.gateway_routes?.length ?? 0;
     default:
       return 0;
   }

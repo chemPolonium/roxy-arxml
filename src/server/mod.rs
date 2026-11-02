@@ -95,6 +95,8 @@ pub fn router(state: AppState) -> Router {
         .route("/sample", post(handlers::sample))
         .route("/import", post(handlers::import_matrix))
         .route("/import/add", post(handlers::append_matrix))
+        .route("/import/compare", post(handlers::compare_import))
+        .route("/import/merge", post(handlers::merge_import))
         .route("/generate", post(handlers::generate))
         .route("/validate", post(handlers::validate))
         .route("/types/confirm", post(handlers::confirm_types))
@@ -103,13 +105,33 @@ pub fn router(state: AppState) -> Router {
         .route("/rules/options", get(handlers::rule_options))
         .route("/inspect", post(handlers::inspect))
         .route("/export-plan", get(handlers::export_plan))
+        .route("/baseline", post(handlers::set_baseline))
+        .route("/network-load", get(handlers::network_load))
+        .route("/traceability", get(handlers::traceability))
+        .route("/interfaces/compare", post(handlers::compare_interfaces))
         .route("/export", post(handlers::export))
+        .route("/export-dbc", post(handlers::export_dbc))
         .route("/matrix/save", post(handlers::save_matrix))
+        .route("/matrix/save-scope", post(handlers::save_matrix_scope))
         .route("/export-ecus", post(handlers::export_ecus))
         .route("/matrix/rename", post(handlers::rename_object))
         .route("/matrix/delete", post(handlers::delete_object))
         .route("/matrix/create", post(handlers::create_object))
         .route("/matrix/update", post(handlers::update_object))
+        .route("/soad/socket", post(handlers::save_socket))
+        .route("/soad/socket/delete", post(handlers::delete_socket))
+        .route("/soad/bundle", post(handlers::save_bundle))
+        .route("/soad/bundle/delete", post(handlers::delete_bundle))
+        .route("/gateway", post(handlers::save_gateway))
+        .route("/gateway/delete", post(handlers::delete_gateway))
+        .route(
+            "/soad/routing-group/rename",
+            post(handlers::rename_routing_group),
+        )
+        .route(
+            "/soad/routing-group/delete",
+            post(handlers::delete_routing_group),
+        )
         .route("/element/update", post(handlers::update_element))
         .route("/interface/update", post(handlers::update_interface))
         .route("/data-type/update", post(handlers::update_data_type))
@@ -117,10 +139,7 @@ pub fn router(state: AppState) -> Router {
         .route("/units", post(handlers::save_unit))
         .route("/units/delete", post(handlers::delete_unit))
         .route("/compu-methods", post(handlers::save_compu_method))
-        .route(
-            "/compu-methods/delete",
-            post(handlers::delete_compu_method),
-        )
+        .route("/compu-methods/delete", post(handlers::delete_compu_method))
         .fallback(handlers::api_not_found)
         .with_state(state);
 

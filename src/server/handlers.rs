@@ -9,17 +9,19 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use super::{
-    AppState, CatalogId, CompuMethodEdit, CreateRequest, CreateResponse, DataTypeEdit,
-    DescriptionEdit, ElementEdit, ExportEcusRequest, FileResponse, ImportRequest, InspectRequest,
-    InspectResponse, InterfaceEdit, ObjectRequest, PlanResponse, RenameRequest,
-    RuleOptionsResponse, RuleSection, RulesRequest, Snapshot, TypeIdsRequest, TypeNameRequest,
-    UnitEdit, UpdateRequest,
+    AppState, CatalogId, CompuMethodEdit, CreateRequest, CreateResponse, DataTypeEdit, DbcRequest,
+    DescriptionEdit, ElementEdit, ExportEcusRequest, FileResponse, IdRequest, ImportRequest,
+    InspectRequest, InspectResponse, InterfaceDiffRequest, InterfaceEdit, MergeRequest,
+    ObjectRequest, PlanResponse, RenameRequest, RoutingGroupName, RoutingGroupRename,
+    RuleOptionsResponse, RuleSection, RulesRequest, ScopeRequest, Snapshot, TypeIdsRequest,
+    TypeNameRequest, UnitEdit, UpdateRequest,
 };
 use crate::model::{
     CompuMethod, CompuMethodId, Diagnostic, EcuId, Phase, Project, Severity, SourceDocument, Stage,
     Unit, UnitId,
 };
-use crate::{append, export, import, matrix, matrix_write, mock, model};
+use crate::supplier_diff::SupplierDiff;
+use crate::{append, export, import, matrix, matrix_write, mock, model, supplier_diff};
 
 /// A user-facing failure. The message is shown directly by the frontend.
 pub struct ApiError {
@@ -81,15 +83,14 @@ pub async fn sample(State(state): State<AppState>) -> Json<Snapshot> {
     let mut project = state.project.write().await;
     let before = project.clone();
     *project = mock::sample(None);
-    project.stage = Stage::Imported;
+    model::apply_generation(&mut project);
+    project.stage = Stage::Generated;
     model::sync_encoding_catalog(&mut project);
     state.remember(before).await;
     Json(state.snapshot(&project).await)
 }
 
-fn decode_uploads(
-    files: Vec<super::UploadedFile>,
-) -> ApiResult<Vec<(String, String)>> {
+fn decode_uploads(files: Vec<super::UploadedFile>) -> ApiResult<Vec<(String, String)>> {
     let mut entries = Vec::with_capacity(files.len());
     for file in files {
         let bytes = BASE64
@@ -109,6 +110,136 @@ fn source_documents(entries: &[(String, String)]) -> Vec<SourceDocument> {
             text: std::sync::Arc::from(text.as_str()),
         })
         .collect()
+}
+
+pub async fn compare_import(
+    State(state): State<AppState>,
+    Json(request): Json<ImportRequest>,
+) -> ApiResult<Json<SupplierDiff>> {
+    if request.files.is_empty() {
+        return Err(ApiError::bad("No matrix file was given."));
+    }
+    let entries = decode_uploads(request.files)?;
+    let imported = import::parse_entries(&entries).map_err(ApiError::bad)?;
+    let file = imported.files.join(", ");
+    let mut incoming = Project {
+        comm: imported.comm,
+        ..Default::default()
+    };
+    model::sync_encoding_catalog(&mut incoming);
+    let project = state.project.read().await;
+    Ok(Json(supplier_diff::compare(
+        &project,
+        &incoming.comm,
+        &file,
+    )))
+}
+
+pub async fn merge_import(
+    State(state): State<AppState>,
+    Json(request): Json<MergeRequest>,
+) -> ApiResult<Json<Snapshot>> {
+    if request.files.is_empty() {
+        return Err(ApiError::bad("No matrix file was given."));
+    }
+    if !request.add_all && request.rows.is_empty() {
+        return Err(ApiError::bad("Select at least one changed object."));
+    }
+    let entries = decode_uploads(request.files)?;
+    let imported = import::parse_entries(&entries).map_err(ApiError::bad)?;
+    let file = imported.files.join(", ");
+    let fingerprint = crate::arxml::fingerprint(
+        &entries
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<String>(),
+    );
+    let selections: Vec<(String, String)> = request
+        .rows
+        .into_iter()
+        .map(|row| (row.kind, row.name))
+        .collect();
+    let supplier_networks: Vec<String> = imported
+        .comm
+        .networks
+        .iter()
+        .map(|network| network.name.clone())
+        .collect();
+
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    let applied = if request.add_all {
+        append::append(&mut project, &imported);
+        format!("all {} new object(s)", request.added)
+    } else {
+        let mut incoming = Project {
+            comm: imported.comm.clone(),
+            ..Default::default()
+        };
+        model::sync_encoding_catalog(&mut incoming);
+        let report = supplier_diff::compare(&project, &incoming.comm, &file);
+        let mut added = vec![];
+        let mut changed = vec![];
+        let all_added: Vec<(String, String)> = report
+            .rows
+            .iter()
+            .filter(|row| row.status == crate::supplier_diff::SupplierDiffStatus::Added)
+            .map(|row| (row.kind.clone(), row.name.clone()))
+            .collect();
+        for (kind, name) in &selections {
+            let Some(row) = report
+                .rows
+                .iter()
+                .find(|row| row.kind == *kind && row.name == *name)
+            else {
+                return Err(ApiError::bad(format!(
+                    "{kind} {name} is not a difference in this file."
+                )));
+            };
+            match row.status {
+                crate::supplier_diff::SupplierDiffStatus::Added => {
+                    added.push((kind.clone(), name.clone()));
+                }
+                crate::supplier_diff::SupplierDiffStatus::Changed => {
+                    changed.push((kind.clone(), name.clone()));
+                }
+                crate::supplier_diff::SupplierDiffStatus::Conflict
+                | crate::supplier_diff::SupplierDiffStatus::Missing => {
+                    return Err(ApiError::bad(format!(
+                        "{kind} {name} is {:?} and cannot be applied automatically.",
+                        row.status
+                    )));
+                }
+            }
+        }
+        let mut trial = project.clone();
+        crate::supplier_add::apply_additions(&mut trial, &imported, &all_added, &added)
+            .map_err(ApiError::bad)?;
+        if !changed.is_empty() {
+            crate::supplier_merge::apply_changes(&mut trial, &incoming.comm, &changed)
+                .map_err(ApiError::bad)?;
+        }
+        *project = trial;
+        format!("{} added, {} changed object(s)", added.len(), changed.len())
+    };
+    model::sync_encoding_catalog(&mut project);
+    project.supplier_files.insert(
+        0,
+        crate::model::SupplierFileRecord {
+            name: file,
+            fingerprint,
+            at: crate::stamp(),
+            added: request.added,
+            changed: request.changed,
+            missing: request.missing,
+            applied,
+            networks: supplier_networks,
+        },
+    );
+    project.supplier_files.truncate(20);
+    project.touch();
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
 }
 
 pub async fn import_matrix(
@@ -246,7 +377,11 @@ pub async fn append_matrix(
     ));
     project.log(
         Phase::Import,
-        format!("{} Appended files: {}.", report.headline(), new_names.join(" + ")),
+        format!(
+            "{} Appended files: {}.",
+            report.headline(),
+            new_names.join(" + ")
+        ),
     );
     model::sync_encoding_catalog(&mut project);
     state.remember(before).await;
@@ -374,7 +509,49 @@ pub async fn export_plan(State(state): State<AppState>) -> Json<PlanResponse> {
             .filter(|line| line.severity == Severity::Error)
             .count()
     );
-    Json(PlanResponse { plan, summary })
+    let baseline = project
+        .mapping_baseline
+        .as_ref()
+        .map(|baseline| baseline.diff(&project));
+    Json(PlanResponse {
+        plan,
+        summary,
+        baseline,
+    })
+}
+
+pub async fn set_baseline(State(state): State<AppState>) -> Json<crate::model::BaselineDiff> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    project.mapping_baseline = Some(model::capture_baseline(&project));
+    project.touch();
+    let diff = project
+        .mapping_baseline
+        .as_ref()
+        .map(|baseline| baseline.diff(&project))
+        .unwrap_or_else(|| crate::model::capture_baseline(&project).diff(&project));
+    state.remember(before).await;
+    Json(diff)
+}
+
+pub async fn network_load(State(state): State<AppState>) -> Json<crate::model::TrafficReport> {
+    let project = state.project.read().await;
+    Json(crate::model::plan_traffic(&project))
+}
+
+pub async fn traceability(State(state): State<AppState>) -> Json<Vec<crate::model::TraceRow>> {
+    let project = state.project.read().await;
+    Json(crate::model::traceability(&project))
+}
+
+pub async fn compare_interfaces(
+    State(state): State<AppState>,
+    Json(request): Json<InterfaceDiffRequest>,
+) -> ApiResult<Json<crate::arxml::interface_diff::InterfaceDiff>> {
+    let project = state.project.read().await;
+    crate::arxml::interface_diff::compare(&request.text, &project.model, &request.file_name)
+        .map(Json)
+        .map_err(ApiError::bad)
 }
 
 pub async fn export(State(state): State<AppState>) -> Json<FileResponse<export::ExportReport>> {
@@ -386,6 +563,7 @@ pub async fn export(State(state): State<AppState>) -> Json<FileResponse<export::
     if !content.is_empty() {
         report.path = Some(filename.clone());
         project.last_export = Some(filename.clone());
+        project.mapping_baseline = Some(model::capture_baseline(&project));
         project.stage = Stage::Exported;
         project.touch();
     }
@@ -393,6 +571,25 @@ pub async fn export(State(state): State<AppState>) -> Json<FileResponse<export::
     state.remember(before).await;
     Json(FileResponse {
         filename,
+        content,
+        report,
+    })
+}
+
+pub async fn export_dbc(
+    State(state): State<AppState>,
+    Json(request): Json<DbcRequest>,
+) -> Json<FileResponse<crate::dbc_export::DbcReport>> {
+    let project = state.project.read().await;
+    let (content, report) =
+        crate::dbc_export::dbc(&project, request.network.map(crate::model::NetworkId));
+    let network = if report.network.is_empty() {
+        "CAN"
+    } else {
+        report.network.as_str()
+    };
+    Json(FileResponse {
+        filename: crate::dbc_export::default_name(&project.name, network),
         content,
         report,
     })
@@ -416,6 +613,41 @@ pub async fn save_matrix(
         content,
         report,
     })
+}
+
+pub async fn save_matrix_scope(
+    State(state): State<AppState>,
+    Json(request): Json<ScopeRequest>,
+) -> ApiResult<Json<FileResponse<matrix_write::MatrixReport>>> {
+    if request.networks.is_empty() {
+        return Err(ApiError::bad("Choose at least one network."));
+    }
+    let mut project = state.project.write().await;
+    let mut networks = vec![];
+    for id in request.networks {
+        let network = crate::model::NetworkId(id);
+        if project.comm.network(network).is_none() {
+            return Err(ApiError::bad(format!(
+                "Network #{id} is not in the matrix."
+            )));
+        }
+        networks.push(network);
+    }
+    let before = project.clone();
+    let scoped = crate::scope::for_networks(&project, &networks);
+    let filename = matrix_write::default_name(&format!("{}_Scoped", scoped.name));
+    let (content, mut report) = matrix_write::arxml(&scoped);
+    if !content.is_empty() {
+        report.path = Some(filename.clone());
+        project.touch();
+    }
+    project.matrix_report = Some(report.clone());
+    state.remember(before).await;
+    Ok(Json(FileResponse {
+        filename,
+        content,
+        report,
+    }))
 }
 
 pub async fn export_ecus(
@@ -475,6 +707,104 @@ pub async fn update_object(
     Ok(Json(state.snapshot(&project).await))
 }
 
+pub async fn save_socket(
+    State(state): State<AppState>,
+    Json(edit): Json<matrix::SoAdSocketEdit>,
+) -> ApiResult<Json<CreateResponse>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    let id = matrix::save_socket(&mut project, &edit).map_err(ApiError::bad)?;
+    state.remember(before).await;
+    Ok(Json(CreateResponse {
+        project: state.snapshot(&project).await,
+        id,
+    }))
+}
+
+pub async fn delete_socket(
+    State(state): State<AppState>,
+    Json(request): Json<IdRequest>,
+) -> Json<Snapshot> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    matrix::delete_socket(&mut project, request.id);
+    state.remember(before).await;
+    Json(state.snapshot(&project).await)
+}
+
+pub async fn save_bundle(
+    State(state): State<AppState>,
+    Json(edit): Json<matrix::SoAdBundleEdit>,
+) -> ApiResult<Json<CreateResponse>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    let id = matrix::save_bundle(&mut project, &edit).map_err(ApiError::bad)?;
+    state.remember(before).await;
+    Ok(Json(CreateResponse {
+        project: state.snapshot(&project).await,
+        id,
+    }))
+}
+
+pub async fn delete_bundle(
+    State(state): State<AppState>,
+    Json(request): Json<IdRequest>,
+) -> Json<Snapshot> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    matrix::delete_bundle(&mut project, request.id);
+    state.remember(before).await;
+    Json(state.snapshot(&project).await)
+}
+
+pub async fn rename_routing_group(
+    State(state): State<AppState>,
+    Json(request): Json<RoutingGroupRename>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    matrix::rename_routing_group(&mut project, &request.from, &request.to)
+        .map_err(ApiError::bad)?;
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn delete_routing_group(
+    State(state): State<AppState>,
+    Json(request): Json<RoutingGroupName>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    matrix::delete_routing_group(&mut project, &request.name).map_err(ApiError::bad)?;
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn save_gateway(
+    State(state): State<AppState>,
+    Json(edit): Json<matrix::GatewayEdit>,
+) -> ApiResult<Json<CreateResponse>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    let id = matrix::save_gateway(&mut project, &edit).map_err(ApiError::bad)?;
+    state.remember(before).await;
+    Ok(Json(CreateResponse {
+        project: state.snapshot(&project).await,
+        id,
+    }))
+}
+
+pub async fn delete_gateway(
+    State(state): State<AppState>,
+    Json(request): Json<IdRequest>,
+) -> Json<Snapshot> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    matrix::delete_gateway(&mut project, request.id);
+    state.remember(before).await;
+    Json(state.snapshot(&project).await)
+}
+
 pub async fn update_element(
     State(state): State<AppState>,
     Json(request): Json<ElementEdit>,
@@ -508,19 +838,34 @@ pub async fn update_description(
     let text = (!text.is_empty()).then_some(text);
     match key.kind {
         model::Kind::Interface => {
-            if let Some(interface) = project.model.interfaces.iter_mut().find(|item| item.id.get() == key.id) {
+            if let Some(interface) = project
+                .model
+                .interfaces
+                .iter_mut()
+                .find(|item| item.id.get() == key.id)
+            {
                 interface.comment = text;
                 interface.edited = true;
             }
         }
         model::Kind::DataType => {
-            if let Some(data_type) = project.model.types.iter_mut().find(|item| item.id.get() == key.id) {
+            if let Some(data_type) = project
+                .model
+                .types
+                .iter_mut()
+                .find(|item| item.id.get() == key.id)
+            {
                 data_type.comment = text;
                 data_type.edited = true;
             }
         }
         model::Kind::DataElement => {
-            if let Some(element) = project.model.elements.iter_mut().find(|item| item.id.get() == key.id) {
+            if let Some(element) = project
+                .model
+                .elements
+                .iter_mut()
+                .find(|item| item.id.get() == key.id)
+            {
                 element.comment = text;
                 element.status = model::GenStatus::Modified;
             }
@@ -573,7 +918,9 @@ pub async fn save_unit(
     let short = request.short_name.trim().to_string();
     let display = request.display_name.trim().to_string();
     if short.is_empty() || display.is_empty() {
-        return Err(ApiError::bad("A unit needs a short name and a display name."));
+        return Err(ApiError::bad(
+            "A unit needs a short name and a display name.",
+        ));
     }
     if !crate::export::identifier_ok(&short) {
         return Err(ApiError::bad(
@@ -587,12 +934,18 @@ pub async fn save_unit(
             "Unit short name {short} is already used."
         )));
     }
-    let id = request
-        .id
-        .map(UnitId)
-        .unwrap_or_else(|| {
-            UnitId(project.comm.units.iter().map(|unit| unit.id.get()).max().unwrap_or(0) + 1)
-        });
+    let id = request.id.map(UnitId).unwrap_or_else(|| {
+        UnitId(
+            project
+                .comm
+                .units
+                .iter()
+                .map(|unit| unit.id.get())
+                .max()
+                .unwrap_or(0)
+                + 1,
+        )
+    });
     let unit = Unit {
         id,
         short_name: short,
@@ -613,7 +966,10 @@ pub async fn save_unit(
         .map(|method| method.id)
         .collect();
     for signal in &mut project.comm.signals {
-        if signal.compu_method.is_some_and(|method| methods.contains(&method)) {
+        if signal
+            .compu_method
+            .is_some_and(|method| methods.contains(&method))
+        {
             signal.unit = Some(display.clone());
         }
     }
@@ -688,21 +1044,18 @@ pub async fn save_compu_method(
             }
         }
     }
-    let id = request
-        .id
-        .map(CompuMethodId)
-        .unwrap_or_else(|| {
-            CompuMethodId(
-                project
-                    .comm
-                    .compu_methods
-                    .iter()
-                    .map(|method| method.id.get())
-                    .max()
-                    .unwrap_or(0)
-                    + 1,
-            )
-        });
+    let id = request.id.map(CompuMethodId).unwrap_or_else(|| {
+        CompuMethodId(
+            project
+                .comm
+                .compu_methods
+                .iter()
+                .map(|method| method.id.get())
+                .max()
+                .unwrap_or(0)
+                + 1,
+        )
+    });
     let method = CompuMethod {
         id,
         name,
@@ -712,13 +1065,24 @@ pub async fn save_compu_method(
         offset,
         values: values.clone(),
     };
-    match project.comm.compu_methods.iter_mut().find(|item| item.id == id) {
+    match project
+        .comm
+        .compu_methods
+        .iter_mut()
+        .find(|item| item.id == id)
+    {
         Some(item) => *item = method,
         None => project.comm.compu_methods.push(method),
     }
     let unit = request
         .unit
-        .and_then(|unit| project.comm.units.iter().find(|item| item.id == UnitId(unit)))
+        .and_then(|unit| {
+            project
+                .comm
+                .units
+                .iter()
+                .find(|item| item.id == UnitId(unit))
+        })
         .map(|unit| unit.display_name.clone());
     for signal in &mut project.comm.signals {
         if signal.compu_method == Some(id) {
@@ -758,7 +1122,10 @@ pub async fn delete_unit(
         ));
     }
     let before = project.clone();
-    project.comm.units.retain(|unit| unit.id.get() != request.id);
+    project
+        .comm
+        .units
+        .retain(|unit| unit.id.get() != request.id);
     state.remember(before).await;
     Ok(Json(state.snapshot(&project).await))
 }

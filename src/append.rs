@@ -32,6 +32,8 @@ pub struct AppendCounts {
     pub units: usize,
     pub compu_methods: usize,
     pub system_signals: usize,
+    pub socket_addresses: usize,
+    pub soad_bundles: usize,
 }
 
 impl AppendCounts {
@@ -46,6 +48,8 @@ impl AppendCounts {
             + self.units
             + self.compu_methods
             + self.system_signals
+            + self.socket_addresses
+            + self.soad_bundles
     }
 }
 
@@ -57,15 +61,23 @@ pub struct AppendReport {
 impl AppendReport {
     pub fn headline(&self) -> String {
         let counts = &self.counts;
+        let soad = if counts.socket_addresses > 0 || counts.soad_bundles > 0 {
+            format!(
+                " {} SocketAddress(es), {} SoAd bundle(s).",
+                counts.socket_addresses, counts.soad_bundles
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "Added {} object(s): {} ECU(s), {} network(s), {} frame(s), {} PDU(s), {} signal(s), {} group(s).",
+            "Added {} object(s): {} ECU(s), {} network(s), {} frame(s), {} PDU(s), {} signal(s), {} group(s).{soad}",
             counts.objects(),
             counts.ecus,
             counts.networks,
             counts.frames,
             counts.pdus,
             counts.signals,
-            counts.groups
+            counts.groups,
         )
     }
 }
@@ -150,7 +162,9 @@ pub fn append(project: &mut Project, imported: &Import) -> AppendReport {
     for kind in MAIN_KINDS {
         for fresh_id in ids_of(&imported.comm, kind) {
             let fresh_key = Key::new(kind, fresh_id);
-            let fresh_name = name_of(&imported.comm, fresh_key).unwrap_or_default().to_string();
+            let fresh_name = name_of(&imported.comm, fresh_key)
+                .unwrap_or_default()
+                .to_string();
             let path = imported
                 .provenance
                 .get(&fresh_key)
@@ -185,7 +199,9 @@ pub fn append(project: &mut Project, imported: &Import) -> AppendReport {
         if !is_new(&new_keys, Kind::Ecu, ecu.id.get()) {
             continue;
         }
-        let Some(current) = mapped.get(&fresh) else { continue };
+        let Some(current) = mapped.get(&fresh) else {
+            continue;
+        };
         project.comm.ecus.push(Ecu {
             id: EcuId(current.id),
             name: ecu.name.clone(),
@@ -198,7 +214,9 @@ pub fn append(project: &mut Project, imported: &Import) -> AppendReport {
         if !is_new(&new_keys, Kind::Network, network.id.get()) {
             continue;
         }
-        let Some(current) = mapped.get(&fresh) else { continue };
+        let Some(current) = mapped.get(&fresh) else {
+            continue;
+        };
         let mut copy = network.clone();
         copy.id = NetworkId(current.id);
         project.comm.networks.push(copy);
@@ -209,7 +227,9 @@ pub fn append(project: &mut Project, imported: &Import) -> AppendReport {
         if !is_new(&new_keys, Kind::Frame, frame.id.get()) {
             continue;
         }
-        let Some(current) = mapped.get(&fresh) else { continue };
+        let Some(current) = mapped.get(&fresh) else {
+            continue;
+        };
         let Some(network) = current_id(&mapped, Kind::Network, frame.network.get()) else {
             continue;
         };
@@ -224,7 +244,9 @@ pub fn append(project: &mut Project, imported: &Import) -> AppendReport {
         if !is_new(&new_keys, Kind::Pdu, pdu.id.get()) {
             continue;
         }
-        let Some(current) = mapped.get(&fresh) else { continue };
+        let Some(current) = mapped.get(&fresh) else {
+            continue;
+        };
         let mut copy = pdu.clone();
         copy.id = PduId(current.id);
         if let Some(selector) = &mut copy.selector {
@@ -268,7 +290,9 @@ pub fn append(project: &mut Project, imported: &Import) -> AppendReport {
         if !is_new(&new_keys, Kind::Signal, signal.id.get()) {
             continue;
         }
-        let Some(current) = mapped.get(&fresh) else { continue };
+        let Some(current) = mapped.get(&fresh) else {
+            continue;
+        };
         let mut copy = signal.clone();
         copy.id = IsignalId(current.id);
         copy.system_signal = signal.system_signal.and_then(|id| {
@@ -311,7 +335,9 @@ pub fn append(project: &mut Project, imported: &Import) -> AppendReport {
         if !is_new(&new_keys, Kind::SignalGroup, group.id.get()) {
             continue;
         }
-        let Some(current) = mapped.get(&fresh) else { continue };
+        let Some(current) = mapped.get(&fresh) else {
+            continue;
+        };
         project.comm.groups.push(SignalGroup {
             id: SignalGroupId(current.id),
             name: group.name.clone(),
@@ -319,6 +345,7 @@ pub fn append(project: &mut Project, imported: &Import) -> AppendReport {
         report.counts.groups += 1;
     }
 
+    merge_soad(project, imported, &mapped, &mut report);
     append_associations(project, imported, &mapped, &new_keys);
 
     for (fresh, current) in &mapped {
@@ -341,6 +368,79 @@ pub fn append(project: &mut Project, imported: &Import) -> AppendReport {
     report
 }
 
+/// SocketAddress and SoAd bundles reference objects by id, so their references
+/// are remapped onto the current matrix the same way frames and PDUs are.
+fn merge_soad(
+    project: &mut Project,
+    imported: &Import,
+    mapped: &HashMap<Key, Key>,
+    report: &mut AppendReport,
+) {
+    let mut sockets: HashMap<SocketAddressId, SocketAddressId> = HashMap::new();
+    let mut next_socket = next_id(project.comm.socket_addresses.iter(), |socket| {
+        socket.id.get()
+    });
+    for socket in &imported.comm.socket_addresses {
+        if let Some(existing) = project
+            .comm
+            .socket_addresses
+            .iter()
+            .find(|item| item.name == socket.name)
+        {
+            sockets.insert(socket.id, existing.id);
+            continue;
+        }
+        let id = SocketAddressId(next_socket);
+        next_socket += 1;
+        let mut copy = socket.clone();
+        copy.id = id;
+        copy.network = socket
+            .network
+            .and_then(|id| current_id(mapped, Kind::Network, id.get()).map(NetworkId));
+        copy.ecu = socket
+            .ecu
+            .and_then(|id| current_id(mapped, Kind::Ecu, id.get()).map(EcuId));
+        project.comm.socket_addresses.push(copy);
+        sockets.insert(socket.id, id);
+        report.counts.socket_addresses += 1;
+    }
+
+    let mut next_bundle = next_id(project.comm.soad_bundles.iter(), |bundle| bundle.id.get());
+    for bundle in &imported.comm.soad_bundles {
+        if project
+            .comm
+            .soad_bundles
+            .iter()
+            .any(|item| item.name == bundle.name)
+        {
+            continue;
+        }
+        let id = SoAdBundleId(next_bundle);
+        next_bundle += 1;
+        let mut routes = vec![];
+        for route in &bundle.pdus {
+            let Some(pdu) = current_id(mapped, Kind::Pdu, route.pdu.get()) else {
+                continue;
+            };
+            let mut copy = route.clone();
+            copy.pdu = PduId(pdu);
+            routes.push(copy);
+        }
+        project.comm.soad_bundles.push(SoAdBundle {
+            id,
+            name: bundle.name.clone(),
+            network: bundle
+                .network
+                .and_then(|id| current_id(mapped, Kind::Network, id.get()).map(NetworkId)),
+            vlan_id: bundle.vlan_id,
+            client: bundle.client.and_then(|id| sockets.get(&id).copied()),
+            server: bundle.server.and_then(|id| sockets.get(&id).copied()),
+            pdus: routes,
+        });
+        report.counts.soad_bundles += 1;
+    }
+}
+
 fn merge_catalogs(project: &mut Project, imported: &Import, report: &mut AppendReport) {
     let mut unit_map: HashMap<UnitId, UnitId> = HashMap::new();
     let mut next_unit = next_id(project.comm.units.iter(), |unit| unit.id.get());
@@ -360,10 +460,7 @@ fn merge_catalogs(project: &mut Project, imported: &Import, report: &mut AppendR
         report.counts.units += 1;
     }
 
-    let mut next_compu = next_id(
-        project.comm.compu_methods.iter(),
-        |method| method.id.get(),
-    );
+    let mut next_compu = next_id(project.comm.compu_methods.iter(), |method| method.id.get());
     for method in &imported.comm.compu_methods {
         if project
             .comm
@@ -400,10 +497,7 @@ fn merge_catalogs(project: &mut Project, imported: &Import, report: &mut AppendR
         report.counts.base_types += 1;
     }
 
-    let mut next_system = next_id(
-        project.comm.system_signals.iter(),
-        |system| system.id.get(),
-    );
+    let mut next_system = next_id(project.comm.system_signals.iter(), |system| system.id.get());
     for system in &imported.comm.system_signals {
         if project.comm.system_signal_by_name(&system.name).is_some() {
             continue;
@@ -471,10 +565,7 @@ fn append_associations(
     mapped: &HashMap<Key, Key>,
     new_keys: &HashSet<Key>,
 ) {
-    let mut mapping_id = next_id(
-        project.comm.frame_pdu_mappings.iter(),
-        |item| item.id.get(),
-    );
+    let mut mapping_id = next_id(project.comm.frame_pdu_mappings.iter(), |item| item.id.get());
     for mapping in &imported.comm.frame_pdu_mappings {
         let (Some(frame), Some(pdu)) = (
             current_id(mapped, Kind::Frame, mapping.frame.get()),
@@ -505,10 +596,9 @@ fn append_associations(
         mapping_id += 1;
     }
 
-    let mut signal_mapping_id = next_id(
-        project.comm.isignal_pdu_mappings.iter(),
-        |item| item.id.get(),
-    );
+    let mut signal_mapping_id = next_id(project.comm.isignal_pdu_mappings.iter(), |item| {
+        item.id.get()
+    });
     for mapping in &imported.comm.isignal_pdu_mappings {
         let (Some(signal), Some(pdu)) = (
             current_id(mapped, Kind::Signal, mapping.isignal.get()),
@@ -540,10 +630,9 @@ fn append_associations(
         signal_mapping_id += 1;
     }
 
-    let mut contained_id = next_id(
-        project.comm.contained_pdu_mappings.iter(),
-        |item| item.id.get(),
-    );
+    let mut contained_id = next_id(project.comm.contained_pdu_mappings.iter(), |item| {
+        item.id.get()
+    });
     for mapping in &imported.comm.contained_pdu_mappings {
         let (Some(container), Some(pdu)) = (
             current_id(mapped, Kind::Pdu, mapping.container.get()),
@@ -564,20 +653,22 @@ fn append_associations(
         {
             continue;
         }
-        project.comm.contained_pdu_mappings.push(ContainedPduMapping {
-            id: ContainedPduMappingId(contained_id),
-            container: PduId(container),
-            pdu: PduId(pdu),
-            header_id: mapping.header_id,
-            offset: mapping.offset,
-        });
+        project
+            .comm
+            .contained_pdu_mappings
+            .push(ContainedPduMapping {
+                id: ContainedPduMappingId(contained_id),
+                container: PduId(container),
+                pdu: PduId(pdu),
+                header_id: mapping.header_id,
+                offset: mapping.offset,
+            });
         contained_id += 1;
     }
 
-    let mut mux_id = next_id(
-        project.comm.multiplexed_pdu_parts.iter(),
-        |item| item.id.get(),
-    );
+    let mut mux_id = next_id(project.comm.multiplexed_pdu_parts.iter(), |item| {
+        item.id.get()
+    });
     for part in &imported.comm.multiplexed_pdu_parts {
         let (Some(parent), Some(child)) = (
             current_id(mapped, Kind::Pdu, part.pdu.get()),
@@ -608,10 +699,9 @@ fn append_associations(
         mux_id += 1;
     }
 
-    let mut secured_id = next_id(
-        project.comm.secured_pdu_payloads.iter(),
-        |item| item.id.get(),
-    );
+    let mut secured_id = next_id(project.comm.secured_pdu_payloads.iter(), |item| {
+        item.id.get()
+    });
     for payload in &imported.comm.secured_pdu_payloads {
         let (Some(secured), Some(pdu)) = (
             current_id(mapped, Kind::Pdu, payload.secured.get()),
@@ -637,10 +727,9 @@ fn append_associations(
         secured_id += 1;
     }
 
-    let mut network_relation_id = next_id(
-        project.comm.ecu_network_relations.iter(),
-        |item| item.id.get(),
-    );
+    let mut network_relation_id = next_id(project.comm.ecu_network_relations.iter(), |item| {
+        item.id.get()
+    });
     for relation in &imported.comm.ecu_network_relations {
         let (Some(ecu), Some(network)) = (
             current_id(mapped, Kind::Ecu, relation.ecu.get()),
@@ -671,10 +760,9 @@ fn append_associations(
         network_relation_id += 1;
     }
 
-    let mut vlan_id = next_id(
-        project.comm.ecu_vlan_memberships.iter(),
-        |item| item.id.get(),
-    );
+    let mut vlan_id = next_id(project.comm.ecu_vlan_memberships.iter(), |item| {
+        item.id.get()
+    });
     for membership in &imported.comm.ecu_vlan_memberships {
         let (Some(ecu), Some(network)) = (
             current_id(mapped, Kind::Ecu, membership.ecu.get()),
@@ -701,10 +789,9 @@ fn append_associations(
         vlan_id += 1;
     }
 
-    let mut frame_relation_id = next_id(
-        project.comm.frame_ecu_relations.iter(),
-        |item| item.id.get(),
-    );
+    let mut frame_relation_id = next_id(project.comm.frame_ecu_relations.iter(), |item| {
+        item.id.get()
+    });
     for relation in &imported.comm.frame_ecu_relations {
         let (Some(frame), Some(ecu)) = (
             current_id(mapped, Kind::Frame, relation.frame.get()),
@@ -731,10 +818,7 @@ fn append_associations(
         frame_relation_id += 1;
     }
 
-    let mut pdu_relation_id = next_id(
-        project.comm.pdu_ecu_relations.iter(),
-        |item| item.id.get(),
-    );
+    let mut pdu_relation_id = next_id(project.comm.pdu_ecu_relations.iter(), |item| item.id.get());
     for relation in &imported.comm.pdu_ecu_relations {
         let (Some(pdu), Some(ecu)) = (
             current_id(mapped, Kind::Pdu, relation.pdu.get()),
@@ -761,10 +845,9 @@ fn append_associations(
         pdu_relation_id += 1;
     }
 
-    let mut signal_relation_id = next_id(
-        project.comm.signal_ecu_relations.iter(),
-        |item| item.id.get(),
-    );
+    let mut signal_relation_id = next_id(project.comm.signal_ecu_relations.iter(), |item| {
+        item.id.get()
+    });
     for relation in &imported.comm.signal_ecu_relations {
         let (Some(signal), Some(ecu)) = (
             current_id(mapped, Kind::Signal, relation.isignal.get()),
@@ -777,9 +860,12 @@ fn append_associations(
         {
             continue;
         }
-        if project.comm.signal_ecu_relations.iter().any(|item| {
-            item.isignal.get() == signal && item.ecu.get() == ecu
-        }) {
+        if project
+            .comm
+            .signal_ecu_relations
+            .iter()
+            .any(|item| item.isignal.get() == signal && item.ecu.get() == ecu)
+        {
             continue;
         }
         project.comm.signal_ecu_relations.push(SignalEcuRelation {
@@ -790,10 +876,9 @@ fn append_associations(
         signal_relation_id += 1;
     }
 
-    let mut group_relation_id = next_id(
-        project.comm.signal_group_ecu_relations.iter(),
-        |item| item.id.get(),
-    );
+    let mut group_relation_id = next_id(project.comm.signal_group_ecu_relations.iter(), |item| {
+        item.id.get()
+    });
     for relation in &imported.comm.signal_group_ecu_relations {
         let (Some(group), Some(ecu)) = (
             current_id(mapped, Kind::SignalGroup, relation.group.get()),
@@ -806,23 +891,28 @@ fn append_associations(
         {
             continue;
         }
-        if project.comm.signal_group_ecu_relations.iter().any(|item| {
-            item.group.get() == group && item.ecu.get() == ecu
-        }) {
+        if project
+            .comm
+            .signal_group_ecu_relations
+            .iter()
+            .any(|item| item.group.get() == group && item.ecu.get() == ecu)
+        {
             continue;
         }
-        project.comm.signal_group_ecu_relations.push(SignalGroupEcuRelation {
-            id: SignalGroupEcuRelationId(group_relation_id),
-            group: SignalGroupId(group),
-            ecu: EcuId(ecu),
-        });
+        project
+            .comm
+            .signal_group_ecu_relations
+            .push(SignalGroupEcuRelation {
+                id: SignalGroupEcuRelationId(group_relation_id),
+                group: SignalGroupId(group),
+                ecu: EcuId(ecu),
+            });
         group_relation_id += 1;
     }
 
-    let mut member_id = next_id(
-        project.comm.signal_group_members.iter(),
-        |item| item.id.get(),
-    );
+    let mut member_id = next_id(project.comm.signal_group_members.iter(), |item| {
+        item.id.get()
+    });
     for member in &imported.comm.signal_group_members {
         let (Some(group), Some(signal)) = (
             current_id(mapped, Kind::SignalGroup, member.group.get()),

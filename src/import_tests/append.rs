@@ -108,6 +108,83 @@ pub(crate) const SECOND: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 </AUTOSAR>
 "#;
 
+pub(crate) const SOAD: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<AUTOSAR xmlns="http://autosar.org/schema/r4.0">
+  <AR-PACKAGES>
+    <AR-PACKAGE><SHORT-NAME>ClusterEth</SHORT-NAME><ELEMENTS>
+      <ETHERNET-CLUSTER><SHORT-NAME>EthB</SHORT-NAME>
+        <ETHERNET-CLUSTER-VARIANTS><ETHERNET-CLUSTER-CONDITIONAL>
+          <PHYSICAL-CHANNELS><ETHERNET-PHYSICAL-CHANNEL>
+            <SHORT-NAME>Ch4</SHORT-NAME>
+            <VLAN-CONFIG><VLAN-IDENTIFIER>4</VLAN-IDENTIFIER></VLAN-CONFIG>
+            <PDU-TRIGGERINGS>
+              <PDU-TRIGGERING><SHORT-NAME>T</SHORT-NAME>
+                <I-PDU-REF DEST="I-SIGNAL-I-PDU">/Pdus/PduA</I-PDU-REF>
+              </PDU-TRIGGERING>
+            </PDU-TRIGGERINGS>
+            <NETWORK-ENDPOINTS>
+              <NETWORK-ENDPOINT><SHORT-NAME>clientNep</SHORT-NAME>
+                <NETWORK-ENDPOINT-ADDRESSES><IPV-4-CONFIGURATION>
+                  <IPV-4-ADDRESS>10.1.0.1</IPV-4-ADDRESS>
+                </IPV-4-CONFIGURATION></NETWORK-ENDPOINT-ADDRESSES>
+              </NETWORK-ENDPOINT>
+              <NETWORK-ENDPOINT><SHORT-NAME>serverNep</SHORT-NAME>
+                <NETWORK-ENDPOINT-ADDRESSES><IPV-4-CONFIGURATION>
+                  <IPV-4-ADDRESS>10.1.0.2</IPV-4-ADDRESS>
+                </IPV-4-CONFIGURATION></NETWORK-ENDPOINT-ADDRESSES>
+              </NETWORK-ENDPOINT>
+            </NETWORK-ENDPOINTS>
+            <SO-AD-CONFIG>
+              <CONNECTION-BUNDLES>
+                <SOCKET-CONNECTION-BUNDLE><SHORT-NAME>B1</SHORT-NAME>
+                  <BUNDLED-CONNECTIONS><SOCKET-CONNECTION>
+                    <CLIENT-PORT-REF DEST="SOCKET-ADDRESS">/ClusterEth/EthB/Ch4/clientSock</CLIENT-PORT-REF>
+                  </SOCKET-CONNECTION></BUNDLED-CONNECTIONS>
+                  <PDUS>
+                    <SOCKET-CONNECTION-IPDU-IDENTIFIER>
+                      <HEADER-ID>7</HEADER-ID>
+                      <PDU-TRIGGERING-REF DEST="PDU-TRIGGERING">/ClusterEth/EthB/Ch4/T</PDU-TRIGGERING-REF>
+                      <ROUTING-GROUP-REFS>
+                        <ROUTING-GROUP-REF DEST="SO-AD-ROUTING-GROUP">/Groups/G</ROUTING-GROUP-REF>
+                      </ROUTING-GROUP-REFS>
+                    </SOCKET-CONNECTION-IPDU-IDENTIFIER>
+                  </PDUS>
+                  <SERVER-PORT-REF DEST="SOCKET-ADDRESS">/ClusterEth/EthB/Ch4/serverSock</SERVER-PORT-REF>
+                </SOCKET-CONNECTION-BUNDLE>
+              </CONNECTION-BUNDLES>
+              <SOCKET-ADDRESSS>
+                <SOCKET-ADDRESS><SHORT-NAME>clientSock</SHORT-NAME>
+                  <APPLICATION-ENDPOINT><SHORT-NAME>clientAep</SHORT-NAME>
+                    <NETWORK-ENDPOINT-REF DEST="NETWORK-ENDPOINT">/ClusterEth/EthB/Ch4/clientNep</NETWORK-ENDPOINT-REF>
+                    <TP-CONFIGURATION><UDP-TP><UDP-TP-PORT><PORT-NUMBER>40000</PORT-NUMBER></UDP-TP-PORT></UDP-TP></TP-CONFIGURATION>
+                  </APPLICATION-ENDPOINT>
+                  <CONNECTOR-REF DEST="ETHERNET-COMMUNICATION-CONNECTOR">/ECUs/Cam/eth</CONNECTOR-REF>
+                </SOCKET-ADDRESS>
+                <SOCKET-ADDRESS><SHORT-NAME>serverSock</SHORT-NAME>
+                  <APPLICATION-ENDPOINT><SHORT-NAME>serverAep</SHORT-NAME>
+                    <NETWORK-ENDPOINT-REF DEST="NETWORK-ENDPOINT">/ClusterEth/EthB/Ch4/serverNep</NETWORK-ENDPOINT-REF>
+                    <TP-CONFIGURATION><TCP-TP><TCP-TP-PORT><PORT-NUMBER>40001</PORT-NUMBER></TCP-TP-PORT></TCP-TP></TP-CONFIGURATION>
+                  </APPLICATION-ENDPOINT>
+                  <CONNECTOR-REF DEST="ETHERNET-COMMUNICATION-CONNECTOR">/ECUs/Cam/eth</CONNECTOR-REF>
+                </SOCKET-ADDRESS>
+              </SOCKET-ADDRESSS>
+            </SO-AD-CONFIG>
+          </ETHERNET-PHYSICAL-CHANNEL></PHYSICAL-CHANNELS>
+        </ETHERNET-CLUSTER-CONDITIONAL></ETHERNET-CLUSTER-VARIANTS>
+      </ETHERNET-CLUSTER>
+    </ELEMENTS></AR-PACKAGE>
+    <AR-PACKAGE><SHORT-NAME>ECUs</SHORT-NAME><ELEMENTS>
+      <ECU-INSTANCE><SHORT-NAME>Cam</SHORT-NAME>
+        <COMM-CONTROLLERS><ETHERNET-COMMUNICATION-CONTROLLER>
+          <SHORT-NAME>camEth</SHORT-NAME>
+          <MAC-UNICAST-ADDRESS>02:00:00:00:00:0A</MAC-UNICAST-ADDRESS>
+        </ETHERNET-COMMUNICATION-CONTROLLER></COMM-CONTROLLERS>
+      </ECU-INSTANCE>
+    </ELEMENTS></AR-PACKAGE>
+  </AR-PACKAGES>
+</AUTOSAR>
+"#;
+
 fn combined() -> crate::arxml::Import {
     parse_all(&[
         ("comfort.arxml".to_string(), FIRST.to_string()),
@@ -149,10 +226,19 @@ fn appending_keeps_current_objects_and_adds_the_new_ones() {
     assert_eq!(report.counts.signals, 1, "only SignalB is new");
 
     assert!(
-        project.comm.pdu(pdu_a).is_some_and(|pdu| pdu.name == "PduARenamed"),
+        project
+            .comm
+            .pdu(pdu_a)
+            .is_some_and(|pdu| pdu.name == "PduARenamed"),
         "the rename survives"
     );
-    assert!(project.comm.signals.iter().any(|signal| signal.name == "SignalB"));
+    assert!(
+        project
+            .comm
+            .signals
+            .iter()
+            .any(|signal| signal.name == "SignalB")
+    );
     let pdu_b = project
         .comm
         .pdus
@@ -184,7 +270,12 @@ fn appending_keeps_current_objects_and_adds_the_new_ones() {
     assert_eq!(project.comm.frame_pdu_id(frame_b.id), Some(pdu_b.id));
 
     let pdu_a_senders = project.comm.pdu_senders(pdu_a);
-    assert!(pdu_a_senders.iter().any(|ecu| project.comm.ecu(*ecu).is_some_and(|item| item.name == "EcuB")));
+    assert!(pdu_a_senders.iter().any(|ecu| {
+        project
+            .comm
+            .ecu(*ecu)
+            .is_some_and(|item| item.name == "EcuB")
+    }));
 
     let appended_ecu = project
         .comm
@@ -197,10 +288,78 @@ fn appending_keeps_current_objects_and_adds_the_new_ones() {
             .comm
             .networks_of_ecu(appended_ecu.id)
             .iter()
-            .any(|network| project.comm.network(*network).is_some_and(|item| item.name == "CanB"))
+            .any(|network| project
+                .comm
+                .network(*network)
+                .is_some_and(|item| item.name == "CanB"))
     );
     assert_eq!(project.rules.interface_prefix, rules.interface_prefix);
     assert!(project.dirty);
+}
+
+#[test]
+fn appending_carries_socket_addresses_and_soad_routes_onto_current_ids() {
+    let imported = parse_all(&[
+        ("comfort.arxml".to_string(), FIRST.to_string()),
+        ("soad.arxml".to_string(), SOAD.to_string()),
+    ])
+    .expect("read the first file and the SoAd extract");
+    let mut project = first_project();
+    let report = append::append(&mut project, &imported);
+    assert_eq!(report.counts.socket_addresses, 2);
+    assert_eq!(report.counts.soad_bundles, 1);
+
+    let pdu_a = project
+        .comm
+        .pdus
+        .iter()
+        .find(|pdu| pdu.name == "PduA")
+        .expect("PduA")
+        .id;
+    let eth = project
+        .comm
+        .networks
+        .iter()
+        .find(|network| network.name == "EthB")
+        .expect("EthB")
+        .id;
+    let cam = project
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "Cam")
+        .expect("Cam")
+        .id;
+    let client = project
+        .comm
+        .socket_addresses
+        .iter()
+        .find(|socket| socket.name == "clientSock")
+        .expect("clientSock");
+    assert_eq!(client.network, Some(eth));
+    assert_eq!(client.ecu, Some(cam));
+    assert_eq!(client.vlan_id, Some(4));
+    assert_eq!(client.port, Some(40000));
+    let server = project
+        .comm
+        .socket_addresses
+        .iter()
+        .find(|socket| socket.name == "serverSock")
+        .expect("serverSock");
+    let bundle = project
+        .comm
+        .soad_bundles
+        .iter()
+        .find(|bundle| bundle.name == "B1")
+        .expect("B1");
+    assert_eq!(bundle.network, Some(eth));
+    assert_eq!(bundle.vlan_id, Some(4));
+    assert_eq!(bundle.client, Some(client.id));
+    assert_eq!(bundle.server, Some(server.id));
+    assert_eq!(bundle.pdus.len(), 1);
+    assert_eq!(bundle.pdus[0].pdu, pdu_a);
+    assert_eq!(bundle.pdus[0].header_id, Some(7));
+    assert_eq!(bundle.pdus[0].routing_groups, vec!["/Groups/G".to_string()]);
 }
 
 #[test]
@@ -272,8 +431,18 @@ fn a_source_object_deleted_here_is_not_brought_back() {
 
     append::append(&mut project, &combined());
     assert!(
-        !project.comm.frames.iter().any(|frame| frame.name == "FrameA"),
+        !project
+            .comm
+            .frames
+            .iter()
+            .any(|frame| frame.name == "FrameA"),
         "the deleted source object stays deleted"
     );
-    assert!(project.comm.frames.iter().any(|frame| frame.name == "FrameB"));
+    assert!(
+        project
+            .comm
+            .frames
+            .iter()
+            .any(|frame| frame.name == "FrameB")
+    );
 }

@@ -11,6 +11,7 @@
 
 mod append;
 mod arxml;
+mod dbc_export;
 mod dbc_import;
 #[cfg(test)]
 mod dbc_import_tests;
@@ -21,13 +22,19 @@ mod import;
 #[cfg(test)]
 mod import_tests;
 mod matrix;
+mod matrix_write;
 #[cfg(test)]
 mod matrix_write_tests;
-mod matrix_write;
 mod mock;
 mod model;
 mod project;
+mod scope;
 mod server;
+mod supplier_add;
+#[cfg(test)]
+mod supplier_add_tests;
+mod supplier_diff;
+mod supplier_merge;
 
 use std::io::Write as _;
 
@@ -67,6 +74,33 @@ async fn main() {
             std::process::exit(2);
         }
         std::process::exit(export_check(std::path::Path::new(out), &files));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--export-dbc") {
+        let Some(out) = args.get(index + 1) else {
+            eprintln!("--export-dbc needs <out.dbc>, then [--network <name>] and the matrix files");
+            std::process::exit(2);
+        };
+        let mut network: Option<String> = None;
+        let mut files = vec![];
+        let mut cursor = index + 2;
+        while cursor < args.len() {
+            if args[cursor] == "--network" {
+                network = args.get(cursor + 1).cloned();
+                cursor += 2;
+            } else {
+                files.push(args[cursor].clone());
+                cursor += 1;
+            }
+        }
+        if files.is_empty() {
+            eprintln!("--export-dbc needs at least one matrix file");
+            std::process::exit(2);
+        }
+        std::process::exit(export_dbc_check(
+            std::path::Path::new(out),
+            &files,
+            network.as_deref(),
+        ));
     }
     if let Some(index) = args.iter().position(|arg| arg == "--write-matrix") {
         let Some(out) = args.get(index + 1) else {
@@ -125,7 +159,8 @@ fn read_entries(files: &[String]) -> Result<Vec<(String, String)>, String> {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| file.clone());
-        let bytes = std::fs::read(path).map_err(|error| format!("Could not read {name}: {error}"))?;
+        let bytes =
+            std::fs::read(path).map_err(|error| format!("Could not read {name}: {error}"))?;
         let text = if crate::import::is_dbc_path(path) {
             crate::dbc_import::decode(&bytes, &name)?.0.into_owned()
         } else {
@@ -170,6 +205,98 @@ fn export_check(out_path: &std::path::Path, files: &[String]) -> i32 {
     project.comm = import.comm;
     project.diagnostics = import.diagnostics;
     write_export(&mut project, out_path)
+}
+
+/// Headless DBC write: read a matrix and write one CAN/CAN FD network.
+fn export_dbc_check(out_path: &std::path::Path, files: &[String], network: Option<&str>) -> i32 {
+    let entries = match read_entries(files) {
+        Ok(entries) => entries,
+        Err(error) => {
+            println!("READ FAILED: {error}");
+            return 1;
+        }
+    };
+    let import = match crate::import::parse_entries(&entries) {
+        Ok(import) => import,
+        Err(error) => {
+            println!("READ FAILED: {error}");
+            return 1;
+        }
+    };
+    let mut project = model::Project::default();
+    project.name = import
+        .files
+        .first()
+        .map(|file| file.trim_end_matches(".arxml").to_string())
+        .unwrap_or_else(|| "matrix".into());
+    project.source_file = Some(import.files.join(" + "));
+    project.source_paths = files.iter().map(std::path::PathBuf::from).collect();
+    project.source_stamps = import.stamps.clone();
+    project.provenance = import.provenance;
+    project.mock = false;
+    project.comm = import.comm;
+    project.diagnostics = import.diagnostics;
+
+    let can_networks: Vec<&model::Network> = project
+        .comm
+        .networks
+        .iter()
+        .filter(|network| network.medium.eq_ignore_ascii_case("CAN"))
+        .collect();
+    let chosen = match network {
+        Some(name) => can_networks
+            .iter()
+            .find(|candidate| candidate.name.eq_ignore_ascii_case(name))
+            .copied(),
+        None if can_networks.len() == 1 => can_networks.first().copied(),
+        None => {
+            let names = can_networks
+                .iter()
+                .map(|network| network.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if names.is_empty() {
+                println!("No CAN network in the matrix.");
+            } else {
+                println!(
+                    "The matrix has multiple CAN networks ({names}); choose one with --network <name>."
+                );
+            }
+            return 2;
+        }
+    };
+    let Some(chosen) = chosen else {
+        println!(
+            "No CAN network named {}; available: {}",
+            network.unwrap_or(""),
+            can_networks
+                .iter()
+                .map(|network| network.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        return 2;
+    };
+    let (text, report) = dbc_export::dbc(&project, Some(chosen.id));
+    println!("{}", report.headline());
+    for line in &report.lines {
+        println!(
+            "  {} {}: {} — {}",
+            line.kind.label(),
+            line.code,
+            line.subject,
+            line.reason
+        );
+    }
+    if text.is_empty() || report.blocked() {
+        return 1;
+    }
+    if let Err(error) = std::fs::write(out_path, text) {
+        println!("Could not write {}: {error}", out_path.display());
+        return 1;
+    }
+    println!("Wrote {}", out_path.display());
+    0
 }
 
 /// Headless matrix write: read a matrix, write the in-memory model as a new
@@ -256,7 +383,11 @@ fn write_matrix_check(out_path: &std::path::Path, files: &[String]) -> i32 {
                 back.comm.ecus.len(),
                 back.comm.networks.len()
             );
-            if problems.is_empty() && errors == 0 { 0 } else { 1 }
+            if problems.is_empty() && errors == 0 {
+                0
+            } else {
+                1
+            }
         }
         Err(error) => {
             println!("READ BACK FAILED: {error}");

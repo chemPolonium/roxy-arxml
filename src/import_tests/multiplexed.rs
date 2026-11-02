@@ -1,7 +1,7 @@
 //! Multiplexed-I-PDU import, display aggregation and write-back.
 
 use super::read;
-use crate::matrix::{self, MultiplexedPartEdit, MatrixEdit};
+use crate::matrix::{self, MatrixEdit, MultiplexedPartEdit};
 use crate::model::{self, Key, Kind, PduKind, Project};
 
 const MATRIX: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -133,9 +133,10 @@ fn a_multiplexed_pdu_reads_its_parts_and_selector() {
         .multiplexed_parts(mux.id)
         .into_iter()
         .filter_map(|part| {
-            import.comm.pdu(part.part).map(|pdu| {
-                (part.selector_code, part.initial, pdu.name.as_str())
-            })
+            import
+                .comm
+                .pdu(part.part)
+                .map(|pdu| (part.selector_code, part.initial, pdu.name.as_str()))
         })
         .collect();
     assert_eq!(
@@ -172,7 +173,11 @@ fn a_multiplexed_pdu_reads_its_parts_and_selector() {
         .filter_map(|id| import.comm.ecu(id))
         .map(|ecu| ecu.name.as_str())
         .collect();
-    assert_eq!(senders, ["SenderEcu"], "the child inherits the parent sender");
+    assert_eq!(
+        senders,
+        ["SenderEcu"],
+        "the child inherits the parent sender"
+    );
 }
 
 #[test]
@@ -220,10 +225,18 @@ fn every_multiplexed_variant_generates_with_a_selector_note() {
                     .collect::<Vec<_>>()
             )
         });
-    assert!(note.reason.contains("selector = Selector"), "{}", note.reason);
+    assert!(
+        note.reason.contains("selector = Selector"),
+        "{}",
+        note.reason
+    );
     assert!(note.reason.contains("m0"), "{}", note.reason);
     assert!(note.reason.contains("m1"), "{}", note.reason);
-    assert!(note.reason.contains("static = StaticSig"), "{}", note.reason);
+    assert!(
+        note.reason.contains("static = StaticSig"),
+        "{}",
+        note.reason
+    );
     assert_eq!(
         project.model.elements.len(),
         4,
@@ -385,7 +398,10 @@ fn a_multiplexed_pdu_survives_a_matrix_write_and_read() {
     let back = crate::arxml::parse_all(&[("written.arxml".to_string(), text)])
         .expect("read the written file");
     assert!(
-        !back.diagnostics.iter().any(|item| item.severity == model::Severity::Error),
+        !back
+            .diagnostics
+            .iter()
+            .any(|item| item.severity == model::Severity::Error),
         "{:?}",
         back.diagnostics
             .iter()

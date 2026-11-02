@@ -433,6 +433,20 @@ pub fn repair(project: &mut Project) -> Vec<String> {
     comm.system_signals
         .retain(|system| used_systems.contains(&system.id));
 
+    let gateway_before = comm.gateway_routes.len();
+    comm.gateway_routes.retain(|route| {
+        ecu_ids.contains(&route.gateway)
+            && network_ids.contains(&route.source_network)
+            && network_ids.contains(&route.target_network)
+            && pdu_ids.contains(&route.source_pdu)
+            && pdu_ids.contains(&route.target_pdu)
+    });
+    if comm.gateway_routes.len() != gateway_before {
+        notes.push(
+            "a gateway route no longer pointed at an ECU, network or PDU, so it was dropped".into(),
+        );
+    }
+
     project
         .rules
         .excluded_pdus
@@ -698,9 +712,16 @@ pub fn set_pdu_ecus(project: &mut Project, pdu: u32, sender: u32, receivers: &[u
 }
 
 mod edit;
+mod gateway;
+mod soad;
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 pub use edit::{ContainedPduEdit, EcuVlanConfigEdit, MultiplexedPartEdit, SecuredPduEdit};
 pub use edit::{MatrixEdit, apply_edit, create};
+pub use gateway::{GatewayEdit, delete_gateway, save_gateway};
+pub use soad::{
+    SoAdBundleEdit, SoAdRouteEdit, SoAdSocketEdit, delete_bundle, delete_routing_group,
+    delete_socket, rename_routing_group, save_bundle, save_socket,
+};

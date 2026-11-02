@@ -38,9 +38,7 @@ pub fn parse_entries(entries: &[(String, String)]) -> Result<Import, String> {
     }
     let dbc = entries
         .iter()
-        .filter(|(name, text)| {
-            is_dbc_path(Path::new(name)) || looks_like_dbc(name, text)
-        })
+        .filter(|(name, text)| is_dbc_path(Path::new(name)) || looks_like_dbc(name, text))
         .count();
     if dbc == 0 {
         return arxml::parse_all(entries);
@@ -61,5 +59,8 @@ fn looks_like_dbc(name: &str, text: &str) -> bool {
         return true;
     }
     let text = text.trim_start_matches('\u{feff}').trim_start();
-    !text.starts_with('<') && text.lines().any(|line| line.trim_start().starts_with("BO_ "))
+    !text.starts_with('<')
+        && text
+            .lines()
+            .any(|line| line.trim_start().starts_with("BO_ "))
 }

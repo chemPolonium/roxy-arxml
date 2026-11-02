@@ -221,9 +221,7 @@ fn a_range_problem_is_named_once_across_validation_and_generation() {
     let warnings: Vec<&Diagnostic> = project
         .diagnostics
         .iter()
-        .filter(|diagnostic| {
-            diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)
-        })
+        .filter(|diagnostic| diagnostic.code == "RXA-1149" && diagnostic.object == Some(key))
         .collect();
     assert_eq!(warnings.len(), 1, "{warnings:#?}");
     assert_eq!(warnings[0].phase, Phase::Validation);
@@ -242,9 +240,7 @@ fn a_range_problem_is_named_once_across_validation_and_generation() {
     let warnings = project
         .diagnostics
         .iter()
-        .filter(|diagnostic| {
-            diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)
-        })
+        .filter(|diagnostic| diagnostic.code == "RXA-1149" && diagnostic.object == Some(key))
         .count();
     assert_eq!(warnings, 1, "the Problems list must not repeat the row");
 }
@@ -280,9 +276,7 @@ fn generation_flags_a_range_that_no_earlier_phase_reported() {
     let warnings: Vec<&Diagnostic> = project
         .diagnostics
         .iter()
-        .filter(|diagnostic| {
-            diagnostic.code == "RXA-1149" && diagnostic.object == Some(key)
-        })
+        .filter(|diagnostic| diagnostic.code == "RXA-1149" && diagnostic.object == Some(key))
         .collect();
     assert_eq!(warnings.len(), 1, "{warnings:#?}");
     assert_eq!(warnings[0].phase, Phase::Generation);

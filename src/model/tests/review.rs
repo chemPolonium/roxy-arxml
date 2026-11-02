@@ -29,6 +29,46 @@ fn validation_does_not_repeat_what_the_report_already_explained() {
     );
 }
 
+#[test]
+fn sharing_by_encoding_reuses_one_application_type() {
+    let mut project = sample();
+    project.rules.data_type_sharing = DataTypeSharing::PerEncoding;
+    let (model, report) = plan_generation(&project);
+    assert!(
+        model.types.len() < model.elements.len(),
+        "sharing must reduce the type count"
+    );
+    let left = model
+        .elements
+        .iter()
+        .find(|element| {
+            element
+                .source_signal
+                .and_then(|id| project.comm.signal(id))
+                .is_some_and(|signal| signal.name == "WheelSpeedFrontLeft")
+        })
+        .expect("WheelSpeedFrontLeft");
+    let right = model
+        .elements
+        .iter()
+        .find(|element| {
+            element
+                .source_signal
+                .and_then(|id| project.comm.signal(id))
+                .is_some_and(|signal| signal.name == "WheelSpeedFrontRight")
+        })
+        .expect("WheelSpeedFrontRight");
+    assert_eq!(left.data_type, right.data_type);
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| { line.code == "RXA-2213" && line.reason.contains("share") }),
+        "{:?}",
+        report.lines
+    );
+}
+
 /// Every data element owns an ApplicationDataType, under either mapping rule.
 /// The type still carries the element's scaling, unit and text table, so making
 /// it independent cannot drop the encoding.
@@ -339,9 +379,9 @@ fn answering_a_warning_leaves_no_warning() {
     );
 }
 
-/// A frame is what actually carries the signals, so one interface per frame is
-/// the choice a new project starts on: the same signal name in two frames of one
-/// ECU is two data elements, not a collision.
+/// A frame or SoAd bundle is what actually carries the signals, so one interface
+/// per message is the choice a new project starts on: the same signal name in two
+/// frames of one ECU is two data elements, not a collision.
 #[test]
 fn the_default_groups_one_interface_per_frame() {
     assert_eq!(
@@ -371,8 +411,8 @@ fn the_default_groups_one_interface_per_frame() {
     from_frames.dedup();
     assert_eq!(
         model.interfaces.len(),
-        from_frames.len(),
-        "one interface per frame that contributed a signal"
+        from_frames.len() + 1,
+        "one interface per frame plus the SoAd bundle that contributed a signal"
     );
     for interface in &model.interfaces {
         let signals: Vec<IsignalId> = model
@@ -395,16 +435,20 @@ fn the_default_groups_one_interface_per_frame() {
             "{} mixes signals from more than one frame",
             interface.name
         );
+        let Some(first) = signals.first().and_then(|id| frame_of(*id)) else {
+            assert!(
+                project
+                    .comm
+                    .soad_bundles
+                    .iter()
+                    .any(|bundle| bundle.name == interface.name),
+                "an interface without a frame must be named after its SoAd bundle"
+            );
+            continue;
+        };
         assert_eq!(
             interface.name,
-            project
-                .comm
-                .frame(
-                    frame_of(*signals.first().expect("an interface with a signal"))
-                        .expect("a signal whose PDU is mapped")
-                )
-                .expect("the frame")
-                .name,
+            project.comm.frame(first).expect("the frame").name,
             "the interface must be named after the frame it carries"
         );
     }

@@ -61,9 +61,7 @@ fn every_written_name_and_path_is_a_valid_autosar_identifier() {
         }
         if tag == "SHORT-NAME" {
             checked += 1;
-            if !identifier_ok(&value)
-                || (value.contains('_') && value != "AUTOSAR_Platform")
-            {
+            if !identifier_ok(&value) || (value.contains('_') && value != "AUTOSAR_Platform") {
                 bad.push(format!("SHORT-NAME {value:?}"));
             }
             continue;
@@ -239,9 +237,7 @@ fn every_model_object_is_written_or_listed_as_excluded() {
     }
     for interface in &project.model.interfaces {
         let key = model::Key::new(model::Kind::Interface, interface.id);
-        if !plan.interfaces.iter().any(|item| item.key == key)
-            && !accounted(key, &interface.name)
-        {
+        if !plan.interfaces.iter().any(|item| item.key == key) && !accounted(key, &interface.name) {
             missing.push(format!("interface {}", interface.name));
         }
     }
@@ -272,4 +268,3 @@ fn computed_numbers_lose_binary_noise() {
     assert_eq!(number(-40.0), "-40");
     assert_eq!(number(0.0), "0");
 }
-

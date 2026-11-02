@@ -657,8 +657,7 @@ impl AutosarModel {
         for signal in &comm.signals {
             let id = signal.id;
             let senders: HashSet<EcuId> = comm.signal_senders(signal.id).into_iter().collect();
-            let receivers: HashSet<EcuId> =
-                comm.signal_receivers(signal.id).into_iter().collect();
+            let receivers: HashSet<EcuId> = comm.signal_receivers(signal.id).into_iter().collect();
             for ecu in senders.union(&receivers) {
                 let direction = match (senders.contains(ecu), receivers.contains(ecu)) {
                     (true, true) => SignalDirection::Both,
@@ -696,7 +695,11 @@ impl AutosarModel {
                     isignal: *id,
                     name: signal.name.clone(),
                     pdu: *pdu,
-                    pdu_name: self.pdus.get(pdu).map(|pdu| pdu.name.clone()).unwrap_or_default(),
+                    pdu_name: self
+                        .pdus
+                        .get(pdu)
+                        .map(|pdu| pdu.name.clone())
+                        .unwrap_or_default(),
                     network,
                     network_name: network
                         .and_then(|network| self.networks.get(&network))

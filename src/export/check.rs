@@ -69,4 +69,3 @@ pub fn excluded_lines(project: &model::Project, plan: &ExportPlan) -> Vec<Report
         })
         .collect()
 }
-

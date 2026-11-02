@@ -11,6 +11,115 @@ fn generated() -> model::Project {
     project
 }
 
+/// The exported interfaces are only half of the System Composer work: the
+/// engineer also needs to know which interface becomes which ECU port. The plan
+/// must name both directions for every selected ECU.
+#[test]
+fn every_selected_ecu_gets_its_sent_and_received_interface_ports() {
+    let project = generated();
+    let plan = model::plan_export(&project);
+    assert_eq!(
+        plan.ecus.len(),
+        project.comm.ecus.len(),
+        "every selected ECU must have a port map"
+    );
+    let engine = plan
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "EngineControl")
+        .expect("the sample names EngineControl");
+    let sent = engine
+        .sent
+        .iter()
+        .find(|port| port.name == "EngineStatus")
+        .expect("EngineControl sends the EngineStatus frame");
+    assert!(
+        sent.elements.iter().any(|element| element == "EngineSpeed"),
+        "the port must carry the interface elements: {:?}",
+        sent.elements
+    );
+    assert!(sent.exported);
+    let received = engine
+        .received
+        .iter()
+        .find(|port| port.name == "GearboxStatus")
+        .expect("EngineControl receives the GearboxStatus frame");
+    assert!(
+        received
+            .elements
+            .iter()
+            .any(|element| element == "GearPosition"),
+        "the receive port must carry its elements: {:?}",
+        received.elements
+    );
+    assert!(
+        engine.missing.is_empty(),
+        "the generated sample leaves no signal without an interface: {:?}",
+        engine.missing
+    );
+}
+
+/// The port map follows the export ECU selection, not every ECU in the matrix.
+#[test]
+fn the_port_map_only_names_the_selected_ecus() {
+    let mut project = generated();
+    let engine = project
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "EngineControl")
+        .expect("the sample names EngineControl")
+        .id;
+    project.export_ecus = vec![engine];
+
+    let plan = model::plan_export(&project);
+    assert_eq!(plan.ecus.len(), 1);
+    assert_eq!(plan.ecus[0].name, "EngineControl");
+    assert!(
+        plan.ecus[0]
+            .sent
+            .iter()
+            .any(|port| port.name == "EngineStatus")
+    );
+    assert!(
+        plan.ecus[0]
+            .received
+            .iter()
+            .any(|port| port.name == "GearboxStatus")
+    );
+}
+
+/// A signal that reaches an ECU but has no generated element is exactly the
+/// gap the port map exists to expose.
+#[test]
+fn a_signal_without_a_data_element_is_named_as_a_missing_port() {
+    let mut project = generated();
+    let signal = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "EngineSpeed")
+        .expect("the sample has EngineSpeed")
+        .id;
+    project
+        .model
+        .elements
+        .retain(|element| element.source_signal != Some(signal));
+
+    let plan = model::plan_export(&project);
+    let engine = plan
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "EngineControl")
+        .expect("the sample names EngineControl");
+    let missing = engine
+        .missing
+        .iter()
+        .find(|missing| missing.name == "EngineSpeed")
+        .expect("the gap must be named");
+    assert_eq!(missing.reason, "No generated data element");
+}
+
 /// A matrix that never wrote sender/receiver must still export: the target-ECU filter
 /// cannot reach those PDUs, and interfaces are grouped by frame anyway. This is the
 /// real <redacted-network> matrix's shape — 52 PDUs, no OUT group, no I-SIGNAL-PORT.
@@ -42,6 +151,52 @@ fn a_pdu_with_no_sender_or_receiver_is_exported_whatever_ecus_are_ticked() {
             .any(|line| line.code == "RXA-3207" && line.severity() == model::Severity::Info),
         "the report must say why the file is wider than the ECU selection"
     );
+}
+
+/// Shared types are written once, and every element that uses one points at the
+/// same application type.
+#[test]
+fn shared_encoding_types_are_written_once() {
+    let mut project = mock::sample(Some("VehiclePlatform_Communication.arxml".into()));
+    project.rules.data_type_sharing = model::DataTypeSharing::PerEncoding;
+    model::apply_generation(&mut project);
+    assert!(
+        project.model.types.len() < project.model.elements.len(),
+        "the fixture must actually share a type"
+    );
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert_eq!(
+        text.matches("<APPLICATION-PRIMITIVE-DATA-TYPE>").count(),
+        project.model.types.len(),
+        "a shared type must be written once"
+    );
+    let left = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "WheelSpeedFrontLeft")
+        .expect("WheelSpeedFrontLeft");
+    let right = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "WheelSpeedFrontRight")
+        .expect("WheelSpeedFrontRight");
+    let type_name = |signal: &model::Signal| {
+        project
+            .model
+            .elements
+            .iter()
+            .find(|element| element.source_signal == Some(signal.id))
+            .and_then(|element| element.data_type)
+            .and_then(|id| project.model.data_type(id))
+            .expect("element type")
+            .name
+            .clone()
+    };
+    assert_eq!(type_name(left), type_name(right));
 }
 
 /// The software component is built in Simulink System Composer, not here. The
@@ -76,8 +231,7 @@ fn the_export_leaves_the_application_component_to_system_composer() {
         row.reason
     );
     assert!(
-        row.reason
-            .contains("DataTypeMappings/RoxyDataTypeMappings"),
+        row.reason.contains("DataTypeMappings/RoxyDataTypeMappings"),
         "the row must name the mapping set the component has to reference: {}",
         row.reason
     );
@@ -317,7 +471,10 @@ fn a_stated_physical_range_becomes_the_data_constraint() {
                     child.has_tag_name("DISPLAY-NAME") && child.text() == Some(unit.as_str())
                 })
             })
-            .and_then(|node| node.children().find(|child| child.has_tag_name("SHORT-NAME")))
+            .and_then(|node| {
+                node.children()
+                    .find(|child| child.has_tag_name("SHORT-NAME"))
+            })
             .and_then(|node| node.text())
             .expect("the unit the type references is written");
         let path = format!(
@@ -796,9 +953,7 @@ fn a_text_table_and_a_scaling_are_written_together() {
         .model
         .types
         .iter()
-        .find(|data_type| {
-            data_type.values.len() == 2 && data_type.name.contains("GearPosition")
-        })
+        .find(|data_type| data_type.values.len() == 2 && data_type.name.contains("GearPosition"))
         .expect("the combined data type");
     assert_eq!(
         data_type.export_form(),

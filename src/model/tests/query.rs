@@ -1,8 +1,8 @@
 //! The normalized query model and its reverse indices.
 
 use super::*;
-use crate::model::query::{AutosarModel, SignalDirection};
 use crate::model::SystemSignalId;
+use crate::model::query::{AutosarModel, SignalDirection};
 
 #[test]
 fn the_query_model_joins_ecu_signals_and_network_types() {
@@ -29,7 +29,10 @@ fn the_query_model_joins_ecu_signals_and_network_types() {
 
     let network = project.comm.networks[0].id;
     let physical = model.get_physical_signals_by_network(network);
-    assert!(!physical.is_empty(), "the first sample network carries signals");
+    assert!(
+        !physical.is_empty(),
+        "the first sample network carries signals"
+    );
     assert!(
         physical
             .iter()
@@ -47,7 +50,12 @@ fn one_system_signal_can_have_several_i_signal_instances() {
         .comm
         .signals
         .iter()
-        .find(|signal| project.comm.pdu_of(signal.id).is_some_and(|pdu| pdu != first_pdu))
+        .find(|signal| {
+            project
+                .comm
+                .pdu_of(signal.id)
+                .is_some_and(|pdu| pdu != first_pdu)
+        })
         .expect("a signal in another PDU")
         .id;
     let id = SystemSignalId(project.comm.system_signals.len() as u32);
@@ -74,8 +82,5 @@ fn one_system_signal_can_have_several_i_signal_instances() {
         2,
         "the normalized table points both instances at one SystemSignal"
     );
-    assert_eq!(
-        model.system_signals[&id].name,
-        "SharedLogicalSignal"
-    );
+    assert_eq!(model.system_signals[&id].name, "SharedLogicalSignal");
 }

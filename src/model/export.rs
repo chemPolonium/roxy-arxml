@@ -13,6 +13,51 @@ pub struct ExportItem {
     pub detail: String,
 }
 
+/// One interface a selected ECU uses. The component in System Composer gets a
+/// port for each of these; the interface itself is what this tool exports.
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportPort {
+    pub key: Key,
+    pub name: String,
+    pub package: String,
+    pub elements: Vec<String>,
+    /// False when no data element of the interface survives the ECU selection
+    /// and export blockers.
+    pub exported: bool,
+}
+
+/// A signal an ECU sends or receives but that has no generated data element to
+/// bind to. It is the gap between the matrix and the component's ports.
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportMissing {
+    pub key: Key,
+    pub name: String,
+    pub reason: String,
+}
+
+/// A PDU gateway route. It is not part of the interface ARXML; it is listed so
+/// the export report accounts for a matrix object the file cannot carry.
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportGatewayRoute {
+    pub gateway: String,
+    pub source_network: String,
+    pub source_pdu: String,
+    pub source_cycle_ms: Option<u32>,
+    pub target_network: String,
+    pub target_pdu: String,
+    pub target_cycle_ms: Option<u32>,
+}
+
+/// The ports one selected ECU needs, split by direction.
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportEcuPorts {
+    pub key: Key,
+    pub name: String,
+    pub sent: Vec<ExportPort>,
+    pub received: Vec<ExportPort>,
+    pub missing: Vec<ExportMissing>,
+}
+
 /// One signal inside a multiplexed layout. `exported` says whether the current
 /// ECU selection puts it in the file.
 #[derive(Clone, Debug, Serialize)]
@@ -54,6 +99,11 @@ pub struct ExportPlan {
     /// not written has to appear here, so the export accounts for the whole model.
     pub excluded: Vec<(Key, String, String, String)>,
     pub blockers: Vec<Diagnostic>,
+    /// What each selected ECU needs as an input/output port in System Composer.
+    pub ecus: Vec<ExportEcuPorts>,
+    /// Cross-network PDU routes kept in the matrix but not written to the
+    /// interface ARXML.
+    pub gateway_routes: Vec<ExportGatewayRoute>,
 }
 
 impl ExportPlan {
@@ -293,7 +343,190 @@ pub fn plan_export(project: &Project) -> ExportPlan {
         );
     }
 
+    plan.ecus = ecu_ports(project, &selected, &plan);
+    plan.gateway_routes = gateway_routes(project);
     plan
+}
+
+fn gateway_routes(project: &Project) -> Vec<ExportGatewayRoute> {
+    let comm = &project.comm;
+    comm.gateway_routes
+        .iter()
+        .map(|route| {
+            let pdu = |id: PduId| {
+                comm.pdu(id)
+                    .map(|pdu| pdu.name.clone())
+                    .unwrap_or_else(|| format!("#{}", id.get()))
+            };
+            let network = |id: NetworkId| {
+                comm.network(id)
+                    .map(|network| network.name.clone())
+                    .unwrap_or_else(|| format!("#{}", id.get()))
+            };
+            ExportGatewayRoute {
+                gateway: comm
+                    .ecu(route.gateway)
+                    .map(|ecu| ecu.name.clone())
+                    .unwrap_or_else(|| format!("#{}", route.gateway.get())),
+                source_network: network(route.source_network),
+                source_pdu: pdu(route.source_pdu),
+                source_cycle_ms: comm.frame_cycle_on(route.source_pdu, route.source_network),
+                target_network: network(route.target_network),
+                target_pdu: pdu(route.target_pdu),
+                target_cycle_ms: comm.frame_cycle_on(route.target_pdu, route.target_network),
+            }
+        })
+        .collect()
+}
+
+/// The port map follows the same signal-to-PDU path as generation, including
+/// container/multiplexed/secured parents and signal-level sender overrides.
+fn ecu_ports(project: &Project, selected: &[EcuId], plan: &ExportPlan) -> Vec<ExportEcuPorts> {
+    let exported: std::collections::HashSet<Key> =
+        plan.elements.iter().map(|item| item.key).collect();
+    let mut out = Vec::with_capacity(selected.len());
+    for ecu in selected {
+        let Some(ecu_row) = project.comm.ecu(*ecu) else {
+            continue;
+        };
+        let mut sent = BTreeMap::new();
+        let mut received = BTreeMap::new();
+        let mut missing = vec![];
+        for signal in &project.comm.signals {
+            let is_sender = port_senders(&project.comm, signal).contains(ecu);
+            let is_receiver = port_receivers(&project.comm, signal).contains(ecu);
+            if !is_sender && !is_receiver {
+                continue;
+            }
+            let Some(element) = project
+                .model
+                .elements
+                .iter()
+                .find(|element| element.source_signal == Some(signal.id))
+            else {
+                missing.push(ExportMissing {
+                    key: Key::new(Kind::Signal, signal.id),
+                    name: signal.name.clone(),
+                    reason: if signal.duplicate_of.is_some() && project.rules.skip_duplicate_signals
+                    {
+                        "Skipped duplicate".into()
+                    } else {
+                        "No generated data element".into()
+                    },
+                });
+                continue;
+            };
+            let Some(interface) = project.model.interface(element.interface_id) else {
+                continue;
+            };
+            let is_exported = exported.contains(&Key::new(Kind::DataElement, element.id));
+            if is_sender {
+                add_port(&mut sent, interface, element, is_exported);
+            }
+            if is_receiver {
+                add_port(&mut received, interface, element, is_exported);
+            }
+        }
+        missing.sort_by(|left, right| left.name.cmp(&right.name));
+        out.push(ExportEcuPorts {
+            key: Key::new(Kind::Ecu, ecu.get()),
+            name: ecu_row.name.clone(),
+            sent: finish_ports(sent),
+            received: finish_ports(received),
+            missing,
+        });
+    }
+    out
+}
+
+struct PortDraft {
+    name: String,
+    package: String,
+    elements: std::collections::BTreeSet<String>,
+    exported: bool,
+}
+
+fn add_port(
+    ports: &mut BTreeMap<InterfaceId, PortDraft>,
+    interface: &Interface,
+    element: &DataElement,
+    exported: bool,
+) {
+    let port = ports.entry(interface.id).or_insert_with(|| PortDraft {
+        name: interface.name.clone(),
+        package: interface.package.clone(),
+        elements: std::collections::BTreeSet::new(),
+        exported: false,
+    });
+    port.elements.insert(element.name.clone());
+    port.exported |= exported;
+}
+
+fn finish_ports(ports: BTreeMap<InterfaceId, PortDraft>) -> Vec<ExportPort> {
+    let mut ports: Vec<ExportPort> = ports
+        .into_iter()
+        .map(|(id, draft)| ExportPort {
+            key: Key::new(Kind::Interface, id),
+            name: draft.name,
+            package: draft.package,
+            elements: draft.elements.into_iter().collect(),
+            exported: draft.exported,
+        })
+        .collect();
+    ports.sort_by(|left, right| left.name.cmp(&right.name));
+    ports
+}
+
+fn pdu_chain(comm: &Comm, pdu_id: PduId) -> Vec<PduId> {
+    let mut chain = vec![pdu_id];
+    let mut current = pdu_id;
+    while let Some(parent) = comm
+        .secured_parent(current)
+        .or_else(|| comm.multiplexed_parent(current))
+        .or_else(|| comm.pdu_container(current))
+    {
+        if chain.contains(&parent) {
+            break;
+        }
+        chain.push(parent);
+        current = parent;
+    }
+    chain
+}
+
+fn port_senders(comm: &Comm, signal: &Signal) -> Vec<EcuId> {
+    let overrides = comm.signal_relation_senders(signal.id);
+    if !overrides.is_empty() {
+        return overrides;
+    }
+    let Some(pdu_id) = comm.pdu_of(signal.id) else {
+        return vec![];
+    };
+    let chain = pdu_chain(comm, pdu_id);
+    let root = *chain.last().unwrap_or(&pdu_id);
+    let mut senders = comm.pdu_senders(root);
+    if senders.is_empty() {
+        senders = chain
+            .iter()
+            .filter_map(|id| comm.carrying_frame(*id))
+            .flat_map(|frame| comm.frame_relation_senders(frame))
+            .collect();
+    }
+    senders.sort_unstable();
+    senders.dedup();
+    senders
+}
+
+fn port_receivers(comm: &Comm, signal: &Signal) -> Vec<EcuId> {
+    let Some(pdu_id) = comm.pdu_of(signal.id) else {
+        return vec![];
+    };
+    let chain = pdu_chain(comm, pdu_id);
+    let root = *chain.last().unwrap_or(&pdu_id);
+    let mut receivers = comm.pdu_receivers(root);
+    receivers.sort_unstable();
+    receivers.dedup();
+    receivers
 }
 
 fn push_element(plan: &mut ExportPlan, project: &Project, element: &DataElement) {

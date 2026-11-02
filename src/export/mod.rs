@@ -14,9 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
-use crate::model::{
-    self, DataType, ExportForm, ExportPlan, Key, Kind, ReportKind, ReportLine,
-};
+use crate::model::{self, DataType, ExportForm, ExportPlan, Key, Kind, ReportKind, ReportLine};
 
 mod check;
 #[cfg(test)]
@@ -25,8 +23,8 @@ mod writer;
 
 pub use check::check_references;
 use check::excluded_lines;
-pub(crate) use writer::{escape, enum_label, identifier, identifier_ok, unit_names};
 use writer::{Names, base_type_shape, implementation_base, number};
+pub(crate) use writer::{enum_label, escape, identifier, identifier_ok, unit_names};
 
 /// What one export run produced.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -86,13 +84,7 @@ struct Writer {
 /// Give an object an Info row when its source name had to be rewritten for the
 /// file. A matrix may legally call a signal `Speed km/h`, but an ARXML SHORT-NAME
 /// may not; the file is fixed, and this is the record of what changed.
-fn name_note(
-    lines: &mut Vec<ReportLine>,
-    key: Key,
-    label: &str,
-    original: &str,
-    written: &str,
-) {
+fn name_note(lines: &mut Vec<ReportLine>, key: Key, label: &str, original: &str, written: &str) {
     if original == written {
         return;
     }
@@ -358,9 +350,8 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
         let base_name = implementation_base(data_type);
         let mut compu: Option<String> = None;
         let enumerated = !data_type.values.is_empty();
-        let scaled = data_type.factor.is_some()
-            || data_type.offset.is_some()
-            || data_type.unit.is_some();
+        let scaled =
+            data_type.factor.is_some() || data_type.offset.is_some() || data_type.unit.is_some();
         // Generated types are application types: every data element owns one and
         // is therefore mapped to a local implementation type. A model saved under
         // the old shared-type rules can still carry implementation-only types,
@@ -470,8 +461,10 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
                     };
                     format!("{lower}\n              {upper}")
                 }
-                None => "<LOWER-LIMIT>-INF</LOWER-LIMIT>\n              <UPPER-LIMIT>INF</UPPER-LIMIT>"
-                    .to_string(),
+                None => {
+                    "<LOWER-LIMIT>-INF</LOWER-LIMIT>\n              <UPPER-LIMIT>INF</UPPER-LIMIT>"
+                        .to_string()
+                }
             };
             if let Some(path) = &unit_ref {
                 let _ = write!(
@@ -490,14 +483,10 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
         } else {
             None
         };
-        let implementation_path =
-            format!("{}/ImplementationDataTypes/{}", writer.base(), name);
+        let implementation_path = format!("{}/ImplementationDataTypes/{}", writer.base(), name);
         if application {
-            let description = description_xml(
-                project,
-                Key::new(Kind::DataType, data_type.id),
-                "        ",
-            );
+            let description =
+                description_xml(project, Key::new(Kind::DataType, data_type.id), "        ");
             let _ = write!(
                 appl_body,
                 "      <APPLICATION-PRIMITIVE-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <CATEGORY>VALUE</CATEGORY>\n        <SW-DATA-DEF-PROPS>\n          <SW-DATA-DEF-PROPS-VARIANTS>\n            <SW-DATA-DEF-PROPS-CONDITIONAL>\n              <SW-ADDR-METHOD-REF DEST=\"SW-ADDR-METHOD\">{}/VAR</SW-ADDR-METHOD-REF>\n              <SW-CALIBRATION-ACCESS>NOT-ACCESSIBLE</SW-CALIBRATION-ACCESS>\n              {}\n              {}\n            </SW-DATA-DEF-PROPS-CONDITIONAL>\n          </SW-DATA-DEF-PROPS-VARIANTS>\n        </SW-DATA-DEF-PROPS>\n      </APPLICATION-PRIMITIVE-DATA-TYPE>",
@@ -522,7 +511,9 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
             let _ = write!(
                 implementation_body,
                 "      <IMPLEMENTATION-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>VALUE</CATEGORY>\n        <SW-DATA-DEF-PROPS>\n          <SW-DATA-DEF-PROPS-VARIANTS>\n            <SW-DATA-DEF-PROPS-CONDITIONAL>\n              <BASE-TYPE-REF DEST=\"SW-BASE-TYPE\">{}/{}</BASE-TYPE-REF>\n            </SW-DATA-DEF-PROPS-CONDITIONAL>\n          </SW-DATA-DEF-PROPS-VARIANTS>\n        </SW-DATA-DEF-PROPS>\n      </IMPLEMENTATION-DATA-TYPE>",
-                escape(&name), platform_base, escape(&base_name)
+                escape(&name),
+                platform_base,
+                escape(&base_name)
             );
             let _ = write!(
                 maps,
@@ -577,7 +568,10 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
                 ),
             ));
         } else {
-            written.insert(data_type.id, (false, format!("{platform_impl}/{base_name}")));
+            written.insert(
+                data_type.id,
+                (false, format!("{platform_impl}/{base_name}")),
+            );
             lines.push(ReportLine::new(
                 ReportKind::Created,
                 "RXA-3200",
@@ -737,11 +731,8 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
             &interface.name,
             &interface_name,
         );
-        let description = description_xml(
-            project,
-            Key::new(Kind::Interface, interface.id),
-            "        ",
-        );
+        let description =
+            description_xml(project, Key::new(Kind::Interface, interface.id), "        ");
         let _ = write!(
             interfaces,
             "      <SENDER-RECEIVER-INTERFACE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <IS-SERVICE>false</IS-SERVICE>\n        <DATA-ELEMENTS>\n{}\n        </DATA-ELEMENTS>\n      </SENDER-RECEIVER-INTERFACE>",
@@ -777,7 +768,10 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
         .comm
         .pdus
         .iter()
-        .filter(|pdu| project.comm.pdu_senders(pdu.id).is_empty() && project.comm.pdu_receivers(pdu.id).is_empty())
+        .filter(|pdu| {
+            project.comm.pdu_senders(pdu.id).is_empty()
+                && project.comm.pdu_receivers(pdu.id).is_empty()
+        })
         .count();
     if unowned > 0 {
         lines.push(ReportLine::new(

@@ -1,19 +1,29 @@
 import type {
+  BaselineDiff,
   CompuMethod,
   CreateResponse,
   DataTypeEdit,
+  DbcReport,
   ElementEdit,
   FileResponse,
   ExportReport,
   InspectResponse,
+  InterfaceDiff,
   InterfaceEdit,
   Kind,
+  GatewayEdit,
   MatrixEdit,
+  MergeSelection,
+  SoAdBundleEdit,
+  SoAdSocketEdit,
   MatrixReport,
   PlanResponse,
   RuleOptionsResponse,
   Rules,
   Snapshot,
+  SupplierDiff,
+  TraceRow,
+  TrafficReport,
   Unit,
 } from "./types";
 
@@ -44,6 +54,24 @@ export const api = {
     post<Snapshot>("/api/import", { files }),
   appendFiles: (files: { name: string; data: string }[]) =>
     post<Snapshot>("/api/import/add", { files }),
+  compareFiles: (files: { name: string; data: string }[]) =>
+    post<SupplierDiff>("/api/import/compare", { files }),
+  mergeChanges: (
+    files: { name: string; data: string }[],
+    rows: MergeSelection[],
+    addAll = false,
+    counts: { added: number; changed: number; missing: number } = {
+      added: 0,
+      changed: 0,
+      missing: 0,
+    },
+  ) =>
+    post<Snapshot>("/api/import/merge", {
+      files,
+      rows,
+      add_all: addAll,
+      ...counts,
+    }),
   generate: () => post<Snapshot>("/api/generate"),
   validate: () => post<Snapshot>("/api/validate"),
   confirmTypes: (ids: number[] = []) => post<Snapshot>("/api/types/confirm", { ids }),
@@ -53,8 +81,17 @@ export const api = {
   inspect: (kind: Kind, id: number) =>
     post<InspectResponse>("/api/inspect", { kind, id }),
   exportPlan: () => request<PlanResponse>("/api/export-plan"),
+  setBaseline: () => post<BaselineDiff>("/api/baseline"),
+  networkLoad: () => request<TrafficReport>("/api/network-load"),
+  traceability: () => request<TraceRow[]>("/api/traceability"),
+  compareInterfaces: (file_name: string, text: string) =>
+    post<InterfaceDiff>("/api/interfaces/compare", { file_name, text }),
   exportArxml: () => post<FileResponse<ExportReport>>("/api/export"),
+  exportDbc: (network: number) =>
+    post<FileResponse<DbcReport>>("/api/export-dbc", { network }),
   saveMatrix: () => post<FileResponse<MatrixReport>>("/api/matrix/save"),
+  saveMatrixScope: (networks: number[]) =>
+    post<FileResponse<MatrixReport>>("/api/matrix/save-scope", { networks }),
   exportEcus: (ecus: number[]) => post<Snapshot>("/api/export-ecus", { ecus }),
   rename: (kind: Kind, id: number, name: string) =>
     post<Snapshot>("/api/matrix/rename", { kind, id, name }),
@@ -62,6 +99,19 @@ export const api = {
     post<CreateResponse>("/api/matrix/create", { kind, edit }),
   updateObject: (kind: Kind, id: number, edit: MatrixEdit) =>
     post<Snapshot>("/api/matrix/update", { kind, id, edit }),
+  saveSocket: (edit: SoAdSocketEdit) =>
+    post<CreateResponse>("/api/soad/socket", edit),
+  deleteSocket: (id: number) => post<Snapshot>("/api/soad/socket/delete", { id }),
+  saveBundle: (edit: SoAdBundleEdit) =>
+    post<CreateResponse>("/api/soad/bundle", edit),
+  deleteBundle: (id: number) => post<Snapshot>("/api/soad/bundle/delete", { id }),
+  renameRoutingGroup: (from: string, to: string) =>
+    post<Snapshot>("/api/soad/routing-group/rename", { from, to }),
+  deleteRoutingGroup: (name: string) =>
+    post<Snapshot>("/api/soad/routing-group/delete", { name }),
+  saveGateway: (edit: GatewayEdit) =>
+    post<CreateResponse>("/api/gateway", edit),
+  deleteGateway: (id: number) => post<Snapshot>("/api/gateway/delete", { id }),
   updateElement: (id: number, edit: ElementEdit) =>
     post<Snapshot>("/api/element/update", { id, ...edit }),
   updateInterface: (edit: InterfaceEdit) =>
@@ -92,8 +142,12 @@ export async function readBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
-export function download(filename: string, content: string): void {
-  const blob = new Blob([content], { type: "application/xml;charset=utf-8" });
+export function download(
+  filename: string,
+  content: string,
+  type = "application/xml;charset=utf-8",
+): void {
+  const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;

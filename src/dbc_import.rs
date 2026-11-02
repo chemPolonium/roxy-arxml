@@ -215,10 +215,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                 static_pdu = Some(id);
                 provenance.insert(
                     Key::new(Kind::Pdu, id),
-                    (
-                        file.to_string(),
-                        format!("static part of {}", message.name),
-                    ),
+                    (file.to_string(), format!("static part of {}", message.name)),
                 );
             }
             let parts: Vec<(PduId, Option<u32>, bool)> = variant_codes
@@ -360,6 +357,9 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                 can_dbc::ByteOrder::LittleEndian => ByteOrder::LeastSignificantFirst,
                 can_dbc::ByteOrder::BigEndian => ByteOrder::MostSignificantFirst,
             };
+            let min = numeric_to_f64(&signal.min);
+            let max = numeric_to_f64(&signal.max);
+            let stated = min != 0.0 || max != 0.0;
             let init_value = dbc
                 .signal_attribute(message.id, &signal.name, "GenSigStartValue")
                 .and_then(|value| match value {
@@ -377,8 +377,10 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                 signed: signal.value_type == ValueType::Signed,
                 factor: signal.factor,
                 offset: signal.offset,
-                min: Some(numeric_to_f64(&signal.min)),
-                max: Some(numeric_to_f64(&signal.max)),
+                // DBC has no "unspecified" marker; [0|0] is the conventional
+                // way to say the matrix did not state a physical range.
+                min: stated.then_some(min),
+                max: stated.then_some(max),
                 min_open: false,
                 max_open: false,
                 unit: (!unit.is_empty()).then(|| unit.to_string()),
@@ -408,9 +410,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             } else {
                 pdu_id
             };
-            if is_multiplexed
-                && selector.is_some_and(|selector| selector.name == signal.name)
-            {
+            if is_multiplexed && selector.is_some_and(|selector| selector.name == signal.name) {
                 selector_id = Some(id);
             }
             comm.isignal_pdu_mappings.push(IsignalPduMapping {
@@ -594,8 +594,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
         .pdus
         .iter()
         .filter(|pdu| {
-            comm.pdu_container(pdu.id).is_none()
-                && comm.multiplexed_parent(pdu.id).is_none()
+            comm.pdu_container(pdu.id).is_none() && comm.multiplexed_parent(pdu.id).is_none()
         })
         .filter(|pdu| comm.pdu_relation_senders(pdu.id).is_empty())
         .count();

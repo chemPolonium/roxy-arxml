@@ -19,8 +19,14 @@ impl<'a> Reader<'a> {
         // matches too: two different signals that happen to share a name (the
         // same switch in two frames) are not one signal defined twice. Signals
         // that name the same SYSTEM-SIGNAL are fan-out instances, not duplicates.
-        let mut first_of: HashMap<String, (IsignalId, (u32, bool, bool, f64, f64, Option<String>), Option<SystemSignalId>)> =
-            HashMap::new();
+        let mut first_of: HashMap<
+            String,
+            (
+                IsignalId,
+                (u32, bool, bool, f64, f64, Option<String>),
+                Option<SystemSignalId>,
+            ),
+        > = HashMap::new();
         for (path, node) in signals {
             let name = short_name(node);
             let length = match number(node, "LENGTH") {
@@ -139,34 +145,20 @@ impl<'a> Reader<'a> {
                         .as_deref()
                         .and_then(|target| self.objects.get(target).copied())
                         .and_then(|system| {
-                            self.data_constraint(
-                                system,
-                                &name,
-                                &path,
-                                scaling.0,
-                                scaling.1,
-                            )
+                            self.data_constraint(system, &name, &path, scaling.0, scaling.1)
                         })
                 })
-                .or_else(|| {
-                    self.type_constraint(node, &name, &path, scaling.0, scaling.1)
-                })
+                .or_else(|| self.type_constraint(node, &name, &path, scaling.0, scaling.1))
                 .or_else(|| {
                     system_ref
                         .as_deref()
                         .and_then(|target| self.objects.get(target).copied())
                         .and_then(|system| {
-                            self.type_constraint(
-                                system,
-                                &name,
-                                &path,
-                                scaling.0,
-                                scaling.1,
-                            )
+                            self.type_constraint(system, &name, &path, scaling.0, scaling.1)
                         })
                 });
-            let (min, max, min_open, max_open) = constraint
-                .unwrap_or((scaling.3, scaling.4, scaling.5, scaling.6));
+            let (min, max, min_open, max_open) =
+                constraint.unwrap_or((scaling.3, scaling.4, scaling.5, scaling.6));
             let values = compu_node
                 .map(|node| self.text_table(node))
                 .unwrap_or_default();
@@ -198,9 +190,7 @@ impl<'a> Reader<'a> {
             );
             let duplicate_of = match first_of.get(&name) {
                 Some((first, kept, first_system))
-                    if kept == &encoding
-                        && first_system.is_none()
-                        && system_signal.is_none() =>
+                    if kept == &encoding && first_system.is_none() && system_signal.is_none() =>
                 {
                     Some(*first)
                 }
@@ -388,8 +378,7 @@ impl<'a> Reader<'a> {
             let Some(type_node) = self.objects.get(&target).copied() else {
                 continue;
             };
-            if let Some(constraint) =
-                self.data_constraint(type_node, signal, path, factor, offset)
+            if let Some(constraint) = self.data_constraint(type_node, signal, path, factor, offset)
             {
                 return Some(constraint);
             }
@@ -500,7 +489,15 @@ impl<'a> Reader<'a> {
         node: Node,
         signal: &str,
         path: &str,
-    ) -> (f64, f64, Option<String>, Option<f64>, Option<f64>, bool, bool) {
+    ) -> (
+        f64,
+        f64,
+        Option<String>,
+        Option<f64>,
+        Option<f64>,
+        bool,
+        bool,
+    ) {
         let unit = reference(node, "UNIT-REF")
             .as_deref()
             .and_then(|path| self.objects.get(path))
@@ -568,7 +565,15 @@ impl<'a> Reader<'a> {
         if factor < 0.0 {
             std::mem::swap(&mut lower, &mut upper);
         }
-        (factor, offset, unit, lower.0.map(|value| offset + factor * value), upper.0.map(|value| offset + factor * value), lower.1, upper.1)
+        (
+            factor,
+            offset,
+            unit,
+            lower.0.map(|value| offset + factor * value),
+            upper.0.map(|value| offset + factor * value),
+            lower.1,
+            upper.1,
+        )
     }
 
     /// The value→text pairs of a TEXTTABLE compu method, in the matrix's order.
@@ -746,14 +751,8 @@ impl<'a> Reader<'a> {
             }
             members.sort();
             let group_id = SignalGroupId(comm.groups.len() as u32);
-            comm.groups.push(SignalGroup {
-                id: group_id,
-                name,
-            });
-            comm.set_description(
-                Key::new(Kind::SignalGroup, group_id),
-                desc(node).as_deref(),
-            );
+            comm.groups.push(SignalGroup { id: group_id, name });
+            comm.set_description(Key::new(Kind::SignalGroup, group_id), desc(node).as_deref());
             comm.replace_group_members(group_id, &members);
             read += 1;
         }

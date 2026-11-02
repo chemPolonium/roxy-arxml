@@ -207,6 +207,125 @@ export interface SignalGroup {
   senders: number[];
 }
 
+export interface SocketAddress {
+  id: number;
+  name: string;
+  network: number | null;
+  vlan_id: number | null;
+  ecu: number | null;
+  endpoint: string | null;
+  ip_address: string | null;
+  network_mask: string | null;
+  address_source: string | null;
+  default_gateway: string | null;
+  transport: string;
+  port: number | null;
+  provided_services: string[];
+  consumed_services: string[];
+}
+
+export interface SoAdPduRoute {
+  pdu: number;
+  header_id: number | null;
+  routing_groups: string[];
+}
+
+export interface SoAdBundle {
+  id: number;
+  name: string;
+  network: number | null;
+  vlan_id: number | null;
+  client: number | null;
+  server: number | null;
+  pdus: SoAdPduRoute[];
+}
+
+export interface SoAdSocketEdit {
+  id?: number | null;
+  name: string;
+  network: number | null;
+  vlan_id: number | null;
+  ecu: number | null;
+  endpoint: string | null;
+  ip_address: string | null;
+  network_mask: string | null;
+  address_source: string | null;
+  default_gateway: string | null;
+  transport: string;
+  port: number | null;
+  provided_services: string[];
+  consumed_services: string[];
+}
+
+export interface SoAdRouteEdit {
+  pdu: number;
+  header_id: number | null;
+  routing_groups: string[];
+}
+
+export interface SoAdBundleEdit {
+  id?: number | null;
+  name: string;
+  network: number | null;
+  vlan_id: number | null;
+  client: number | null;
+  server: number | null;
+  pdus: SoAdRouteEdit[];
+}
+
+export type SupplierDiffStatus = "Added" | "Changed" | "Missing" | "Conflict";
+
+export interface SupplierDiffRow {
+  kind: string;
+  name: string;
+  status: SupplierDiffStatus;
+  changes: string[];
+}
+
+export interface SupplierDiff {
+  file: string;
+  added: number;
+  changed: number;
+  missing: number;
+  conflicts: number;
+  unchanged: number;
+  rows: SupplierDiffRow[];
+}
+
+export interface MergeSelection {
+  kind: string;
+  name: string;
+}
+
+export interface SupplierFileRecord {
+  name: string;
+  fingerprint: string;
+  at: string;
+  added: number;
+  changed: number;
+  missing: number;
+  applied: string;
+  networks: string[];
+}
+
+export interface GatewayRoute {
+  id: number;
+  gateway: number;
+  source_network: number;
+  source_pdu: number;
+  target_network: number;
+  target_pdu: number;
+}
+
+export interface GatewayEdit {
+  id?: number | null;
+  gateway: number;
+  source_network: number;
+  source_pdu: number;
+  target_network: number;
+  target_pdu: number;
+}
+
 export interface Comm {
   ecus: Ecu[];
   networks: Network[];
@@ -220,10 +339,14 @@ export interface Comm {
   compu_methods: CompuMethod[];
   secure_authentication_props?: SecureAuthenticationProps[];
   secure_freshness_props?: SecureFreshnessProps[];
+  socket_addresses?: SocketAddress[];
+  soad_bundles?: SoAdBundle[];
+  gateway_routes?: GatewayRoute[];
 }
 
 export interface MatrixMessage {
-  frame: number;
+  frame?: number;
+  bundle?: number;
   network: number | null;
   pdus: number[];
   signals: number;
@@ -239,6 +362,8 @@ export interface CommunicationMatrix {
   links: MatrixLink[];
   without_sender: number[];
   without_receiver: number[];
+  soad_without_sender: number[];
+  soad_without_receiver: number[];
 }
 
 export interface DataType {
@@ -306,6 +431,7 @@ export interface CompuMethod {
 export type Grouping = "PerFrame" | "PerSendingEcu" | "PerNetwork" | "PerSignalGroup" | "SingleInterface";
 export type Naming = "KeepSignalName" | "UpperCamel" | "PrefixEcu";
 export type TypeMapping = "Conservative" | "WithApplicationTypes";
+export type DataTypeSharing = "PerElement" | "PerEncoding";
 
 export interface Rules {
   grouping: Grouping;
@@ -315,6 +441,7 @@ export interface Rules {
   interface_prefix: string;
   skip_duplicate_signals: boolean;
   preserve_signal_width: boolean;
+  data_type_sharing: DataTypeSharing;
   excluded_pdus: number[];
 }
 
@@ -511,6 +638,7 @@ export interface Snapshot {
   export_report: ExportReport | null;
   matrix_report: MatrixReport | null;
   export_ecus: number[];
+  supplier_files: SupplierFileRecord[];
   confirmed_types: string[];
   logs: LogLine[];
 }
@@ -569,6 +697,38 @@ export interface ExportItem {
   detail: string;
 }
 
+export interface ExportPort {
+  key: Key;
+  name: string;
+  package: string;
+  elements: string[];
+  exported: boolean;
+}
+
+export interface ExportMissing {
+  key: Key;
+  name: string;
+  reason: string;
+}
+
+export interface ExportEcuPorts {
+  key: Key;
+  name: string;
+  sent: ExportPort[];
+  received: ExportPort[];
+  missing: ExportMissing[];
+}
+
+export interface ExportGatewayRoute {
+  gateway: string;
+  source_network: string;
+  source_pdu: string;
+  source_cycle_ms: number | null;
+  target_network: string;
+  target_pdu: string;
+  target_cycle_ms: number | null;
+}
+
 export interface ExportPlan {
   interfaces: ExportItem[];
   elements: ExportItem[];
@@ -577,6 +737,162 @@ export interface ExportPlan {
   mappings: number;
   excluded: [Key, string, string, string][];
   blockers: Diagnostic[];
+  ecus: ExportEcuPorts[];
+  gateway_routes: ExportGatewayRoute[];
+}
+
+export type DiffStatus = "Match" | "Changed" | "MissingInFile" | "OnlyInFile";
+export type ElementStatus =
+  | "Match"
+  | "TypeChanged"
+  | "MissingInFile"
+  | "OnlyInFile";
+
+export interface ElementDiff {
+  name: string;
+  status: ElementStatus;
+  model_type: string | null;
+  file_type: string | null;
+}
+
+export interface InterfaceDiffEntry {
+  name: string;
+  key: Key | null;
+  status: DiffStatus;
+  model_elements: number;
+  file_elements: number;
+  elements: ElementDiff[];
+}
+
+export interface InterfaceDiff {
+  file_name: string;
+  model_interfaces: number;
+  file_interfaces: number;
+  matching: number;
+  changed: number;
+  missing: number;
+  extra: number;
+  entries: InterfaceDiffEntry[];
+}
+
+export type BaselineStatus = "Added" | "Removed" | "Changed" | "Unchanged";
+
+export interface BaselineEntry {
+  name: string;
+  key: Key | null;
+  status: BaselineStatus;
+  changes: string[];
+}
+
+export interface BaselinePortChange {
+  ecu: string;
+  changes: string[];
+}
+
+export interface BaselineMatrixChange {
+  name: string;
+  kind: string;
+  status: BaselineStatus;
+  changes: string[];
+}
+
+export interface BaselineDiff {
+  stamp: string;
+  baseline_interfaces: number;
+  current_interfaces: number;
+  added: number;
+  removed: number;
+  changed: number;
+  unchanged: number;
+  ports_changed: number;
+  ports: BaselinePortChange[];
+  matrix_changed: number;
+  matrix_changes: BaselineMatrixChange[];
+  entries: BaselineEntry[];
+}
+
+export interface TraceRow {
+  signal: Key;
+  signal_name: string;
+  pdu: string | null;
+  frame: string | null;
+  network: string | null;
+  senders: string[];
+  receivers: string[];
+  interface: Key | null;
+  interface_name: string | null;
+  element: Key | null;
+  element_name: string | null;
+  data_type: Key | null;
+  data_type_name: string | null;
+  status: string;
+  exported: boolean;
+}
+
+export interface DbcReport {
+  stamp: string;
+  path: string | null;
+  network: string;
+  frames: number;
+  signals: number;
+  lines: ReportLine[];
+}
+
+export type TrafficStatus = "Ok" | "High" | "Over" | "Unknown";
+
+export interface FrameTraffic {
+  key: Key;
+  name: string;
+  length: number;
+  cycle_ms: number | null;
+  periodic: boolean;
+  frames_per_second: number;
+  bytes_per_second: number;
+  share_percent: number | null;
+  bus_bits: number | null;
+  bus_share_percent: number | null;
+  can_id: number | null;
+  extended: boolean;
+  bus_time_ms: number | null;
+}
+
+export interface NetworkTraffic {
+  key: Key;
+  name: string;
+  medium: string;
+  can_fd: boolean;
+  nominal_rate: number | null;
+  data_rate: number | null;
+  capacity_bytes_per_second: number | null;
+  capacity_basis: string;
+  frame_count: number;
+  cyclic_frames: number;
+  event_frames: number;
+  standard_ids: number;
+  extended_ids: number;
+  longest_frame: string | null;
+  longest_frame_ms: number | null;
+  payload_bytes_per_second: number;
+  utilization_percent: number | null;
+  estimated_bus_load_percent: number | null;
+  load_basis: string;
+  status: TrafficStatus;
+  frames: FrameTraffic[];
+  notes: string[];
+}
+
+export interface GatewayTraffic {
+  name: string;
+  networks: string[];
+  sent_frames: number;
+  received_frames: number;
+}
+
+export interface TrafficReport {
+  networks: NetworkTraffic[];
+  gateways: GatewayTraffic[];
+  total_frames: number;
+  notes: string[];
 }
 
 export interface ExportSignal {
@@ -602,6 +918,7 @@ export interface ExportMultiplexed {
 export interface PlanResponse {
   plan: ExportPlan;
   summary: string;
+  baseline: BaselineDiff | null;
 }
 
 export interface FileResponse<T> {

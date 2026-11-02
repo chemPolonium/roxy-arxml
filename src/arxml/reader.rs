@@ -53,8 +53,11 @@ impl<'a> Reader<'a> {
         }
         for (path, node) in self.nodes("ETHERNET-CLUSTER") {
             let physical_layer = self.read_physical_layer(node, &path);
-            let speed = number(node, "SPEED")
-                .or_else(|| number(node, "BAUDRATE"))
+            // SPEED can also appear deep inside a physical channel (often in
+            // Mbit/s). Only the cluster's own conditional child defines the
+            // cluster rate; BAUDRATE is the bit/s spelling Vector writes.
+            let speed = direct_cluster_number(node, "BAUDRATE")
+                .or_else(|| direct_cluster_number(node, "SPEED"))
                 .or_else(|| {
                     physical_layer
                         .and_then(|layer| layer.speed_bps())
@@ -266,7 +269,11 @@ impl<'a> Reader<'a> {
         self.read_frame_pdus(&mut comm, &frame_ids, &pdu_ids);
         self.validate_secured(&mut comm);
         self.read_pdu_mappings(&mut comm, &pdu_ids);
+        self.read_pdu_port_directions(&mut comm, &pdu_ids);
+        // PDU groups are read before SoAd so its server→client fallback only
+        // fills sides the file did not already state.
         self.wire_directions(&mut comm, &pdu_ids, &ecu_ids);
+        self.read_soad(&mut comm, &pdu_ids);
         self.read_base_types(&mut comm);
         self.read_signals(&mut comm, &pdu_ids);
         self.resolve_multiplexed_selectors(&mut comm);
@@ -705,8 +712,16 @@ impl<'a> Reader<'a> {
             .descendants()
             .find(|child| child.has_tag_name("ETHERNET-COMMUNICATION-CONTROLLER"))
             .and_then(|controller| {
-                child_text(controller, "MAC-UNICAST-ADDRESS")
-                    .or_else(|| child_text(controller, "MAC-ADDRESS"))
+                controller
+                    .descendants()
+                    .find(|child| {
+                        child.has_tag_name("MAC-UNICAST-ADDRESS")
+                            || child.has_tag_name("MAC-ADDRESS")
+                    })
+                    .and_then(|address| address.text())
+                    .map(str::trim)
+                    .filter(|address| !address.is_empty())
+                    .map(str::to_string)
             })?;
         match crate::model::normalize_mac(&raw) {
             Ok(mac) => Some(mac),
@@ -1526,6 +1541,281 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// `I-PDU-PORT-REFS` on a PDU triggering carry the ECU and direction of
+    /// the routed PDU. Ethernet matrices often have no frame ports, so this is
+    /// the authoritative source for their sender/receiver relations.
+    fn read_pdu_port_directions(&mut self, comm: &mut Comm, pdu_ids: &HashMap<String, u32>) {
+        let mut directions: HashMap<(String, String), crate::model::RelationRole> = HashMap::new();
+        for port in self.nested_nodes("I-PDU-PORT") {
+            let Some(ecu) = ancestor_ecu(port) else {
+                continue;
+            };
+            let Some(direction) = child_text(port, "COMMUNICATION-DIRECTION") else {
+                continue;
+            };
+            let role = match direction.as_str() {
+                "OUT" => crate::model::RelationRole::Sender,
+                "IN" => crate::model::RelationRole::Receiver,
+                _ => continue,
+            };
+            directions.insert((ecu, short_name(port)), role);
+        }
+        if directions.is_empty() {
+            return;
+        }
+        let triggerings: Vec<Node> = self
+            .nodes("PDU-TRIGGERING")
+            .into_iter()
+            .map(|(_, node)| node)
+            .chain(self.nested_nodes("PDU-TRIGGERING"))
+            .collect();
+        for node in triggerings {
+            let Some(pdu) = reference(node, "I-PDU-REF")
+                .and_then(|path| pdu_ids.get(&path))
+                .copied()
+            else {
+                continue;
+            };
+            for path in references(node, "I-PDU-PORT-REF") {
+                let (Some(ecu_name), Some(port)) = (connector_ecu(&path), path.rsplit('/').next())
+                else {
+                    continue;
+                };
+                let Some(role) = directions
+                    .get(&(ecu_name.to_string(), port.to_string()))
+                    .copied()
+                else {
+                    continue;
+                };
+                let Some(ecu) = comm
+                    .ecus
+                    .iter()
+                    .find(|ecu| ecu.name == ecu_name)
+                    .map(|ecu| ecu.id)
+                else {
+                    continue;
+                };
+                comm.ensure_pdu_ecu(PduId(pdu), ecu, role);
+            }
+        }
+    }
+
+    /// SocketAddress and SoAd connection bundles with their PDU routes. The
+    /// writer carries the address, port and route subset; SOME/IP service
+    /// instances lose their event/SD configuration.
+    fn read_soad(&mut self, comm: &mut Comm, pdu_ids: &HashMap<String, u32>) {
+        // SoAd objects are nested inside an Ethernet physical channel, so they
+        // are not all in the package-level `objects` index.
+        let socket_nodes: Vec<Node> = self
+            .nodes("SOCKET-ADDRESS")
+            .into_iter()
+            .map(|(_, node)| node)
+            .chain(self.nested_nodes("SOCKET-ADDRESS"))
+            .collect();
+        let endpoint_nodes: Vec<Node> = self
+            .nodes("NETWORK-ENDPOINT")
+            .into_iter()
+            .map(|(_, node)| node)
+            .chain(self.nested_nodes("NETWORK-ENDPOINT"))
+            .collect();
+        let mut socket_ids: HashMap<String, SocketAddressId> = HashMap::new();
+        let mut seen_sockets = HashSet::new();
+        for node in socket_nodes {
+            let socket_name = short_name(node);
+            if !seen_sockets.insert(socket_name.clone()) {
+                continue;
+            }
+            let id = SocketAddressId(comm.socket_addresses.len() as u32);
+            let network = ancestor_cluster(node)
+                .and_then(|name| comm.networks.iter().find(|network| network.name == name))
+                .map(|network| network.id);
+            let ecu_name = reference(node, "CONNECTOR-REF")
+                .and_then(|path| connector_ecu(&path).map(str::to_string));
+            let ecu = ecu_name
+                .as_deref()
+                .and_then(|name| comm.ecus.iter().find(|ecu| ecu.name == name))
+                .map(|ecu| ecu.id);
+            let endpoint = below(node, "APPLICATION-ENDPOINT").map(short_name);
+            let ip_config = reference(node, "NETWORK-ENDPOINT-REF")
+                .and_then(|path| path.rsplit('/').next().map(str::to_string))
+                .and_then(|short| {
+                    endpoint_nodes
+                        .iter()
+                        .copied()
+                        .find(|endpoint| short_name(*endpoint) == short)
+                })
+                .and_then(|endpoint| below(endpoint, "IPV-4-CONFIGURATION"));
+            let ip_address = ip_config.and_then(|config| child_text(config, "IPV-4-ADDRESS"));
+            let network_mask = ip_config.and_then(|config| child_text(config, "NETWORK-MASK"));
+            let address_source = ip_config
+                .and_then(|config| child_text(config, "IPV-4-ADDRESS-SOURCE"))
+                .map(|source| source.to_ascii_uppercase());
+            let default_gateway =
+                ip_config.and_then(|config| child_text(config, "DEFAULT-GATEWAY"));
+            let transport = if node.descendants().any(|child| child.has_tag_name("TCP-TP")) {
+                "TCP"
+            } else if node.descendants().any(|child| child.has_tag_name("UDP-TP")) {
+                "UDP"
+            } else {
+                "—"
+            };
+            let port = node
+                .descendants()
+                .find(|child| {
+                    child.has_tag_name("UDP-TP-PORT") || child.has_tag_name("TCP-TP-PORT")
+                })
+                .and_then(|port| number(port, "PORT-NUMBER"))
+                .and_then(|port| u16::try_from(port as u32).ok());
+            let provided_services = node
+                .descendants()
+                .filter(|child| child.has_tag_name("PROVIDED-SERVICE-INSTANCE"))
+                .map(short_name)
+                .collect();
+            let consumed_services = node
+                .descendants()
+                .filter(|child| child.has_tag_name("CONSUMED-SERVICE-INSTANCE"))
+                .map(short_name)
+                .collect();
+            if let (Some(ecu), Some(network)) = (ecu, network) {
+                self.ecu_networks.entry(ecu).or_default().insert(network);
+            }
+            comm.socket_addresses.push(SocketAddress {
+                id,
+                name: socket_name.clone(),
+                network,
+                vlan_id: Self::triggering_vlan(node),
+                ecu,
+                endpoint,
+                ip_address,
+                network_mask,
+                address_source,
+                default_gateway,
+                transport: transport.into(),
+                port,
+                provided_services,
+                consumed_services,
+            });
+            socket_ids.insert(socket_name, id);
+        }
+
+        let bundle_nodes: Vec<Node> = self
+            .nodes("SOCKET-CONNECTION-BUNDLE")
+            .into_iter()
+            .map(|(_, node)| node)
+            .chain(self.nested_nodes("SOCKET-CONNECTION-BUNDLE"))
+            .collect();
+        let mut seen_bundles = HashSet::new();
+        for node in bundle_nodes {
+            let bundle_name = short_name(node);
+            if !seen_bundles.insert(bundle_name.clone()) {
+                continue;
+            }
+            let id = SoAdBundleId(comm.soad_bundles.len() as u32);
+            let network = ancestor_cluster(node)
+                .and_then(|name| comm.networks.iter().find(|network| network.name == name))
+                .map(|network| network.id);
+            let client = reference(node, "CLIENT-PORT-REF")
+                .and_then(|path| path.rsplit('/').next().map(str::to_string))
+                .and_then(|short| socket_ids.get(&short).copied());
+            let server = reference(node, "SERVER-PORT-REF")
+                .and_then(|path| path.rsplit('/').next().map(str::to_string))
+                .and_then(|short| socket_ids.get(&short).copied());
+            let mut pdus = vec![];
+            for identifier in node
+                .descendants()
+                .filter(|child| child.has_tag_name("SOCKET-CONNECTION-IPDU-IDENTIFIER"))
+            {
+                let Some(trigger) = reference(identifier, "PDU-TRIGGERING-REF")
+                    .and_then(|path| self.triggering(&path))
+                else {
+                    continue;
+                };
+                let Some(pdu) =
+                    reference(trigger, "I-PDU-REF").and_then(|path| pdu_ids.get(&path).copied())
+                else {
+                    continue;
+                };
+                pdus.push(SoAdPduRoute {
+                    pdu: PduId(pdu),
+                    header_id: number(identifier, "HEADER-ID").map(|value| value as u64),
+                    routing_groups: references(identifier, "ROUTING-GROUP-REF"),
+                });
+            }
+            // A PDU route without I-PDU-PORT-REFS still names its endpoints
+            // through the bundle. The common SOME/IP case is server→client.
+            let client_ecu = client.and_then(|id| {
+                comm.socket_addresses
+                    .iter()
+                    .find(|socket| socket.id == id)
+                    .and_then(|socket| socket.ecu)
+            });
+            let server_ecu = server.and_then(|id| {
+                comm.socket_addresses
+                    .iter()
+                    .find(|socket| socket.id == id)
+                    .and_then(|socket| socket.ecu)
+            });
+            if let (Some(server_ecu), Some(client_ecu)) = (server_ecu, client_ecu)
+                && server_ecu != client_ecu
+            {
+                let mut assumed = 0;
+                for route in &pdus {
+                    let mut missing = false;
+                    if comm.pdu_relation_senders(route.pdu).is_empty() {
+                        comm.ensure_pdu_ecu(
+                            route.pdu,
+                            server_ecu,
+                            crate::model::RelationRole::Sender,
+                        );
+                        missing = true;
+                    }
+                    if comm.pdu_relation_receivers(route.pdu).is_empty() {
+                        comm.ensure_pdu_ecu(
+                            route.pdu,
+                            client_ecu,
+                            crate::model::RelationRole::Receiver,
+                        );
+                        missing = true;
+                    }
+                    if missing {
+                        assumed += 1;
+                    }
+                }
+                if assumed > 0 {
+                    self.report(
+                        Severity::Info,
+                        "RXA-1152",
+                        format!(
+                            "SoAd bundle {bundle_name} routes {assumed} PDU(s) without a complete I-PDU-PORT direction; they are placed server→client from the socket roles."
+                        ),
+                        "/",
+                    );
+                }
+            }
+            comm.soad_bundles.push(SoAdBundle {
+                id,
+                name: bundle_name,
+                network,
+                vlan_id: Self::triggering_vlan(node),
+                client,
+                server,
+                pdus,
+            });
+        }
+        if !comm.socket_addresses.is_empty() || !comm.soad_bundles.is_empty() {
+            self.report(
+                Severity::Info,
+                "RXA-1150",
+                format!(
+                    "Read {} SocketAddress and {} SoAd connection bundle(s); Save Matrix writes the address, port and PDU route subset.",
+                    comm.socket_addresses.len(),
+                    comm.soad_bundles.len()
+                ),
+                "/",
+            );
+        }
+    }
+
     /// Signal position and byte order belong to the PDU's mapping, not the signal.
     fn read_pdu_mappings(&mut self, comm: &mut Comm, pdu_ids: &HashMap<String, u32>) {
         // Some matrices put the cycle on the PDU-TRIGGERING rather than inside the PDU.
@@ -1601,18 +1891,21 @@ impl<'a> Reader<'a> {
                 );
             }
         }
-        for (path, pdu) in self.nodes("SECURED-I-PDU") {
-            let Some(id) = pdu_ids.get(&path).copied() else {
-                continue;
-            };
-            if let Some(cycle) = number(pdu, "TIME-PERIOD").or_else(|| cycles.get(&path).copied())
-                && let Some(frame) = comm
-                    .frame_pdu_mappings
-                    .iter()
-                    .find(|mapping| mapping.pdu == id)
-                    .map(|mapping| mapping.frame)
-            {
-                comm.frames[frame.index()].cycle_ms = Some((cycle * 1000.0).round() as u32);
+        for tag in ["SECURED-I-PDU", "CONTAINER-I-PDU", "MULTIPLEXED-I-PDU"] {
+            for (path, pdu) in self.nodes(tag) {
+                let Some(id) = pdu_ids.get(&path).copied() else {
+                    continue;
+                };
+                if let Some(cycle) =
+                    number(pdu, "TIME-PERIOD").or_else(|| cycles.get(&path).copied())
+                    && let Some(frame) = comm
+                        .frame_pdu_mappings
+                        .iter()
+                        .find(|mapping| mapping.pdu == id)
+                        .map(|mapping| mapping.frame)
+                {
+                    comm.frames[frame.index()].cycle_ms = Some((cycle * 1000.0).round() as u32);
+                }
             }
         }
     }
@@ -1741,11 +2034,11 @@ impl<'a> Reader<'a> {
                     Severity::Info,
                     "RXA-1141",
                     format!(
-                        "Ethernet frame {} uses frame-type-based communication or no PDU mapping, so it carries no signals in this tool.",
+                        "Ethernet frame {} has no PDU mapping, so its signals are not attached to the frame; PDU exchange is read from SocketAddress/SoAd routes when the source provides them.",
                         short_name(frame)
                     ),
                     &path,
-                    "The frame stays visible for reference; signal traffic over Ethernet needs SocketAddress/SoAd PDU modeling, which this tool does not import yet.",
+                    "The frame stays visible for reference; define Ethernet PDU exchange through SocketAddress/SoAd routes when the matrix uses them.",
                 ),
                 None => self.report_action(
                     Severity::Warning,
@@ -1835,4 +2128,27 @@ impl<'a> Reader<'a> {
             }
         }
     }
+}
+
+/// A rate stated directly by the Ethernet cluster's conditional child. Nested
+/// `SPEED` values under physical channels belong to a link, not to the cluster.
+fn direct_cluster_number(node: Node<'_, '_>, tag: &str) -> Option<f64> {
+    let conditional = node
+        .descendants()
+        .find(|child| child.has_tag_name("ETHERNET-CLUSTER-CONDITIONAL"))
+        .unwrap_or(node);
+    child_text(conditional, tag).and_then(|text| text.trim().parse::<f64>().ok())
+}
+
+/// `/Vector/ECUs/ADAS/...` and `/ECU/E1/...` both name the ECU after the
+/// `ECU`/`ECUs` package segment.
+fn connector_ecu(path: &str) -> Option<&str> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let index = parts
+        .iter()
+        .position(|part| *part == "ECU" || *part == "ECUs")?;
+    parts
+        .get(index + 1)
+        .copied()
+        .filter(|name| !name.is_empty())
 }

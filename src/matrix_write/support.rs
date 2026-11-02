@@ -62,7 +62,8 @@ pub(super) fn ethernet_channel_short(
     }
 }
 
-pub(super) fn platform_base_name(signal: &Signal) -> String {    if signal.length <= 1 {
+pub(super) fn platform_base_name(signal: &Signal) -> String {
+    if signal.length <= 1 {
         return "boolean".to_string();
     }
     let width = if signal.length <= 8 {
@@ -98,10 +99,9 @@ pub(super) fn ethernet_speed_of(cluster: &str) -> Option<u64> {
 
 /// The declared PHY, or the automotive single-pair PHY matching the stated speed.
 pub(super) fn ethernet_physical_layer(network: &Network) -> Option<EthernetPhysicalLayer> {
-    network.physical_layer.or_else(|| {
-        ethernet_speed_of(&network.cluster)
-            .and_then(EthernetPhysicalLayer::from_speed)
-    })
+    network
+        .physical_layer
+        .or_else(|| ethernet_speed_of(&network.cluster).and_then(EthernetPhysicalLayer::from_speed))
 }
 
 pub(super) fn indent_lines(text: &str, spaces: usize) -> String {
@@ -132,4 +132,3 @@ pub(super) fn number(value: f64) -> String {
         format!("{rounded}")
     }
 }
-

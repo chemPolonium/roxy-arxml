@@ -54,6 +54,48 @@ pub struct CatalogId {
     pub id: u32,
 }
 
+#[derive(Deserialize)]
+pub struct IdRequest {
+    pub id: u32,
+}
+
+#[derive(Deserialize)]
+pub struct ScopeRequest {
+    pub networks: Vec<u32>,
+}
+
+#[derive(Deserialize)]
+pub struct MergeRow {
+    pub kind: String,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+pub struct MergeRequest {
+    pub files: Vec<UploadedFile>,
+    pub rows: Vec<MergeRow>,
+    /// Add every new object (and its dependencies) instead of selected changes.
+    #[serde(default)]
+    pub add_all: bool,
+    #[serde(default)]
+    pub added: usize,
+    #[serde(default)]
+    pub changed: usize,
+    #[serde(default)]
+    pub missing: usize,
+}
+
+#[derive(Deserialize)]
+pub struct RoutingGroupRename {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Deserialize)]
+pub struct RoutingGroupName {
+    pub name: String,
+}
+
 /// Everything the workbench needs to paint one revision of the project.
 #[derive(Serialize)]
 pub struct Snapshot {
@@ -76,12 +118,16 @@ pub struct Snapshot {
     pub export_report: Option<crate::export::ExportReport>,
     pub matrix_report: Option<crate::matrix_write::MatrixReport>,
     pub export_ecus: Vec<crate::model::EcuId>,
+    pub supplier_files: Vec<crate::model::SupplierFileRecord>,
     pub confirmed_types: Vec<String>,
     pub logs: Vec<LogLine>,
 }
 
 impl Snapshot {
     pub fn of(project: &Project) -> Self {
+        let mut diagnostics = project.diagnostics.clone();
+        diagnostics.extend(project.comm.soad_diagnostics());
+        diagnostics.extend(project.comm.gateway_diagnostics());
         Self {
             name: project.name.clone(),
             source_file: project.source_file.clone(),
@@ -95,11 +141,12 @@ impl Snapshot {
             communication_matrix: project.comm.communication_matrix(),
             comm: project.comm.clone(),
             model: project.model.clone(),
-            diagnostics: project.diagnostics.clone(),
+            diagnostics,
             generation: project.generation.clone(),
             export_report: project.export_report.clone(),
             matrix_report: project.matrix_report.clone(),
             export_ecus: project.export_ecus.clone(),
+            supplier_files: project.supplier_files.clone(),
             confirmed_types: project.confirmed_types.clone(),
             logs: project.logs.clone(),
         }
@@ -122,6 +169,17 @@ pub struct ImportRequest {
 #[derive(Deserialize)]
 pub struct RulesRequest {
     pub rules: Rules,
+}
+
+#[derive(Deserialize)]
+pub struct InterfaceDiffRequest {
+    pub file_name: String,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+pub struct DbcRequest {
+    pub network: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -230,4 +288,5 @@ pub struct DataTypeEdit {
 pub struct PlanResponse {
     pub plan: ExportPlan,
     pub summary: String,
+    pub baseline: Option<crate::model::BaselineDiff>,
 }

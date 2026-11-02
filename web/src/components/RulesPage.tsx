@@ -163,6 +163,28 @@ export function RulesPage({ snapshot, options, busy, onSave }: Props) {
           standard 8/16/32/64-bit platform type. Intended for Simulink numerictype
           workflows; verify the target importer accepts non-standard base types.
         </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={busy}
+            checked={rules.data_type_sharing === "PerEncoding"}
+            onChange={(event) =>
+              commit({
+                ...rules,
+                data_type_sharing: (event.currentTarget as HTMLInputElement).checked
+                  ? "PerEncoding"
+                  : "PerElement",
+              })
+            }
+          />
+          Share data types with the same encoding
+        </label>
+        <p className="hint">
+          Off by default: each data element owns its ApplicationDataType, so
+          editing one type cannot change another. On: elements with the same base
+          type, width, scaling, unit and text table share one type, named after
+          the first signal that uses it.
+        </p>
       </div>
 
       <div className="rules-options">

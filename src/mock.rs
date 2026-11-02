@@ -14,8 +14,11 @@
 //! groups, reusable Units and computation methods, several networks and ECUs.
 
 use crate::model::{
-    BaseType, ByteOrder, Comm, Diagnostic, Ecu, EthernetFrame, Frame, Network, Pdu, Phase,
-    Project, Rules, Severity, Signal, SignalGroup, Unit,
+    BaseType, ByteOrder, Comm, ContainedPduMapping, ContainerHeaderType, Diagnostic, Ecu,
+    EthernetFrame, Frame, MultiplexedPduPart, Network, Pdu, PduKind, Phase, Project, Rules,
+    SecureAuthenticationProps, SecureFreshnessProps, SecuredPdu, SecuredPduHeader,
+    SecuredPduPayload, SelectorField, Severity, Signal, SignalGroup, SoAdBundle, SoAdPduRoute,
+    SocketAddress, Unit,
 };
 
 /// Signals of the sample matrix: `(name, pdu, start, length, signed, intel,
@@ -270,6 +273,57 @@ const SIGNALS: &[Raw<'_>] = &[
         (4, "Cyclist"),
     ]),
     sig("CameraFrameValid", 9, 51, 1).base("boolean"),
+    // RadarStatus, contained in SensorContainer
+    sig("RadarLongitudinalDistance", 10, 0, 16)
+        .base("uint16")
+        .scale(0.01, 0.0)
+        .unit("m")
+        .range(0.0, 250.0),
+    sig("RadarLateralDistance", 10, 16, 16)
+        .base("sint16")
+        .signed()
+        .scale(0.01, 0.0)
+        .unit("m")
+        .range(-50.0, 50.0),
+    // UltrasonicStatus, contained in SensorContainer
+    sig("UltrasonicFrontDistance", 11, 0, 8)
+        .base("uint8")
+        .scale(0.05, 0.0)
+        .unit("m")
+        .range(0.0, 5.0),
+    sig("UltrasonicRearDistance", 11, 8, 8)
+        .base("uint8")
+        .scale(0.05, 0.0)
+        .unit("m")
+        .range(0.0, 5.0),
+    // BodyCommand selector and its static/dynamic branches
+    sig("BodyCommandSelector", 15, 0, 8).base("uint8").values(&[
+        (0, "None"),
+        (1, "Door"),
+        (2, "Light"),
+    ]),
+    sig("BodyCommandCounter", 14, 0, 8).base("uint8"),
+    sig("DoorCommandTarget", 15, 8, 8)
+        .base("uint8")
+        .values(&[(0, "Close"), (1, "Open")]),
+    sig("LightCommandTarget", 16, 8, 8).base("uint8").values(&[
+        (0, "Off"),
+        (1, "On"),
+        (2, "Flash"),
+    ]),
+    // PowertrainStatus is protected by SecurePowertrain
+    sig("MotorTorque", 17, 0, 16)
+        .base("sint16")
+        .signed()
+        .scale(0.1, 0.0)
+        .unit("Nm")
+        .range(-300.0, 300.0),
+    sig("MotorSpeed", 17, 16, 16)
+        .base("uint16")
+        .unit("rpm")
+        .range(0.0, 16000.0),
+    // ObjectList travels only through SoAd, not in a frame
+    sig("ObjectCount", 19, 0, 8).base("uint8"),
 ];
 
 pub fn sample(source_file: Option<String>) -> Project {
@@ -295,7 +349,7 @@ pub fn sample(source_file: Option<String>) -> Project {
     })
     .collect();
 
-    let networks: Vec<Network> = [
+    let mut networks: Vec<Network> = [
         (
             "CanPt",
             "CAN, 500000 bit/s",
@@ -340,18 +394,23 @@ pub fn sample(source_file: Option<String>) -> Project {
     .iter()
     .enumerate()
     .map(
-        |(id, (name, cluster, medium, can_fd, data_rate, vlan_id, physical_layer, _ecus))| Network {
-            id: crate::model::NetworkId(id as u32),
-            name: (*name).into(),
-            cluster: (*cluster).into(),
-            medium: (*medium).into(),
-            can_fd: *can_fd,
-            data_rate: *data_rate,
-            vlans: vlan_id.iter().copied().collect(),
-            physical_layer: *physical_layer,
+        |(id, (name, cluster, medium, can_fd, data_rate, vlan_id, physical_layer, _ecus))| {
+            Network {
+                id: crate::model::NetworkId(id as u32),
+                name: (*name).into(),
+                cluster: (*cluster).into(),
+                medium: (*medium).into(),
+                can_fd: *can_fd,
+                data_rate: *data_rate,
+                vlans: vlan_id.iter().copied().collect(),
+                physical_layer: *physical_layer,
+            }
         },
     )
     .collect();
+    // Two VLANs on the backbone: the sample shows a tagged service VLAN beside
+    // the default one, and every attached ECU joins both.
+    networks[3].vlans = vec![100, 200];
 
     // `(frame name, can-id, network, pdu name, length, cycle, sender, receivers)`.
     // Frame and PDU carry the same content stem; no instance or kind prefix is
@@ -505,6 +564,225 @@ pub fn sample(source_file: Option<String>) -> Project {
         }
     }
 
+    // Container, multiplexed and secured roots, plus a PDU that only travels
+    // through SoAd. Child PDUs are carried by their root and get no frame.
+    pdu_items.extend([
+        Pdu {
+            id: crate::model::PduId(10),
+            name: "RadarStatus".into(),
+            length: 4,
+            kind: PduKind::Signal,
+            header_type: Default::default(),
+            selector: None,
+            secured: None,
+        },
+        Pdu {
+            id: crate::model::PduId(11),
+            name: "UltrasonicStatus".into(),
+            length: 2,
+            kind: PduKind::Signal,
+            header_type: Default::default(),
+            selector: None,
+            secured: None,
+        },
+        Pdu {
+            id: crate::model::PduId(12),
+            name: "SensorContainer".into(),
+            length: 16,
+            kind: PduKind::Container,
+            header_type: ContainerHeaderType::Short,
+            selector: None,
+            secured: None,
+        },
+        Pdu {
+            id: crate::model::PduId(13),
+            name: "BodyCommand".into(),
+            length: 8,
+            kind: PduKind::Multiplexed,
+            header_type: Default::default(),
+            selector: None,
+            secured: None,
+        },
+        Pdu {
+            id: crate::model::PduId(14),
+            name: "BodyCommandStatus".into(),
+            length: 1,
+            kind: PduKind::Signal,
+            header_type: Default::default(),
+            selector: None,
+            secured: None,
+        },
+        Pdu {
+            id: crate::model::PduId(15),
+            name: "DoorCommand".into(),
+            length: 2,
+            kind: PduKind::Signal,
+            header_type: Default::default(),
+            selector: None,
+            secured: None,
+        },
+        Pdu {
+            id: crate::model::PduId(16),
+            name: "LightCommand".into(),
+            length: 2,
+            kind: PduKind::Signal,
+            header_type: Default::default(),
+            selector: None,
+            secured: None,
+        },
+        Pdu {
+            id: crate::model::PduId(17),
+            name: "PowertrainStatus".into(),
+            length: 4,
+            kind: PduKind::Signal,
+            header_type: Default::default(),
+            selector: None,
+            secured: None,
+        },
+        Pdu {
+            id: crate::model::PduId(18),
+            name: "SecurePowertrain".into(),
+            length: 32,
+            kind: PduKind::Secured,
+            header_type: Default::default(),
+            selector: None,
+            secured: Some(SecuredPdu {
+                use_as_cryptographic_ipdu: false,
+                use_secured_pdu_header: SecuredPduHeader::Header16,
+                data_id: Some(0x1234),
+                freshness_value_id: Some(0x5678),
+                secured_area_offset: Some(4),
+                secured_area_length: Some(24),
+                authentication_props: Some(crate::model::SecureAuthenticationPropsId(0)),
+                freshness_props: Some(crate::model::SecureFreshnessPropsId(0)),
+                ..Default::default()
+            }),
+        },
+        Pdu {
+            id: crate::model::PduId(19),
+            name: "ObjectList".into(),
+            length: 128,
+            kind: PduKind::Signal,
+            header_type: Default::default(),
+            selector: None,
+            secured: None,
+        },
+    ]);
+    for (id, name, pdu, can_id, network, length, cycle) in [
+        (10, "SensorContainer", 12, 0x5A0, 2, 16, Some(20)),
+        (11, "BodyCommand", 13, 0x320, 1, 8, Some(100)),
+        (12, "SecurePowertrain", 18, 0x5B0, 2, 32, Some(20)),
+    ] {
+        let can_fd = networks[network].can_fd;
+        frames.push(Frame {
+            id: crate::model::FrameId(id),
+            name: name.into(),
+            can_id,
+            network: crate::model::NetworkId(network as u32),
+            length,
+            cycle_ms: cycle,
+            extended: false,
+            can_fd: can_fd && length > 8,
+            ethernet: None,
+            vlan_id: None,
+        });
+        frame_mappings.push(crate::model::FramePduMapping {
+            id: crate::model::FramePduMappingId(frame_mappings.len() as u32),
+            frame: crate::model::FrameId(id),
+            pdu: crate::model::PduId(pdu),
+            start_position: 0,
+            byte_order: ByteOrder::LeastSignificantFirst,
+        });
+    }
+    for (pdu, sender, receivers) in [
+        (12, 4, &[0, 3][..]),
+        (13, 2, &[3][..]),
+        (18, 1, &[0, 3, 4][..]),
+        (19, 5, &[4][..]),
+    ] {
+        for (index, ecu) in std::iter::once(sender)
+            .chain(receivers.iter().copied())
+            .enumerate()
+        {
+            pdu_ecu_relations.push(crate::model::PduEcuRelation {
+                id: crate::model::PduEcuRelationId(pdu_ecu_relations.len() as u32),
+                pdu: crate::model::PduId(pdu),
+                ecu: crate::model::EcuId(ecu),
+                role: if index == 0 {
+                    crate::model::RelationRole::Sender
+                } else {
+                    crate::model::RelationRole::Receiver
+                },
+            });
+        }
+    }
+    for (frame, sender) in [(10, 4), (11, 2), (12, 1)] {
+        frame_ecu_relations.push(crate::model::FrameEcuRelation {
+            id: crate::model::FrameEcuRelationId(frame_ecu_relations.len() as u32),
+            frame: crate::model::FrameId(frame),
+            ecu: crate::model::EcuId(sender),
+            role: crate::model::RelationRole::Sender,
+        });
+    }
+    let contained_pdu_mappings = vec![
+        ContainedPduMapping {
+            id: crate::model::ContainedPduMappingId(0),
+            container: crate::model::PduId(12),
+            pdu: crate::model::PduId(10),
+            header_id: 1,
+            offset: 0,
+        },
+        ContainedPduMapping {
+            id: crate::model::ContainedPduMappingId(1),
+            container: crate::model::PduId(12),
+            pdu: crate::model::PduId(11),
+            header_id: 2,
+            offset: 0,
+        },
+    ];
+    let multiplexed_pdu_parts = vec![
+        MultiplexedPduPart {
+            id: crate::model::MultiplexedPduPartId(0),
+            pdu: crate::model::PduId(13),
+            part: crate::model::PduId(14),
+            selector_code: None,
+            initial: true,
+        },
+        MultiplexedPduPart {
+            id: crate::model::MultiplexedPduPartId(1),
+            pdu: crate::model::PduId(13),
+            part: crate::model::PduId(15),
+            selector_code: Some(1),
+            initial: false,
+        },
+        MultiplexedPduPart {
+            id: crate::model::MultiplexedPduPartId(2),
+            pdu: crate::model::PduId(13),
+            part: crate::model::PduId(16),
+            selector_code: Some(2),
+            initial: false,
+        },
+    ];
+    let secured_pdu_payloads = vec![SecuredPduPayload {
+        id: crate::model::SecuredPduPayloadId(0),
+        secured: crate::model::PduId(18),
+        payload: crate::model::PduId(17),
+    }];
+    let secure_authentication_props = vec![SecureAuthenticationProps {
+        id: crate::model::SecureAuthenticationPropsId(0),
+        name: "SecOCAuth".into(),
+        auth_info_tx_length: Some(8),
+    }];
+    let secure_freshness_props = vec![SecureFreshnessProps {
+        id: crate::model::SecureFreshnessPropsId(0),
+        name: "SecOCFreshness".into(),
+        freshness_value_length: Some(4),
+        freshness_value_tx_length: Some(4),
+        freshness_counter_sync_attempts: Some(3),
+        freshness_timestamp_time_period_factor: Some(1),
+        use_freshness_timestamp: false,
+    }];
+
     let mut signals = vec![];
     let mut signal_mappings = vec![];
     let base_types = BaseType::platform_catalog();
@@ -565,6 +843,14 @@ pub fn sample(source_file: Option<String>) -> Project {
             .map(|signal| signal.id)
             .expect("the sample group member exists")
     };
+    if let Some(pdu) = pdu_items.iter_mut().find(|pdu| pdu.id.get() == 13) {
+        pdu.selector = Some(SelectorField {
+            start_bit: 0,
+            length: 8,
+            byte_order: ByteOrder::LeastSignificantFirst,
+            signal: Some(id_of("BodyCommandSelector")),
+        });
+    }
     let group_members = [
         vec![
             id_of("WheelSpeedFrontLeft"),
@@ -594,12 +880,19 @@ pub fn sample(source_file: Option<String>) -> Project {
             id_of("ObjectId"),
             id_of("ObjectClass"),
         ],
+        vec![
+            id_of("BodyCommandSelector"),
+            id_of("BodyCommandCounter"),
+            id_of("DoorCommandTarget"),
+            id_of("LightCommandTarget"),
+        ],
     ];
     let groups: Vec<SignalGroup> = [
         "WheelSpeeds",
         "ClosureStates",
         "PowertrainSignals",
         "CameraObjects",
+        "BodyCommands",
     ]
     .iter()
     .enumerate()
@@ -619,7 +912,7 @@ pub fn sample(source_file: Option<String>) -> Project {
         }
     }
     let mut signal_group_ecu_relations = vec![];
-    for (index, senders) in [&[1, 4][..], &[2][..], &[0, 1][..], &[5][..]]
+    for (index, senders) in [&[1, 4][..], &[2][..], &[0, 1][..], &[5][..], &[2][..]]
         .into_iter()
         .enumerate()
     {
@@ -706,11 +999,11 @@ pub fn sample(source_file: Option<String>) -> Project {
             base_types,
             frame_pdu_mappings: frame_mappings,
             isignal_pdu_mappings: signal_mappings,
-            contained_pdu_mappings: vec![],
-            multiplexed_pdu_parts: vec![],
-            secured_pdu_payloads: vec![],
-            secure_authentication_props: vec![],
-            secure_freshness_props: vec![],
+            contained_pdu_mappings,
+            multiplexed_pdu_parts,
+            secured_pdu_payloads,
+            secure_authentication_props,
+            secure_freshness_props,
             system_signals: vec![],
             groups,
             signal_group_members,
@@ -720,8 +1013,12 @@ pub fn sample(source_file: Option<String>) -> Project {
             signal_group_ecu_relations,
             units,
             compu_methods: vec![],
+            socket_addresses: vec![],
+            soad_bundles: vec![],
+            gateway_routes: vec![],
         },
         model: Default::default(),
+        mapping_baseline: None,
         rules: Rules::default(),
         export_ecus: vec![],
         diagnostics: vec![],
@@ -730,11 +1027,60 @@ pub fn sample(source_file: Option<String>) -> Project {
         provenance: Default::default(),
         export_report: None,
         matrix_report: None,
+        supplier_files: vec![],
         logs: vec![],
         last_export: None,
         layout: vec![],
         revision: 0,
     };
+    project.comm.socket_addresses = vec![
+        SocketAddress {
+            id: crate::model::SocketAddressId(0),
+            name: "CameraSensorService".into(),
+            network: Some(crate::model::NetworkId(3)),
+            vlan_id: Some(100),
+            ecu: Some(crate::model::EcuId(5)),
+            endpoint: Some("camAep".into()),
+            ip_address: Some("192.168.100.5".into()),
+            network_mask: Some("255.255.255.0".into()),
+            address_source: Some("FIXED".into()),
+            default_gateway: Some("192.168.100.1".into()),
+            transport: "UDP".into(),
+            port: Some(30501),
+            provided_services: vec!["CameraService".into()],
+            consumed_services: vec![],
+        },
+        SocketAddress {
+            id: crate::model::SocketAddressId(1),
+            name: "SafetyControllerClient".into(),
+            network: Some(crate::model::NetworkId(3)),
+            vlan_id: Some(100),
+            ecu: Some(crate::model::EcuId(4)),
+            endpoint: Some("safetyAep".into()),
+            ip_address: Some("192.168.100.4".into()),
+            network_mask: Some("255.255.255.0".into()),
+            address_source: Some("FIXED".into()),
+            default_gateway: Some("192.168.100.1".into()),
+            transport: "UDP".into(),
+            port: Some(30502),
+            provided_services: vec![],
+            consumed_services: vec!["CameraService".into()],
+        },
+    ];
+    project.comm.soad_bundles = vec![SoAdBundle {
+        id: crate::model::SoAdBundleId(0),
+        name: "CameraObjectBundle".into(),
+        network: Some(crate::model::NetworkId(3)),
+        vlan_id: Some(100),
+        client: Some(crate::model::SocketAddressId(1)),
+        server: Some(crate::model::SocketAddressId(0)),
+        pdus: vec![SoAdPduRoute {
+            pdu: crate::model::PduId(19),
+            header_id: Some(7),
+            routing_groups: vec!["/Vehicle/Adas".into()],
+        }],
+    }];
+
     for relation in project.comm.ecu_network_relations.clone() {
         let Some(network) = project.comm.network(relation.network) else {
             continue;
@@ -750,6 +1096,38 @@ pub fn sample(source_file: Option<String>) -> Project {
             .comm
             .set_default_vlan(relation.ecu, relation.network, vlans.first().copied());
     }
+    if let (Some(gateway), Some(source), Some(target)) = (
+        project
+            .comm
+            .ecus
+            .iter()
+            .find(|ecu| ecu.name == "ClusterDisplay")
+            .map(|ecu| ecu.id),
+        project
+            .comm
+            .pdus
+            .iter()
+            .find(|pdu| pdu.name == "EngineStatus")
+            .map(|pdu| pdu.id),
+        project
+            .comm
+            .pdus
+            .iter()
+            .find(|pdu| pdu.name == "CameraStatus")
+            .map(|pdu| pdu.id),
+    ) {
+        project
+            .comm
+            .gateway_routes
+            .push(crate::model::GatewayRoute {
+                id: crate::model::GatewayRouteId(0),
+                gateway,
+                source_network: crate::model::NetworkId(0),
+                source_pdu: source,
+                target_network: crate::model::NetworkId(3),
+                target_pdu: target,
+            });
+    }
     crate::model::sync_encoding_catalog(&mut project);
     project.log(
         Phase::Import,
@@ -761,6 +1139,10 @@ pub fn sample(source_file: Option<String>) -> Project {
             project.comm.ecus.len(),
             project.comm.networks.len()
         ),
+    );
+    project.log(
+        Phase::Import,
+        "Sample also covers a ContainerIPdu, a Multiplexed I-PDU, a Secured I-PDU, SoAd sockets/bundles, two Ethernet VLANs and a cross-bus gateway route.",
     );
     project.log(
         Phase::Import,

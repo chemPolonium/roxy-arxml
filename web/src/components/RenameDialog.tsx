@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from "preact/hooks";
 interface Props {
   kind: string;
   current: string;
+  note?: string;
   onClose: () => void;
   onSave: (name: string) => Promise<string | null>;
 }
 
-export function RenameDialog({ kind, current, onClose, onSave }: Props) {
+export function RenameDialog({ kind, current, note, onClose, onSave }: Props) {
   const [name, setName] = useState(current);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -82,7 +83,8 @@ export function RenameDialog({ kind, current, onClose, onSave }: Props) {
             />
           </label>
           <span className="inline-note span-2">
-            Only the name changes; references and the object's identity stay the same.
+            {note ??
+              "Only the name changes; references and the object's identity stay the same."}
           </span>
           {error && <div className="form-error span-2">{error}</div>}
         </div>

@@ -35,12 +35,7 @@ pub fn build_generation(project: &Project) -> (Option<IfModel>, GenerationReport
     let previous = project.model.clone();
     let (mut fresh, mut report) = plan_generation(project);
     let interface_map = map_interfaces(&previous, &fresh);
-    preserve_edited_interfaces(
-        &previous,
-        &mut fresh,
-        &interface_map,
-        &mut report.lines,
-    );
+    preserve_edited_interfaces(&previous, &mut fresh, &interface_map, &mut report.lines);
 
     // Hand-edited and hand-created elements are never overwritten or dropped.
     for old in previous
@@ -263,7 +258,11 @@ fn preserve_edited_interfaces(
     interface_map: &HashMap<InterfaceId, InterfaceId>,
     lines: &mut Vec<ReportLine>,
 ) {
-    for old in previous.interfaces.iter().filter(|interface| interface.edited) {
+    for old in previous
+        .interfaces
+        .iter()
+        .filter(|interface| interface.edited)
+    {
         let Some(new_id) = interface_map.get(&old.id).copied() else {
             continue;
         };
@@ -296,11 +295,7 @@ fn preserve_edited_interfaces(
 /// Restore a hand-edited type onto the fresh type used by the same source
 /// signal. The type owns its name, base type and scaling; the signal still
 /// owns the matrix encoding, so regeneration does not overwrite this choice.
-fn preserve_edited_types(
-    previous: &IfModel,
-    fresh: &mut IfModel,
-    lines: &mut Vec<ReportLine>,
-) {
+fn preserve_edited_types(previous: &IfModel, fresh: &mut IfModel, lines: &mut Vec<ReportLine>) {
     let mut updated: Vec<DataTypeId> = vec![];
     for old_type in previous.types.iter().filter(|data_type| data_type.edited) {
         let Some(signal) = previous
@@ -342,9 +337,7 @@ fn preserve_edited_types(
         new_type.comment = old_type.comment.clone();
         updated.push(new_id);
         let reason = if generated != old_type.name {
-            format!(
-                "Hand-edited data type kept; the current rules derive \"{generated}\"."
-            )
+            format!("Hand-edited data type kept; the current rules derive \"{generated}\".")
         } else {
             "Hand-edited data type properties kept.".into()
         };
@@ -366,8 +359,9 @@ fn report_changes(previous: &IfModel, fresh: &IfModel, lines: &mut Vec<ReportLin
         id.and_then(|id| model.data_type(id))
             .map(|data_type| data_type.name.clone())
     };
-    let interface_name =
-        |model: &IfModel, id: InterfaceId| model.interface(id).map(|interface| interface.name.clone());
+    let interface_name = |model: &IfModel, id: InterfaceId| {
+        model.interface(id).map(|interface| interface.name.clone())
+    };
     for element in &fresh.elements {
         let Some(signal) = element.source_signal else {
             continue;

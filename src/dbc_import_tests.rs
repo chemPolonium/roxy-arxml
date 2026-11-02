@@ -74,8 +74,7 @@ fn a_dbc_becomes_frames_pdus_and_signals() {
         .expect("the PDU of the frame");
     assert_eq!(pdu.name, "EngineStatus");
     assert_eq!(
-        comm
-            .pdu_relation_senders(pdu.id)
+        comm.pdu_relation_senders(pdu.id)
             .first()
             .and_then(|id| comm.ecu(*id))
             .map(|ecu| ecu.name.as_str()),
@@ -276,7 +275,10 @@ VAL_ 100 Selector 0 "Speed" 1 "Temperature" ;
         ],
         "one dynamic child PDU per selector code, plus the static part"
     );
-    assert_eq!(import.comm.frame_pdu_id(import.comm.frames[0].id), Some(parent.id));
+    assert_eq!(
+        import.comm.frame_pdu_id(import.comm.frames[0].id),
+        Some(parent.id)
+    );
     for (code, child_name, expected) in [
         (0u32, "Muxed_m0", vec!["First", "Selector"]),
         (1, "Muxed_m1", vec!["Second"]),
@@ -340,8 +342,14 @@ VAL_ 100 Selector 0 "Speed" 1 "Temperature" ;
     let (text, report) = crate::matrix_write::arxml(&project);
     assert!(!report.blocked(), "{}", report.headline());
     assert!(text.contains("<MULTIPLEXED-I-PDU>"), "{text}");
-    assert!(text.contains("<SELECTOR-FIELD-CODE>0</SELECTOR-FIELD-CODE>"), "{text}");
-    assert!(text.contains("<SELECTOR-FIELD-CODE>1</SELECTOR-FIELD-CODE>"), "{text}");
+    assert!(
+        text.contains("<SELECTOR-FIELD-CODE>0</SELECTOR-FIELD-CODE>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<SELECTOR-FIELD-CODE>1</SELECTOR-FIELD-CODE>"),
+        "{text}"
+    );
     let back = crate::arxml::parse_all(&[("written.arxml".to_string(), text)])
         .expect("read the written multiplexed matrix");
     let parent = back
