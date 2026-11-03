@@ -69,6 +69,7 @@ Roxy ARXML 是 **AUTOSAR Classic 整车通信矩阵的主数据工作台**。整
 - 车载以太网：Ethernet Cluster、Physical Channel、VLAN、PHY/链路速率、MAC、Coupling Port、VLAN 成员和默认 VLAN。
 - Ethernet 帧与 PDU；ContainerIPdu、Multiplexed I-PDU、Secured I-PDU。
 - SoAd：SocketAddress、NetworkEndpoint/IPv4 配置、UDP/TCP 端口、Connection Bundle、client/server、PDU 路由、header ID、routing group。
+- SOME/IP 服务实例：service ID、instance ID、major/minor version、provider ECU、event group、event、field、method、消费者、SD 多播/时序子集；method 和 field getter/setter 生成 Client-Server interface。
 - PDU/信号方向：PDU group、Frame port、`I-PDU-PORT-REFS`，以及 SoAd server/client 角色的显式回退。
 - 网关路由：网关 ECU、源/目标网络、源/目标 PDU，校验网络归属、PDU 可达性和目标帧周期；路由表可导出 CSV。
 
@@ -83,7 +84,7 @@ Roxy ARXML 是 **AUTOSAR Classic 整车通信矩阵的主数据工作台**。整
 ### 映射与交付
 
 - 生成规则、接口分组、命名和类型映射。
-- ECU port map、逐 Signal 的 traceability、interface drift、baseline 差异。
+- ECU port map（Sender-Receiver 与 Client-Server 服务端口）、逐 Signal 的 traceability、interface drift、baseline 差异。
 - ARXML 多文件导入/追加、DBC 导入、DBC 导出、Matrix ARXML 写回。
 - 诊断报告：明确哪些对象被写出、哪些信息没有携带。
 
@@ -96,7 +97,7 @@ Roxy ARXML 是 **AUTOSAR Classic 整车通信矩阵的主数据工作台**。整
 - **代码生成、编译、烧写和 HIL**。
 - **E/E 架构、线束、几何布置、需求管理和硬件设计**：本工具不是整车 E/E 大平台。
 - **超出 System Composer 能力的结构化/序列化接口类型**：只导出可被 System Composer 消费的 primitive Sender-Receiver 类型。
-- **完整 SOME/IP 服务部署**：服务实例、服务标识、event group、SD 时序和多播服务发现不进入当前通信矩阵；只覆盖 SoAd 传输与路由子集。
+- **SOME/IP 完整传输部署**：SD 多播拓扑、事件组订阅的运行时部署、field notifier 行为、传输层参数和完整 SD 策略不由本工具配置；通信矩阵保留服务实例、event group、field、method、消费者、SD 多播/时序子集和 SocketAddress 传输关系。
 - **TSN、gPTP、交换机拓扑和 VLAN QoS 配置**：不作为通信矩阵的必需项，出现项目需求时再评估。
 - **修改源文件**：导入文件只读；Save Matrix / Export 都是生成新文件。
 

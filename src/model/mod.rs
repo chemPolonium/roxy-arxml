@@ -893,6 +893,121 @@ pub struct Comm {
     pub soad_bundles: Vec<SoAdBundle>,
     /// PDU routes forwarded by one gateway ECU between two networks.
     pub gateway_routes: Vec<GatewayRoute>,
+    /// SOME/IP service instance deployments and their event groups/methods.
+    pub someip_services: Vec<SomeIpService>,
+}
+
+/// One SOME/IP service instance offered on a network by an ECU.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SomeIpService {
+    pub id: SomeIpServiceId,
+    pub name: String,
+    pub network: Option<NetworkId>,
+    pub provider: Option<EcuId>,
+    pub service_id: u16,
+    pub instance_id: u16,
+    pub major_version: u8,
+    pub minor_version: u32,
+    #[serde(default)]
+    pub event_groups: Vec<SomeIpEventGroup>,
+    #[serde(default)]
+    pub methods: Vec<SomeIpMethod>,
+    #[serde(default)]
+    pub fields: Vec<SomeIpField>,
+    #[serde(default)]
+    pub consumers: Vec<SomeIpConsumer>,
+    #[serde(default)]
+    pub sd: SomeIpSdConfig,
+}
+
+/// A client that consumes a service instance, optionally on one socket and for
+/// selected event groups.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SomeIpConsumer {
+    pub ecu: EcuId,
+    #[serde(default)]
+    pub socket: Option<SocketAddressId>,
+    #[serde(default)]
+    pub event_groups: Vec<u16>,
+}
+
+/// A SOME/IP field, with its getter/setter/notifier IDs. The signal carries the
+/// value type used by the Client-Server operations.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SomeIpField {
+    pub id: u16,
+    pub name: String,
+    #[serde(default)]
+    pub signal: Option<IsignalId>,
+    #[serde(default)]
+    pub getter_id: Option<u16>,
+    #[serde(default)]
+    pub setter_id: Option<u16>,
+    #[serde(default)]
+    pub notifier_id: Option<u16>,
+}
+
+/// The service-discovery subset carried with one service instance.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SomeIpSdConfig {
+    #[serde(default)]
+    pub multicast_address: Option<String>,
+    #[serde(default)]
+    pub multicast_port: Option<u16>,
+    /// TTL in seconds.
+    #[serde(default)]
+    pub ttl: Option<u32>,
+    #[serde(default)]
+    pub initial_delay_min: Option<u32>,
+    #[serde(default)]
+    pub initial_delay_max: Option<u32>,
+    #[serde(default)]
+    pub repetition_base: Option<u32>,
+    #[serde(default)]
+    pub repetition_max: Option<u32>,
+    #[serde(default)]
+    pub cyclic_offer_delay: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SomeIpEventGroup {
+    pub id: u16,
+    pub name: String,
+    #[serde(default)]
+    pub events: Vec<SomeIpEvent>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SomeIpEvent {
+    pub id: u16,
+    pub name: String,
+    #[serde(default)]
+    pub signal: Option<IsignalId>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SomeIpMethod {
+    pub id: u16,
+    pub name: String,
+    #[serde(default)]
+    pub arguments: Vec<SomeIpArgument>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SomeIpArgument {
+    pub name: String,
+    #[serde(default)]
+    pub signal: Option<IsignalId>,
+    #[serde(default)]
+    pub direction: SomeIpArgumentDirection,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SomeIpArgumentDirection {
+    #[default]
+    In,
+    Out,
+    InOut,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1204,6 +1319,8 @@ struct CommWire {
     soad_bundles: Vec<SoAdBundle>,
     #[serde(default)]
     gateway_routes: Vec<GatewayRoute>,
+    #[serde(default)]
+    someip_services: Vec<SomeIpService>,
 }
 
 impl From<&Comm> for CommWire {
@@ -1381,6 +1498,7 @@ impl From<&Comm> for CommWire {
             socket_addresses: comm.socket_addresses.clone(),
             soad_bundles: comm.soad_bundles.clone(),
             gateway_routes: comm.gateway_routes.clone(),
+            someip_services: comm.someip_services.clone(),
         }
     }
 }
@@ -1814,6 +1932,7 @@ impl From<CommWire> for Comm {
             socket_addresses: wire.socket_addresses,
             soad_bundles: wire.soad_bundles,
             gateway_routes: wire.gateway_routes,
+            someip_services: wire.someip_services,
         }
     }
 }
@@ -1867,6 +1986,7 @@ impl Default for Comm {
             socket_addresses: vec![],
             soad_bundles: vec![],
             gateway_routes: vec![],
+            someip_services: vec![],
         }
     }
 }

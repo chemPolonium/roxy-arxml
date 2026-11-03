@@ -147,6 +147,7 @@ impl<'a> MatrixWriter<'a> {
         self.prepare_names();
         self.write_clusters();
         self.write_routing_groups();
+        self.write_someip_services();
         self.write_soad_notes();
         self.write_pdu_groups();
         self.write_pdus();
@@ -1991,6 +1992,233 @@ impl<'a> MatrixWriter<'a> {
                 ),
             ));
         }
+    }
+
+    /// SOME/IP service instances are nested under the cluster they run on, so
+    /// the network survives a round trip. Service IDs, versions, event groups
+    /// and method arguments are written; service discovery timing is not.
+    fn write_someip_services(&mut self) {
+        if self.comm.someip_services.is_empty() {
+            return;
+        }
+        for service in &self.comm.someip_services {
+            let network = service
+                .network
+                .and_then(|id| self.network_short.get(&id))
+                .cloned();
+            let network_ref = network
+                .as_ref()
+                .map(|network| {
+                    format!(
+                        "  <NETWORK-REF DEST=\"ETHERNET-CLUSTER\">/Cluster/{}</NETWORK-REF>\n",
+                        escape(network)
+                    )
+                })
+                .unwrap_or_default();
+            let provider = service
+                .provider
+                .and_then(|id| self.ecu_paths.get(&id))
+                .map(|path| {
+                    format!(
+                        "  <PROVIDED-BY-ECU-REF DEST=\"ECU-INSTANCE\">{}</PROVIDED-BY-ECU-REF>\n",
+                        escape(path)
+                    )
+                })
+                .unwrap_or_default();
+            let mut xml = format!(
+                "<SOMEIP-SERVICE-INSTANCE-DEPLOYMENT>\n  <SHORT-NAME>{}</SHORT-NAME>\n  <SERVICE-IDENTIFIER>{}</SERVICE-IDENTIFIER>\n  <INSTANCE-IDENTIFIER>{}</INSTANCE-IDENTIFIER>\n  <SERVICE-VERSION>\n    <MAJOR-VERSION>{}</MAJOR-VERSION>\n    <MINOR-VERSION>{}</MINOR-VERSION>\n  </SERVICE-VERSION>\n{}",
+                escape(&service.name),
+                service.service_id,
+                service.instance_id,
+                service.major_version,
+                service.minor_version,
+                format!("{network_ref}{provider}")
+            );
+            if !service.event_groups.is_empty() {
+                xml.push_str("  <EVENT-GROUPS>\n");
+                for group in &service.event_groups {
+                    let _ = write!(
+                        xml,
+                        "    <SOMEIP-EVENT-GROUP>\n      <SHORT-NAME>{}</SHORT-NAME>\n      <EVENT-GROUP-ID>{}</EVENT-GROUP-ID>\n",
+                        escape(&group.name),
+                        group.id
+                    );
+                    for event in &group.events {
+                        let signal = event
+                            .signal
+                            .and_then(|id| self.signal_paths.get(&id))
+                            .map(|path| {
+                                format!(
+                                    "      <I-SIGNAL-REF DEST=\"I-SIGNAL\">{}</I-SIGNAL-REF>\n",
+                                    escape(path)
+                                )
+                            })
+                            .unwrap_or_default();
+                        let _ = write!(
+                            xml,
+                            "      <SOMEIP-EVENT-DEPLOYMENT>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <EVENT-ID>{}</EVENT-ID>\n{}      </SOMEIP-EVENT-DEPLOYMENT>\n",
+                            escape(&event.name),
+                            event.id,
+                            signal
+                        );
+                    }
+                    xml.push_str("    </SOMEIP-EVENT-GROUP>\n");
+                }
+                xml.push_str("  </EVENT-GROUPS>\n");
+            }
+            if !service.methods.is_empty() {
+                xml.push_str("  <METHODS>\n");
+                for method in &service.methods {
+                    let _ = write!(
+                        xml,
+                        "    <SOMEIP-METHOD-DEPLOYMENT>\n      <SHORT-NAME>{}</SHORT-NAME>\n      <METHOD-ID>{}</METHOD-ID>\n",
+                        escape(&method.name),
+                        method.id
+                    );
+                    for argument in &method.arguments {
+                        let signal = argument
+                            .signal
+                            .and_then(|id| self.signal_paths.get(&id))
+                            .map(|path| {
+                                format!(
+                                    "        <I-SIGNAL-REF DEST=\"I-SIGNAL\">{}</I-SIGNAL-REF>\n",
+                                    escape(path)
+                                )
+                            })
+                            .unwrap_or_default();
+                        let direction = match argument.direction {
+                            crate::model::SomeIpArgumentDirection::In => "IN",
+                            crate::model::SomeIpArgumentDirection::Out => "OUT",
+                            crate::model::SomeIpArgumentDirection::InOut => "INOUT",
+                        };
+                        let _ = write!(
+                            xml,
+                            "      <SOMEIP-METHOD-ARGUMENT>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <DIRECTION>{direction}</DIRECTION>\n{}      </SOMEIP-METHOD-ARGUMENT>\n",
+                            escape(&argument.name),
+                            signal
+                        );
+                    }
+                    xml.push_str("    </SOMEIP-METHOD-DEPLOYMENT>\n");
+                }
+                xml.push_str("  </METHODS>\n");
+            }
+            if !service.fields.is_empty() {
+                xml.push_str("  <FIELDS>\n");
+                for field in &service.fields {
+                    let signal = field
+                        .signal
+                        .and_then(|id| self.signal_paths.get(&id))
+                        .map(|path| {
+                            format!(
+                                "      <I-SIGNAL-REF DEST=\"I-SIGNAL\">{}</I-SIGNAL-REF>\n",
+                                escape(path)
+                            )
+                        })
+                        .unwrap_or_default();
+                    let optional = |tag: &str, value: Option<u16>| {
+                        value
+                            .map(|value| format!("      <{tag}>{value}</{tag}>\n"))
+                            .unwrap_or_default()
+                    };
+                    let _ = write!(
+                        xml,
+                        "    <SOMEIP-FIELD-DEPLOYMENT>\n      <SHORT-NAME>{}</SHORT-NAME>\n      <FIELD-ID>{}</FIELD-ID>\n{}{}{}{}    </SOMEIP-FIELD-DEPLOYMENT>\n",
+                        escape(&field.name),
+                        field.id,
+                        optional("GETTER-ID", field.getter_id),
+                        optional("SETTER-ID", field.setter_id),
+                        optional("NOTIFIER-ID", field.notifier_id),
+                        signal
+                    );
+                }
+                xml.push_str("  </FIELDS>\n");
+            }
+            if !service.consumers.is_empty() {
+                xml.push_str("  <CONSUMERS>\n");
+                for consumer in &service.consumers {
+                    let ecu = self
+                        .ecu_paths
+                        .get(&consumer.ecu)
+                        .map(|path| {
+                            format!(
+                                "      <ECU-REF DEST=\"ECU-INSTANCE\">{}</ECU-REF>\n",
+                                escape(path)
+                            )
+                        })
+                        .unwrap_or_default();
+                    let socket = consumer
+                        .socket
+                        .and_then(|id| self.socket_paths.get(&id))
+                        .map(|path| {
+                            format!(
+                                "      <SOCKET-REF DEST=\"SOCKET-ADDRESS\">{}</SOCKET-REF>\n",
+                                escape(path)
+                            )
+                        })
+                        .unwrap_or_default();
+                    let mut groups = String::new();
+                    for group in &consumer.event_groups {
+                        let _ = writeln!(groups, "      <EVENT-GROUP-ID>{group}</EVENT-GROUP-ID>");
+                    }
+                    let _ = write!(
+                        xml,
+                        "    <SOMEIP-CONSUMER>\n{}{}{}    </SOMEIP-CONSUMER>\n",
+                        ecu, socket, groups
+                    );
+                }
+                xml.push_str("  </CONSUMERS>\n");
+            }
+            let sd = &service.sd;
+            let sd_value = |tag: &str, value: Option<String>| {
+                value
+                    .map(|value| format!("    <{tag}>{value}</{tag}>\n"))
+                    .unwrap_or_default()
+            };
+            let sd_xml = format!(
+                "{}{}{}{}{}{}{}{}",
+                sd_value(
+                    "MULTICAST-ADDRESS",
+                    sd.multicast_address.clone().map(|value| escape(&value))
+                ),
+                sd_value(
+                    "MULTICAST-PORT",
+                    sd.multicast_port.map(|value| value.to_string())
+                ),
+                sd_value("TTL", sd.ttl.map(|value| value.to_string())),
+                sd_value(
+                    "INITIAL-DELAY-MIN",
+                    sd.initial_delay_min.map(|value| value.to_string())
+                ),
+                sd_value(
+                    "INITIAL-DELAY-MAX",
+                    sd.initial_delay_max.map(|value| value.to_string())
+                ),
+                sd_value(
+                    "REPETITION-BASE",
+                    sd.repetition_base.map(|value| value.to_string())
+                ),
+                sd_value(
+                    "REPETITION-MAX",
+                    sd.repetition_max.map(|value| value.to_string())
+                ),
+                sd_value(
+                    "CYCLIC-OFFER-DELAY",
+                    sd.cyclic_offer_delay.map(|value| value.to_string())
+                ),
+            );
+            if !sd_xml.is_empty() {
+                let _ = write!(xml, "  <SOMEIP-SD-CONFIG>\n{sd_xml}  </SOMEIP-SD-CONFIG>\n");
+            }
+            xml.push_str("</SOMEIP-SERVICE-INSTANCE-DEPLOYMENT>");
+            self.tree.push(&["Matrix", "SomeIpServices"], xml);
+        }
+        self.lines.push(ReportLine::new(
+            ReportKind::Note,
+            "RXA-3320",
+            None,
+            "SOME/IP services",
+            "Service instances, IDs, versions, event groups and methods are written; service discovery timing and transport deployment are not carried.".to_string(),
+        ));
     }
 
     /// Routing groups referenced by SoAd routes are defined locally so the

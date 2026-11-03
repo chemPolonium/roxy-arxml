@@ -4,17 +4,16 @@
 
 原则：只有出现明确项目需求，并且目标 System Composer 版本能实际消费时才启动；不为了“功能齐全”提前实现 TSN、交换机或完整 SOME/IP SD。
 
-## SOME/IP 服务层
+## SOME/IP 完整传输部署
 
-当前通信矩阵覆盖 SoAd 传输、SocketAddress、Connection Bundle、PDU 路由和 routing group，SOME/IP 只保留服务名称。需要进入 SOA/服务接口设计时再评估：
+服务实例、service/instance ID、版本、event group、event、field、method、消费者、SD 多播/时序子集已经进入通信矩阵；method 和 field getter/setter 会导出为 Client-Server interface。仍待评估：
 
-- service identifier、instance identifier、major/minor version；
-- provided/consumed service instance、event group、event/field/method 名称与标识；
-- SD 单播/多播端点和 SD 时序配置的读写子集；
-- 服务、实例、端点与 PDU 路由对应的服务级矩阵视图；
-- 只导出 System Composer 能直接消费的服务接口；SD、部署和事件组留在通信矩阵。
+- 完整 SD 传输部署：多播拓扑、事件组订阅的运行时配置、TTL/重传策略的标准 ARXML 表达；
+- field notifier 的事件语义和 getter/setter 行为建模；
+- 数组/记录参数类型在服务接口中的表达；
+- 与 SoAd Connection Bundle/PDU 路由的服务级部署映射。
 
-验收：一份 SOME/IP 样例导入后能列出服务实例及其服务 ID、实例 ID 和 event group；写回并重新导入不丢字段。
+验收：一份包含完整 SD 部署的 SOME/IP 样例导入后能列出服务实例、端点、时序和订阅关系；写回并重新导入不丢字段。
 
 ## LIN 与 FlexRay
 

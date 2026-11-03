@@ -273,6 +273,90 @@ export interface SoAdBundleEdit {
   pdus: SoAdRouteEdit[];
 }
 
+export type SomeIpArgumentDirection = "In" | "Out" | "InOut";
+
+export interface SomeIpArgument {
+  name: string;
+  signal: number | null;
+  direction: SomeIpArgumentDirection;
+}
+
+export interface SomeIpMethod {
+  id: number;
+  name: string;
+  arguments: SomeIpArgument[];
+}
+
+export interface SomeIpEvent {
+  id: number;
+  name: string;
+  signal: number | null;
+}
+
+export interface SomeIpEventGroup {
+  id: number;
+  name: string;
+  events: SomeIpEvent[];
+}
+
+export interface SomeIpField {
+  id: number;
+  name: string;
+  signal: number | null;
+  getter_id: number | null;
+  setter_id: number | null;
+  notifier_id: number | null;
+}
+
+export interface SomeIpConsumer {
+  ecu: number;
+  socket: number | null;
+  event_groups: number[];
+}
+
+export interface SomeIpSdConfig {
+  multicast_address: string | null;
+  multicast_port: number | null;
+  ttl: number | null;
+  initial_delay_min: number | null;
+  initial_delay_max: number | null;
+  repetition_base: number | null;
+  repetition_max: number | null;
+  cyclic_offer_delay: number | null;
+}
+
+export interface SomeIpService {
+  id: number;
+  name: string;
+  network: number | null;
+  provider: number | null;
+  service_id: number;
+  instance_id: number;
+  major_version: number;
+  minor_version: number;
+  event_groups: SomeIpEventGroup[];
+  methods: SomeIpMethod[];
+  fields: SomeIpField[];
+  consumers: SomeIpConsumer[];
+  sd: SomeIpSdConfig;
+}
+
+export interface SomeIpServiceEdit {
+  id?: number | null;
+  name: string;
+  network: number | null;
+  provider: number | null;
+  service_id: number;
+  instance_id: number;
+  major_version: number;
+  minor_version: number;
+  event_groups: SomeIpEventGroup[];
+  methods: SomeIpMethod[];
+  fields: SomeIpField[];
+  consumers: SomeIpConsumer[];
+  sd: SomeIpSdConfig;
+}
+
 export type SupplierDiffStatus = "Added" | "Changed" | "Missing" | "Conflict";
 
 export interface SupplierDiffRow {
@@ -342,6 +426,7 @@ export interface Comm {
   socket_addresses?: SocketAddress[];
   soad_bundles?: SoAdBundle[];
   gateway_routes?: GatewayRoute[];
+  someip_services?: SomeIpService[];
 }
 
 export interface MatrixMessage {
@@ -711,11 +796,20 @@ export interface ExportMissing {
   reason: string;
 }
 
+export interface ExportServicePort {
+  name: string;
+  service_id: number;
+  instance_id: number;
+  event_groups: number[];
+}
+
 export interface ExportEcuPorts {
   key: Key;
   name: string;
   sent: ExportPort[];
   received: ExportPort[];
+  provided_services: ExportServicePort[];
+  required_services: ExportServicePort[];
   missing: ExportMissing[];
 }
 
@@ -729,6 +823,22 @@ export interface ExportGatewayRoute {
   target_cycle_ms: number | null;
 }
 
+export interface ExportService {
+  name: string;
+  service_id: number;
+  instance_id: number;
+  major_version: number;
+  minor_version: number;
+  provider: string | null;
+  event_groups: number;
+  events: number;
+  fields: number;
+  consumers: number;
+  methods: number;
+  arguments: number;
+  exported: boolean;
+}
+
 export interface ExportPlan {
   interfaces: ExportItem[];
   elements: ExportItem[];
@@ -739,6 +849,7 @@ export interface ExportPlan {
   blockers: Diagnostic[];
   ecus: ExportEcuPorts[];
   gateway_routes: ExportGatewayRoute[];
+  services: ExportService[];
 }
 
 export type DiffStatus = "Match" | "Changed" | "MissingInFile" | "OnlyInFile";
@@ -755,7 +866,10 @@ export interface ElementDiff {
   file_type: string | null;
 }
 
+export type InterfaceKind = "SenderReceiver" | "ClientServer";
+
 export interface InterfaceDiffEntry {
+  kind: InterfaceKind;
   name: string;
   key: Key | null;
   status: DiffStatus;
@@ -779,6 +893,7 @@ export type BaselineStatus = "Added" | "Removed" | "Changed" | "Unchanged";
 
 export interface BaselineEntry {
   name: string;
+  kind: string;
   key: Key | null;
   status: BaselineStatus;
   changes: string[];
@@ -806,6 +921,11 @@ export interface BaselineDiff {
   unchanged: number;
   ports_changed: number;
   ports: BaselinePortChange[];
+  baseline_services: number;
+  current_services: number;
+  services_added: number;
+  services_removed: number;
+  services_changed: number;
   matrix_changed: number;
   matrix_changes: BaselineMatrixChange[];
   entries: BaselineEntry[];

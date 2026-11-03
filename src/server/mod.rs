@@ -124,6 +124,8 @@ pub fn router(state: AppState) -> Router {
         .route("/soad/bundle/delete", post(handlers::delete_bundle))
         .route("/gateway", post(handlers::save_gateway))
         .route("/gateway/delete", post(handlers::delete_gateway))
+        .route("/someip/service", post(handlers::save_service))
+        .route("/someip/service/delete", post(handlers::delete_service))
         .route(
             "/soad/routing-group/rename",
             post(handlers::rename_routing_group),

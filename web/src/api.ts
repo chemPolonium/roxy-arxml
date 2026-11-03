@@ -16,6 +16,7 @@ import type {
   MergeSelection,
   SoAdBundleEdit,
   SoAdSocketEdit,
+  SomeIpServiceEdit,
   MatrixReport,
   PlanResponse,
   RuleOptionsResponse,
@@ -112,6 +113,10 @@ export const api = {
   saveGateway: (edit: GatewayEdit) =>
     post<CreateResponse>("/api/gateway", edit),
   deleteGateway: (id: number) => post<Snapshot>("/api/gateway/delete", { id }),
+  saveService: (edit: SomeIpServiceEdit) =>
+    post<CreateResponse>("/api/someip/service", edit),
+  deleteService: (id: number) =>
+    post<Snapshot>("/api/someip/service/delete", { id }),
   updateElement: (id: number, edit: ElementEdit) =>
     post<Snapshot>("/api/element/update", { id, ...edit }),
   updateInterface: (edit: InterfaceEdit) =>

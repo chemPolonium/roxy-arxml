@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use roxmltree::{Document, Node};
 use serde::Serialize;
 
-use crate::model::{IfModel, Key, Kind};
+use crate::model::{IsignalId, Key, Kind, Project};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum DiffStatus {
@@ -60,8 +60,15 @@ pub struct ElementDiff {
     pub file_type: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum InterfaceKind {
+    SenderReceiver,
+    ClientServer,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct InterfaceDiffEntry {
+    pub kind: InterfaceKind,
     pub name: String,
     /// Present when the interface exists in the generated model.
     pub key: Option<Key>,
@@ -85,112 +92,90 @@ pub struct InterfaceDiff {
     pub entries: Vec<InterfaceDiffEntry>,
 }
 
-/// Read `SENDER-RECEIVER-INTERFACE` objects and compare them with `model`.
-pub fn compare(text: &str, model: &IfModel, file_name: &str) -> Result<InterfaceDiff, String> {
-    let file = read_interfaces(text)?;
-    if file.is_empty() {
+/// Read Sender-Receiver and Client-Server interfaces and compare them with the
+/// generated model. Service operation signatures are compared as element types.
+pub fn compare(text: &str, project: &Project, file_name: &str) -> Result<InterfaceDiff, String> {
+    let (file_sr, file_cs) = read_interfaces(text)?;
+    if file_sr.is_empty() && file_cs.is_empty() {
         return Err(
-            "The file has no SENDER-RECEIVER-INTERFACE; choose the interface ARXML, not a component or matrix file."
+            "The file has no SENDER-RECEIVER-INTERFACE or CLIENT-SERVER-INTERFACE; choose the interface ARXML, not a component or matrix file."
                 .into(),
         );
     }
-    let model_map: BTreeMap<String, (&crate::model::Interface, BTreeMap<String, Option<String>>)> =
-        model
-            .interfaces
-            .iter()
-            .map(|interface| {
-                let elements = interface
-                    .elements
-                    .iter()
-                    .filter_map(|id| model.element(*id))
-                    .map(|element| {
-                        let name = element
-                            .data_type
-                            .and_then(|id| model.data_type(id))
-                            .map(|data_type| data_type.name.clone());
-                        (element.name.clone(), name)
-                    })
-                    .collect();
-                (interface.name.clone(), (interface, elements))
-            })
-            .collect();
-
-    let mut names: Vec<&String> = model_map.keys().chain(file.keys()).collect();
-    names.sort_unstable();
-    names.dedup();
+    let model_sr = sender_receiver_map(project);
+    let model_cs = service_interface_map(project);
 
     let mut entries = vec![];
-    for name in names {
-        let model_interface = model_map.get(name);
-        let file_elements = file.get(name);
-        let (status, key) = match (model_interface, file_elements) {
-            (Some(_), Some(_)) => (DiffStatus::Changed, model_interface.map(|(i, _)| *i)),
-            (Some(_), None) => (DiffStatus::MissingInFile, model_interface.map(|(i, _)| *i)),
-            (None, Some(_)) => (DiffStatus::OnlyInFile, None),
-            (None, None) => continue,
-        };
-        let model_elements = model_interface.map(|(_, elements)| elements);
-        let mut element_names: Vec<&String> = model_elements
-            .into_iter()
-            .flat_map(|elements| elements.keys())
-            .chain(
-                file_elements
-                    .into_iter()
-                    .flat_map(|elements| elements.keys()),
-            )
-            .collect();
-        element_names.sort_unstable();
-        element_names.dedup();
-        let mut elements = vec![];
-        for element_name in element_names {
-            let model_type = model_elements
-                .and_then(|elements| elements.get(element_name))
-                .cloned()
-                .flatten();
-            let file_type = file_elements
-                .and_then(|elements| elements.get(element_name))
-                .cloned()
-                .flatten();
-            let element_status = match (&model_type, &file_type) {
-                (Some(left), Some(right)) if left == right => ElementStatus::Match,
-                (Some(_), Some(_)) => ElementStatus::TypeChanged,
-                (Some(_), None) => ElementStatus::MissingInFile,
-                (None, Some(_)) => ElementStatus::OnlyInFile,
+    for (kind, model_map, file_map) in [
+        (InterfaceKind::SenderReceiver, &model_sr, &file_sr),
+        (InterfaceKind::ClientServer, &model_cs, &file_cs),
+    ] {
+        let mut names: Vec<&String> = model_map.keys().chain(file_map.keys()).collect();
+        names.sort_unstable();
+        names.dedup();
+        for name in names {
+            let model_elements = model_map.get(name);
+            let file_elements = file_map.get(name);
+            let (status, key) = match (model_elements, file_elements) {
+                (Some(_), Some(_)) => (
+                    DiffStatus::Changed,
+                    (kind == InterfaceKind::SenderReceiver)
+                        .then(|| {
+                            project
+                                .model
+                                .interfaces
+                                .iter()
+                                .find(|interface| interface.name == *name)
+                                .map(|interface| Key::new(Kind::Interface, interface.id))
+                        })
+                        .flatten(),
+                ),
+                (Some(_), None) => (
+                    DiffStatus::MissingInFile,
+                    (kind == InterfaceKind::SenderReceiver)
+                        .then(|| {
+                            project
+                                .model
+                                .interfaces
+                                .iter()
+                                .find(|interface| interface.name == *name)
+                                .map(|interface| Key::new(Kind::Interface, interface.id))
+                        })
+                        .flatten(),
+                ),
+                (None, Some(_)) => (DiffStatus::OnlyInFile, None),
                 (None, None) => continue,
             };
-            elements.push(ElementDiff {
-                name: element_name.clone(),
-                status: element_status,
-                model_type,
-                file_type,
+            let mut elements = operation_diffs(model_elements, file_elements);
+            elements.sort_by(|left, right| {
+                left.status
+                    .rank()
+                    .cmp(&right.status.rank())
+                    .then_with(|| left.name.cmp(&right.name))
+            });
+            let matched = elements
+                .iter()
+                .all(|element| element.status == ElementStatus::Match);
+            let status = match status {
+                DiffStatus::Changed if matched => DiffStatus::Match,
+                other => other,
+            };
+            entries.push(InterfaceDiffEntry {
+                kind,
+                name: name.clone(),
+                key,
+                status,
+                model_elements: model_elements.map_or(0, BTreeMap::len),
+                file_elements: file_elements.map_or(0, BTreeMap::len),
+                elements,
             });
         }
-        elements.sort_by(|left, right| {
-            left.status
-                .rank()
-                .cmp(&right.status.rank())
-                .then_with(|| left.name.cmp(&right.name))
-        });
-        let matched = elements
-            .iter()
-            .all(|element| element.status == ElementStatus::Match);
-        let status = match status {
-            DiffStatus::Changed if matched => DiffStatus::Match,
-            other => other,
-        };
-        entries.push(InterfaceDiffEntry {
-            name: name.clone(),
-            key: key.map(|interface| Key::new(Kind::Interface, interface.id)),
-            status,
-            model_elements: model_elements.map_or(0, |elements| elements.len()),
-            file_elements: file_elements.map_or(0, |elements| elements.len()),
-            elements,
-        });
     }
     entries.sort_by(|left, right| {
         left.status
             .rank()
             .cmp(&right.status.rank())
+            .then_with(|| format!("{:?}", left.kind).cmp(&format!("{:?}", right.kind)))
             .then_with(|| left.name.cmp(&right.name))
     });
 
@@ -202,8 +187,8 @@ pub fn compare(text: &str, model: &IfModel, file_name: &str) -> Result<Interface
     };
     Ok(InterfaceDiff {
         file_name: file_name.to_string(),
-        model_interfaces: model.interfaces.len(),
-        file_interfaces: file.len(),
+        model_interfaces: model_sr.len() + model_cs.len(),
+        file_interfaces: file_sr.len() + file_cs.len(),
         matching: count(DiffStatus::Match),
         changed: count(DiffStatus::Changed),
         missing: count(DiffStatus::MissingInFile),
@@ -212,12 +197,137 @@ pub fn compare(text: &str, model: &IfModel, file_name: &str) -> Result<Interface
     })
 }
 
+fn sender_receiver_map(project: &Project) -> BTreeMap<String, BTreeMap<String, Option<String>>> {
+    let model = &project.model;
+    model
+        .interfaces
+        .iter()
+        .map(|interface| {
+            let elements = interface
+                .elements
+                .iter()
+                .filter_map(|id| model.element(*id))
+                .map(|element| {
+                    let name = element
+                        .data_type
+                        .and_then(|id| model.data_type(id))
+                        .map(|data_type| data_type.name.clone());
+                    (element.name.clone(), name)
+                })
+                .collect();
+            (interface.name.clone(), elements)
+        })
+        .collect()
+}
+
+/// Service methods and field getter/setters become operations. The operation's
+/// value is its argument signature, so a type or direction change is drift.
+fn service_interface_map(project: &Project) -> BTreeMap<String, BTreeMap<String, Option<String>>> {
+    let type_name = |signal: Option<IsignalId>| {
+        let signal = signal?;
+        project
+            .model
+            .elements
+            .iter()
+            .find(|element| element.source_signal == Some(signal))
+            .and_then(|element| element.data_type)
+            .and_then(|id| project.model.data_type(id))
+            .map(|data_type| data_type.name.clone())
+    };
+    let signature = |arguments: &[(String, Option<IsignalId>, &str)]| {
+        arguments
+            .iter()
+            .map(|(name, signal, direction)| {
+                format!(
+                    "{direction} {name}:{}",
+                    type_name(*signal).unwrap_or_else(|| "?".into())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    project
+        .comm
+        .someip_services
+        .iter()
+        .filter_map(|service| {
+            let mut operations = BTreeMap::new();
+            for method in &service.methods {
+                let arguments = method
+                    .arguments
+                    .iter()
+                    .map(|argument| {
+                        (
+                            argument.name.clone(),
+                            argument.signal,
+                            match argument.direction {
+                                crate::model::SomeIpArgumentDirection::In => "IN",
+                                crate::model::SomeIpArgumentDirection::Out => "OUT",
+                                crate::model::SomeIpArgumentDirection::InOut => "INOUT",
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                operations.insert(method.name.clone(), Some(signature(&arguments)));
+            }
+            for field in &service.fields {
+                if field.getter_id.is_some() {
+                    operations.insert(
+                        format!("Get{}", field.name),
+                        Some(signature(&[(field.name.clone(), field.signal, "OUT")])),
+                    );
+                }
+                if field.setter_id.is_some() {
+                    operations.insert(
+                        format!("Set{}", field.name),
+                        Some(signature(&[(field.name.clone(), field.signal, "IN")])),
+                    );
+                }
+            }
+            (!operations.is_empty()).then(|| (service.name.clone(), operations))
+        })
+        .collect()
+}
+
+fn operation_diffs(
+    model: Option<&BTreeMap<String, Option<String>>>,
+    file: Option<&BTreeMap<String, Option<String>>>,
+) -> Vec<ElementDiff> {
+    let mut names: Vec<&String> = model
+        .into_iter()
+        .flat_map(|map| map.keys())
+        .chain(file.into_iter().flat_map(|map| map.keys()))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let model_type = model.and_then(|map| map.get(name)).cloned().flatten();
+            let file_type = file.and_then(|map| map.get(name)).cloned().flatten();
+            let status = match (&model_type, &file_type) {
+                (Some(left), Some(right)) if left == right => ElementStatus::Match,
+                (Some(_), Some(_)) => ElementStatus::TypeChanged,
+                (Some(_), None) => ElementStatus::MissingInFile,
+                (None, Some(_)) => ElementStatus::OnlyInFile,
+                (None, None) => return None,
+            };
+            Some(ElementDiff {
+                name: name.clone(),
+                status,
+                model_type,
+                file_type,
+            })
+        })
+        .collect()
+}
+
 type FileInterfaces = BTreeMap<String, BTreeMap<String, Option<String>>>;
 
-fn read_interfaces(text: &str) -> Result<FileInterfaces, String> {
+fn read_interfaces(text: &str) -> Result<(FileInterfaces, FileInterfaces), String> {
     let document = Document::parse(text)
         .map_err(|error| format!("The interface file is not valid XML: {error}"))?;
-    let mut interfaces = BTreeMap::new();
+    let mut sender_receiver = BTreeMap::new();
     for node in document
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "SENDER-RECEIVER-INTERFACE")
@@ -241,9 +351,58 @@ fn read_interfaces(text: &str) -> Result<FileInterfaces, String> {
                 .filter(|name| !name.is_empty());
             elements.insert(element_name, type_name);
         }
-        interfaces.insert(name, elements);
+        sender_receiver.insert(name, elements);
     }
-    Ok(interfaces)
+    let mut client_server = BTreeMap::new();
+    for node in document
+        .descendants()
+        .filter(|node| node.is_element() && node.tag_name().name() == "CLIENT-SERVER-INTERFACE")
+    {
+        let Some(name) = direct_short_name(node) else {
+            continue;
+        };
+        let mut operations = BTreeMap::new();
+        for operation in node
+            .descendants()
+            .filter(|node| node.is_element() && node.tag_name().name() == "CLIENT-SERVER-OPERATION")
+        {
+            let Some(operation_name) = direct_short_name(operation) else {
+                continue;
+            };
+            let signature = operation
+                .descendants()
+                .filter(|node| {
+                    node.is_element() && node.tag_name().name() == "ARGUMENT-DATA-PROTOTYPE"
+                })
+                .filter_map(|argument| {
+                    let name = direct_short_name(argument)?;
+                    let direction =
+                        child_text(argument, "DIRECTION").unwrap_or_else(|| "IN".into());
+                    let type_name = argument
+                        .descendants()
+                        .find(|node| node.is_element() && node.tag_name().name() == "TYPE-TREF")
+                        .and_then(|node| node.text())
+                        .map(last_segment)
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| "?".into());
+                    Some(format!("{direction} {name}:{type_name}"))
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            operations.insert(operation_name, Some(signature));
+        }
+        client_server.insert(name, operations);
+    }
+    Ok((sender_receiver, client_server))
+}
+
+fn child_text(node: Node<'_, '_>, tag: &str) -> Option<String> {
+    node.children()
+        .find(|child| child.is_element() && child.tag_name().name() == tag)
+        .and_then(|child| child.text())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
 }
 
 fn direct_short_name(node: Node<'_, '_>) -> Option<String> {
@@ -281,10 +440,11 @@ mod tests {
     #[test]
     fn an_exported_file_is_in_sync_with_the_model() {
         let (project, text) = exported();
-        let diff = compare(&text, &project.model, "interfaces.arxml").expect("compare");
-        assert_eq!(diff.model_interfaces, project.model.interfaces.len());
-        assert_eq!(diff.file_interfaces, project.model.interfaces.len());
-        assert_eq!(diff.matching, project.model.interfaces.len());
+        let diff = compare(&text, &project, "interfaces.arxml").expect("compare");
+        let expected = project.model.interfaces.len() + project.comm.someip_services.len();
+        assert_eq!(diff.model_interfaces, expected);
+        assert_eq!(diff.file_interfaces, expected);
+        assert_eq!(diff.matching, expected);
         assert_eq!(diff.changed, 0);
         assert_eq!(diff.missing, 0);
         assert_eq!(diff.extra, 0);
@@ -299,11 +459,11 @@ mod tests {
     fn a_changed_type_reference_is_reported_for_its_element_and_interface() {
         let (project, text) = exported();
         let drifted = text.replace(
-            "/ApplicationDataTypes/ApplDataTypes/EngineSpeed</TYPE-TREF>",
-            "/ApplicationDataTypes/ApplDataTypes/EngineSpeedOld</TYPE-TREF>",
+            "/ApplicationDataTypes/ApplDataTypes/BrakeSwitch</TYPE-TREF>",
+            "/ApplicationDataTypes/ApplDataTypes/BrakeSwitchOld</TYPE-TREF>",
         );
         assert_ne!(text, drifted, "the fixture must contain the type reference");
-        let diff = compare(&drifted, &project.model, "interfaces.arxml").expect("compare");
+        let diff = compare(&drifted, &project, "interfaces.arxml").expect("compare");
         assert_eq!(diff.changed, 1, "{:?}", diff.entries);
         let entry = diff
             .entries
@@ -313,11 +473,11 @@ mod tests {
         let element = entry
             .elements
             .iter()
-            .find(|element| element.name == "EngineSpeed")
-            .expect("EngineSpeed is an element of the changed interface");
+            .find(|element| element.name == "BrakeSwitch")
+            .expect("BrakeSwitch is an element of the changed interface");
         assert_eq!(element.status, ElementStatus::TypeChanged);
-        assert_eq!(element.model_type.as_deref(), Some("EngineSpeed"));
-        assert_eq!(element.file_type.as_deref(), Some("EngineSpeedOld"));
+        assert_eq!(element.model_type.as_deref(), Some("BrakeSwitch"));
+        assert_eq!(element.file_type.as_deref(), Some("BrakeSwitchOld"));
     }
 
     #[test]
@@ -328,7 +488,7 @@ mod tests {
             "<SHORT-NAME>EngineStatusOld</SHORT-NAME>",
         );
         assert_ne!(text, drifted, "the fixture must contain the interface");
-        let diff = compare(&drifted, &project.model, "interfaces.arxml").expect("compare");
+        let diff = compare(&drifted, &project, "interfaces.arxml").expect("compare");
         assert_eq!(diff.missing, 1);
         assert_eq!(diff.extra, 1);
         let missing = diff
@@ -348,7 +508,34 @@ mod tests {
     #[test]
     fn a_file_without_interfaces_is_refused() {
         let (project, _) = exported();
-        let error = compare("<AUTOSAR/>", &project.model, "component.arxml").unwrap_err();
+        let error = compare("<AUTOSAR/>", &project, "component.arxml").unwrap_err();
         assert!(error.contains("SENDER-RECEIVER-INTERFACE"), "{error}");
+    }
+
+    /// Client-Server interfaces take part in the same drift check; a renamed
+    /// service interface is missing here and extra in the file.
+    #[test]
+    fn a_renamed_service_interface_is_reported() {
+        let (project, text) = exported();
+        let drifted = text.replace(
+            "<SHORT-NAME>CameraService</SHORT-NAME>",
+            "<SHORT-NAME>CameraServiceOld</SHORT-NAME>",
+        );
+        assert_ne!(text, drifted, "the fixture must contain the service");
+        let diff = compare(&drifted, &project, "interfaces.arxml").expect("compare");
+        let missing = diff
+            .entries
+            .iter()
+            .find(|entry| entry.status == DiffStatus::MissingInFile)
+            .expect("the generated service");
+        assert_eq!(missing.kind, InterfaceKind::ClientServer);
+        assert_eq!(missing.name, "CameraService");
+        let extra = diff
+            .entries
+            .iter()
+            .find(|entry| entry.status == DiffStatus::OnlyInFile)
+            .expect("the file's service");
+        assert_eq!(extra.kind, InterfaceKind::ClientServer);
+        assert_eq!(extra.name, "CameraServiceOld");
     }
 }

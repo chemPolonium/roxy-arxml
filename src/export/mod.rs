@@ -753,9 +753,113 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
             ),
         ));
     }
+    // SOME/IP methods become Client-Server operations. Event groups stay in the
+    // service deployment; they are not operations in the interface.
+    let mut services = String::new();
+    let mut service_names = Names::default();
+    for service in &project.comm.someip_services {
+        if service.methods.is_empty() {
+            continue;
+        }
+        let mut operations = String::new();
+        let argument_xml = |name: &str,
+                            signal: Option<crate::model::IsignalId>,
+                            direction: &str| {
+            let signal_id = signal?;
+            let element = project
+                .model
+                .elements
+                .iter()
+                .find(|element| element.source_signal == Some(signal_id))?;
+            let data_type = element.data_type?;
+            let (application, type_ref) = written.get(&data_type)?;
+            let dest = if *application {
+                "APPLICATION-PRIMITIVE-DATA-TYPE"
+            } else {
+                "IMPLEMENTATION-DATA-TYPE"
+            };
+            Some(format!(
+                "            <ARGUMENT-DATA-PROTOTYPE>\n              <SHORT-NAME>{}</SHORT-NAME>\n              <TYPE-TREF DEST=\"{dest}\">{}</TYPE-TREF>\n              <DIRECTION>{direction}</DIRECTION>\n            </ARGUMENT-DATA-PROTOTYPE>\n",
+                escape(name),
+                escape(type_ref)
+            ))
+        };
+        for method in &service.methods {
+            let mut arguments = String::new();
+            for argument in &method.arguments {
+                let direction = match argument.direction {
+                    crate::model::SomeIpArgumentDirection::In => "IN",
+                    crate::model::SomeIpArgumentDirection::Out => "OUT",
+                    crate::model::SomeIpArgumentDirection::InOut => "INOUT",
+                };
+                if let Some(xml) = argument_xml(&argument.name, argument.signal, direction) {
+                    arguments.push_str(&xml);
+                }
+            }
+            let _ = write!(
+                operations,
+                "        <CLIENT-SERVER-OPERATION>\n          <SHORT-NAME>{}</SHORT-NAME>\n          <ARGUMENTS>\n{}          </ARGUMENTS>\n        </CLIENT-SERVER-OPERATION>\n",
+                escape(&method.name),
+                arguments
+            );
+        }
+        for field in &service.fields {
+            for (direction, operation) in [("OUT", "Get"), ("IN", "Set")] {
+                let enabled = if direction == "OUT" {
+                    field.getter_id.is_some()
+                } else {
+                    field.setter_id.is_some()
+                };
+                if !enabled {
+                    continue;
+                }
+                let mut arguments = String::new();
+                if let Some(xml) = argument_xml(&field.name, field.signal, direction) {
+                    arguments.push_str(&xml);
+                }
+                let _ = write!(
+                    operations,
+                    "        <CLIENT-SERVER-OPERATION>\n          <SHORT-NAME>{}{}</SHORT-NAME>\n          <ARGUMENTS>\n{}          </ARGUMENTS>\n        </CLIENT-SERVER-OPERATION>\n",
+                    operation,
+                    escape(&field.name),
+                    arguments
+                );
+            }
+        }
+        if operations.is_empty() {
+            continue;
+        }
+        let service_name = service_names.unique(&service.name);
+        let _ = write!(
+            services,
+            "      <CLIENT-SERVER-INTERFACE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <IS-SERVICE>true</IS-SERVICE>\n        <OPERATIONS>\n{}        </OPERATIONS>\n      </CLIENT-SERVER-INTERFACE>\n",
+            escape(&service_name),
+            operations
+        );
+        lines.push(ReportLine::new(
+            ReportKind::Created,
+            "RXA-3209",
+            None,
+            format!("SOME/IP service {}", service.name),
+            format!(
+                "{} method(s) written as Client-Server operations; {} event(s) stay in the service deployment.",
+                service.methods.len(),
+                service
+                    .event_groups
+                    .iter()
+                    .map(|group| group.events.len())
+                    .sum::<usize>()
+            ),
+        ));
+    }
+    let body = if services.is_empty() {
+        interfaces
+    } else {
+        format!("{interfaces}\n{services}")
+    };
     writer.packages.push(Package {
         path: writer.base(),
-        body: interfaces,
+        body,
     });
 
     let text = writer.render();

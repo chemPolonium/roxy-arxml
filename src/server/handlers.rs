@@ -549,7 +549,7 @@ pub async fn compare_interfaces(
     Json(request): Json<InterfaceDiffRequest>,
 ) -> ApiResult<Json<crate::arxml::interface_diff::InterfaceDiff>> {
     let project = state.project.read().await;
-    crate::arxml::interface_diff::compare(&request.text, &project.model, &request.file_name)
+    crate::arxml::interface_diff::compare(&request.text, &project, &request.file_name)
         .map(Json)
         .map_err(ApiError::bad)
 }
@@ -801,6 +801,31 @@ pub async fn delete_gateway(
     let mut project = state.project.write().await;
     let before = project.clone();
     matrix::delete_gateway(&mut project, request.id);
+    state.remember(before).await;
+    Json(state.snapshot(&project).await)
+}
+
+pub async fn save_service(
+    State(state): State<AppState>,
+    Json(edit): Json<matrix::SomeIpServiceEdit>,
+) -> ApiResult<Json<CreateResponse>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    let id = matrix::save_service(&mut project, &edit).map_err(ApiError::bad)?;
+    state.remember(before).await;
+    Ok(Json(CreateResponse {
+        project: state.snapshot(&project).await,
+        id,
+    }))
+}
+
+pub async fn delete_service(
+    State(state): State<AppState>,
+    Json(request): Json<IdRequest>,
+) -> Json<Snapshot> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    matrix::delete_service(&mut project, request.id);
     state.remember(before).await;
     Json(state.snapshot(&project).await)
 }

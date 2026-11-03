@@ -1250,6 +1250,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
         socket_addresses: vec![],
         soad_bundles: vec![],
         gateway_routes: vec![],
+        someip_services: vec![],
     };
 
     let (text, report) = matrix_write::arxml(&project);
@@ -1471,4 +1472,75 @@ fn descriptions_survive_a_matrix_write_and_read() {
             ))),
         Some("Wheel speed group")
     );
+}
+
+/// SOME/IP service instances keep their IDs, versions, event groups and method
+/// arguments across a matrix write and read.
+#[test]
+fn someip_services_survive_a_matrix_write() {
+    let project = sample();
+    let back = read_back(&project);
+    assert_eq!(back.comm.someip_services.len(), 2);
+    let camera = back
+        .comm
+        .someip_services
+        .iter()
+        .find(|service| service.name == "CameraService")
+        .expect("CameraService");
+    assert_eq!(camera.service_id, 0x1001);
+    assert_eq!(camera.instance_id, 1);
+    assert_eq!(camera.major_version, 1);
+    assert_eq!(camera.minor_version, 0);
+    assert_eq!(
+        camera
+            .network
+            .and_then(|id| back.comm.network(id))
+            .map(|network| network.name.as_str()),
+        Some("EthBackbone")
+    );
+    assert_eq!(
+        camera
+            .provider
+            .and_then(|id| back.comm.ecu(id))
+            .map(|ecu| ecu.name.as_str()),
+        Some("CameraSensor")
+    );
+    let group = &camera.event_groups[0];
+    assert_eq!((group.id, group.name.as_str()), (1, "CameraEvents"));
+    assert_eq!(group.events[0].id, 0x8001);
+    assert_eq!(
+        group.events[0]
+            .signal
+            .and_then(|id| back.comm.signal(id))
+            .map(|signal| signal.name.as_str()),
+        Some("ObjectCount")
+    );
+    let method = &camera.methods[0];
+    assert_eq!((method.id, method.name.as_str()), (1, "GetCameraStatus"));
+    assert_eq!(method.arguments[0].name, "ObjectCount");
+    assert_eq!(
+        method.arguments[0].direction,
+        model::SomeIpArgumentDirection::In
+    );
+    assert_eq!(camera.fields[0].name, "ObjectCount");
+    assert_eq!(camera.fields[0].getter_id, Some(1));
+    assert_eq!(camera.fields[0].setter_id, Some(2));
+    assert_eq!(camera.fields[0].notifier_id, Some(0x8001));
+    let consumer = &camera.consumers[0];
+    assert_eq!(
+        back.comm.ecu(consumer.ecu).map(|ecu| ecu.name.as_str()),
+        Some("SafetyController")
+    );
+    assert_eq!(
+        consumer
+            .socket
+            .and_then(|id| back.comm.socket_address(id))
+            .map(|socket| socket.name.as_str()),
+        Some("SafetyControllerClient")
+    );
+    assert_eq!(consumer.event_groups, vec![1]);
+    assert_eq!(camera.sd.multicast_address.as_deref(), Some("239.0.0.1"));
+    assert_eq!(camera.sd.multicast_port, Some(30490));
+    assert_eq!(camera.sd.ttl, Some(3));
+    assert_eq!(camera.sd.cyclic_offer_delay, Some(1000));
 }

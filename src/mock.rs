@@ -18,7 +18,8 @@ use crate::model::{
     EthernetFrame, Frame, MultiplexedPduPart, Network, Pdu, PduKind, Phase, Project, Rules,
     SecureAuthenticationProps, SecureFreshnessProps, SecuredPdu, SecuredPduHeader,
     SecuredPduPayload, SelectorField, Severity, Signal, SignalGroup, SoAdBundle, SoAdPduRoute,
-    SocketAddress, Unit,
+    SocketAddress, SomeIpArgument, SomeIpArgumentDirection, SomeIpConsumer, SomeIpEvent,
+    SomeIpEventGroup, SomeIpField, SomeIpMethod, SomeIpSdConfig, SomeIpService, Unit,
 };
 
 /// Signals of the sample matrix: `(name, pdu, start, length, signed, intel,
@@ -1016,6 +1017,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             socket_addresses: vec![],
             soad_bundles: vec![],
             gateway_routes: vec![],
+            someip_services: vec![],
         },
         model: Default::default(),
         mapping_baseline: None,
@@ -1080,6 +1082,122 @@ pub fn sample(source_file: Option<String>) -> Project {
             routing_groups: vec!["/Vehicle/Adas".into()],
         }],
     }];
+    let object_count = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "ObjectCount")
+        .map(|signal| signal.id);
+    let engine_speed = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| signal.name == "EngineSpeed")
+        .map(|signal| signal.id);
+    project.comm.someip_services = vec![
+        SomeIpService {
+            id: crate::model::SomeIpServiceId(0),
+            name: "CameraService".into(),
+            network: Some(crate::model::NetworkId(3)),
+            provider: Some(crate::model::EcuId(5)),
+            service_id: 0x1001,
+            instance_id: 1,
+            major_version: 1,
+            minor_version: 0,
+            event_groups: vec![SomeIpEventGroup {
+                id: 1,
+                name: "CameraEvents".into(),
+                events: vec![SomeIpEvent {
+                    id: 0x8001,
+                    name: "CameraObjectList".into(),
+                    signal: object_count,
+                }],
+            }],
+            methods: vec![SomeIpMethod {
+                id: 1,
+                name: "GetCameraStatus".into(),
+                arguments: vec![SomeIpArgument {
+                    name: "ObjectCount".into(),
+                    signal: object_count,
+                    direction: SomeIpArgumentDirection::In,
+                }],
+            }],
+            fields: vec![SomeIpField {
+                id: 1,
+                name: "ObjectCount".into(),
+                signal: object_count,
+                getter_id: Some(1),
+                setter_id: Some(2),
+                notifier_id: Some(0x8001),
+            }],
+            consumers: vec![SomeIpConsumer {
+                ecu: crate::model::EcuId(4),
+                socket: Some(crate::model::SocketAddressId(1)),
+                event_groups: vec![1],
+            }],
+            sd: SomeIpSdConfig {
+                multicast_address: Some("239.0.0.1".into()),
+                multicast_port: Some(30490),
+                ttl: Some(3),
+                initial_delay_min: Some(10),
+                initial_delay_max: Some(100),
+                repetition_base: Some(200),
+                repetition_max: Some(3),
+                cyclic_offer_delay: Some(1000),
+            },
+        },
+        SomeIpService {
+            id: crate::model::SomeIpServiceId(1),
+            name: "VehicleSpeedService".into(),
+            network: Some(crate::model::NetworkId(3)),
+            provider: Some(crate::model::EcuId(3)),
+            service_id: 0x1002,
+            instance_id: 1,
+            major_version: 1,
+            minor_version: 2,
+            event_groups: vec![SomeIpEventGroup {
+                id: 2,
+                name: "VehicleSpeedEvents".into(),
+                events: vec![SomeIpEvent {
+                    id: 0x8002,
+                    name: "EngineSpeedEvent".into(),
+                    signal: engine_speed,
+                }],
+            }],
+            methods: vec![SomeIpMethod {
+                id: 2,
+                name: "GetVehicleSpeed".into(),
+                arguments: vec![SomeIpArgument {
+                    name: "EngineSpeed".into(),
+                    signal: engine_speed,
+                    direction: SomeIpArgumentDirection::Out,
+                }],
+            }],
+            fields: vec![SomeIpField {
+                id: 2,
+                name: "EngineSpeed".into(),
+                signal: engine_speed,
+                getter_id: Some(3),
+                setter_id: None,
+                notifier_id: Some(0x8002),
+            }],
+            consumers: vec![SomeIpConsumer {
+                ecu: crate::model::EcuId(0),
+                socket: None,
+                event_groups: vec![2],
+            }],
+            sd: SomeIpSdConfig {
+                multicast_address: Some("239.0.0.1".into()),
+                multicast_port: Some(30490),
+                ttl: Some(3),
+                initial_delay_min: Some(10),
+                initial_delay_max: Some(100),
+                repetition_base: Some(200),
+                repetition_max: Some(3),
+                cyclic_offer_delay: Some(1000),
+            },
+        },
+    ];
 
     for relation in project.comm.ecu_network_relations.clone() {
         let Some(network) = project.comm.network(relation.network) else {

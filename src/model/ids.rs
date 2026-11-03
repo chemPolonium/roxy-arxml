@@ -101,3 +101,4 @@ id_type!(SignalGroupMemberId);
 id_type!(SocketAddressId);
 id_type!(SoAdBundleId);
 id_type!(GatewayRouteId);
+id_type!(SomeIpServiceId);

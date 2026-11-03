@@ -26,7 +26,9 @@ use crate::model::{
     Kind, Network, NetworkId, Pdu, PduId, PduKind, Phase, RelationRole, SecureAuthenticationProps,
     SecureAuthenticationPropsId, SecureFreshnessProps, SecureFreshnessPropsId, SecuredPdu,
     SecuredPduHeader, SelectorField, Severity, Signal, SignalGroup, SignalGroupId, SoAdBundle,
-    SoAdBundleId, SoAdPduRoute, SocketAddress, SocketAddressId, SystemSignal, SystemSignalId,
+    SoAdBundleId, SoAdPduRoute, SocketAddress, SocketAddressId, SomeIpArgument,
+    SomeIpArgumentDirection, SomeIpConsumer, SomeIpEvent, SomeIpEventGroup, SomeIpField,
+    SomeIpMethod, SomeIpSdConfig, SomeIpService, SomeIpServiceId, SystemSignal, SystemSignalId,
 };
 
 pub mod interface_diff;

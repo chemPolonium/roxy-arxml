@@ -103,6 +103,7 @@ export function ExportPreview({
       )}
       <PortMap ecus={plan.ecus} onSelect={onSelect} />
       <GatewayMapping routes={plan.gateway_routes ?? []} />
+      <ServiceMapping services={plan.services ?? []} />
       <BaselineChanges
         baseline={baseline}
         busy={busy}
@@ -240,7 +241,7 @@ function BaselineChanges({
     if (!baseline) return;
     const rows: string[][] = [["Kind", "Name", "Status", "Change"]];
     for (const entry of differences) {
-      rows.push(["Interface", entry.name, entry.status, entry.changes.join("; ")]);
+      rows.push([entry.kind, entry.name, entry.status, entry.changes.join("; ")]);
     }
     for (const port of portChanges) {
       rows.push(["ECU port", port.ecu, "Changed", port.changes.join("; ")]);
@@ -274,22 +275,26 @@ function BaselineChanges({
       </div>
       <p className="hint">
         A baseline is captured automatically when ARXML is exported, or by the
-        button above. Compare the current interfaces, data elements and type
-        references with that handoff.
+        button above. Compare the current interfaces, service operations, data
+        elements, type references and ECU ports with that handoff.
       </p>
       {!baseline ? (
         <p className="hint">No baseline yet. Set one before the next edit.</p>
       ) : !hasChanges ? (
         <div className="drift-summary tone-success">
           In sync with the baseline from {baseline.stamp}:{" "}
-          {baseline.unchanged} interface(s).
+          {baseline.unchanged} interface(s),{" "}
+          {baseline.current_services} service(s).
         </div>
       ) : (
         <>
           <div className="drift-summary tone-warning">
-            {baseline.changed} changed · {baseline.added} added ·{" "}
-            {baseline.removed} removed · {baseline.ports_changed} ECU port(s)
-            changed · {baseline.matrix_changed} matrix change(s) ·{" "}
+            {baseline.changed} interface(s) changed · {baseline.added} added ·{" "}
+            {baseline.removed} removed · {baseline.services_changed} service(s)
+            changed · {baseline.services_added} service added ·{" "}
+            {baseline.services_removed} service removed ·{" "}
+            {baseline.ports_changed} ECU port(s) changed ·{" "}
+            {baseline.matrix_changed} matrix change(s) ·{" "}
             {baseline.unchanged} unchanged (baseline {baseline.stamp})
           </div>
           {differences.length > 0 && (
@@ -297,7 +302,8 @@ function BaselineChanges({
               <table>
                 <thead>
                   <tr>
-                    <th>Interface</th>
+                    <th>Object</th>
+                    <th>Kind</th>
                     <th>Status</th>
                     <th>Change</th>
                   </tr>
@@ -307,7 +313,7 @@ function BaselineChanges({
                     <BaselineRow
                       entry={entry}
                       onSelect={onSelect}
-                      key={entry.name}
+                      key={`${entry.kind}-${entry.name}`}
                     />
                   ))}
                 </tbody>
@@ -376,6 +382,7 @@ function BaselineRow({
           entry.name
         )}
       </td>
+      <td className="muted">{entry.kind}</td>
       <td className={baselineTone(entry.status)}>
         {baselineLabel(entry.status)}
       </td>
@@ -383,9 +390,9 @@ function BaselineRow({
         {entry.changes.length === 0 ? (
           <span className="muted">
             {entry.status === "Added"
-              ? "new interface"
+              ? `new ${entry.kind.toLowerCase()}`
               : entry.status === "Removed"
-                ? "removed since baseline"
+                ? `removed ${entry.kind.toLowerCase()} since baseline`
                 : "—"}
           </span>
         ) : (
@@ -501,8 +508,9 @@ function InterfaceDrift({ onSelect }: { onSelect: (key: Key) => void }) {
       </div>
       <p className="hint">
         Compare the interface ARXML currently used in System Composer with this
-        generated model. Roxy reports renamed interfaces, added or removed data
-        elements, and changed type references; it does not merge the file.
+        generated model. Roxy reports renamed Sender-Receiver/Client-Server
+        interfaces, added or removed elements/operations, and changed type or
+        argument signatures; it does not merge the file.
       </p>
       {error && <div className="form-error">{error}</div>}
       {diff && (
@@ -522,6 +530,7 @@ function InterfaceDrift({ onSelect }: { onSelect: (key: Key) => void }) {
                 <thead>
                   <tr>
                     <th>Interface</th>
+                    <th>Kind</th>
                     <th>Status</th>
                     <th>Model elements</th>
                     <th>File elements</th>
@@ -545,6 +554,11 @@ function InterfaceDrift({ onSelect }: { onSelect: (key: Key) => void }) {
                             <span className="muted">(not generated)</span>
                           </>
                         )}
+                      </td>
+                      <td className="muted">
+                        {entry.kind === "ClientServer"
+                          ? "Client-Server"
+                          : "Sender-Receiver"}
                       </td>
                       <td className="tone-warning">
                         {diffStatusLabel(entry.status)}
@@ -651,6 +665,32 @@ function PortMap({
           "",
         ]);
       }
+      for (const port of ecu.provided_services) {
+        rows.push([
+          ecu.name,
+          "Server",
+          port.name,
+          "",
+          "",
+          "yes",
+          `service ${port.service_id}/${port.instance_id}`,
+        ]);
+      }
+      for (const port of ecu.required_services) {
+        rows.push([
+          ecu.name,
+          "Client",
+          port.name,
+          "",
+          "",
+          "yes",
+          `service ${port.service_id}/${port.instance_id}${
+            port.event_groups.length > 0
+              ? ` · groups ${port.event_groups.join(", ")}`
+              : ""
+          }`,
+        ]);
+      }
       for (const item of ecu.missing) {
         rows.push([ecu.name, "Missing", "", "", item.name, "no", item.reason]);
       }
@@ -678,6 +718,8 @@ function PortMap({
               <th>ECU</th>
               <th>Send (Tx)</th>
               <th>Receive (Rx)</th>
+              <th>Server (provides)</th>
+              <th>Client (requires)</th>
               <th>Missing interface</th>
             </tr>
           </thead>
@@ -694,6 +736,12 @@ function PortMap({
                 </td>
                 <td>
                   <PortList ports={ecu.received} onSelect={onSelect} />
+                </td>
+                <td>
+                  <ServicePortList ports={ecu.provided_services} />
+                </td>
+                <td>
+                  <ServicePortList ports={ecu.required_services} />
                 </td>
                 <td>
                   <MissingList items={ecu.missing} onSelect={onSelect} />
@@ -749,6 +797,89 @@ function GatewayMapping({
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+function ServiceMapping({
+  services,
+}: {
+  services: ExportPlan["services"];
+}) {
+  if (services.length === 0) return null;
+  return (
+    <div className="panel">
+      <h3>SOME/IP services</h3>
+      <p className="hint">
+        Method deployments become Client-Server interface operations; event
+        groups stay in the matrix and service discovery timing is not exported.
+      </p>
+      <div className="table-wrap compact">
+        <table>
+          <thead>
+            <tr>
+              <th>Service</th>
+              <th>Service / Instance</th>
+              <th>Version</th>
+              <th>Provider</th>
+              <th>Event groups / events</th>
+              <th>Fields / consumers</th>
+              <th>Methods / args</th>
+              <th>Client-Server</th>
+            </tr>
+          </thead>
+          <tbody>
+            {services.map((service) => (
+              <tr key={`${service.service_id}-${service.instance_id}`}>
+                <td>{service.name}</td>
+                <td className="muted">
+                  {`0x${service.service_id.toString(16).toUpperCase()}`} /{" "}
+                  {service.instance_id}
+                </td>
+                <td>
+                  {service.major_version}.{service.minor_version}
+                </td>
+                <td>{service.provider ?? "—"}</td>
+                <td>
+                  {service.event_groups} / {service.events}
+                </td>
+                <td>
+                  {service.fields} / {service.consumers}
+                </td>
+                <td>
+                  {service.methods} / {service.arguments}
+                </td>
+                <td>{service.exported ? "yes" : "events only"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function ServicePortList({
+  ports,
+}: {
+  ports: ExportPlan["ecus"][number]["provided_services"];
+}) {
+  if (ports.length === 0) return <span className="muted">—</span>;
+  return (
+    <div className="port-list">
+      {ports.map((port) => (
+        <span
+          className="port-chip"
+          key={`${port.name}-${port.event_groups.join(",")}`}
+          title={`service ${port.service_id}/${port.instance_id}${
+            port.event_groups.length > 0
+              ? ` · event groups ${port.event_groups.join(", ")}`
+              : ""
+          }`}
+        >
+          {port.name}
+        </span>
+      ))}
     </div>
   );
 }

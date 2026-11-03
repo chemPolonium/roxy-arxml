@@ -1549,3 +1549,128 @@ fn a_slower_gateway_target_is_reported_and_exported() {
 
     delete_gateway(&mut project, id);
 }
+
+/// SOME/IP service instances can be created, edited and deleted; duplicate
+/// service/instance pairs and unknown signals are refused.
+#[test]
+fn someip_services_are_created_edited_and_deleted() {
+    let mut project = project();
+    let signal = project.comm.signals[0].id;
+    let edit = SomeIpServiceEdit {
+        id: None,
+        name: "DiagnosticsService".into(),
+        network: Some(3),
+        provider: Some(5),
+        service_id: 0x2001,
+        instance_id: 1,
+        major_version: 1,
+        minor_version: 0,
+        event_groups: vec![SomeIpEventGroupEdit {
+            id: 1,
+            name: "DiagnosticsEvents".into(),
+            events: vec![SomeIpEventEdit {
+                id: 0x8001,
+                name: "DiagnosticsEvent".into(),
+                signal: Some(signal.get()),
+            }],
+        }],
+        methods: vec![SomeIpMethodEdit {
+            id: 1,
+            name: "ReadStatus".into(),
+            arguments: vec![SomeIpArgumentEdit {
+                name: "Status".into(),
+                signal: Some(signal.get()),
+                direction: model::SomeIpArgumentDirection::In,
+            }],
+        }],
+        fields: vec![SomeIpFieldEdit {
+            id: 1,
+            name: "Status".into(),
+            signal: Some(signal.get()),
+            getter_id: Some(1),
+            setter_id: Some(2),
+            notifier_id: None,
+        }],
+        consumers: vec![SomeIpConsumerEdit {
+            ecu: 4,
+            socket: Some(1),
+            event_groups: vec![1],
+        }],
+        sd: SomeIpSdConfigEdit {
+            multicast_address: Some("239.0.0.1".into()),
+            multicast_port: Some(30490),
+            ttl: Some(3),
+            ..Default::default()
+        },
+    };
+    let id = save_service(&mut project, &edit).expect("the service is valid");
+    assert_eq!(project.comm.someip_services.len(), 3);
+    let service = project
+        .comm
+        .someip_services
+        .iter()
+        .find(|service| service.id.get() == id)
+        .expect("the service exists");
+    assert_eq!(service.service_id, 0x2001);
+    assert_eq!(service.event_groups[0].events.len(), 1);
+    assert_eq!(service.methods[0].arguments.len(), 1);
+
+    assert!(
+        save_service(
+            &mut project,
+            &SomeIpServiceEdit {
+                id: None,
+                name: "Duplicate".into(),
+                service_id: 0x2001,
+                instance_id: 1,
+                ..edit.clone()
+            }
+        )
+        .is_err(),
+        "the same service/instance pair cannot be defined twice"
+    );
+    assert!(
+        save_service(
+            &mut project,
+            &SomeIpServiceEdit {
+                name: "BadSignal".into(),
+                service_id: 0x2002,
+                event_groups: vec![SomeIpEventGroupEdit {
+                    id: 1,
+                    name: "Events".into(),
+                    events: vec![SomeIpEventEdit {
+                        id: 1,
+                        name: "Bad".into(),
+                        signal: Some(9999),
+                    }],
+                }],
+                ..edit.clone()
+            }
+        )
+        .is_err(),
+        "an event cannot point at a missing signal"
+    );
+    assert!(
+        save_service(
+            &mut project,
+            &SomeIpServiceEdit {
+                id: Some(id),
+                minor_version: 7,
+                ..edit.clone()
+            }
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        project
+            .comm
+            .someip_services
+            .iter()
+            .find(|service| service.id.get() == id)
+            .expect("the service exists")
+            .minor_version,
+        7
+    );
+    assert!(delete_service(&mut project, id));
+    assert!(!delete_service(&mut project, id));
+}

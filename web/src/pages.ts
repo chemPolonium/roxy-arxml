@@ -17,6 +17,7 @@ export type PageId =
   | "ecus"
   | "networks"
   | "ethernet"
+  | "someip"
   | "gateways"
   | "frames"
   | "pdus"
@@ -38,6 +39,7 @@ export const PAGES: { id: PageId; label: string; kind?: Kind }[] = [
   { id: "traffic", label: "Network Traffic" },
   { id: "networks", label: "Networks", kind: "Network" },
   { id: "ethernet", label: "Ethernet" },
+  { id: "someip", label: "SOME/IP Services" },
   { id: "gateways", label: "Gateways" },
   { id: "ecus", label: "ECUs", kind: "Ecu" },
   { id: "frames", label: "Frames", kind: "Frame" },
@@ -175,6 +177,8 @@ export function countFor(snapshot: Snapshot, page: PageId): number {
       return snapshot.comm.socket_addresses?.length ?? 0;
     case "gateways":
       return snapshot.comm.gateway_routes?.length ?? 0;
+    case "someip":
+      return snapshot.comm.someip_services?.length ?? 0;
     default:
       return 0;
   }

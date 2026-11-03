@@ -279,6 +279,7 @@ impl<'a> Reader<'a> {
         self.resolve_multiplexed_selectors(&mut comm);
         self.read_signal_ports(&mut comm);
         self.read_signal_groups(&mut comm);
+        self.read_someip(&mut comm);
 
         let ecu_networks: Vec<(EcuId, Vec<NetworkId>)> = comm
             .ecus
@@ -1813,6 +1814,182 @@ impl<'a> Reader<'a> {
                 ),
                 "/",
             );
+        }
+    }
+
+    /// SOME/IP service instance deployments. The writer emits the numeric IDs,
+    /// versions, event groups and methods this reads; external files that use
+    /// the same tags keep their values.
+    fn read_someip(&mut self, comm: &mut Comm) {
+        let nodes: Vec<Node> = self
+            .nodes("SOMEIP-SERVICE-INSTANCE-DEPLOYMENT")
+            .into_iter()
+            .map(|(_, node)| node)
+            .chain(self.nested_nodes("SOMEIP-SERVICE-INSTANCE-DEPLOYMENT"))
+            .collect();
+        let mut seen = HashSet::new();
+        for node in nodes {
+            let name = short_name(node);
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let id = SomeIpServiceId(comm.someip_services.len() as u32);
+            let network = ancestor_cluster(node)
+                .or_else(|| {
+                    reference(node, "NETWORK-REF")
+                        .and_then(|path| path.rsplit('/').next().map(str::to_string))
+                })
+                .and_then(|name| comm.networks.iter().find(|network| network.name == name))
+                .map(|network| network.id);
+            let provider = reference(node, "PROVIDED-BY-ECU-REF")
+                .or_else(|| reference(node, "PROVIDER-ECU-REF"))
+                .and_then(|path| path.rsplit('/').next().map(str::to_string))
+                .and_then(|name| comm.ecus.iter().find(|ecu| ecu.name == name))
+                .map(|ecu| ecu.id);
+            let version = below(node, "SERVICE-VERSION");
+            let major_version = number(node, "MAJOR-VERSION")
+                .or_else(|| version.and_then(|node| number(node, "MAJOR-VERSION")))
+                .unwrap_or(1.0) as u8;
+            let minor_version = number(node, "MINOR-VERSION")
+                .or_else(|| version.and_then(|node| number(node, "MINOR-VERSION")))
+                .unwrap_or(0.0) as u32;
+            let signal_for = |node: Node| {
+                reference(node, "I-SIGNAL-REF")
+                    .or_else(|| reference(node, "SIGNAL-REF"))
+                    .and_then(|path| path.rsplit('/').next().map(str::to_string))
+                    .and_then(|name| comm.signals.iter().find(|signal| signal.name == name))
+                    .map(|signal| signal.id)
+            };
+            let event_groups = node
+                .descendants()
+                .filter(|child| child.has_tag_name("SOMEIP-EVENT-GROUP"))
+                .filter_map(|group| {
+                    let events = group
+                        .descendants()
+                        .filter(|child| child.has_tag_name("SOMEIP-EVENT-DEPLOYMENT"))
+                        .filter_map(|event| {
+                            Some(SomeIpEvent {
+                                id: number(event, "EVENT-ID")
+                                    .or_else(|| number(event, "FIELD-ID"))?
+                                    as u16,
+                                name: short_name(event),
+                                signal: signal_for(event),
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    Some(SomeIpEventGroup {
+                        id: number(group, "EVENT-GROUP-ID")
+                            .or_else(|| number(group, "ID"))
+                            .unwrap_or_default() as u16,
+                        name: short_name(group),
+                        events,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let methods = node
+                .descendants()
+                .filter(|child| child.has_tag_name("SOMEIP-METHOD-DEPLOYMENT"))
+                .filter_map(|method| {
+                    let arguments = method
+                        .descendants()
+                        .filter(|child| {
+                            child.has_tag_name("SOMEIP-METHOD-ARGUMENT")
+                                || child.has_tag_name("ARGUMENT-DATA-PROTOTYPE")
+                        })
+                        .map(|argument| {
+                            let direction = match child_text(argument, "DIRECTION").as_deref() {
+                                Some("OUT") => SomeIpArgumentDirection::Out,
+                                Some("INOUT") => SomeIpArgumentDirection::InOut,
+                                _ => SomeIpArgumentDirection::In,
+                            };
+                            SomeIpArgument {
+                                name: short_name(argument),
+                                signal: signal_for(argument),
+                                direction,
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    Some(SomeIpMethod {
+                        id: number(method, "METHOD-ID").unwrap_or_default() as u16,
+                        name: short_name(method),
+                        arguments,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let fields = node
+                .descendants()
+                .filter(|child| child.has_tag_name("SOMEIP-FIELD-DEPLOYMENT"))
+                .map(|field| SomeIpField {
+                    id: number(field, "FIELD-ID").unwrap_or_default() as u16,
+                    name: short_name(field),
+                    signal: signal_for(field),
+                    getter_id: number(field, "GETTER-ID").map(|id| id as u16),
+                    setter_id: number(field, "SETTER-ID").map(|id| id as u16),
+                    notifier_id: number(field, "NOTIFIER-ID").map(|id| id as u16),
+                })
+                .collect::<Vec<_>>();
+            let consumers = node
+                .descendants()
+                .filter(|child| child.has_tag_name("SOMEIP-CONSUMER"))
+                .filter_map(|consumer| {
+                    let ecu = reference(consumer, "ECU-REF")
+                        .and_then(|path| path.rsplit('/').next().map(str::to_string))
+                        .and_then(|name| comm.ecus.iter().find(|ecu| ecu.name == name))
+                        .map(|ecu| ecu.id)?;
+                    let socket = reference(consumer, "SOCKET-REF")
+                        .and_then(|path| path.rsplit('/').next().map(str::to_string))
+                        .and_then(|name| {
+                            comm.socket_addresses
+                                .iter()
+                                .find(|socket| socket.name == name)
+                        })
+                        .map(|socket| socket.id);
+                    let event_groups = references(consumer, "EVENT-GROUP-ID")
+                        .into_iter()
+                        .filter_map(|id| id.parse().ok())
+                        .collect();
+                    Some(SomeIpConsumer {
+                        ecu,
+                        socket,
+                        event_groups,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let sd = below(node, "SOMEIP-SD-CONFIG")
+                .map(|config| SomeIpSdConfig {
+                    multicast_address: child_text(config, "MULTICAST-ADDRESS"),
+                    multicast_port: number(config, "MULTICAST-PORT").map(|port| port as u16),
+                    ttl: number(config, "TTL").map(|ttl| ttl as u32),
+                    initial_delay_min: number(config, "INITIAL-DELAY-MIN")
+                        .map(|value| value as u32),
+                    initial_delay_max: number(config, "INITIAL-DELAY-MAX")
+                        .map(|value| value as u32),
+                    repetition_base: number(config, "REPETITION-BASE").map(|value| value as u32),
+                    repetition_max: number(config, "REPETITION-MAX").map(|value| value as u32),
+                    cyclic_offer_delay: number(config, "CYCLIC-OFFER-DELAY")
+                        .map(|value| value as u32),
+                })
+                .unwrap_or_default();
+            comm.someip_services.push(SomeIpService {
+                id,
+                name,
+                network,
+                provider,
+                service_id: number(node, "SERVICE-IDENTIFIER")
+                    .or_else(|| number(node, "SERVICE-ID"))
+                    .unwrap_or_default() as u16,
+                instance_id: number(node, "INSTANCE-IDENTIFIER")
+                    .or_else(|| number(node, "INSTANCE-ID"))
+                    .or_else(|| number(node, "SERVICE-INSTANCE-ID"))
+                    .unwrap_or_default() as u16,
+                major_version,
+                minor_version,
+                event_groups,
+                methods,
+                fields,
+                consumers,
+                sd,
+            });
         }
     }
 

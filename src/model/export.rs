@@ -48,6 +48,35 @@ pub struct ExportGatewayRoute {
     pub target_cycle_ms: Option<u32>,
 }
 
+/// A SOME/IP service instance that becomes a Client-Server interface.
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportService {
+    pub name: String,
+    pub service_id: u16,
+    pub instance_id: u16,
+    pub major_version: u8,
+    pub minor_version: u32,
+    pub provider: Option<String>,
+    pub event_groups: usize,
+    pub events: usize,
+    pub fields: usize,
+    pub consumers: usize,
+    pub methods: usize,
+    pub arguments: usize,
+    /// True when at least one method or field operation is written.
+    pub exported: bool,
+}
+
+/// A Client-Server service port an ECU provides or requires.
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportServicePort {
+    pub name: String,
+    pub service_id: u16,
+    pub instance_id: u16,
+    /// Event groups the client subscribes to; empty for a provider.
+    pub event_groups: Vec<u16>,
+}
+
 /// The ports one selected ECU needs, split by direction.
 #[derive(Clone, Debug, Serialize)]
 pub struct ExportEcuPorts {
@@ -55,6 +84,8 @@ pub struct ExportEcuPorts {
     pub name: String,
     pub sent: Vec<ExportPort>,
     pub received: Vec<ExportPort>,
+    pub provided_services: Vec<ExportServicePort>,
+    pub required_services: Vec<ExportServicePort>,
     pub missing: Vec<ExportMissing>,
 }
 
@@ -104,6 +135,8 @@ pub struct ExportPlan {
     /// Cross-network PDU routes kept in the matrix but not written to the
     /// interface ARXML.
     pub gateway_routes: Vec<ExportGatewayRoute>,
+    /// SOME/IP service instances and the Client-Server interfaces they produce.
+    pub services: Vec<ExportService>,
 }
 
 impl ExportPlan {
@@ -344,8 +377,83 @@ pub fn plan_export(project: &Project) -> ExportPlan {
     }
 
     plan.ecus = ecu_ports(project, &selected, &plan);
+    attach_service_ports(project, &selected, &mut plan.ecus);
     plan.gateway_routes = gateway_routes(project);
+    plan.services = service_exports(project);
     plan
+}
+
+fn attach_service_ports(project: &Project, selected: &[EcuId], ecus: &mut [ExportEcuPorts]) {
+    let port = |service: &crate::model::SomeIpService, event_groups: Vec<u16>| ExportServicePort {
+        name: service.name.clone(),
+        service_id: service.service_id,
+        instance_id: service.instance_id,
+        event_groups,
+    };
+    for ecu in ecus.iter_mut() {
+        let ecu_id = EcuId(ecu.key.id);
+        if !selected.contains(&ecu_id) {
+            continue;
+        }
+        for service in &project.comm.someip_services {
+            if service.provider == Some(ecu_id) {
+                ecu.provided_services.push(port(service, vec![]));
+            }
+            for consumer in &service.consumers {
+                if consumer.ecu == ecu_id {
+                    ecu.required_services
+                        .push(port(service, consumer.event_groups.clone()));
+                }
+            }
+        }
+        ecu.provided_services
+            .sort_by(|left, right| left.name.cmp(&right.name));
+        ecu.required_services
+            .sort_by(|left, right| left.name.cmp(&right.name));
+        ecu.provided_services
+            .dedup_by(|left, right| left.name == right.name);
+        ecu.required_services.dedup_by(|left, right| {
+            left.name == right.name && left.event_groups == right.event_groups
+        });
+    }
+}
+
+fn service_exports(project: &Project) -> Vec<ExportService> {
+    project
+        .comm
+        .someip_services
+        .iter()
+        .map(|service| ExportService {
+            name: service.name.clone(),
+            service_id: service.service_id,
+            instance_id: service.instance_id,
+            major_version: service.major_version,
+            minor_version: service.minor_version,
+            provider: service
+                .provider
+                .and_then(|id| project.comm.ecu(id))
+                .map(|ecu| ecu.name.clone()),
+            event_groups: service.event_groups.len(),
+            events: service
+                .event_groups
+                .iter()
+                .map(|group| group.events.len())
+                .sum(),
+            fields: service.fields.len(),
+            consumers: service.consumers.len(),
+            methods: service.methods.len(),
+            arguments: service
+                .methods
+                .iter()
+                .map(|method| method.arguments.len())
+                .sum(),
+            exported: !service.methods.is_empty()
+                || service
+                    .fields
+                    .iter()
+                    .any(|field| field.getter_id.is_some() || field.setter_id.is_some()),
+        })
+        .collect()
 }
 
 fn gateway_routes(project: &Project) -> Vec<ExportGatewayRoute> {
@@ -433,6 +541,8 @@ fn ecu_ports(project: &Project, selected: &[EcuId], plan: &ExportPlan) -> Vec<Ex
             name: ecu_row.name.clone(),
             sent: finish_ports(sent),
             received: finish_ports(received),
+            provided_services: vec![],
+            required_services: vec![],
             missing,
         });
     }

@@ -17,6 +17,8 @@ import { NetworkTraffic } from "./components/NetworkTraffic";
 import { EthernetPage } from "./components/EthernetPage";
 import { GatewayPage } from "./components/GatewayPage";
 import { GatewayEditor } from "./components/GatewayEditor";
+import { SomeIpPage } from "./components/SomeIpPage";
+import { SomeIpEditor } from "./components/SomeIpEditor";
 import { SoadEditor, type SoadKind } from "./components/SoadEditor";
 import { SupplierDiffDialog } from "./components/SupplierDiffDialog";
 import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
@@ -97,6 +99,7 @@ export function App() {
     id: number | null;
   } | null>(null);
   const [gatewayEditor, setGatewayEditor] = useState<number | null | undefined>(undefined);
+  const [serviceEditor, setServiceEditor] = useState<number | null | undefined>(undefined);
   const [routingGroupRename, setRoutingGroupRename] = useState<string | null>(null);
   const [supplierDiff, setSupplierDiff] = useState<SupplierDiff | null>(null);
   const [supplierFiles, setSupplierFiles] = useState<
@@ -711,6 +714,7 @@ export function App() {
     "communication",
     "traffic",
     "ethernet",
+    "someip",
     "gateways",
     "rules",
     "help",
@@ -1360,6 +1364,11 @@ export function App() {
                 snapshot={snapshot}
                 onEdit={(id) => setGatewayEditor(id)}
               />
+            ) : page === "someip" ? (
+              <SomeIpPage
+                snapshot={snapshot}
+                onEdit={(id) => setServiceEditor(id)}
+              />
             ) : page === "ethernet" ? (
               <EthernetPage
                 snapshot={snapshot}
@@ -1534,6 +1543,18 @@ export function App() {
             onSave={saveMatrixEdit}
           />
         )
+      )}
+      {serviceEditor !== undefined && (
+        <SomeIpEditor
+          key={`service-${serviceEditor ?? "new"}`}
+          id={serviceEditor}
+          snapshot={snapshot}
+          onClose={() => setServiceEditor(undefined)}
+          onSaved={(next) => {
+            setSnapshot(next);
+            setBottom("problems");
+          }}
+        />
       )}
       {gatewayEditor !== undefined && (
         <GatewayEditor

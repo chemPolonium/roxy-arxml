@@ -927,10 +927,6 @@ fn a_text_table_becomes_an_enumerated_type() {
             && text.contains("<IMPLEMENTATION-DATA-TYPE-REF DEST=\"IMPLEMENTATION-DATA-TYPE\">"),
         "the enum type needs a DATA-TYPE-MAP"
     );
-    assert!(
-        !report.lines.iter().any(|line| line.code == "RXA-3209"),
-        "a plain text table has no scaling to lose"
-    );
 }
 
 /// A text table and a scaling are written together as an application type with
@@ -973,10 +969,6 @@ fn a_text_table_and_a_scaling_are_written_together() {
     );
     assert!(method.contains("<COMPU-RATIONAL-COEFFS>"), "{method}");
     assert!(method.contains("<VT>Off</VT>"), "{method}");
-    assert!(
-        !report.lines.iter().any(|line| line.code == "RXA-3209"),
-        "the combined method keeps both meanings"
-    );
     let element = text
         .split("<VARIABLE-DATA-PROTOTYPE>")
         .skip(1)
@@ -1077,4 +1069,60 @@ fn generated_descriptions_are_written_as_desc() {
     assert!(text.contains("<L-2 L=\"FOR-ALL\">Interface explained</L-2>"));
     assert!(text.contains("<L-2 L=\"FOR-ALL\">Element explained</L-2>"));
     assert!(text.contains("<L-2 L=\"FOR-ALL\">Type explained</L-2>"));
+}
+
+/// SOME/IP method deployments become Client-Server interfaces; event groups stay
+/// in the matrix deployment and are named in the export report.
+#[test]
+fn someip_methods_become_client_server_interfaces() {
+    let project = generated();
+    let plan = model::plan_export(&project);
+    assert_eq!(plan.services.len(), 2);
+    assert!(plan.services.iter().all(|service| service.exported));
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(text.contains("<CLIENT-SERVER-INTERFACE>"));
+    assert!(text.contains("<CLIENT-SERVER-OPERATION>"));
+    assert!(text.contains("<SHORT-NAME>GetCameraStatus</SHORT-NAME>"));
+    assert!(text.contains("<SHORT-NAME>GetVehicleSpeed</SHORT-NAME>"));
+    assert!(text.contains("<SHORT-NAME>GetObjectCount</SHORT-NAME>"));
+    assert!(text.contains("<SHORT-NAME>SetObjectCount</SHORT-NAME>"));
+    assert!(text.contains("<SHORT-NAME>GetEngineSpeed</SHORT-NAME>"));
+    assert!(text.contains("<ARGUMENT-DATA-PROTOTYPE>"));
+    assert!(text.contains("<DIRECTION>IN</DIRECTION>"));
+    assert!(text.contains("<DIRECTION>OUT</DIRECTION>"));
+    assert!(text.contains("/ApplicationDataTypes/ApplDataTypes/ObjectCount"));
+    assert!(report.lines.iter().any(|line| line.code == "RXA-3209"));
+    assert_eq!(export::check_references(&text), Vec::<String>::new());
+}
+
+/// Provider and consumer ECUs get Client-Server service ports beside their
+/// Sender-Receiver ports.
+#[test]
+fn service_ports_follow_provider_and_consumer_ecus() {
+    let project = generated();
+    let plan = model::plan_export(&project);
+    let camera = plan
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "CameraSensor")
+        .expect("CameraSensor");
+    assert_eq!(camera.provided_services.len(), 1);
+    assert_eq!(camera.provided_services[0].name, "CameraService");
+    assert_eq!(camera.provided_services[0].service_id, 0x1001);
+    let safety = plan
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "SafetyController")
+        .expect("SafetyController");
+    assert_eq!(safety.required_services.len(), 1);
+    assert_eq!(safety.required_services[0].name, "CameraService");
+    assert_eq!(safety.required_services[0].event_groups, vec![1]);
+    let engine = plan
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name == "EngineControl")
+        .expect("EngineControl");
+    assert_eq!(engine.required_services[0].name, "VehicleSpeedService");
+    assert_eq!(engine.required_services[0].event_groups, vec![2]);
 }

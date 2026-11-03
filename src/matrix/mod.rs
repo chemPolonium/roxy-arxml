@@ -714,6 +714,7 @@ pub fn set_pdu_ecus(project: &mut Project, pdu: u32, sender: u32, receivers: &[u
 mod edit;
 mod gateway;
 mod soad;
+mod someip;
 #[cfg(test)]
 mod tests;
 
@@ -725,3 +726,9 @@ pub use soad::{
     SoAdBundleEdit, SoAdRouteEdit, SoAdSocketEdit, delete_bundle, delete_routing_group,
     delete_socket, rename_routing_group, save_bundle, save_socket,
 };
+#[cfg(test)]
+pub use someip::{
+    SomeIpArgumentEdit, SomeIpConsumerEdit, SomeIpEventEdit, SomeIpEventGroupEdit, SomeIpFieldEdit,
+    SomeIpMethodEdit, SomeIpSdConfigEdit,
+};
+pub use someip::{SomeIpServiceEdit, delete_service, save_service};
