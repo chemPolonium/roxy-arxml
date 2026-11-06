@@ -686,11 +686,12 @@ PDU 有自己的起始位和字节序；静态帧的 payload 长度必须等于�
 
 `Overview → FlexRay / FIBEX 导出`（或 `POST /api/export-fibex`）把一个 FlexRay 网络写成
 ASAM FIBEX 3.1.1：簇、通道、静态 slot、cycle-multiplexed frame triggering、PDU、signal、
-coding 和控制器。动态段帧写成带 slot ID 的 frame triggering；尚未展开到 minislot 级调度。
+coding 和控制器。动态段帧写成带 slot ID 的 frame triggering；簇上同时写出
+`NUMBER-OF-MINISLOTS` 和 `MINISLOT-DURATION`。
 
 当前限制：
 
-- FIBEX 动态段只写 frame triggering 的 slot/base cycle/repetition，未展开 minislot 级调度；
+- CANoe 实机导入验收尚未在本机执行；目前用 MATLAB XSD 和独立 FlexRay DB 解析器验证；
 - ECU 的 FlexRay communication controller/connector 已写出，但 controller 的时序属性仍是空默认值，
   尚未按簇参数展开（CAN/Ethernet 不受影响）；
 - 不支持导入 FlexRay ARXML/FIBEX；
