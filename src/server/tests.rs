@@ -2403,6 +2403,55 @@ async fn a_flexray_matrix_is_written_as_arxml() {
         assert_eq!(status, StatusCode::OK);
     }
 
+    // A second frame in the dynamic segment: slot 100 is above the cluster's
+    // 60 static slots, so FIBEX must emit a dynamic frame triggering.
+    let (status, pdu3) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Pdu", "edit": {"name": "FlexPduDyn", "length": 32}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pdu3}");
+    let pdu3_id = pdu3["id"].as_u64().expect("dynamic pdu id");
+    let (status, dynamic_frame) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({
+            "kind": "Frame",
+            "edit": {
+                "name": "FlexFrameDyn",
+                "network": network_id,
+                "length": 32,
+                "flexray_frame": {
+                    "slot_id": 100,
+                    "base_cycle": 0,
+                    "cycle_repetition": 1,
+                    "channel": "A",
+                    "payload_preamble": false,
+                    "message_id": 7
+                },
+                "frame_pdus": [
+                    {"pdu": pdu3_id, "start_position": 0, "byte_order": "LeastSignificantFirst"}
+                ]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{dynamic_frame}");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Signal", "edit": {
+            "name": "FlexSignalDyn", "pdu": pdu3_id, "start_bit": 0,
+            "length": 16, "factor": 1, "offset": 0
+        }}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
     let (status, file) = call(&app, Method::POST, "/api/matrix/save", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{file}");
     let content = file["content"].as_str().expect("matrix ARXML");
@@ -2418,9 +2467,10 @@ async fn a_flexray_matrix_is_written_as_arxml() {
     assert!(content.contains("<FLEXRAY-CLUSTER>"), "{content}");
     assert!(content.contains("<FLEXRAY-FRAME>"), "{content}");
     assert!(content.contains("<SLOT-ID>10</SLOT-ID>"), "{content}");
+    assert!(content.contains("<SLOT-ID>100</SLOT-ID>"), "{content}");
     assert_eq!(
         content.matches("<PDU-TO-FRAME-MAPPING>").count(),
-        2,
+        3,
         "{content}"
     );
     assert!(content.contains("FlexPdu2"), "{content}");
@@ -2458,6 +2508,12 @@ async fn a_flexray_matrix_is_written_as_arxml() {
         fibex.contains("<ho:SIGNAL ID=\"SIGNAL_FlexSignal2\">"),
         "{fibex}"
     );
+    assert!(fibex.contains("FlexFrameDyn"), "{fibex}");
+    assert!(
+        fibex.contains("<fx:ABSOLUTELY-SCHEDULED-TIMING>"),
+        "{fibex}"
+    );
+    assert!(fibex.contains("<fx:SLOT-ID>100</fx:SLOT-ID>"), "{fibex}");
     assert!(
         fibex.contains("<ho:CONTROLLER ID=\"ECU_FlexEcu\">"),
         "{fibex}"

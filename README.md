@@ -681,15 +681,16 @@ PDU 有自己的起始位和字节序；静态帧的 payload 长度必须等于�
 - `FLEXRAY-CLUSTER`、`FLEXRAY-PHYSICAL-CHANNEL`（A/B）、`FLEXRAY-FRAME`、带 slot/base cycle/
   repetition 的 `FLEXRAY-FRAME-TRIGGERING`，以及 `PDU-TO-FRAME-MAPPINGS`；
 - 文件头按 Export Preview 的 Schema 选择写 `AUTOSAR_00050.xsd` 或 `AUTOSAR_00052.xsd`；
-- 同一份 FlexRay 矩阵已用 MATLAB R2025b 的 `arxml.importer` 通过 XSD 校验。
+- 同一份 FlexRay 矩阵已用 MATLAB R2025b 的 `arxml.importer` 通过 XSD 校验；
+  ARXML 和 FIBEX 都已用独立的 FlexRay DB 解析器加载通过（含动态段 frame triggering）。
 
 `Overview → FlexRay / FIBEX 导出`（或 `POST /api/export-fibex`）把一个 FlexRay 网络写成
 ASAM FIBEX 3.1.1：簇、通道、静态 slot、cycle-multiplexed frame triggering、PDU、signal、
-coding 和控制器。动态段帧目前只在报告中说明（`RXA-3411`），尚未写入 FIBEX 动态段。
+coding 和控制器。动态段帧写成带 slot ID 的 frame triggering；尚未展开到 minislot 级调度。
 
 当前限制：
 
-- FIBEX 只写静态段；动态段帧的调度字段未写出；
+- FIBEX 动态段只写 frame triggering 的 slot/base cycle/repetition，未展开 minislot 级调度；
 - ECU 的 FlexRay communication controller/connector 已写出，但 controller 的时序属性仍是空默认值，
   尚未按簇参数展开（CAN/Ethernet 不受影响）；
 - 不支持导入 FlexRay ARXML/FIBEX；
@@ -923,7 +924,6 @@ coding 和控制器。动态段帧目前只在报告中说明（`RXA-3411`），
 | RXA-3407 | 无 header 的 ContainerIPdu 按显式 offset 展平进 DBC，容器边界不保留 |
 | RXA-3408 | 帧没有 PDU 或信号没有 PDU 映射，写成空消息或跳过 |
 | RXA-3410 | FIBEX 写出汇总；没有 FlexRay 网络时阻断，网络没有帧时只写簇 |
-| RXA-3411 | FlexRay 动态段帧的调度没有写入 FIBEX；其 PDU/信号仍写出 |
 
 ## 源码结构
 

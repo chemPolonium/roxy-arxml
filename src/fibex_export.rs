@@ -291,9 +291,35 @@ pub fn fibex(project: &Project, requested: Option<NetworkId>) -> (String, FibexR
             }
             out.push_str("                </fx:FRAME-TRIGGERINGS>\n              </fx:SLOT>\n");
         }
-        out.push_str(
-            "            </fx:SLOTS>\n          </fx:STATIC-PART>\n        </fx:CHANNEL>\n",
-        );
+        out.push_str("            </fx:SLOTS>\n          </fx:STATIC-PART>\n");
+        let dynamic_frames: Vec<&Frame> = frames
+            .iter()
+            .filter(|frame| {
+                frame
+                    .flexray
+                    .as_ref()
+                    .is_some_and(|schedule| schedule.slot_id > cluster.static_slot_count)
+                    && frame_channel(frame, channel)
+            })
+            .collect();
+        if !dynamic_frames.is_empty() {
+            out.push_str("          <fx:FRAME-TRIGGERINGS>\n");
+            for frame in dynamic_frames {
+                let Some(schedule) = &frame.flexray else {
+                    continue;
+                };
+                out.push_str(&format!(
+                    "            <fx:FRAME-TRIGGERING ID=\"{}\">\n              <fx:TIMINGS>\n                <fx:ABSOLUTELY-SCHEDULED-TIMING>\n                  <fx:SLOT-ID>{}</fx:SLOT-ID>\n                  <fx:BASE-CYCLE>{}</fx:BASE-CYCLE>\n                  <fx:CYCLE-REPETITION>{}</fx:CYCLE-REPETITION>\n                </fx:ABSOLUTELY-SCHEDULED-TIMING>\n              </fx:TIMINGS>\n              <fx:FRAME-REF REF-TYPE=\"fx:FRAME-TYPE\" ID-REF=\"{}\"/>\n            </fx:FRAME-TRIGGERING>\n",
+                    escape(&id("FT", &format!("{}_{channel_name}_Dynamic", frame.name))),
+                    schedule.slot_id,
+                    schedule.base_cycle,
+                    schedule.cycle_repetition,
+                    escape(&id("FRAME", &frame.name))
+                ));
+            }
+            out.push_str("          </fx:FRAME-TRIGGERINGS>\n");
+        }
+        out.push_str("        </fx:CHANNEL>\n");
     }
     out.push_str("      </fx:CHANNELS>\n    </fx:CLUSTER>\n");
 
@@ -430,26 +456,5 @@ pub fn fibex(project: &Project, requested: Option<NetworkId>) -> (String, FibexR
         out.push_str("    </fx:FRAME>\n");
     }
     out.push_str("  </fx:ELEMENTS>\n</fx:FIBEX>\n");
-
-    let dynamic_frames = frames
-        .iter()
-        .filter(|frame| {
-            frame
-                .flexray
-                .as_ref()
-                .is_some_and(|schedule| schedule.slot_id > cluster.static_slot_count)
-        })
-        .count();
-    if dynamic_frames > 0 {
-        report.lines.push(ReportLine::new(
-            ReportKind::NeedsReview,
-            "RXA-3411",
-            None,
-            "FlexRay dynamic segment",
-            format!(
-                "{dynamic_frames} frame(s) use a dynamic slot; the current FIBEX writer only writes the static segment. Their PDUs/signals are present, but the schedule is not."
-            ),
-        ));
-    }
     (out, report)
 }
