@@ -191,7 +191,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
     event.preventDefault();
     setError(null);
     if (name.trim() === "") {
-      setError("A service needs a name.");
+      setError("服务需要一个名称。");
       return;
     }
     const ids = {
@@ -202,12 +202,12 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
     };
     for (const [label, value] of Object.entries(ids)) {
       if (!Number.isInteger(value) || value < 0) {
-        setError(`${label} must be a non-negative integer.`);
+        setError(`${label} 必须是非负整数。`);
         return;
       }
     }
     if (ids.service_id > 0xffff || ids.instance_id > 0xffff) {
-      setError("Service and instance IDs must fit in 16 bits.");
+      setError("服务 ID 和实例 ID 必须能放入 16 位。");
       return;
     }
     const edit: SomeIpServiceEdit = {
@@ -277,7 +277,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
 
   const remove = async () => {
     if (id == null) return;
-    if (!window.confirm("Delete this SOME/IP service instance?")) return;
+    if (!window.confirm("删除此 SOME/IP 服务实例？")) return;
     setSaving(true);
     try {
       const next = await api.deleteService(id);
@@ -292,7 +292,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
 
   const signalOptions = (value: string, onChange: (value: string) => void) => (
     <select value={value} onChange={(event) => onChange(event.currentTarget.value)}>
-      <option value="">(no signal)</option>
+      <option value="">（无信号）</option>
       {snapshot.comm.signals.map((signal) => (
         <option value={signal.id} key={signal.id}>
           {signal.name}
@@ -314,15 +314,15 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
         onSubmit={(event) => void submit(event)}
       >
         <div className="modal-head">
-          <h2>{id == null ? "New" : "Edit"} SOME/IP service</h2>
+          <h2>{id == null ? "新建" : "编辑"} SOME/IP 服务</h2>
           <button type="button" className="link" onClick={onClose}>
-            close
+            关闭
           </button>
         </div>
 
         <div className="form-grid">
           <label className="field span-2">
-            <span>Name</span>
+            <span>名称</span>
             <input
               autoFocus
               value={name}
@@ -330,12 +330,12 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
             />
           </label>
           <label className="field">
-            <span>Network</span>
+            <span>网络</span>
             <select
               value={network}
               onChange={(event) => setNetwork(event.currentTarget.value)}
             >
-              <option value="">(no network)</option>
+              <option value="">（无网络）</option>
               {networks.map((item) => (
                 <option value={item.id} key={item.id}>
                   {item.name}
@@ -344,12 +344,12 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
             </select>
           </label>
           <label className="field">
-            <span>Provider ECU</span>
+            <span>提供方 ECU</span>
             <select
               value={provider}
               onChange={(event) => setProvider(event.currentTarget.value)}
             >
-              <option value="">(no provider)</option>
+              <option value="">（无提供方）</option>
               {snapshot.comm.ecus.map((ecu) => (
                 <option value={ecu.id} key={ecu.id}>
                   {ecu.name}
@@ -358,28 +358,28 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
             </select>
           </label>
           <label className="field">
-            <span>Service ID</span>
+            <span>服务 ID</span>
             <input
               value={serviceId}
               onInput={(event) => setServiceId((event.currentTarget as HTMLInputElement).value)}
             />
           </label>
           <label className="field">
-            <span>Instance ID</span>
+            <span>实例 ID</span>
             <input
               value={instanceId}
               onInput={(event) => setInstanceId((event.currentTarget as HTMLInputElement).value)}
             />
           </label>
           <label className="field">
-            <span>Major version</span>
+            <span>主版本</span>
             <input
               value={major}
               onInput={(event) => setMajor((event.currentTarget as HTMLInputElement).value)}
             />
           </label>
           <label className="field">
-            <span>Minor version</span>
+            <span>次版本</span>
             <input
               value={minor}
               onInput={(event) => setMinor((event.currentTarget as HTMLInputElement).value)}
@@ -390,7 +390,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
         <div className="form-grid">
           <div className="field span-2">
             <div className="panel-head">
-              <span>Event groups</span>
+              <span>事件组</span>
               <button
                 type="button"
                 className="link"
@@ -401,7 +401,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                   ])
                 }
               >
-                + Add event group
+                + 添加事件组
               </button>
             </div>
             {groups.map((group, index) => (
@@ -419,7 +419,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                 <div style={{ display: "grid", gridTemplateColumns: "90px 1fr auto", gap: "6px" }}>
                   <input
                     value={group.id}
-                    placeholder="Group ID"
+                    placeholder="组 ID"
                     onInput={(event) =>
                       updateGroup(index, {
                         id: (event.currentTarget as HTMLInputElement).value,
@@ -428,7 +428,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                   />
                   <input
                     value={group.name}
-                    placeholder="Event group name"
+                    placeholder="事件组名称"
                     onInput={(event) =>
                       updateGroup(index, {
                         name: (event.currentTarget as HTMLInputElement).value,
@@ -444,7 +444,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                       )
                     }
                   >
-                    Remove
+                    移除
                   </button>
                 </div>
                 {group.events.map((item, eventIndex) => (
@@ -458,7 +458,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                   >
                     <input
                       value={item.id}
-                      placeholder="Event ID"
+                      placeholder="事件 ID"
                       onInput={(event) =>
                         updateEvent(index, eventIndex, {
                           id: (event.currentTarget as HTMLInputElement).value,
@@ -467,7 +467,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                     />
                     <input
                       value={item.name}
-                      placeholder="Event name"
+                      placeholder="事件名称"
                       onInput={(event) =>
                         updateEvent(index, eventIndex, {
                           name: (event.currentTarget as HTMLInputElement).value,
@@ -488,7 +488,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                         })
                       }
                     >
-                      Remove
+                      移除
                     </button>
                   </div>
                 ))}
@@ -501,7 +501,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                     })
                   }
                 >
-                  + Add event
+                  + 添加事件
                 </button>
               </div>
             ))}
@@ -511,7 +511,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
         <div className="form-grid">
           <div className="field span-2">
             <div className="panel-head">
-              <span>Methods</span>
+              <span>方法</span>
               <button
                 type="button"
                 className="link"
@@ -522,7 +522,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                   ])
                 }
               >
-                + Add method
+                + 添加方法
               </button>
             </div>
             {methods.map((method, index) => (
@@ -540,7 +540,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                 <div style={{ display: "grid", gridTemplateColumns: "90px 1fr auto", gap: "6px" }}>
                   <input
                     value={method.id}
-                    placeholder="Method ID"
+                    placeholder="方法 ID"
                     onInput={(event) =>
                       updateMethod(index, {
                         id: (event.currentTarget as HTMLInputElement).value,
@@ -549,7 +549,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                   />
                   <input
                     value={method.name}
-                    placeholder="Method name"
+                    placeholder="方法名称"
                     onInput={(event) =>
                       updateMethod(index, {
                         name: (event.currentTarget as HTMLInputElement).value,
@@ -565,7 +565,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                       )
                     }
                   >
-                    Remove
+                    移除
                   </button>
                 </div>
                 {method.arguments.map((argument, argumentIndex) => (
@@ -579,7 +579,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                   >
                     <input
                       value={argument.name}
-                      placeholder="Argument name"
+                      placeholder="参数名称"
                       onInput={(event) =>
                         updateArgument(index, argumentIndex, {
                           name: (event.currentTarget as HTMLInputElement).value,
@@ -614,7 +614,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                         })
                       }
                     >
-                      Remove
+                      移除
                     </button>
                   </div>
                 ))}
@@ -630,13 +630,12 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                     })
                   }
                 >
-                  + Add argument
+                  + 添加参数
                 </button>
               </div>
             ))}
             <p className="hint">
-              Methods become Client-Server operations. Event groups remain in the
-              matrix and are not operations.
+              方法会生成客户端-服务器操作。事件组保留在矩阵中，不生成操作。
             </p>
           </div>
         </div>
@@ -644,7 +643,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
         <div className="form-grid">
           <div className="field span-2">
             <div className="panel-head">
-              <span>Fields</span>
+              <span>字段</span>
               <button
                 type="button"
                 className="link"
@@ -655,7 +654,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                   ])
                 }
               >
-                + Add field
+                + 添加字段
               </button>
             </div>
             {fields.map((field, index) => (
@@ -670,7 +669,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
               >
                 <input
                   value={field.id}
-                  placeholder="Field ID"
+                  placeholder="字段 ID"
                   onInput={(event) =>
                     updateField(index, {
                       id: (event.currentTarget as HTMLInputElement).value,
@@ -679,7 +678,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                 />
                 <input
                   value={field.name}
-                  placeholder="Field name"
+                  placeholder="字段名称"
                   onInput={(event) =>
                     updateField(index, {
                       name: (event.currentTarget as HTMLInputElement).value,
@@ -691,7 +690,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                 )}
                 <input
                   value={field.getter}
-                  placeholder="Getter"
+                  placeholder="读取（Getter）"
                   onInput={(event) =>
                     updateField(index, {
                       getter: (event.currentTarget as HTMLInputElement).value,
@@ -700,7 +699,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                 />
                 <input
                   value={field.setter}
-                  placeholder="Setter"
+                  placeholder="设置（Setter）"
                   onInput={(event) =>
                     updateField(index, {
                       setter: (event.currentTarget as HTMLInputElement).value,
@@ -709,7 +708,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                 />
                 <input
                   value={field.notifier}
-                  placeholder="Notifier"
+                  placeholder="通知（Notifier）"
                   onInput={(event) =>
                     updateField(index, {
                       notifier: (event.currentTarget as HTMLInputElement).value,
@@ -725,13 +724,13 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                     )
                   }
                 >
-                  Remove
+                  移除
                 </button>
               </div>
             ))}
             <p className="hint">
-              A getter becomes an OUT operation and a setter an IN operation in the
-              Client-Server interface; the notifier stays in the event deployment.
+              Getter 在客户端-服务器接口中生成 OUT 操作，Setter 生成 IN
+              操作；Notifier 保留在事件部署中。
             </p>
           </div>
         </div>
@@ -739,7 +738,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
         <div className="form-grid">
           <div className="field span-2">
             <div className="panel-head">
-              <span>Consumers</span>
+              <span>消费方</span>
               <button
                 type="button"
                 className="link"
@@ -750,7 +749,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                   ])
                 }
               >
-                + Add consumer
+                + 添加消费方
               </button>
             </div>
             {consumers.map((consumer, index) => (
@@ -769,7 +768,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                     updateConsumer(index, { ecu: event.currentTarget.value })
                   }
                 >
-                  <option value="">(choose ECU)</option>
+                  <option value="">（选择 ECU）</option>
                   {snapshot.comm.ecus.map((ecu) => (
                     <option value={ecu.id} key={ecu.id}>
                       {ecu.name}
@@ -782,7 +781,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                     updateConsumer(index, { socket: event.currentTarget.value })
                   }
                 >
-                  <option value="">(no socket)</option>
+                  <option value="">（无套接字）</option>
                   {(snapshot.comm.socket_addresses ?? []).map((socket) => (
                     <option value={socket.id} key={socket.id}>
                       {socket.name}
@@ -791,7 +790,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                 </select>
                 <input
                   value={consumer.eventGroups}
-                  placeholder="Event group IDs, e.g. 1, 2"
+                  placeholder="事件组 ID，例如 1, 2"
                   onInput={(event) =>
                     updateConsumer(index, {
                       eventGroups: (event.currentTarget as HTMLInputElement).value,
@@ -807,7 +806,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
                     )
                   }
                 >
-                  Remove
+                  移除
                 </button>
               </div>
             ))}
@@ -816,7 +815,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
 
         <div className="form-grid">
           <div className="field span-2">
-            <span>Service discovery</span>
+            <span>服务发现</span>
             <div
               style={{
                 display: "grid",
@@ -825,14 +824,14 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
               }}
             >
               {[
-                ["Multicast address", "multicast", "239.0.0.1"],
-                ["Multicast port", "port", "30490"],
-                ["TTL (s)", "ttl", "3"],
-                ["Cyclic offer (ms)", "cyclic", "1000"],
-                ["Initial delay min (ms)", "initialMin", "10"],
-                ["Initial delay max (ms)", "initialMax", "100"],
-                ["Repetition base (ms)", "repetitionBase", "200"],
-                ["Repetition max", "repetitionMax", "3"],
+                ["多播地址", "multicast", "239.0.0.1"],
+                ["多播端口", "port", "30490"],
+                ["TTL（秒）", "ttl", "3"],
+                ["周期提供间隔（ms）", "cyclic", "1000"],
+                ["初始时延下限（ms）", "initialMin", "10"],
+                ["初始时延上限（ms）", "initialMax", "100"],
+                ["重复间隔基数（ms）", "repetitionBase", "200"],
+                ["最大重复次数", "repetitionMax", "3"],
               ].map(([label, key, placeholder]) => (
                 <label className="field" key={key}>
                   <span>{label}</span>
@@ -850,8 +849,8 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
               ))}
             </div>
             <p className="hint">
-              SD timing and multicast are written with the service instance; the
-              socket still carries the unicast endpoint and port.
+              服务发现时序与多播只保留在项目和 CSV 中；单播端点和端口仍由套接字承载。R23-11
+              SystemTemplate 没有可移植的服务实例元素，因此保存矩阵不会写入该部署。
             </p>
           </div>
         </div>
@@ -867,14 +866,14 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
               onClick={() => void remove()}
               disabled={saving}
             >
-              Delete
+              删除
             </button>
           )}
           <button type="button" onClick={onClose}>
-            Cancel
+            取消
           </button>
           <button type="submit" className="primary" disabled={saving}>
-            {saving ? "Saving…" : id == null ? "Create service" : "Save changes"}
+            {saving ? "保存中…" : id == null ? "创建服务" : "保存修改"}
           </button>
         </div>
       </form>

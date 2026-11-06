@@ -14,7 +14,7 @@
 //!   directions and triggerings.
 //! - `signals` reads signals, their encodings, ports and groups.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use roxmltree::{Document, Node};
@@ -32,6 +32,7 @@ use crate::model::{
 };
 
 pub mod interface_diff;
+pub mod swc_diff;
 mod reader;
 mod signals;
 mod xml;
@@ -74,7 +75,11 @@ pub struct Import {
 const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
 /// The schema versions this reader has actually been run against.
-const TESTED_SCHEMAS: [&str; 2] = ["AUTOSAR_4-2-1.xsd", "AUTOSAR_00052.xsd"];
+const TESTED_SCHEMAS: [&str; 3] = [
+    "AUTOSAR_4-2-1.xsd",
+    "AUTOSAR_00050.xsd",
+    "AUTOSAR_00052.xsd",
+];
 
 /// Say which schema the file claims and whether this build was tested against it.
 fn version_note(schema: &str, file: &Option<String>) -> Diagnostic {

@@ -220,7 +220,11 @@ button:disabled { opacity: 0.45; cursor: default; }
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--panel);
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
+}
+.traffic-table {
+  overflow: visible;
+  overscroll-behavior: auto;
 }
 .inspector, .sidebar, .bottom-body, .main-body, .modal {
   scrollbar-width: thin;
@@ -706,3 +710,9 @@ table.comm-grid { width: max-content; min-width: 100%; border-spacing: 0; }
   .sidebar-title { padding: 2px 8px 4px; }
   .sidebar-summary { margin-top: 4px; padding: 4px 8px; gap: 2px; }
 }
+
+/* Help glossary: keep the English term on one line so the Chinese column aligns. */
+.glossary-group { margin-top: 18px; }
+.glossary-group h3 { margin-bottom: 8px; }
+.glossary-table td:first-child { white-space: nowrap; }
+.glossary-table code { font-size: 12px; }

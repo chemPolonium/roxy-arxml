@@ -13,11 +13,11 @@ interface Props {
 }
 
 const TABS: { id: BottomTab; label: string }[] = [
-  { id: "problems", label: "Problems" },
-  { id: "import", label: "Import Log" },
-  { id: "generation", label: "Generation Log" },
-  { id: "export", label: "Export Log" },
-  { id: "matrix", label: "Matrix Log" },
+  { id: "problems", label: "问题" },
+  { id: "import", label: "导入日志" },
+  { id: "generation", label: "生成日志" },
+  { id: "export", label: "导出日志" },
+  { id: "matrix", label: "矩阵日志" },
 ];
 
 export function severityOf(kind: ReportKind): "error" | "warning" | "info" {
@@ -36,28 +36,33 @@ export function severityOf(kind: ReportKind): "error" | "warning" | "info" {
 
 export function reportHeadline(snapshot: Snapshot): string {
   const report = snapshot.generation;
-  if (!report) return "No generation report yet.";
+  if (!report) return "暂无生成报告。";
   if (report.lines.some((line) => line.kind === "Blocked")) {
-    return "Generation stopped: a rule input is invalid. Nothing was changed.";
+    return "生成已停止：某个规则输入无效，未做任何更改。";
   }
   const counts = new Map<ReportKind, number>();
   for (const line of report.lines) counts.set(line.kind, (counts.get(line.kind) ?? 0) + 1);
   const changed = (["Changed", "Kept", "Skipped", "NeedsReview", "Conflict", "Removed"] as ReportKind[])
     .filter((kind) => (counts.get(kind) ?? 0) > 0)
-    .map((kind) => `${counts.get(kind)} ${label(kind)}`);
-  const base = `${report.created} data elements in ${report.interfaces} interfaces, ${report.types} data types`;
-  return `${report.applied ? "Generated" : "Preview of these rules"}: ${base}${changed.length ? ` · ${changed.join(" · ")}` : ""}`;
+    .map((kind) => `${label(kind)} ${counts.get(kind)}`);
+  const base = `${report.interfaces} 个接口中的 ${report.created} 个数据元素，${report.types} 个数据类型`;
+  return `${report.applied ? "已生成" : "这些规则的预览"}：${base}${changed.length ? ` · ${changed.join(" · ")}` : ""}`;
 }
 
+const KIND_LABEL: Record<ReportKind, string> = {
+  Created: "已创建",
+  Kept: "保留",
+  Changed: "已更改",
+  Skipped: "已跳过",
+  Conflict: "冲突",
+  NeedsReview: "需复核",
+  Note: "信息",
+  Removed: "已移除",
+  Blocked: "已阻断",
+};
+
 function label(kind: ReportKind): string {
-  switch (kind) {
-    case "NeedsReview":
-      return "needs review";
-    case "Kept":
-      return "hand edit kept";
-    default:
-      return kind.toLowerCase();
-  }
+  return KIND_LABEL[kind];
 }
 
 export function Reports({
@@ -79,7 +84,7 @@ export function Reports({
         className="resize-handle horizontal"
         role="separator"
         aria-orientation="horizontal"
-        title="Drag to resize the bottom panel; double-click to reset"
+        title="拖动可调整底部面板高度，双击恢复默认"
         onPointerDown={onResizeStart}
         onDblClick={onResetLayout}
       />
@@ -107,14 +112,14 @@ export function Reports({
         {tab === "problems" && (
           <Problems
             diagnostics={problems}
-            empty="No problems."
+            empty="没有问题。"
             onSelect={onSelect}
           />
         )}
         {tab === "import" && (
           <Problems
             diagnostics={imports}
-            empty="No import messages."
+            empty="没有导入消息。"
             onSelect={onSelect}
           />
         )}
@@ -130,9 +135,9 @@ export function Reports({
             summary={
               snapshot.export_report
                 ? snapshot.export_report.path
-                  ? `Wrote ${snapshot.export_report.path}`
-                  : "Export did not write a file."
-                : "No export yet."
+                  ? `已写出 ${snapshot.export_report.path}`
+                  : "导出未写出文件。"
+                : "尚未导出。"
             }
             lines={snapshot.export_report?.lines ?? []}
             onSelect={onSelect}
@@ -143,9 +148,9 @@ export function Reports({
             summary={
               snapshot.matrix_report
                 ? snapshot.matrix_report.path
-                  ? `Wrote ${snapshot.matrix_report.path}`
-                  : "Matrix was not written."
-                : "No matrix write yet."
+                  ? `已写出 ${snapshot.matrix_report.path}`
+                  : "矩阵未写出。"
+                : "尚未写出矩阵。"
             }
             lines={snapshot.matrix_report?.lines ?? []}
             onSelect={onSelect}
@@ -171,10 +176,10 @@ function Problems({
       <table>
         <thead>
           <tr>
-            <th>Severity</th>
-            <th>Code</th>
-            <th>Message</th>
-            <th>Suggested action</th>
+            <th>严重程度</th>
+            <th>代码</th>
+            <th>消息</th>
+            <th>建议操作</th>
           </tr>
         </thead>
         <tbody>
@@ -215,12 +220,12 @@ function ReportView({
     <div className="report">
       <div className="report-summary">{summary}</div>
       {lines.length === 0 ? (
-        <div className="empty">No rows.</div>
+        <div className="empty">没有记录。</div>
       ) : (
         <div className="report-lines">
           {lines.map((line, index) => (
             <div className={`report-line tone-${severityOf(line.kind)}`} key={index}>
-              <span className="report-kind">{line.kind}</span>
+              <span className="report-kind">{label(line.kind)}</span>
               <span className="report-code">{line.code}</span>
               {line.object ? (
                 <button className="link" onClick={() => onSelect(line.object!)}>

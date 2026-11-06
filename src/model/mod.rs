@@ -1145,6 +1145,7 @@ struct SignalWire {
     #[serde(default)]
     base_type: Option<String>,
     comment: Option<String>,
+    #[serde(default)]
     duplicate_of: Option<IsignalId>,
     #[serde(default)]
     senders: Vec<EcuId>,
@@ -3490,6 +3491,9 @@ pub struct DataElement {
     pub interface_id: InterfaceId,
     pub data_type: Option<DataTypeId>,
     pub source_signal: Option<IsignalId>,
+    /// Initial value carried by the interface element, when the matrix states one.
+    #[serde(default)]
+    pub init_value: Option<f64>,
     pub access: String,
     pub status: GenStatus,
     pub note: Option<String>,
@@ -3969,7 +3973,9 @@ pub use baseline::{BaselineDiff, MappingBaseline, capture as capture_baseline};
 pub use build::build_generation;
 pub(crate) use build::known_base;
 pub use catalog::sync as sync_encoding_catalog;
-pub use export::{ExportPlan, plan_export};
+pub use export::{
+    ExportEcuPorts, ExportPlan, ExportPort, ExportServicePort, plan_export,
+};
 pub use generation::plan_generation;
 pub use load::{TrafficReport, plan_traffic};
 #[cfg(test)]

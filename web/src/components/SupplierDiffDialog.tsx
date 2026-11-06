@@ -40,7 +40,7 @@ export function SupplierDiffDialog({
       .filter((row) => selected.has(key(row.kind, row.name)))
       .map((row) => ({ kind: row.kind, name: row.name }));
     if (rows.length === 0) {
-      setError("Select at least one added or changed object.");
+      setError("请至少选择一个新增或已更改的对象。");
       return;
     }
     setApplying(true);
@@ -85,28 +85,24 @@ export function SupplierDiffDialog({
     >
       <div className="modal frame-modal">
         <div className="modal-head">
-          <h2>Supplier file compare</h2>
+          <h2>供应商文件比较</h2>
           <button type="button" className="link" disabled={applying} onClick={onClose}>
-            close
+            关闭
           </button>
         </div>
         <p className="hint">
-          Compared <strong>{report.file}</strong> with the current master matrix.{" "}
-          <em>Missing</em> means the object is in the master matrix but not in the
-          supplier file, which may be intentional for a partial extract. Only
-          <em>Added</em> and <em>Changed</em> rows can be applied individually;
-          dependencies of selected new objects are added with them. Conflict and
-          Missing rows stay read-only.
+          已将 <strong>{report.file}</strong> 与当前主矩阵进行比较。<em>缺失</em> 表示该对象存在于主矩阵但不在供应商文件中，对于部分抽取可能是正常的。只有
+          <em>新增</em> 和 <em>已更改</em> 行可以逐条应用，所选新对象的依赖会一并添加。冲突和缺失行保持只读。
         </p>
         <div className="comm-stats">
-          <span>{report.added} added</span>
-          <span>{report.changed} changed</span>
-          <span>{report.conflicts} conflicts</span>
-          <span>{report.missing} missing</span>
-          <span>{report.unchanged} unchanged</span>
+          <span>{report.added} 个新增</span>
+          <span>{report.changed} 个已更改</span>
+          <span>{report.conflicts} 个冲突</span>
+          <span>{report.missing} 个缺失</span>
+          <span>{report.unchanged} 个未更改</span>
           {applicable.length > 0 && (
             <button type="button" className="link" onClick={selectAll}>
-              Select all applicable
+              全选可应用项
             </button>
           )}
         </div>
@@ -115,10 +111,10 @@ export function SupplierDiffDialog({
             <thead>
               <tr>
                 <th />
-                <th>Kind</th>
-                <th>Name</th>
-                <th>Status</th>
-                <th>Changes</th>
+                <th>种类</th>
+                <th>名称</th>
+                <th>状态</th>
+                <th>变更</th>
               </tr>
             </thead>
             <tbody>
@@ -131,7 +127,7 @@ export function SupplierDiffDialog({
                         <input
                           type="checkbox"
                           checked={selected.has(item)}
-                          aria-label={`Apply ${row.kind} ${row.name}`}
+                          aria-label={`应用 ${row.kind} ${row.name}`}
                           onChange={() => toggle(row.kind, row.name)}
                         />
                       )}
@@ -149,7 +145,7 @@ export function SupplierDiffDialog({
                               : undefined
                       }
                     >
-                      {row.status}
+                      {statusLabel(row.status)}
                     </td>
                     <td style={{ whiteSpace: "normal" }}>
                       {row.changes.length > 0 ? row.changes.join("; ") : "—"}
@@ -160,7 +156,7 @@ export function SupplierDiffDialog({
               {report.rows.length === 0 && (
                 <tr>
                   <td colSpan={5} className="muted">
-                    No differences.
+                    无差异。
                   </td>
                 </tr>
               )}
@@ -170,10 +166,10 @@ export function SupplierDiffDialog({
         {error && <div className="form-error">{error}</div>}
         <div className="modal-actions">
           <button type="button" disabled={applying || adding} onClick={downloadCsv}>
-            Download CSV
+            下载 CSV
           </button>
           <button type="button" disabled={applying || adding} onClick={onClose}>
-            Close
+            关闭
           </button>
           {report.added > 0 && (
             <button
@@ -181,7 +177,7 @@ export function SupplierDiffDialog({
               disabled={applying || adding}
               onClick={() => void addAll()}
             >
-              {adding ? "Adding…" : "Add all new objects"}
+              {adding ? "添加中…" : "添加所有新对象"}
             </button>
           )}
           <button
@@ -190,10 +186,25 @@ export function SupplierDiffDialog({
             disabled={applying || adding || selected.size === 0}
             onClick={() => void apply()}
           >
-            {applying ? "Applying…" : "Apply selected"}
+            {applying ? "应用中…" : "应用所选"}
           </button>
         </div>
       </div>
     </div>
   );
+}
+
+function statusLabel(status: SupplierDiff["rows"][number]["status"]): string {
+  switch (status) {
+    case "Added":
+      return "新增";
+    case "Changed":
+      return "已更改";
+    case "Missing":
+      return "缺失";
+    case "Conflict":
+      return "冲突";
+    default:
+      return status;
+  }
 }

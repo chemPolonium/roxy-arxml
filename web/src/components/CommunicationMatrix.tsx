@@ -64,8 +64,8 @@ export function CommunicationMatrix({
   if (comm.ecus.length === 0) {
     return (
       <section className="panel">
-        <h3>No ECUs</h3>
-        <p className="hint">Import a matrix or add an ECU to build the communication matrix.</p>
+        <h3>无 ECU</h3>
+        <p className="hint">导入矩阵或添加 ECU 以构建通信矩阵。</p>
       </section>
     );
   }
@@ -74,17 +74,12 @@ export function CommunicationMatrix({
     <div className="communication-page">
       <div className="comm-toolbar">
         <p className="hint">
-          Rows send, columns receive. A blue cell counts the messages sent from that row's
-          ECU to that column's ECU; select a cell to list them.
+          行为发送方，列为接收方。蓝色单元格统计该行 ECU 发往该列 ECU 的消息数量；选中单元格可列出这些消息。
         </p>
         <div className="comm-stats">
-          <span>
-            {matrix.links.length} ECU link{matrix.links.length === 1 ? "" : "s"}
-          </span>
-          <span>
-            {routes} message route{routes === 1 ? "" : "s"}
-          </span>
-          {outside > 0 && <span className="comm-gap-chip">{outside} outside matrix</span>}
+          <span>{matrix.links.length} 条 ECU 链路</span>
+          <span>{routes} 条消息路由</span>
+          {outside > 0 && <span className="comm-gap-chip">{outside} 条矩阵外消息</span>}
         </div>
       </div>
 
@@ -93,7 +88,7 @@ export function CommunicationMatrix({
           <thead>
             <tr>
               <th className="comm-corner">
-                Sender ↓ <span>/ Receiver →</span>
+                发送方 ↓ <span>/ 接收方 →</span>
               </th>
               {comm.ecus.map((ecu) => (
                 <th key={ecu.id} title={ecu.name}>
@@ -112,7 +107,7 @@ export function CommunicationMatrix({
                       <td
                         className="comm-self"
                         key={receiver.id}
-                        title={`${sender.name} does not address itself`}
+                        title={`${sender.name} 不向自身发送`}
                       />
                     );
                   }
@@ -122,7 +117,7 @@ export function CommunicationMatrix({
                       <td
                         className="comm-empty"
                         key={receiver.id}
-                        title={`No message from ${sender.name} to ${receiver.name}`}
+                        title={`${sender.name} 到 ${receiver.name} 无消息`}
                       />
                     );
                   }
@@ -135,8 +130,8 @@ export function CommunicationMatrix({
                             ? "comm-cell active"
                             : "comm-cell"
                         }
-                        title={`${sender.name} → ${receiver.name}: ${link.messages.length} message(s) · ${names}`}
-                        aria-label={`${sender.name} to ${receiver.name}, ${link.messages.length} messages`}
+                        title={`${sender.name} → ${receiver.name}：${link.messages.length} 条消息 · ${names}`}
+                        aria-label={`${sender.name} 到 ${receiver.name}，${link.messages.length} 条消息`}
                         onClick={() =>
                           setCell({ sender: sender.id, receiver: receiver.id })
                         }
@@ -157,13 +152,13 @@ export function CommunicationMatrix({
         <h3>
           {active && cell
             ? `${ecuName(cell.sender)} → ${ecuName(cell.receiver)}`
-            : "Cell detail"}
+            : "单元格详情"}
         </h3>
         {active ? (
           <>
             <p className="hint">
-              {active.messages.length} message{active.messages.length === 1 ? "" : "s"} sent
-              from {ecuName(active.sender)} to {ecuName(active.receiver)}.
+              {active.messages.length} 条消息由 {ecuName(active.sender)} 发送至{" "}
+              {ecuName(active.receiver)}。
             </p>
             <div className="comm-messages">
               {active.messages.map((message) => {
@@ -190,7 +185,7 @@ export function CommunicationMatrix({
                   frame == null ? null : `${frame.length} B`,
                   frame?.cycle_ms == null ? null : `${frame.cycle_ms} ms`,
                   payload || null,
-                  `${message.signals} signal${message.signals === 1 ? "" : "s"}`,
+                  `${message.signals} 个信号`,
                 ].filter(Boolean);
                 const key =
                   bundle == null ? `frame-${message.frame}` : `bundle-${bundle.id}`;
@@ -200,8 +195,8 @@ export function CommunicationMatrix({
                     key={key}
                     title={
                       bundle == null
-                        ? `Open ${frameName(message.frame)}`
-                        : `Open ${bundle.name} on the Ethernet page`
+                        ? `打开 ${frameName(message.frame)}`
+                        : `在以太网页面打开 ${bundle.name}`
                     }
                     onClick={() => {
                       if (bundle != null) {
@@ -229,23 +224,22 @@ export function CommunicationMatrix({
         ) : (
           <p className="hint">
             {matrix.links.length === 0
-              ? "No message has both a sender and a receiver yet. Set PDU directions, SoAd socket roles, or Frame directions first."
-              : "Select a blue cell to list the messages sent between two ECUs."}
+              ? "尚无同时具备发送方和接收方的消息。请先设置 PDU 方向、SoAd 套接字角色或帧方向。"
+              : "选中蓝色单元格可列出两个 ECU 之间发送的消息。"}
           </p>
         )}
       </section>
 
       {outside > 0 && (
         <section className="panel comm-outside">
-          <h3>Messages outside the matrix</h3>
+          <h3>矩阵外消息</h3>
           <p className="hint">
-            A message appears in a cell only when it has a sender and a receiver. Frame
-            directions come from its PDUs; SoAd directions come from I-PDU ports or the
-            bundle's server/client sockets.
+            消息只有同时具备发送方和接收方时才会出现在单元格中。帧方向来自其 PDU；SoAd
+            方向来自 I-PDU 端口或连接束的服务器/客户端套接字。
           </p>
           {matrix.without_sender.length > 0 && (
             <div className="comm-gap">
-              <span className="inspector-label">Frame · no sender</span>
+              <span className="inspector-label">帧 · 无发送方</span>
               <div className="ref-list">
                 {matrix.without_sender.map((id) => (
                   <button
@@ -266,7 +260,7 @@ export function CommunicationMatrix({
           )}
           {matrix.without_receiver.length > 0 && (
             <div className="comm-gap">
-              <span className="inspector-label">Frame · no receiver</span>
+              <span className="inspector-label">帧 · 无接收方</span>
               <div className="ref-list">
                 {matrix.without_receiver.map((id) => (
                   <button
@@ -287,7 +281,7 @@ export function CommunicationMatrix({
           )}
           {soadWithoutSender.length > 0 && (
             <div className="comm-gap">
-              <span className="inspector-label">SoAd · no sender</span>
+              <span className="inspector-label">SoAd · 无发送方</span>
               <div className="ref-list">
                 {soadWithoutSender.map((id) => (
                   <button
@@ -303,7 +297,7 @@ export function CommunicationMatrix({
           )}
           {soadWithoutReceiver.length > 0 && (
             <div className="comm-gap">
-              <span className="inspector-label">SoAd · no receiver</span>
+              <span className="inspector-label">SoAd · 无接收方</span>
               <div className="ref-list">
                 {soadWithoutReceiver.map((id) => (
                   <button
@@ -322,10 +316,9 @@ export function CommunicationMatrix({
 
       {gatewayRoutes.length > 0 && (
         <section className="panel">
-          <h3>Gateway routes</h3>
+          <h3>网关路由</h3>
           <p className="hint">
-            A PDU received on the source network is forwarded by the gateway ECU
-            as the target PDU on the target network.
+            网关 ECU 将源网络上接收的 PDU 转发为目标网络上的目标 PDU。
           </p>
           <div className="comm-gap">
             {gatewayRoutes.map((route) => (

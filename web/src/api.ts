@@ -23,6 +23,7 @@ import type {
   Rules,
   Snapshot,
   SupplierDiff,
+  SwcDiff,
   TraceRow,
   TrafficReport,
   Unit,
@@ -87,12 +88,18 @@ export const api = {
   traceability: () => request<TraceRow[]>("/api/traceability"),
   compareInterfaces: (file_name: string, text: string) =>
     post<InterfaceDiff>("/api/interfaces/compare", { file_name, text }),
+  compareSwc: (file_name: string, text: string) =>
+    post<SwcDiff>("/api/swc/compare", { file_name, text }),
   exportArxml: () => post<FileResponse<ExportReport>>("/api/export"),
   exportDbc: (network: number) =>
     post<FileResponse<DbcReport>>("/api/export-dbc", { network }),
+  exportDbcEcu: (ecu: number, network: number) =>
+    post<FileResponse<DbcReport>>("/api/export-dbc-ecu", { ecu, network }),
   saveMatrix: () => post<FileResponse<MatrixReport>>("/api/matrix/save"),
   saveMatrixScope: (networks: number[]) =>
     post<FileResponse<MatrixReport>>("/api/matrix/save-scope", { networks }),
+  saveMatrixEcu: (ecu: number) =>
+    post<FileResponse<MatrixReport>>("/api/matrix/save-ecu", { ecu }),
   exportEcus: (ecus: number[]) => post<Snapshot>("/api/export-ecus", { ecus }),
   rename: (kind: Kind, id: number, name: string) =>
     post<Snapshot>("/api/matrix/rename", { kind, id, name }),

@@ -34,27 +34,27 @@ export type PageId =
   | "help";
 
 export const PAGES: { id: PageId; label: string; kind?: Kind }[] = [
-  { id: "overview", label: "Overview" },
-  { id: "communication", label: "Communication Matrix" },
-  { id: "traffic", label: "Network Traffic" },
-  { id: "networks", label: "Networks", kind: "Network" },
-  { id: "ethernet", label: "Ethernet" },
-  { id: "someip", label: "SOME/IP Services" },
-  { id: "gateways", label: "Gateways" },
-  { id: "ecus", label: "ECUs", kind: "Ecu" },
-  { id: "frames", label: "Frames", kind: "Frame" },
-  { id: "pdus", label: "PDUs", kind: "Pdu" },
-  { id: "groups", label: "Signal Groups", kind: "SignalGroup" },
-  { id: "signals", label: "Signals", kind: "Signal" },
-  { id: "compumethods", label: "Compu Methods", kind: "CompuMethod" },
-  { id: "basetypes", label: "Base Types", kind: "BaseType" },
-  { id: "units", label: "Units", kind: "Unit" },
-  { id: "interfaces", label: "Interfaces", kind: "Interface" },
-  { id: "elements", label: "Data Elements", kind: "DataElement" },
-  { id: "types", label: "Data Types", kind: "DataType" },
-  { id: "export", label: "Export Preview" },
-  { id: "rules", label: "Mapping Rules" },
-  { id: "help", label: "Help" },
+  { id: "overview", label: "概览" },
+  { id: "communication", label: "通信矩阵" },
+  { id: "traffic", label: "网络流量" },
+  { id: "networks", label: "网络", kind: "Network" },
+  { id: "ethernet", label: "以太网" },
+  { id: "someip", label: "SOME/IP 服务" },
+  { id: "gateways", label: "网关" },
+  { id: "ecus", label: "ECU", kind: "Ecu" },
+  { id: "frames", label: "帧", kind: "Frame" },
+  { id: "pdus", label: "PDU", kind: "Pdu" },
+  { id: "groups", label: "信号组", kind: "SignalGroup" },
+  { id: "signals", label: "信号", kind: "Signal" },
+  { id: "compumethods", label: "计算方法", kind: "CompuMethod" },
+  { id: "basetypes", label: "基础类型", kind: "BaseType" },
+  { id: "units", label: "单位", kind: "Unit" },
+  { id: "interfaces", label: "接口", kind: "Interface" },
+  { id: "elements", label: "数据元素", kind: "DataElement" },
+  { id: "types", label: "数据类型", kind: "DataType" },
+  { id: "export", label: "导出预览" },
+  { id: "rules", label: "映射规则" },
+  { id: "help", label: "帮助" },
 ];
 
 export const MATRIX_KINDS: Kind[] = [
@@ -82,16 +82,30 @@ export function kindLabel(kind: Kind): string {
   switch (kind) {
     case "Ecu":
       return "ECU";
+    case "Network":
+      return "网络";
+    case "Frame":
+      return "帧";
     case "Pdu":
       return "PDU";
-    case "Unit":
-      return "Unit";
-    case "BaseType":
-      return "Base Type";
-    case "CompuMethod":
-      return "Compu Method";
+    case "Signal":
+      return "信号";
     case "SignalGroup":
-      return "Signal Group";
+      return "信号组";
+    case "Interface":
+      return "接口";
+    case "DataElement":
+      return "数据元素";
+    case "DataType":
+      return "数据类型";
+    case "Unit":
+      return "单位";
+    case "BaseType":
+      return "基础类型";
+    case "CompuMethod":
+      return "计算方法";
+    case "Rule":
+      return "规则";
     default:
       return kind;
   }
@@ -345,9 +359,9 @@ export function tableFor(
     case "ecus":
       return {
         columns: [
-          { label: "Name" },
-          { label: "Networks" },
-          { label: "Ethernet MAC" },
+          { label: "名称" },
+          { label: "网络" },
+          { label: "以太网 MAC" },
         ],
         rows: comm.ecus.map((ecu) => ({
           key: { kind: "Ecu", id: ecu.id },
@@ -364,11 +378,11 @@ export function tableFor(
     case "networks":
       return {
         columns: [
-          { label: "Name" },
-          { label: "Cluster" },
-          { label: "Medium" },
+          { label: "名称" },
+          { label: "通信簇" },
+          { label: "介质" },
           { label: "VLAN" },
-          { label: "ECUs" },
+          { label: "ECU" },
         ],
         rows: comm.networks.map((network) => ({
           key: { kind: "Network", id: network.id },
@@ -397,14 +411,14 @@ export function tableFor(
     case "frames":
       return {
         columns: [
-          { label: "Name" },
-          { label: "Network" },
+          { label: "名称" },
+          { label: "网络" },
           { label: "PDU" },
-          { label: "PDU mapping" },
-          { label: "Senders" },
-          { label: "Address" },
-          { label: "Length", right: true },
-          { label: "Cycle", right: true },
+          { label: "PDU 映射" },
+          { label: "发送方" },
+          { label: "地址" },
+          { label: "长度", right: true },
+          { label: "周期", right: true },
         ],
         rows: comm.frames
           .filter((frame) =>
@@ -444,14 +458,14 @@ export function tableFor(
                       }`
                     : "—",
                 tone: "muted",
-                title: "PDU-TO-FRAME-MAPPING start position and packing byte order",
+                title: "PDU 到帧映射的起始位置与打包字节序",
               },
               senderCell(senderIds),
               {
                 text: ethernet
                   ? "—"
-                  : `0x${frame.can_id.toString(16).toUpperCase()}${frame.extended ? " ext" : ""}${frame.can_fd ? " · FD" : ""}`,
-                title: ethernet ? "Ethernet frames have no CAN ID" : undefined,
+                  : `0x${frame.can_id.toString(16).toUpperCase()}${frame.extended ? " 扩展" : ""}${frame.can_fd ? " · FD" : ""}`,
+                title: ethernet ? "以太网帧没有 CAN ID" : undefined,
                 tone: ethernet ? "muted" : undefined,
               },
               { text: `${frame.length} B`, right: true },
@@ -463,13 +477,13 @@ export function tableFor(
     case "pdus":
       return {
         columns: [
-          { label: "Name" },
-          { label: "Kind" },
-          { label: "Frame / Parent" },
-          { label: "Senders" },
-          { label: "Receivers" },
-          { label: "Signals", right: true },
-          { label: "Length", right: true },
+          { label: "名称" },
+          { label: "类型" },
+          { label: "帧 / 父对象" },
+          { label: "发送方" },
+          { label: "接收方" },
+          { label: "信号", right: true },
+          { label: "长度", right: true },
         ],
         rows: comm.pdus
           .filter((pdu) => {
@@ -518,12 +532,12 @@ export function tableFor(
               {
                 text:
                   pdu.kind === "Container"
-                    ? "Container"
+                    ? "容器"
                     : pdu.kind === "Multiplexed"
-                      ? "Multiplexed"
+                      ? "多路复用"
                       : pdu.kind === "Secured"
-                        ? "Secured"
-                        : "Signal",
+                        ? "安全"
+                        : "信号",
                 tone: pdu.kind === "Signal" ? "muted" : "accent",
               },
               carriedBy
@@ -544,15 +558,15 @@ export function tableFor(
     case "signals":
       return {
         columns: [
-          { label: "Name" },
-          { label: "Data element" },
+          { label: "名称" },
+          { label: "数据元素" },
           { label: "PDU" },
-          { label: "Start", width: 56, right: true },
-          { label: "Length", width: 60, right: true },
-          { label: "Encoding" },
-          { label: "Factor/Offset" },
-          { label: "Unit" },
-          { label: "Storage" },
+          { label: "起始位置", width: 80, right: true },
+          { label: "长度", width: 60, right: true },
+          { label: "编码" },
+          { label: "系数/偏移" },
+          { label: "单位" },
+          { label: "存储" },
         ],
         rows: comm.signals
           .filter((signal) => {
@@ -581,7 +595,7 @@ export function tableFor(
                     ref: { kind: "DataElement", id: element.id },
                     tone: status ?? undefined,
                   }
-                : { text: signal.duplicate_of != null ? "skipped duplicate" : "unmapped", tone: "warning" },
+                : { text: signal.duplicate_of != null ? "重复，已跳过" : "未映射", tone: "warning" },
               { text: pduName(signal.pdu), tone: "muted" },
               { text: `${signal.start_bit}`, right: true },
               { text: `${signal.length}`, right: true },
@@ -598,7 +612,7 @@ export function tableFor(
       };
     case "groups":
       return {
-        columns: [{ label: "Name" }, { label: "Members" }],
+        columns: [{ label: "名称" }, { label: "成员" }],
         rows: comm.groups
           .filter((group) =>
             withinScope(
@@ -618,11 +632,11 @@ export function tableFor(
     case "interfaces":
       return {
         columns: [
-          { label: "Name" },
-          { label: "Package" },
-          { label: "Elements", width: 90, right: true },
-          { label: "Validation" },
-          { label: "Source" },
+          { label: "名称" },
+          { label: "包" },
+          { label: "元素", width: 90, right: true },
+          { label: "校验" },
+          { label: "来源" },
         ],
         rows: model.interfaces.map((item) => {
           const elements = item.elements
@@ -644,12 +658,12 @@ export function tableFor(
     case "elements":
       return {
         columns: [
-          { label: "Name" },
-          { label: "Interface" },
-          { label: "Data type" },
-          { label: "Source signal" },
-          { label: "Status" },
-          { label: "Note" },
+          { label: "名称" },
+          { label: "接口" },
+          { label: "数据类型" },
+          { label: "源信号" },
+          { label: "状态" },
+          { label: "备注" },
         ],
         rows: model.elements.map((element) => {
           const issue = statusFor(element, model);
@@ -670,7 +684,7 @@ export function tableFor(
                     ref: { kind: "DataType", id: element.data_type },
                   },
               source == null
-                ? { text: "manual", tone: "muted" }
+                ? { text: "手动", tone: "muted" }
                 : {
                     text: signalName(source),
                     ref: { kind: "Signal", id: source },
@@ -684,14 +698,14 @@ export function tableFor(
     case "types":
       return {
         columns: [
-          { label: "Name" },
-          { label: "Category" },
-          { label: "Implementation" },
-          { label: "Size", width: 72, right: true },
-          { label: "Scaling" },
-          { label: "Unit" },
-          { label: "Validation" },
-          { label: "Used by", width: 100 },
+          { label: "名称" },
+          { label: "类别" },
+          { label: "实现" },
+          { label: "大小", width: 72, right: true },
+          { label: "缩放" },
+          { label: "单位" },
+          { label: "校验" },
+          { label: "被引用", width: 100 },
         ],
         rows: model.types.map((type) => {
           const used = model.elements.filter((element) => element.data_type === type.id).length;
@@ -705,7 +719,7 @@ export function tableFor(
               { text: scalingOf(type), tone: "muted" },
               { text: type.unit ?? "—" },
               {
-                text: type.needs_review ? "Needs Review" : "Valid",
+                text: type.needs_review ? "需复核" : "有效",
                 tone: type.needs_review ? "warning" : "success",
               },
               { text: `${used}` },
@@ -716,11 +730,11 @@ export function tableFor(
     case "basetypes":
       return {
         columns: [
-          { label: "Name" },
-          { label: "Size", right: true },
-          { label: "Encoding" },
-          { label: "Platform type" },
-          { label: "Used by" },
+          { label: "名称" },
+          { label: "位宽", right: true },
+          { label: "编码" },
+          { label: "平台类型" },
+          { label: "被引用" },
         ],
         rows: comm.base_types.map((base) => {
           const width = [8, 16, 32, 64].find((size) => size >= base.size) ?? 64;
@@ -754,12 +768,12 @@ export function tableFor(
     case "units":
       return {
         columns: [
-          { label: "Short Name" },
-          { label: "Display Name" },
-          { label: "Long Name" },
-          { label: "Factor SI", right: true },
-          { label: "Offset SI", right: true },
-          { label: "Used by" },
+          { label: "短名" },
+          { label: "显示名" },
+          { label: "长名" },
+          { label: "SI 系数", right: true },
+          { label: "SI 偏移", right: true },
+          { label: "被引用" },
         ],
         rows: comm.units.map((unit) => {
           const used = comm.compu_methods.filter((method) => method.unit === unit.id).length;
@@ -779,13 +793,13 @@ export function tableFor(
     case "compumethods":
       return {
         columns: [
-          { label: "Name" },
-          { label: "Category" },
-          { label: "Unit" },
-          { label: "Factor", right: true },
-          { label: "Offset", right: true },
-          { label: "Values" },
-          { label: "Used by" },
+          { label: "名称" },
+          { label: "类别" },
+          { label: "单位" },
+          { label: "系数", right: true },
+          { label: "偏移", right: true },
+          { label: "值" },
+          { label: "被引用" },
         ],
         rows: comm.compu_methods.map((method) => {
           const unit = comm.units.find((item) => item.id === method.unit);
@@ -813,8 +827,8 @@ export function tableFor(
               {
                 text:
                   method.values.length > 0
-                    ? `text table, ${method.values.length} values`
-                    : "no table",
+                    ? `文本表，${method.values.length} 个值`
+                    : "无文本表",
                 tone: "muted",
               },
               { text: `${used}`, right: true },
@@ -829,11 +843,11 @@ export function tableFor(
 
 export function scalingOf(type: DataType): string {
   const parts: string[] = [];
-  if (type.values.length > 0) parts.push(`text table, ${type.values.length} values`);
-  if (type.factor != null) parts.push(`factor ${fmt(type.factor)}`);
-  if (type.offset != null) parts.push(`offset ${fmt(type.offset)}`);
-  if (type.unit != null) parts.push(`unit ${type.unit}`);
-  return parts.join(", ") || "no scaling";
+  if (type.values.length > 0) parts.push(`文本表，${type.values.length} 个值`);
+  if (type.factor != null) parts.push(`系数 ${fmt(type.factor)}`);
+  if (type.offset != null) parts.push(`偏移 ${fmt(type.offset)}`);
+  if (type.unit != null) parts.push(`单位 ${type.unit}`);
+  return parts.join(", ") || "无缩放";
 }
 
 export function statusFor(element: DataElement, model: IfModel): Tone {
@@ -847,11 +861,11 @@ export function statusFor(element: DataElement, model: IfModel): Tone {
 export function labelForIssue(issue: Tone): string {
   switch (issue) {
     case "danger":
-      return "Invalid";
+      return "无效";
     case "warning":
-      return "Needs Review";
+      return "需复核";
     case "success":
-      return "Valid";
+      return "有效";
     default:
       return "—";
   }
@@ -886,10 +900,10 @@ export function clusterLabel(network: Network): string {
     return nominal == null ? "Ethernet" : formatBitRate(nominal);
   }
   if (network.can_fd) {
-    const nominalLabel = nominal == null ? "nominal rate" : formatBitRate(nominal);
+    const nominalLabel = nominal == null ? "标称速率" : formatBitRate(nominal);
     const dataLabel =
-      network.data_rate == null ? "data rate" : formatBitRate(network.data_rate);
-    return `${nominalLabel} nominal / ${dataLabel} data`;
+      network.data_rate == null ? "数据速率" : formatBitRate(network.data_rate);
+    return `${nominalLabel} 标称 / ${dataLabel} 数据`;
   }
   return nominal == null ? network.cluster : formatBitRate(nominal);
 }

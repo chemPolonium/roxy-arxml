@@ -70,8 +70,8 @@ fn inspect_row<'a>(rows: &'a [Value], label: &str) -> &'a Value {
 #[test]
 fn a_wildcard_listener_opens_the_loopback_workbench() {
     assert_eq!(
-        super::browser_url("0.0.0.0:3000".parse().expect("address")),
-        "http://127.0.0.1:3000/"
+        super::browser_url("0.0.0.0:2011".parse().expect("address")),
+        "http://127.0.0.1:2011/"
     );
     assert_eq!(
         super::browser_url("127.0.0.1:3010".parse().expect("address")),
@@ -356,6 +356,59 @@ async fn an_exported_interface_file_can_be_compared_through_the_api() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_swc_file_can_be_compared_against_the_ecu_port_map() {
+    let app = app();
+    let (status, _) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, Method::POST, "/api/generate", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    // One component with one sender-receiver port the sample really expects.
+    let text = concat!(
+        r#"<AUTOSAR xmlns="http://autosar.org/schema/r4.0"><AR-PACKAGES><AR-PACKAGE>"#,
+        r#"<SHORT-NAME>Pkg</SHORT-NAME><ELEMENTS>"#,
+        r#"<APPLICATION-SW-COMPONENT-TYPE><SHORT-NAME>EngineControl</SHORT-NAME><PORTS>"#,
+        r#"<P-PORT-PROTOTYPE><SHORT-NAME>EngineStatusTx</SHORT-NAME>"#,
+        r#"<PORT-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Pkg/Interfaces/EngineStatus</PORT-INTERFACE-TREF>"#,
+        r#"</P-PORT-PROTOTYPE></PORTS></APPLICATION-SW-COMPONENT-TYPE>"#,
+        r#"</ELEMENTS></AR-PACKAGE></AR-PACKAGES></AUTOSAR>"#
+    );
+    let (status, diff) = call(
+        &app,
+        Method::POST,
+        "/api/swc/compare",
+        json!({"file_name": "swc.arxml", "text": text}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{diff}");
+    assert!(diff["model_ports"].as_u64().unwrap_or(0) > 1, "{diff}");
+    assert_eq!(diff["matching"], 1, "{diff}");
+    assert!(diff["missing"].as_u64().unwrap_or(0) > 1, "{diff}");
+    let matched = diff["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["interface"] == "EngineStatus" && entry["ecu"] == "EngineControl")
+        .expect("the EngineStatus port row");
+    assert_eq!(matched["status"], "Match", "{matched}");
+    assert_eq!(matched["direction"], "Tx", "{matched}");
+    let (status, error) = call(
+        &app,
+        Method::POST,
+        "/api/swc/compare",
+        json!({"file_name": "matrix.arxml", "text": "<AUTOSAR/>"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        error
+            .as_str()
+            .unwrap_or_default()
+            .contains("APPLICATION-SW-COMPONENT-TYPE"),
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -2112,4 +2165,68 @@ async fn a_pure_ethernet_matrix_can_be_built_and_saved_from_scratch() {
         "{:?}",
         back.comm.soad_diagnostics()
     );
+}
+
+#[tokio::test]
+async fn an_ecu_extract_can_be_exported_through_the_api() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let ecu = sample["comm"]["ecus"]
+        .as_array()
+        .expect("ecus")
+        .iter()
+        .find(|ecu| ecu["name"] == "EngineControl")
+        .expect("EngineControl")["id"]
+        .as_u64()
+        .expect("id");
+    let (status, file) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/save-ecu",
+        json!({ "ecu": ecu }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    assert!(file["filename"].as_str().unwrap_or("").contains("Extract"));
+    let content = file["content"].as_str().expect("ECU Extract ARXML");
+    assert!(content.contains("EngineControl"));
+    assert!(
+        !content.contains("DoorLayout"),
+        "the body CAN frame is out of scope"
+    );
+    assert_eq!(
+        crate::export::check_references(content),
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn an_ecu_dbc_can_be_exported_through_the_api() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let ecu = sample["comm"]["ecus"]
+        .as_array()
+        .expect("ecus")
+        .iter()
+        .find(|ecu| ecu["name"] == "EngineControl")
+        .expect("EngineControl")["id"]
+        .as_u64()
+        .expect("id");
+    let (status, file) = call(
+        &app,
+        Method::POST,
+        "/api/export-dbc-ecu",
+        json!({ "ecu": ecu, "network": 0 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    assert!(
+        file["filename"]
+            .as_str()
+            .unwrap_or("")
+            .contains("EngineControl")
+    );
+    let content = file["content"].as_str().expect("DBC");
+    assert!(content.contains("BO_ 416"));
+    assert!(content.contains("EngineStatus"));
 }

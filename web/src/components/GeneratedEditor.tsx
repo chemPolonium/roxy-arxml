@@ -67,18 +67,24 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
   const [saving, setSaving] = useState(false);
 
   const label =
-    kind === "DataElement" ? "Data Element" : kind === "DataType" ? "Data Type" : kind;
+    kind === "DataElement"
+      ? "数据元素"
+      : kind === "DataType"
+        ? "数据类型"
+        : kind === "Interface"
+          ? "接口"
+          : kind;
 
   const submit = async (event: Event) => {
     event.preventDefault();
     let problem: string | null = null;
-    if (name.trim() === "") problem = `A ${label.toLowerCase()} needs a name.`;
+    if (name.trim() === "") problem = `请填写${label}的名称。`;
     let payload: GeneratedEdit | null = null;
     if (kind === "Interface" && iface) {
       payload = { kind, edit: { id: iface.id, name: name.trim() } };
     } else if (kind === "DataElement" && element) {
-      if (interfaceId === "") problem = "A data element needs an interface.";
-      if (dataTypeId === "") problem = "A data element needs a data type.";
+      if (interfaceId === "") problem = "数据元素需要接口。";
+      if (dataTypeId === "") problem = "数据元素需要数据类型。";
       payload = {
         kind,
         edit: {
@@ -93,10 +99,10 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
       const factorValue = Number(factor);
       const offsetValue = Number(offset);
       if (!Number.isFinite(factorValue) || factorValue === 0) {
-        problem = "Factor must be a finite, non-zero number.";
+        problem = "系数必须是有限且非零的数字。";
       }
       if (!Number.isFinite(offsetValue)) {
-        problem = "Offset must be a finite number.";
+        problem = "偏移必须是有限数字。";
       }
       payload = {
         kind,
@@ -111,7 +117,7 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
       };
     }
     if (problem || payload == null) {
-      setError(problem ?? "This object is no longer in the model.");
+      setError(problem ?? "该对象已不在模型中。");
       return;
     }
     setError(null);
@@ -138,14 +144,14 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
     >
       <form className="modal" onSubmit={submit}>
         <div className="modal-head">
-          <h2>Edit {label}</h2>
+          <h2>编辑{label}</h2>
           <button type="button" className="link" onClick={onClose}>
-            close
+            关闭
           </button>
         </div>
         <div className="form-grid">
           <label className="field span-2">
-            <span>Name</span>
+            <span>名称</span>
             <input
               autoFocus
               value={name}
@@ -155,11 +161,11 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
           {kind === "DataElement" && element && (
             <>
               <label className="field">
-                <span>Interface</span>
+                <span>接口</span>
                 <SearchSelect
                   value={interfaceId}
                   onChange={setInterfaceId}
-                  placeholder="Select interface…"
+                  placeholder="选择接口…"
                   options={snapshot.model.interfaces.map((item) => ({
                     value: String(item.id),
                     label: item.name,
@@ -167,11 +173,11 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
                 />
               </label>
               <label className="field">
-                <span>Data type</span>
+                <span>数据类型</span>
                 <SearchSelect
                   value={dataTypeId}
                   onChange={setDataTypeId}
-                  placeholder="Select data type…"
+                  placeholder="选择数据类型…"
                   options={snapshot.model.types.map((item) => ({
                     value: String(item.id),
                     label: item.name,
@@ -179,10 +185,10 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
                 />
               </label>
               <label className="field span-2">
-                <span>Note</span>
+                <span>备注</span>
                 <input
                   value={comment}
-                  placeholder="Optional note kept across regeneration"
+                  placeholder="可选备注，重新生成后保留"
                   onInput={(event) =>
                     setComment((event.currentTarget as HTMLInputElement).value)
                   }
@@ -193,7 +199,7 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
           {kind === "DataType" && type && (
             <>
               <label className="field">
-                <span>Base type</span>
+                <span>基础类型</span>
                 <select
                   value={baseType}
                   onChange={(event) => setBaseType(event.currentTarget.value)}
@@ -206,17 +212,17 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
                 </select>
               </label>
               <label className="field">
-                <span>Unit</span>
+                <span>单位</span>
                 <input
                   value={unit}
-                  placeholder="(none)"
+                  placeholder="（无）"
                   onInput={(event) =>
                     setUnit((event.currentTarget as HTMLInputElement).value)
                   }
                 />
               </label>
               <label className="field">
-                <span>Factor</span>
+                <span>系数</span>
                 <input
                   type="number"
                   step="any"
@@ -227,7 +233,7 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
                 />
               </label>
               <label className="field">
-                <span>Offset</span>
+                <span>偏移</span>
                 <input
                   type="number"
                   step="any"
@@ -240,8 +246,8 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
               <div className="field span-2">
                 <span className="inline-note">
                   {type.values.length > 0
-                    ? `Text table with ${type.values.length} values; edit it on the source signal or Compu Method.`
-                    : "No text table on this type."}
+                    ? `文本表包含 ${type.values.length} 个值；请到源信号或计算方法中编辑。`
+                    : "该类型没有文本表。"}
                 </span>
               </div>
             </>
@@ -250,10 +256,10 @@ export function GeneratedEditor({ kind, editKey, snapshot, onClose, onSave }: Pr
         </div>
         <div className="modal-actions">
           <button type="button" disabled={saving} onClick={onClose}>
-            Cancel
+            取消
           </button>
           <button type="submit" className="primary" disabled={saving}>
-            {saving ? "Saving…" : "Save changes"}
+            {saving ? "保存中…" : "保存修改"}
           </button>
         </div>
       </form>

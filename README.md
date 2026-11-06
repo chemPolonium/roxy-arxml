@@ -2,15 +2,16 @@
 
 AUTOSAR Classic 的整车通信矩阵与接口绑定工作台：以工具内矩阵为主数据，编制和编辑 CAN、
 CAN FD 与车载以太网通信，供应商 ARXML/DBC 可导入或追加为输入；按规则生成 MATLAB System
-Composer 可导入的 Sender-Receiver 接口、数据元素和数据类型，检查问题，再输出 DBC 或新的
-matrix ARXML。
+Composer 可导入的 Sender-Receiver / Client-Server 接口、数据元素和数据类型，检查问题，再输出
+DBC 或新的 matrix ARXML。
 
-软件只负责到“制定 DBC / 通信矩阵”和“导出 Interface ARXML”为止；SWC、组件端口和软件架构
-在 System Composer 中定义，RTE/BSW/ECUC 与代码生成由后续 AUTOSAR 工具链完成。
+软件只负责到“制定 DBC / 通信矩阵”和“导出 Interface ARXML”为止；SWC、组件、端口和端口绑定
+由 System Composer 完成，Simulink 导出的 ARXML + C 代码交给 DaVinci Configurator 生成 ECU
+代码。System Composer 做不了、但 DaVinci 生成 ECU 代码强相关的通信信息留在矩阵和 matrix ARXML。
 
-- [软件定位与流程边界](docs/POSITIONING.md)
-- [System Composer / Simulink 能力边界](docs/SYSTEM-COMPOSER-BOUNDARY.md)
-- [后续能力](docs/ROADMAP.md)
+- [目标、范围与进度](docs/PLAN.md)
+- [MATLAB / DaVinci 验收](docs/ACCEPTANCE.md)
+- [AUTOSAR 数据模型参考](AUTOSAR.md)
 
 Rust 后端负责解析、生成、校验和写出；Preact + TypeScript 前端只负责页面、表格和交互。
 最终程序在本机暴露一个端口，浏览器直接访问；Vite 只参与开发与构建，不进入运行时。
@@ -38,13 +39,17 @@ target\release\roxy-arxml.exe
 ```
 
 启动后终端会打印实际监听地址，并自动在默认浏览器中打开工作台；如果浏览器没有自动打开，
-访问终端里的 `http://127.0.0.1:3000/`。无图形环境或自动化运行时设置 `ROXY_NO_OPEN=1`
+访问终端里的 `http://127.0.0.1:2011/`。无图形环境或自动化运行时设置 `ROXY_NO_OPEN=1`
 可以只打印地址、不启动浏览器。
 
 - 默认只监听本机回环地址；需要让同一局域网访问时，设置
-  `ROXY_ADDR=0.0.0.0:3000`。服务没有登录或鉴权，这个地址会把编辑 API 暴露给局域网，
+  `ROXY_ADDR=0.0.0.0:2011`。服务没有登录或鉴权，这个地址会把编辑 API 暴露给局域网，
   只应在可信网络使用。前端与 API 同源提供，服务不再开启跨域访问。
-- 空工程从 `Import Matrix` 开始；`Load Sample` 载入内置示例矩阵。
+- 空工程从“导入矩阵”开始；“加载示例”载入内置示例矩阵。
+- 界面和帮助为简体中文；Help 页附 AUTOSAR 中英词汇对照表和译法来源，界面中的 ECU、PDU、
+  ARXML 等缩写保留英文。文档沿用英文功能名，对应界面按钮：Import Matrix=导入矩阵、
+  Add ARXML=追加 ARXML、Generate Interfaces=生成接口、Validate=校验、Mapping Rules=映射规则、
+  Export Preview=导出预览、Save Matrix=保存矩阵、Export ARXML=导出 ARXML、Load Sample=加载示例。
 - `pnpm build` 生成 `web/dist`，`cargo build` 通过 `rust-embed` 把它编入可执行文件。
   改前端后需要重新执行 `pnpm build` 和 `cargo build`。
 
@@ -64,7 +69,7 @@ pnpm dev
 ```
 
 Vite 在 <http://127.0.0.1:5173> 提供页面，并把 `/api` 代理到
-`http://127.0.0.1:3000`。开发时访问 Vite 的端口；生产运行时只访问 Axum 的端口。
+`http://127.0.0.1:2011`。开发时访问 Vite 的端口；生产运行时只访问 Axum 的端口。
 
 ### 命令行（CI 与回归）
 
@@ -109,7 +114,7 @@ Info 级事实留在对应的日志里。
 
 | 页面 | 用来做什么 |
 |---|---|
-| Overview | 载入示例、查看汇总、按 ECU 或 Network 导出、查看供应商文件记录和最近导出报告。 |
+| Overview | 载入示例、查看汇总、按 ECU 或 Network 导出、导出单 ECU 的 ECU Extract、查看供应商文件记录和最近导出报告。 |
 | Communication Matrix | 按 ECU 行/列查看消息方向和数量；选中格子列出 Frame/SoAd bundle；页尾列出缺少发送方/接收方的消息和网关路由。 |
 | Network Traffic | 按 Network 查看 Frame、周期、负载和发送方，用于检查总线压力。 |
 | Networks | 新建/修改/删除 Network；设置 CAN/CAN FD 速率、Ethernet VLAN 列表和 PHY。 |
@@ -162,6 +167,8 @@ DBC 导出，`ARXML` 链接会按记录涉及的 Network 生成范围化的 matr
 规则输入（包路径或接口前缀）非法时，预览会列出 `RXA-2206` 并禁用导出按钮；即使从工具栏
 发起导出，写出也会被拒绝，不会生成带非法 ARXML 名称的文件。
 
+Overview 的 **ECU Extract** 面板按单个 ECU 导出通信子集：目标 ECU、它连接的网络、它发送/接收的 Frame/PDU/Signal、相关 SoAd/SOME/IP 关系和以它为网关的路由；无关的总线内容会被裁掉。当前 matrix ARXML 已通过 MATLAB R2025b 的 AUTOSAR XSD 校验，可直接用 `arxml.importer` + `updateArchitecturalData` 导入；DaVinci Configurator 导入仍需在有该工具的环境中验收。R23-11 没有可移植的 SOME/IP service instance 部署元素，服务部署保留在工程、CSV 和 Client-Server interface 导出（`RXA-3320`）。同一面板的 **ECU DBC** 是该 ECU CAN/CAN FD 网络当前可直接使用的 DaVinci Com/CanIf 输入；SWC 和端口仍来自 System Composer。
+
 `Export Preview` 还按当前选中的 ECU 列出 **ECU port map**：每个 ECU 需要作为 System Composer
 组件端口的 Send (Tx) / Receive (Rx) Interface、每个 Interface 包含的数据元素数量、Server
 (provides) / Client (requires) 服务端口，以及“信号已经到达该 ECU 但没有生成数据元素”的缺口。它把通信矩阵、生成的 Interface 和组件端口对应起来，
@@ -181,6 +188,12 @@ Exported`，用于评审和确认矩阵信号没有在生成/导出过程中丢�
 增删数据元素/operation 和类型/参数签名变化；它只做差异检查，不会把外部文件合并进当前工程。这样“矩阵 → 生成 Interface → 在 System Composer 中建组件 → 修改后回流检查”有
 了一个闭环入口，组件和端口仍由 System Composer 负责。
 
+**SWC 端口检查** 上传 System Composer 导出的 SWC ARXML（组件、`P-PORT-PROTOTYPE`/
+`R-PORT-PROTOTYPE` 及其接口引用，可与接口定义在同一文件）。工具按当前导出 ECU 范围比较每个 ECU
+应有的 Tx/Rx/Server/Client 端口：组件缺失、端口缺失、端口不在导出范围、以及端口绑定接口的
+数据元素/operation 与生成模型不一致都会逐行报告；接口定义不在文件中时按接口名称匹配、不比较
+元素，无法判定方向的端口只计数不评判。与 drift 检查一样只读，不合并外部文件，结果可下载 CSV。
+
 **Changes since baseline** 在每次成功 `Export ARXML` 时自动记录当前 Interface/DataElement/
 Type 映射和 SOME/IP 服务契约，也可用 `Set baseline` 手工设基线。之后修改矩阵或生成对象，
 Export Preview 会列出 Changed / Added / Removed 的 Interface/Service 及具体变化（例如
@@ -193,7 +206,7 @@ Frame 的 network、length、cycle、CAN ID 和 senders。端口变化显示如
 
 导出的接口文件只包含绑定 interface 所需的内容：Sender-Receiver Interface 及其数据元素、
 Client-Server Interface 及其 operations、每个数据元素各自的 ApplicationDataType、同名
-ImplementationDataType、基础类型、单位、计算方法、数据约束和数据映射集。软件组件、端口和内部行为不在这里生成，它们在 Simulink
+ImplementationDataType、基础类型、单位、计算方法、数据约束、元素 INIT-VALUE 和数据映射集。软件组件、端口和内部行为不在这里生成，它们在 Simulink
 System Composer 中建立；导出报告的信息行 `RXA-3212` 会说明这一点，并给出组件需要引用的
 数据映射集路径。
 
@@ -226,21 +239,23 @@ DBC 只描述通信矩阵，不包含生成的 Interface/ADT；需要 System Com
 
 ### 交给 System Composer
 
-导出优先级服从 System Composer / Simulink 的能力边界：数据接口、数据元素、ValueType、Unit、
-Range 和 Data Type Map 有直接对应物，优先导出；Client-Server 服务接口、数组/记录属于
-System Composer 可表达但本工具尚未生成的部分；Frame/PDU、SoAd、SOME/IP SD、SecOC/E2E/NM/
-TSN 等通信部署元素留在矩阵/DBC/ARXML，不强行生成架构接口。完整映射见
-[System Composer / Simulink 能力边界](docs/SYSTEM-COMPOSER-BOUNDARY.md)。
+导出优先级和职责边界见 [目标、范围与进度](docs/PLAN.md)：System Composer 能直接消费的接口材料
+优先导出；SWC、端口和端口绑定由 System Composer 定义；ECUC/BSW/RTE 和 ECU 代码由 DaVinci
+Configurator 负责。Frame/PDU、SoAd、SOME/IP 部署、SecOC/E2E/NM 等 System Composer 没有对应物、
+但 DaVinci 生成 ECU 代码需要的内容，留在矩阵/DBC/ARXML。
 
 - 生成器为每个 Data Element 建立一个独立的 ApplicationDataType；即使两个元素的基础类型和
   编码相同，也不共享类型，便于逐个元素修改而不影响其他元素。类型名取信号的语义名（如
   `EngineSpeed`）；基础类型和位宽只写在同名实现类型上。每个应用类型都配一条
   `DATA-TYPE-MAP`，枚举、单位和 factor/offset 都写在应用类型上。
-- 在 System Composer 中建立组件并把 `DATA-TYPE-MAPPING-REF` 指向
-  `<包路径>/DataTypeMappings/RoxyDataTypeMappings`，应用数据类型才能参与代码生成。
+- 在 System Composer 中建立 SWC、组件和端口，并把 `DATA-TYPE-MAPPING-REF` 指向
+  `<包路径>/DataTypeMappings/RoxyDataTypeMappings`；端口绑定、软件架构和内部行为都由
+  System Composer 完成。
+- System Composer 导出的 Simulink ARXML + C 代码交给 DaVinci Configurator，由它生成
+  BSW/RTE/ECUC 和完整 ECU 代码。
 - 报告里的 `RXA-3212` 列出本文件没有组件这一事实，并写明映射集的完整路径。
 
-内置示例矩阵覆盖完整功能面：55 个全局唯一命名的 Signal、13 个 Frame、20 个 PDU、6 个 ECU、4 个 Network（CAN、CAN FD、Ethernet）、5 个 Signal Group，以及独立的 Unit / CompuMethod 目录。它包含 Standard / Extended CAN ID、CAN FD 帧、Ethernet 帧、LINEAR 与 TEXTTABLE 编码、ContainerIPdu（SensorContainer）、Multiplexed I-PDU（BodyCommand）、Secured I-PDU（SecurePowertrain）、SoAd SocketAddress/Connection Bundle/routing group、2 个 SOME/IP 服务实例（含 event group、field、method、消费者和 SD 配置）、两个 Ethernet VLAN 和一条跨总线网关路由。`Load Sample` 会同时生成 Interface/Data Element/DataType，打开后各页面和 Export Preview 都有内容；生成保持 0 warnings。
+内置示例矩阵覆盖完整功能面：55 个全局唯一命名的 Signal、13 个 Frame、20 个 PDU、6 个 ECU、4 个 Network（CAN、CAN FD、Ethernet）、5 个 Signal Group，以及独立的 Unit / CompuMethod 目录。它包含 Standard / Extended CAN ID、CAN FD 帧、Ethernet 帧、LINEAR 与 TEXTTABLE 编码、ContainerIPdu（SensorContainer）、Multiplexed I-PDU（BodyCommand）、Secured I-PDU（SecurePowertrain）、SoAd SocketAddress/Connection Bundle/routing group、2 个 SOME/IP 服务实例（含 event group、field、method、消费者和 SD 配置）、两个 Ethernet VLAN 和一条跨总线网关路由。`Load Sample` 会同时生成 Interface/Data Element/DataType，打开后各页面和 Export Preview 都有内容；生成保持 0 warnings。保存示例的 matrix ARXML 时会按预期出现 `RXA-3320`/`RXA-3321`/`RXA-3322`：SOME/IP 部署、非信号根 PDU 的周期和 PDU 组成员不写入 ARXML，数据仍保留在工程、CSV 和 interface 导出中。
 
 页面表格支持按列排序和文本过滤；右侧 `PROPERTIES` 显示所选对象的详情，引用项和
 `Used by` 列表均可点击跳转，能指向另一个对象的名称也显示为链接。表格行和
@@ -530,11 +545,11 @@ Ethernet, 100000000 bit/s
   `FRAME-TYPE`，本工具不再写这个标签，`frame_type` 只作为导入后的显示标签；
 - 帧在工具内仍映射一个 `I-SIGNAL-I-PDU`，信号、PDU、信号组和生成/导出流程与 CAN 共用；
   这是本工具的往返扩展，标准以太网路由同时写在 SoAd 中（`RXA-3310`）；
-- 写出 `ETHERNET-CLUSTER`、physical channel、`VLAN-CONFIG`、Ethernet frames、
+- 写出 `ETHERNET-CLUSTER`、physical channel、`VLAN`、Ethernet frames、
   `COMM-CONNECTORS`、Ethernet ECU controller/connector，以及受支持的 SoAd 子集；
 - Ethernet 帧最长 9000 字节，PDU 最长 1500 字节；
 - Ethernet Network 可填写多个逗号分隔的 `VLAN ID`（0..4095，空表示 untagged）；每个 VLAN
-  写成一个独立的 `ETHERNET-PHYSICAL-CHANNEL/VLAN-CONFIG/VLAN-IDENTIFIER`；
+  写成一个独立的 `ETHERNET-PHYSICAL-CHANNEL/VLAN/VLAN-IDENTIFIER`；
 - Ethernet Frame 可选择所属 `VLAN`（或 untagged）；导入时按触发帧所在的 physical channel
   读取 VLAN，写回时把帧的 triggering 放进对应 VLAN 的 channel；
 - ECU 编辑页按 Ethernet Network 选择 coupling port 的 VLAN memberships 和 default VLAN；
@@ -578,6 +593,38 @@ routing group 会在 `/Matrix/RoutingGroups` 写成定义，路由引用改指�
 `EVENT-GROUP-CONTROL-TYPE` 不建模（`RXA-3318`）。物理通道写 `COMM-CONNECTORS`，指向所属
 ECU 的 Ethernet connector；SoAd `PDU-TRIGGERING` 还会带 `I-PDU-PORT-REFS`，对应 ECU connector
 中的 `I-PDU-PORT` 及其 `COMMUNICATION-DIRECTION`。
+
+物理通道同时写 `I-SIGNAL-TRIGGERINGS` 和 ECU connector 中的 `I-SIGNAL-PORT`，并在信号触发上带
+`I-SIGNAL-PORT-REFS`。信号触发不是冗余：Vector AUTOSAR Explorer 的 Cluster/Channel/ECU 信号视图
+按信号触发枚举信号，缺少时只显示帧和 PDU，Signals 列表为 0。容器、多路复用和安全 PDU 内的信号
+沿其父 PDU 找到承载帧，再写到该帧所在的物理通道。
+
+**旧版 Vector AUTOSAR Explorer 兼容**：Save Matrix 始终写规范的 `/ECU` 包、通信连接器和端口；
+CAN 和 Ethernet 物理通道都写 `COMM-CONNECTORS`。Vector 的 Frame 表从 `FRAME-PORT-REF` 取
+sender/receiver 名称，但 Communication Matrix 和 Edit Frame 的 ECU 列表按通道
+`COMM-CONNECTORS` 解析；缺少它时表里能看到名字，ECU 下拉框和矩阵却是空的。Frame triggering
+还会写 `PDU-TRIGGERINGS/PDU-TRIGGERING-REF` 指向通道内的 PDU 触发；Vector 的
+PDU-Frame-Mapping 表按这个引用列出帧内 PDU，只有 `CAN-FRAME/PDU-TO-FRAME-MAPPINGS` 时该表
+仍为空。文件头声明 `AUTOSAR_00050.xsd`（AUTOSAR 4.2.2），这是旧版 Vector 明确支持的
+最高常用版本；同一份内容也通过 MATLAB R2025b 的 4.2.2、4.3.0 和 R23-11 XSD 校验。
+顶层还写 `SYSTEM/FIBEX-ELEMENTS`，列出本文件写出的 cluster、ECU、frame、PDU、
+I-SIGNAL、I-SIGNAL-GROUP 和 PDU 组，旧 Vector 用它作为可编辑对象集合；I-SIGNAL 写
+`DATA-TYPE-POLICY>OVERRIDE`，声明基类型和计算方法来自本地的
+`NETWORK-REPRESENTATION-PROPS`，否则旧 Vector 会把它们视为来自缺失的 ComSpec 而只读。
+每个 `PDU-TRIGGERING` 还通过 `I-SIGNAL-TRIGGERINGS` 反向引用其 PDU 的信号触发；缺少这层
+关联时，Signals 视图能列出信号，但 `Edit Signal` 对话框不会打开。旧 Vector 自己生成的信号
+不带 `I-SIGNAL-TYPE`、`TRANSFER-PROPERTY` 和 `SYSTEM-SIGNAL/DYNAMIC-LENGTH`，本项目也不再写
+这些可选属性。信号组同时写 `I-SIGNAL-GROUP` 与 `SYSTEM-SIGNAL-GROUP`，用
+`SYSTEM-SIGNAL-GROUP-REF` 相连；通道写带 `I-SIGNAL-GROUP-REF` 的组触发，PDU 内写
+`I-SIGNAL-TO-I-PDU-MAPPING/I-SIGNAL-GROUP-REF`。缺少这些时旧 Vector 的 Signal Groups 视图是空的，
+Signals 表也不会显示 Signal Group 列。AUTOSAR 的 COM 信号组属于单个 PDU，因此工程里跨 PDU 的
+逻辑组写出时会按 PDU 拆成多个同名 `I-SIGNAL-GROUP`（各自位于 `/Matrix/SignalGroups/<PDU>/`），
+共享一个 `SYSTEM-SIGNAL-GROUP`；导入时按 `SYSTEM-SIGNAL-GROUP-REF` 合并回一个逻辑组。
+Vector 的 Signal Groups 视图会按 PDU 各列一行，每行都能双击或 `Edit` 编辑，PDU 列不再为空。旧版 Vector 可直接读取 ECU、Frame、Signal、
+Signal Group 和 Sender/Receiver。打开被旧版 Vector 保存过的文件时，导入器检测
+`VectorAutosarExplorerGeneratedObjects` 或同名 ECU（`RXA-1158`），把同名 ECU 合并为一个规范
+ECU（`RXA-1156`），并让物理通道的 `COMM-CONNECTORS` 决定网络归属；旧端口若指向已不在通道上的
+ECU，会被忽略（`RXA-1157`）。再次 Save Matrix 即得到不含 Vector 生成包和重复实例的规范化文件。
 SOME/IP 服务实例、服务标识、event group 和 SD 时序不写回，由 `RXA-3315` 说明；
 没有可归属 Ethernet network 的对象由 `RXA-3316` 说明。多播、服务发现、TSN、交换机配置和
 IP/socket 拓扑仍未建模。VLAN 属于 physical channel，帧和 SoAd 对象记录其所属 VLAN；
@@ -597,12 +644,15 @@ SoAd connection bundle；点击行打开编辑器，校验问题进入 Problems�
 `SOME/IP Services` 页维护服务实例部署：service ID、instance ID、major/minor version、
 provider ECU、event group（event ID、名称、关联 I-Signal）、field（field ID、getter/setter/
 notifier ID、关联 I-Signal）、method（method ID、参数名称、方向、关联 I-Signal）、消费者
-（ECU、SocketAddress、订阅的 event group）以及 SD 多播地址/端口、TTL 和 offer 时序。Save
-Matrix 把这些字段写回矩阵 ARXML（`RXA-3320`）；Export ARXML 把 method 和 field getter/setter
-写成 `CLIENT-SERVER-INTERFACE` 的 operation，参数类型引用该信号生成的 ApplicationDataType
-（`RXA-3209`）。页面下方的 `Service matrix` 汇总 provider、consumers、endpoint 和 SD 多播。
-event group 留在矩阵中，不写成 operation；完整 SD 传输部署、事件组订阅语义和 field notifier
-行为仍不携带。
+（ECU、SocketAddress、订阅的 event group）以及 SD 多播地址/端口、TTL 和 offer 时序。R23-11
+SystemTemplate 没有可移植的 SOME/IP service instance 元素，因此 Save Matrix 不写这些部署，
+由 `RXA-3320` 在报告中说明；服务数据保留在工程、CSV 和界面中。Export ARXML 把 method 和
+field getter/setter 写成 `CLIENT-SERVER-INTERFACE` 的 operation，参数类型引用该信号生成的
+ApplicationDataType（`RXA-3209`）。operation 和 argument 名称按 AUTOSAR 短名规则清洗并在同一
+接口内去重（`RXA-3210`）；参数找不到生成的数据元素或类型时以 `RXA-3213` 阻断导出，不再静默
+省略。页面下方的 `Service matrix` 汇总 provider、consumers、
+endpoint 和 SD 多播。event group 留在矩阵中，不写成 operation；完整 SD 传输部署、事件组订阅
+语义和 field notifier 行为仍不携带。
 
 ## AUTOSAR 命名
 
@@ -646,10 +696,13 @@ event group 留在矩阵中，不写成 operation；完整 SD 传输部署、事
 | GET | `/api/network-load` | 各网络周期负载的一阶估算 |
 | GET | `/api/traceability` | Signal → PDU/Frame/ECU → Interface/Element/Type 追踪表 |
 | POST | `/api/interfaces/compare` | 把外部 Interface ARXML 与当前生成模型做 drift 对比 |
+| POST | `/api/swc/compare` | 把外部 SWC ARXML 的组件/端口与当前 ECU port map 做只读对比 |
 | POST | `/api/export` | 生成并返回 ARXML |
 | POST | `/api/export-dbc` | 把一个 CAN/CAN FD 网络写成 DBC |
 | POST | `/api/matrix/save` | 生成并返回新的通信矩阵 ARXML |
 | POST | `/api/matrix/save-scope` | 按 Network 范围生成通信矩阵 ARXML |
+| POST | `/api/matrix/save-ecu` | 按单个 ECU 生成通信子集（ECU Extract） |
+| POST | `/api/export-dbc-ecu` | 按单个 ECU 的 CAN/CAN FD 网络生成 DBC |
 | POST | `/api/export-ecus` | 更新导出 ECU 选择 |
 | POST | `/api/matrix/rename` | 重命名矩阵对象 |
 | POST | `/api/matrix/delete` | 删除矩阵对象 |
@@ -734,6 +787,9 @@ event group 留在矩阵中，不写成 operation；完整 SD 传输部署、事
 | RXA-1153 | SocketAddress 不一致：名称/IP/端口/掩码/网关/地址来源/ECU/VLAN 冲突或无效 |
 | RXA-1154 | SoAd bundle 不一致：client/server 缺失或跨网络/VLAN，路由 PDU 缺失或重复 |
 | RXA-1155 | 网关路由不一致：网关 ECU 不同时连接源/目标网络，或源/目标 PDU 没有到达对应网络 |
+| RXA-1156 | 同一个 ECU 短名在多个包中出现（例如 Vector 在 `VectorAutosarExplorerGeneratedObjects/ECU_INSTANCES` 又建了一个同名 ECU）；按一个 ECU 读取并合并 MAC、物理层、说明和网络关系 |
+| RXA-1157 | 通道 `COMM-CONNECTORS` 已明确列出 ECU 时，旧 frame/signal port 指向未列出的 ECU，相关关系和该网络归属被忽略 |
+| RXA-1158 | 检测到 Vector AUTOSAR Explorer 保存的对象；同名 ECU 合并为规范 `/ECU` 模型，网络归属以通道 `COMM-CONNECTORS` 为准 |
 | RXA-1149 | 信号 DATA-CONSTR/CompuMethod 范围无效：下限高于上限、开区间上下限相等、原始范围超出信号位宽或初始值越界；导入、保存和生成共用同一条检查 |
 
 ### 生成报告
@@ -780,10 +836,11 @@ event group 留在矩阵中，不写成 operation；完整 SD 传输部署、事
 | RXA-3206 | 单位名按 ARXML 规则改写，原文保留在 DISPLAY-NAME |
 | RXA-3207 | PDU 没有发送/接收 ECU，目标范围无法收窄 |
 | RXA-3208 | 文本表写成 TEXTTABLE；若同时有 factor/offset，则写成 SCALE_LINEAR_AND_TEXTTABLE |
-| RXA-3209 | SOME/IP method 写成 Client-Server interface 的 operation；event group 保留在矩阵，服务发现时序不导出 |
-| RXA-3210 | 源文件名称被改写以符合命名规则 |
+| RXA-3209 | SOME/IP method 和 field accessor 写成 Client-Server interface 的 operation；event group 保留在矩阵，服务发现时序不导出 |
+| RXA-3210 | 源文件名称被改写以符合命名规则；SOME/IP operation 和 argument 名也会清洗并在同一接口内去重 |
 | RXA-3211 | 保留非标准位宽，写出自定义 SW-BASE-TYPE；确认目标导入器支持 |
 | RXA-3212 | 文件不含应用组件；组件在 System Composer 中建立，并让其数据映射引用指向数据映射集 |
+| RXA-3213 | SOME/IP operation 的 argument 没有可写的数据元素或类型；Client-Server 接口不完整，文件不写 |
 
 ### 矩阵写出
 
@@ -808,7 +865,9 @@ event group 留在矩阵中，不写成 operation；完整 SD 传输部署、事
 | RXA-3317 | SoAd PDU 路由引用的 PDU 不在矩阵中；该路由不写回 |
 | RXA-3318 | SoAd routing group 只按短名写成定义；EVENT-GROUP-CONTROL-TYPE 不在模型中 |
 | RXA-3319 | 网关路由保留在工程和 CSV 中；R23-11 SystemTemplate 没有可移植的 gateway-route 元素，矩阵 ARXML 不写这些路由 |
-| RXA-3320 | SOME/IP 服务实例、ID、版本、event group 和 method 写回矩阵 ARXML；服务发现时序和传输部署不携带 |
+| RXA-3320 | SOME/IP 服务实例、ID、版本、event group 和 method 保留在工程、CSV 与 Client-Server interface 导出；R23-11 SystemTemplate 没有可移植的 service instance 元素，矩阵 ARXML 不写这些部署 |
+| RXA-3321 | 帧根 PDU 不是 ISignalIPdu 时，其周期保留在工程但 ARXML 不写：AUTOSAR 只在 ISignalIPdu 上定义 I-PDU-TIMING-SPECIFICATIONS |
+| RXA-3322 | I-SIGNAL-I-PDU-GROUP 只列 ISignalIPdu；Container、Multiplexed 和 Secured PDU 由帧与连接器承载 |
 | RXA-3400 | DBC 导出汇总；没有 CAN 网络或所选网络不是 CAN/CAN FD 时阻断 |
 | RXA-3401 | DBC 所选网络没有 Frame，只写节点表 |
 | RXA-3402 | 帧携带 ContainerIPdu 或 PDU 不存在，DBC 无法表达并阻断 |

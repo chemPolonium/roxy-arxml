@@ -60,7 +60,7 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
           table.push([Number(row.value), row.label.trim()]);
         }
         if (category !== "Linear" && table.length === 0) {
-          setError("A text table needs at least one value.");
+          setError("文本表至少需要一个取值。");
           return;
         }
         const textTable = category !== "Linear";
@@ -86,54 +86,54 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <form className="modal" onSubmit={(event) => void submit(event)}>
         <div className="modal-head">
-          <h2>{editKey == null ? "New" : "Edit"} {kind === "Unit" ? "Unit" : "Compu Method"}</h2>
-          <button type="button" className="link" onClick={onClose}>close</button>
+          <h2>{editKey == null ? "新建" : "编辑"}{kind === "Unit" ? "单位" : "计算方法"}</h2>
+          <button type="button" className="link" onClick={onClose}>关闭</button>
         </div>
         {kind === "Unit" ? (
           <div className="form-grid">
             <label className="field">
-              <span>Short name</span>
+              <span>短名称</span>
               <input value={shortName} onInput={(e) => setShortName((e.currentTarget as HTMLInputElement).value)} />
             </label>
             <label className="field">
-              <span>Display name</span>
+              <span>显示名称</span>
               <input value={displayName} onInput={(e) => setDisplayName((e.currentTarget as HTMLInputElement).value)} />
             </label>
             <label className="field span-2">
-              <span>Long name</span>
+              <span>长名称</span>
               <input value={longName} onInput={(e) => setLongName((e.currentTarget as HTMLInputElement).value)} />
             </label>
             <label className="field">
-              <span>Factor SI → unit</span>
+              <span>系数 SI → 单位</span>
               <input type="number" step="any" value={unitFactor} onInput={(e) => setUnitFactor((e.currentTarget as HTMLInputElement).value)} />
             </label>
             <label className="field">
-              <span>Offset SI → unit</span>
+              <span>偏移 SI → 单位</span>
               <input type="number" step="any" value={unitOffset} onInput={(e) => setUnitOffset((e.currentTarget as HTMLInputElement).value)} />
             </label>
           </div>
         ) : (
           <div className="form-grid">
             <label className="field span-2">
-              <span>Name</span>
+              <span>名称</span>
               <input value={name} onInput={(e) => setName((e.currentTarget as HTMLInputElement).value)} />
             </label>
             <label className="field">
-              <span>Category</span>
+              <span>类别</span>
               <select value={category} onChange={(e) => setCategory((e.currentTarget as HTMLSelectElement).value as CompuMethodCategory)}>
-                <option value="Linear">Linear</option>
-                <option value="TextTable">Text Table</option>
-                <option value="ScaleLinearAndTextTable">Linear + Text Table</option>
+                <option value="Linear">线性</option>
+                <option value="TextTable">文本表</option>
+                <option value="ScaleLinearAndTextTable">线性 + 文本表</option>
               </select>
             </label>
             <label className="field">
-              <span>Unit</span>
+              <span>单位</span>
               <SearchSelect
                 value={unitId}
                 onChange={setUnitId}
-                placeholder="(none)"
+                placeholder="（无）"
                 options={[
-                  { value: "", label: "(none)" },
+                  { value: "", label: "（无）" },
                   ...snapshot.comm.units.map((item) => ({
                     value: String(item.id),
                     label: item.display_name,
@@ -144,23 +144,23 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
             {category !== "TextTable" && (
               <>
                 <label className="field">
-                  <span>Factor</span>
+                  <span>系数</span>
                   <input type="number" step="any" value={factor} onInput={(e) => setFactor((e.currentTarget as HTMLInputElement).value)} />
                 </label>
                 <label className="field">
-                  <span>Offset</span>
+                  <span>偏移</span>
                   <input type="number" step="any" value={offset} onInput={(e) => setOffset((e.currentTarget as HTMLInputElement).value)} />
                 </label>
                 <p className="hint span-2">
-                  Physical value = raw value × factor + offset.
+                  物理值 = 原始值 × 系数 + 偏移。
                   {category === "ScaleLinearAndTextTable" &&
-                    " The table values below are exact exceptions to this linear scale."}
+                    " 下表中的取值是该线性标定的精确例外。"}
                 </p>
               </>
             )}
             {category !== "Linear" && (
               <div className="field span-2">
-                <span>Text table</span>
+                <span>文本表</span>
                 <div className="value-rows">
                   {values.map((row, index) => (
                     <div className="value-row" key={index}>
@@ -178,13 +178,13 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
                 </div>
                 <div className="value-actions">
                   <button type="button" onClick={() => setValues((rows) => [...rows, { value: String(rows.length), label: "" }])}>
-                    Add value
+                    添加取值
                   </button>
                 </div>
                 <p className="hint">
                   {category === "ScaleLinearAndTextTable"
-                    ? "These raw values map to text instead of the linear scale."
-                    : "Raw integers map to these labels; factor and offset do not apply."}
+                    ? "这些原始值映射为文本，而不走线性标定。"
+                    : "原始整数映射为这些标签；系数和偏移不适用。"}
                 </p>
               </div>
             )}
@@ -192,8 +192,8 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
         )}
         {error && <div className="form-error">{error}</div>}
         <div className="modal-actions">
-          <button type="button" onClick={onClose}>Cancel</button>
-          <button type="submit" className="primary" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
+          <button type="button" onClick={onClose}>取消</button>
+          <button type="submit" className="primary" disabled={saving}>{saving ? "保存中…" : "保存"}</button>
         </div>
       </form>
     </div>

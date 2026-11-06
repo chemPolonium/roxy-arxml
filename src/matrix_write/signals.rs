@@ -27,6 +27,10 @@ impl<'a> MatrixWriter<'a> {
                     escape(comment)
                 );
             }
+            // The network representation is written locally on this I-SIGNAL.
+            // Without a policy, older tools assume it comes from a ComSpec and
+            // make the signal's base type / computation method read-only.
+            xml.push_str("  <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>\n");
             if let Some(value) = signal.init_value {
                 let _ = write!(
                     xml,
@@ -250,19 +254,8 @@ impl<'a> MatrixWriter<'a> {
             let Some(short) = self.group_short.get(&group.id).cloned() else {
                 continue;
             };
-            let mut refs = String::new();
-            let mut count = 0usize;
-            for id in self.comm.group_members(group.id) {
-                let Some(path) = self.signal_paths.get(&id) else {
-                    continue;
-                };
-                let _ = writeln!(
-                    refs,
-                    "    <I-SIGNAL-REF DEST=\"I-SIGNAL\">{path}</I-SIGNAL-REF>"
-                );
-                count += 1;
-            }
-            if count == 0 {
+            let members = self.comm.group_members(group.id);
+            if members.is_empty() {
                 self.lines.push(ReportLine::new(
                     ReportKind::Note,
                     "RXA-3307",
@@ -277,11 +270,59 @@ impl<'a> MatrixWriter<'a> {
                 .description(Key::new(Kind::SignalGroup, group.id))
                 .map(|text| description_xml(text, "  "))
                 .unwrap_or_default();
-            let xml = format!(
-                "<I-SIGNAL-GROUP>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <I-SIGNAL-REFS>\n{refs}  </I-SIGNAL-REFS>\n</I-SIGNAL-GROUP>"
-            );
-            self.tree.push(&["Matrix", "SignalGroups"], xml);
+
+            // COM signal groups live in one PDU. A logical group that spans
+            // PDUs is written as one I-SIGNAL-GROUP per PDU under a shared
+            // SYSTEM-SIGNAL-GROUP, which is the standard fan-out shape.
+            let mut by_pdu: BTreeMap<PduId, Vec<IsignalId>> = BTreeMap::new();
+            for id in &members {
+                if let Some(pdu) = self.comm.pdu_of(*id) {
+                    by_pdu.entry(pdu).or_default().push(*id);
+                }
+            }
+            for (pdu, ids) in &by_pdu {
+                let Some(pdu_short) = self.pdu_short.get(pdu) else {
+                    continue;
+                };
+                let mut refs = String::new();
+                for id in ids {
+                    let Some(path) = self.signal_paths.get(id) else {
+                        continue;
+                    };
+                    let _ = writeln!(
+                        refs,
+                        "    <I-SIGNAL-REF DEST=\"I-SIGNAL\">{path}</I-SIGNAL-REF>"
+                    );
+                }
+                let xml = format!(
+                    "<I-SIGNAL-GROUP>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <I-SIGNAL-REFS>\n{refs}  </I-SIGNAL-REFS>\n  <SYSTEM-SIGNAL-GROUP-REF DEST=\"SYSTEM-SIGNAL-GROUP\">/Matrix/SystemSignalGroups/{short}</SYSTEM-SIGNAL-GROUP-REF>\n</I-SIGNAL-GROUP>"
+                );
+                self.tree.push(&["Matrix", "SignalGroups", pdu_short], xml);
+            }
             self.written_groups += 1;
+
+            // Older Vector editors list the system-level group; without it the
+            // Signal Groups view is empty even though the I-SIGNAL-GROUP exists.
+            let mut system_refs = String::new();
+            let mut seen = BTreeSet::new();
+            for id in &members {
+                let Some(path) = self.system_paths.get(id) else {
+                    continue;
+                };
+                if !seen.insert(path.clone()) {
+                    continue;
+                }
+                let _ = writeln!(
+                    system_refs,
+                    "    <SYSTEM-SIGNAL-REF DEST=\"SYSTEM-SIGNAL\">{path}</SYSTEM-SIGNAL-REF>"
+                );
+            }
+            if !system_refs.is_empty() {
+                let xml = format!(
+                    "<SYSTEM-SIGNAL-GROUP>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <SYSTEM-SIGNAL-REFS>\n{system_refs}  </SYSTEM-SIGNAL-REFS>\n</SYSTEM-SIGNAL-GROUP>"
+                );
+                self.tree.push(&["Matrix", "SystemSignalGroups"], xml);
+            }
         }
     }
 

@@ -83,61 +83,59 @@ export function GatewayPage({
   return (
     <div className="traffic">
       <section className="panel">
-        <h3>Gateway routes</h3>
+        <h3>网关路由</h3>
         <p className="hint">
-          One route forwards a PDU received on the source network to a PDU sent
-          on the target network by the selected gateway ECU. The gateway must be
-          attached to both networks and each PDU must actually reach its side.
+          一条路由由所选网关 ECU 把源网络上接收的 PDU 转发为目标网络上发送的 PDU。网关必须连接到
+          两个网络，且每个 PDU 必须实际到达其所在的一侧。
         </p>
         <div className="traffic-metrics">
-          <Metric label="Routes" value={`${routes.length}`} />
-          <Metric label="Gateways" value={`${gateways.size}`} />
-          <Metric label="Transitions" value={`${media.size}`} />
-          <Metric label="Slow targets" value={`${slow}`} />
-          <Metric label="Gateway issues" value={`${issues}`} />
+          <Metric label="路由" value={`${routes.length}`} />
+          <Metric label="网关" value={`${gateways.size}`} />
+          <Metric label="介质转换" value={`${media.size}`} />
+          <Metric label="目标帧较慢" value={`${slow}`} />
+          <Metric label="网关问题" value={`${issues}`} />
         </div>
         {slow > 0 && (
           <p className="hint">
-            A slower target frame drops messages that arrive faster than its cycle;
-            see Problems for the affected routes.
+            目标帧周期较慢时，会比其周期更快到达的消息将被丢弃；受影响的路由请见“问题”页面。
           </p>
         )}
         {issues > 0 && (
           <p className="hint">
-            See Problems for the gateway routes that cannot be carried.
+            无法承载的网关路由请见“问题”页面。
           </p>
         )}
       </section>
 
       <section className="panel">
         <div className="panel-head">
-          <h3>PDU routes</h3>
+          <h3>PDU 路由</h3>
           <div>
             <button
               className="link"
               onClick={exportCsv}
               disabled={routes.length === 0}
             >
-              Export CSV
+              导出 CSV
             </button>{" "}
             <button className="link" onClick={() => onEdit(null)}>
-              + New route
+              + 新建路由
             </button>
           </div>
         </div>
         {routes.length === 0 ? (
-          <div className="empty">No gateway route in the matrix.</div>
+          <div className="empty">矩阵中没有网关路由。</div>
         ) : (
           <div className="table-wrap compact">
             <table>
               <thead>
                 <tr>
-                  <th>Gateway</th>
-                  <th>Source network</th>
-                  <th>Source PDU</th>
-                  <th>Cycle</th>
-                  <th>Target network</th>
-                  <th>Target PDU</th>
+                  <th>网关</th>
+                  <th>源网络</th>
+                  <th>源 PDU</th>
+                  <th>周期</th>
+                  <th>目标网络</th>
+                  <th>目标 PDU</th>
                 </tr>
               </thead>
               <tbody>
@@ -152,7 +150,7 @@ export function GatewayPage({
                     <td>{pduName(route.source_pdu)}</td>
                     <td
                       className="muted"
-                      title="Source frame cycle → target frame cycle"
+                      title="源帧周期 → 目标帧周期"
                     >
                       {cycleLabel(route)}
                     </td>

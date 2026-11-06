@@ -889,6 +889,28 @@ export interface InterfaceDiff {
   entries: InterfaceDiffEntry[];
 }
 
+export type PortStatus = "Match" | "Changed" | "MissingInFile" | "OnlyInFile";
+
+export interface SwcPortDiff {
+  ecu: string;
+  direction: string;
+  interface: string;
+  status: PortStatus;
+  detail: string | null;
+}
+
+export interface SwcDiff {
+  file_name: string;
+  model_ports: number;
+  file_ports: number;
+  matching: number;
+  changed: number;
+  missing: number;
+  extra: number;
+  unresolved: number;
+  entries: SwcPortDiff[];
+}
+
 export type BaselineStatus = "Added" | "Removed" | "Changed" | "Unchanged";
 
 export interface BaselineEntry {

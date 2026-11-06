@@ -65,11 +65,11 @@ function parseCluster(cluster: string, medium: string): {
 
 const LABELS: Partial<Record<Kind, string>> = {
   Ecu: "ECU",
-  Network: "Network",
-  Frame: "Frame",
+  Network: "网络",
+  Frame: "帧",
   Pdu: "PDU",
-  Signal: "Signal",
-  SignalGroup: "Signal Group",
+  Signal: "信号",
+  SignalGroup: "信号组",
 };
 
 function sendersOf(senders: number[] | undefined, primary: number): number[] {
@@ -491,26 +491,26 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     let problem: string | null = null;
     const num = (raw: string, field: string): number | undefined => {
       if (raw.trim() === "") {
-        problem = `${field} is required.`;
+        problem = `请填写${field}。`;
         return undefined;
       }
       const value = Number(raw);
       if (!Number.isFinite(value)) {
-        problem = `${field} must be a number.`;
+        problem = `${field}必须是数字。`;
         return undefined;
       }
       return value;
     };
     const edit: MatrixEdit = { name: name.trim() };
-    if (name.trim() === "") problem = `A ${label} needs a name.`;
+    if (name.trim() === "") problem = `请填写${label}的名称。`;
 
     if (kind === "Signal") {
       edit.pdu = num(pduId, "PDU");
-      edit.start_bit = num(startBit, "Start bit");
-      edit.length = num(length, "Length");
-      edit.init_value = initValue.trim() === "" ? null : num(initValue, "Initial value");
+      edit.start_bit = num(startBit, "起始位");
+      edit.length = num(length, "长度");
+      edit.init_value = initValue.trim() === "" ? null : num(initValue, "初始值");
       edit.update_bit =
-        updateBit.trim() === "" ? null : num(updateBit, "Update bit");
+        updateBit.trim() === "" ? null : num(updateBit, "更新位");
       edit.system_signal = systemSignal.trim() === "" ? null : systemSignal.trim();
       const minText = min.trim();
       const maxText = max.trim();
@@ -520,8 +520,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         edit.min_open = false;
         edit.max_open = false;
       } else {
-        edit.min = minText === "" ? null : num(minText, "Minimum");
-        edit.max = maxText === "" ? null : num(maxText, "Maximum");
+        edit.min = minText === "" ? null : num(minText, "最小值");
+        edit.max = maxText === "" ? null : num(maxText, "最大值");
         edit.min_open = minText !== "" && minOpen;
         edit.max_open = maxText !== "" && maxOpen;
       }
@@ -539,7 +539,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       }
       if (!signalGroup) edit.senders = signalSenders;
     } else if (kind === "Pdu") {
-      edit.length = num(length, "Length");
+      edit.length = num(length, "长度");
       edit.senders = pduSenders;
       edit.receivers = receivers;
       edit.frame = frameId === "" ? null : Number(frameId);
@@ -547,8 +547,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       edit.header_type = headerType;
       edit.contained = pduKind === "Container" ? contained : [];
       if (pduKind === "Multiplexed") {
-        edit.selector_start = num(selectorStart, "Selector start");
-        edit.selector_length = num(selectorLength, "Selector length");
+        edit.selector_start = num(selectorStart, "选择器起始位置");
+        edit.selector_length = num(selectorLength, "选择器长度");
         edit.selector_byte_order = selectorByteOrder;
         edit.selector_signal =
           selectorSignal === "" ? null : Number(selectorSignal);
@@ -558,7 +558,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       }
       if (pduKind === "Secured") {
         if (securedPayload === "") {
-          problem = "A Secured PDU needs a payload PDU.";
+          problem = "安全 PDU 需要负载 PDU。";
         } else {
           edit.secured = {
             payload: Number(securedPayload),
@@ -575,23 +575,23 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         }
       }
     } else if (kind === "Frame") {
-      edit.network = num(networkId, "Network");
+      edit.network = num(networkId, "网络");
       const selectedNetwork = snapshot.comm.networks.find(
         (item) => item.id === Number(networkId),
       );
       const ethernet = selectedNetwork?.medium.toLowerCase() === "ethernet";
       if (ethernet) {
-        edit.length = num(length, "Length");
-        edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "Cycle time");
+        edit.length = num(length, "长度");
+        edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "周期");
       } else {
         const rawId = canId.trim().toLowerCase();
         const parsed = rawId.startsWith("0x")
           ? Number.parseInt(rawId.slice(2), 16)
           : Number(rawId);
-        if (!Number.isFinite(parsed)) problem = "CAN ID must be a number or 0x… hex value.";
+        if (!Number.isFinite(parsed)) problem = "CAN ID 必须是数字或 0x… 十六进制值。";
         edit.can_id = parsed;
-        edit.length = num(length, "Length");
-        edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "Cycle time");
+        edit.length = num(length, "长度");
+        edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "周期");
         edit.extended = extended === "EXTENDED";
         edit.can_fd = frameCanFd;
       }
@@ -601,7 +601,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         } else {
           const vlan = Number(frameVlanId);
           if (!selectedNetwork?.vlans.includes(vlan)) {
-            problem = `VLAN ${vlan} is not configured on this network.`;
+            problem = `VLAN ${vlan} 未在此网络配置。`;
           }
           edit.frame_vlan = vlan;
         }
@@ -609,7 +609,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         edit.frame_vlan = null;
       }
       edit.frame_pdu = framePduId === "" ? null : Number(framePduId);
-      edit.pdu_start_position = num(pduStart, "PDU start");
+      edit.pdu_start_position = num(pduStart, "PDU 起始位置");
       edit.pdu_byte_order = pduByteOrder;
       edit.senders = frameSenders;
       if (framePduId !== "") {
@@ -617,16 +617,16 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       }
     } else if (kind === "Network") {
       if (clusterMode === "baud") {
-        const rate = num(baud, "Bit rate");
+        const rate = num(baud, "比特率");
         if (rate != null) {
-          if (rate <= 0) problem = "Bit rate must be greater than zero.";
+          if (rate <= 0) problem = "比特率必须大于零。";
           else edit.cluster = `${clusterPrefix}, ${Math.trunc(rate)} bit/s`;
         }
       } else if (clusterMode === "none") {
         edit.cluster = medium.trim() || "CAN";
       } else {
         edit.cluster = rawCluster;
-        if (rawCluster.trim() === "") problem = "Cluster text cannot be empty in advanced mode.";
+        if (rawCluster.trim() === "") problem = "高级模式下簇文本不能为空。";
       }
       edit.medium = ethernetMedium ? "Ethernet" : "CAN";
       edit.can_fd = !ethernetMedium && canFd;
@@ -638,11 +638,11 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
           if (text === "") continue;
           const id = Number(text);
           if (!Number.isInteger(id) || id < 0 || id > 4095) {
-            problem = "VLAN IDs must be integers between 0 and 4095.";
+            problem = "VLAN ID 必须是 0 到 4095 之间的整数。";
             break;
           }
           if (ids.includes(id)) {
-            problem = `VLAN ${id} is listed more than once.`;
+            problem = `VLAN ${id} 重复列出。`;
             break;
           }
           ids.push(id);
@@ -657,7 +657,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       if (!ethernetMedium && canFd) {
         const rate = Number(dataRate);
         if (!Number.isFinite(rate) || rate <= 0) {
-          problem = "A CAN FD network needs a data-phase bit rate.";
+          problem = "CAN FD 网络需要数据段比特率。";
         }
       }
     } else if (kind === "Ecu") {
@@ -703,16 +703,16 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       >
         <div className="modal-head">
           <h2>
-            {editKey == null ? "New" : "Edit"} {label}
+            {editKey == null ? "新建" : "编辑"}{label}
           </h2>
           <button type="button" className="link" onClick={onClose}>
-            close
+            关闭
           </button>
         </div>
 
         <div className="form-grid">
           <label className="field span-2">
-            <span>Name</span>
+            <span>名称</span>
             <input
               autoFocus
               value={name}
@@ -723,7 +723,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
           {kind === "Ecu" && (
             <>
               <div className="field span-2">
-                <span>Networks</span>
+                <span>网络</span>
                 <Checklist
                   options={snapshot.comm.networks.map((network) => ({
                     id: network.id,
@@ -734,13 +734,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     setEcuNetworks(ids);
                     setVlanConfigs((current) => syncVlanConfigs(ids, current));
                   }}
-                  placeholder="Select networks…"
-                  empty="No networks in the matrix."
+                  placeholder="选择网络…"
+                  empty="矩阵中没有网络。"
                 />
               </div>
               {ecuEthernetNetworks.length > 0 && (
                 <div className="field span-2">
-                  <span>Ethernet VLANs</span>
+                  <span>以太网 VLAN</span>
                   <div className="vlan-configs">
                     {ecuEthernetNetworks.map((item) => {
                       const config = vlanConfigs.find(
@@ -752,8 +752,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                             <strong>{item.name}</strong>
                             <span className="inline-note">
                               {item.vlans.length === 0
-                                ? "This network has no VLANs; add them in the Network editor."
-                                : "Choose the VLANs this ECU's coupling port can use."}
+                                ? "该网络没有 VLAN，请在网络编辑器中添加。"
+                                : "选择该 ECU 耦合端口可使用的 VLAN。"}
                             </span>
                           </div>
                           <Checklist
@@ -763,18 +763,18 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                             }))}
                             selected={config.vlans}
                             onChange={(ids) => updateVlanMembership(item.id, ids)}
-                            placeholder="No VLAN memberships"
-                            empty="No VLANs configured on this network."
+                            placeholder="未加入 VLAN"
+                            empty="该网络未配置 VLAN。"
                             summary={(selected, options) =>
                               selected.length === 0
-                                ? "No VLAN memberships"
+                                ? "未加入 VLAN"
                                 : selected.length === options.length
-                                  ? `All ${options.length} VLANs`
-                                  : `${selected.length} of ${options.length} VLANs`
+                                  ? `全部 ${options.length} 个 VLAN`
+                                  : `已选 ${selected.length}/${options.length} 个 VLAN`
                             }
                           />
                           <label className="field vlan-default">
-                            <span>Default VLAN</span>
+                            <span>默认 VLAN</span>
                             <select
                               value={config.default_vlan ?? ""}
                               onChange={(event) => {
@@ -792,7 +792,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                                 );
                               }}
                             >
-                              <option value="">(none)</option>
+                              <option value="">（无）</option>
                               {config.vlans.map((vlan) => (
                                 <option value={vlan} key={vlan}>
                                   VLAN {vlan}
@@ -805,14 +805,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     })}
                   </div>
                   <span className="inline-note">
-                    New VLANs are added to existing members. The default VLAN is
-                    written as the coupling port's DEFAULT-VLAN-REF and must be one
-                    of the memberships.
+                    新 VLAN 会加入现有成员。默认 VLAN 写为耦合端口的
+                    DEFAULT-VLAN-REF，且必须是成员之一。
                   </span>
                 </div>
               )}
               <label className="field span-2">
-                <span>Ethernet MAC</span>
+                <span>以太网 MAC</span>
                 <input
                   value={ethernetMac}
                   placeholder="02:00:00:00:00:01"
@@ -821,8 +820,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }
                 />
                 <span className="inline-note">
-                  Optional; must be a unicast EUI-48 address. It is written on the
-                  ECU's Ethernet communication controller.
+                  可选；必须是单播 EUI-48 地址。写入 ECU 的以太网通信控制器。
                 </span>
               </label>
             </>
@@ -830,7 +828,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
 
           {kind === "Signal" && (
             <>
-              <h3 className="frame-section-title span-2">Placement</h3>
+              <h3 className="frame-section-title span-2">位置</h3>
               <label className="field">
                 <span>PDU</span>
                 <SearchSelect
@@ -847,7 +845,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       current.filter((id) => allowed.includes(id)),
                     );
                   }}
-                  placeholder="Select PDU…"
+                  placeholder="选择 PDU…"
                   options={snapshot.comm.pdus
                     .filter(
                       (item) =>
@@ -857,7 +855,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 />
               </label>
               <label className="field">
-                <span>Byte order</span>
+                <span>字节序</span>
                 <select
                   value={byteOrder}
                   onChange={(event) =>
@@ -866,12 +864,12 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     )
                   }
                 >
-                  <option value="LeastSignificantFirst">Intel / little endian</option>
-                  <option value="MostSignificantFirst">Motorola / big endian</option>
+                  <option value="LeastSignificantFirst">Intel / 小端</option>
+                  <option value="MostSignificantFirst">Motorola / 大端</option>
                 </select>
               </label>
               <label className="field">
-                <span>Start bit</span>
+                <span>起始位</span>
                 <input
                   type="number"
                   min="0"
@@ -882,7 +880,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 />
               </label>
               <label className="field">
-                <span>Length (bit)</span>
+                <span>长度（位）</span>
                 <input
                   type="number"
                   min="1"
@@ -894,32 +892,32 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 />
               </label>
               <label className="field">
-                <span>Initial value (raw)</span>
+                <span>初始值（原始）</span>
                 <input
                   type="number"
                   step="any"
                   value={initValue}
-                  placeholder="(none)"
+                  placeholder="（无）"
                   onInput={(event) =>
                     setInitValue((event.currentTarget as HTMLInputElement).value)
                   }
                 />
               </label>
               <label className="field">
-                <span>Update bit</span>
+                <span>更新位</span>
                 <input
                   type="number"
                   min="0"
                   value={updateBit}
-                  placeholder="(none)"
+                  placeholder="（无）"
                   onInput={(event) =>
                     setUpdateBit((event.currentTarget as HTMLInputElement).value)
                   }
                 />
               </label>
-              <h3 className="frame-section-title span-2">Encoding</h3>
+              <h3 className="frame-section-title span-2">编码</h3>
               <label className="field span-2">
-                <span>Base type</span>
+                <span>基础类型</span>
                 <select
                   value={baseTypeId}
                   onChange={(event) => {
@@ -931,17 +929,16 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     if (base) setSigned(base.encoding === "2C");
                   }}
                 >
-                  <option value="">Not declared (chosen from width)</option>
+                  <option value="">未声明（按位宽选择）</option>
                   {snapshot.comm.base_types.map((base) => (
                     <option value={base.id} key={base.id}>
-                      {base.name} · {base.size} bit · {base.encoding}
+                      {base.name} · {base.size} 位 · {base.encoding}
                     </option>
                   ))}
                 </select>
                 {baseTypeId !== "" && (
                   <span className="inline-note">
-                    Signedness comes from the selected base type; clear it to edit
-                    Signed.
+                    符号性来自所选基础类型；清除后可编辑“有符号”。
                   </span>
                 )}
               </label>
@@ -954,16 +951,16 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     setSigned((event.currentTarget as HTMLInputElement).checked)
                   }
                 />
-                Signed
+                有符号
               </label>
               <div className="field span-2">
-                <span>Compu method</span>
+                <span>计算方法</span>
                 <SearchSelect
                   value={compuMethodId}
                   onChange={setCompuMethodId}
-                  placeholder="Raw (factor 1, offset 0)"
+                  placeholder="原始（系数 1，偏移 0）"
                   options={[
-                    { value: "", label: "Raw (factor 1, offset 0)" },
+                    { value: "", label: "原始（系数 1，偏移 0）" },
                     ...snapshot.comm.compu_methods.map((method) => ({
                       value: String(method.id),
                       label: `${method.name} · ${method.category}`,
@@ -975,35 +972,34 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     <strong>{chosenMethod.name}</strong>
                     <span>
                       {chosenMethod.category === "TextTable"
-                        ? "Text Table"
+                        ? "文本表"
                         : chosenMethod.category === "ScaleLinearAndTextTable"
-                          ? "Linear + Text Table"
-                          : "Linear"}
+                          ? "线性 + 文本表"
+                          : "线性"}
                     </span>
-                    <span>factor {chosenMethod.factor}</span>
-                    <span>offset {chosenMethod.offset}</span>
-                    {chosenUnit && <span>unit {chosenUnit}</span>}
+                    <span>系数 {chosenMethod.factor}</span>
+                    <span>偏移 {chosenMethod.offset}</span>
+                    {chosenUnit && <span>单位 {chosenUnit}</span>}
                     {chosenMethod.values.length > 0 && (
-                      <span>{chosenMethod.values.length} values</span>
+                      <span>{chosenMethod.values.length} 个取值</span>
                     )}
                   </div>
                 ) : (
                   <span className="inline-note">
-                    Raw encoding: factor 1, offset 0, no unit and no text table.
+                    原始编码：系数 1，偏移 0，无单位、无文本表。
                   </span>
                 )}
                 <p className="hint">
-                  The encoding belongs to the selected Compu Method. Edit it on the
-                  Compu Methods page; the signal only references it.
+                  编码属于所选计算方法。请在“计算方法”页面编辑；信号只引用它。
                 </p>
               </div>
-              <h3 className="frame-section-title span-2">Logical signal</h3>
+              <h3 className="frame-section-title span-2">逻辑信号</h3>
               <label className="field span-2">
-                <span>System signal</span>
+                <span>系统信号</span>
                 <input
                   list="system-signal-options"
                   value={systemSignal}
-                  placeholder="Defaults to this I-Signal's name"
+                  placeholder="默认使用该 I-Signal 的名称"
                   onInput={(event) =>
                     setSystemSignal((event.currentTarget as HTMLInputElement).value)
                   }
@@ -1014,19 +1010,18 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   ))}
                 </datalist>
                 <span className="inline-note">
-                  Every I-Signal still belongs to exactly one PDU. Giving several
-                  I-Signals the same System signal creates AUTOSAR fan-out: one
-                  logical signal, one instance per PDU.
+                  每个 I-Signal 仍只属于一个 PDU。让多个 I-Signal 使用同一系统信号会形成
+                  AUTOSAR 扇出：一个逻辑信号，每个 PDU 一个实例。
                 </span>
               </label>
-              <h3 className="frame-section-title span-2">Data constraint</h3>
+              <h3 className="frame-section-title span-2">数据约束</h3>
               <label className="field">
-                <span>Minimum [physical]</span>
+                <span>最小值 [物理]</span>
                 <input
                   type="number"
                   step="any"
                   value={min}
-                  placeholder="Unbounded"
+                  placeholder="无界"
                   onInput={(event) => {
                     const value = (event.currentTarget as HTMLInputElement).value;
                     setMin(value);
@@ -1042,16 +1037,16 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       setMinOpen((event.currentTarget as HTMLInputElement).checked)
                     }
                   />
-                  Open bound
+                  开区间
                 </span>
               </label>
               <label className="field">
-                <span>Maximum [physical]</span>
+                <span>最大值 [物理]</span>
                 <input
                   type="number"
                   step="any"
                   value={max}
-                  placeholder="Unbounded"
+                  placeholder="无界"
                   onInput={(event) => {
                     const value = (event.currentTarget as HTMLInputElement).value;
                     setMax(value);
@@ -1067,22 +1062,21 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       setMaxOpen((event.currentTarget as HTMLInputElement).checked)
                     }
                   />
-                  Open bound
+                  开区间
                 </span>
               </label>
               <p className="hint span-2">
-                Leave both empty when the matrix states no physical range; leave one
-                side empty for -INF or INF. An open bound excludes its value. A stated
-                range is written as the type's DATA-CONSTR, not into the Compu Method.
+                矩阵未给出物理范围时两者都留空；-INF 或 INF 时留空一侧。开区间不包含边界值。
+                给出的范围写入类型的 DATA-CONSTR，而不是计算方法。
               </p>
-              <h3 className="frame-section-title span-2">Relations</h3>
+              <h3 className="frame-section-title span-2">关系</h3>
               {signalGroup ? (
                 <div className="field span-2">
-                  <span>Sender (inherited)</span>
+                  <span>发送方（继承）</span>
                   <div className="sender-inherited">
-                    Inherited from signal group <strong>{signalGroup.name}</strong>
+                    继承自信号组 <strong>{signalGroup.name}</strong>
                     {inheritedGroupSenders.length > 0
-                      ? `: ${inheritedGroupSenders
+                      ? `：${inheritedGroupSenders
                           .map(
                             (id) =>
                               snapshot.comm.ecus.find((ecu) => ecu.id === id)?.name ??
@@ -1094,20 +1088,20 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 </div>
               ) : (
                 <div className="field span-2">
-                  <span>Senders</span>
+                  <span>发送方</span>
                   <Checklist
                     options={snapshot.comm.ecus
                       .filter((ecu) => signalPduSenders.includes(ecu.id))
                       .map((ecu) => ({ id: ecu.id, label: ecu.name }))}
                     selected={signalSenders}
                     onChange={setSignalSenders}
-                    placeholder="Select ECUs…"
-                    empty="Select senders on the signal's PDU first."
+                    placeholder="选择 ECU…"
+                    empty="请先在信号所属的 PDU 上选择发送方。"
                   />
                 </div>
               )}
               <div className="field span-2">
-                <span>Receivers</span>
+                <span>接收方</span>
                 <div className="sender-inherited">
                   {pduForSignal && pduForSignal.receivers.length > 0
                     ? pduForSignal.receivers
@@ -1117,11 +1111,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                             `ECU ${id}`,
                         )
                         .join(", ")
-                    : "No receivers on the PDU."}
+                    : "该 PDU 没有接收方。"}
                 </div>
                 <span className="inline-note">
-                  A Signal is an ISignal; its receivers come from its PDU. Edit them
-                  on the PDU page.
+                  信号是 ISignal，其接收方来自所属 PDU。请在 PDU 页面编辑。
                 </span>
               </div>
             </>
@@ -1132,7 +1125,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               <div className="frame-columns span-2">
                 <div className="frame-column">
                   <label className="field">
-                    <span>Length (byte)</span>
+                    <span>长度（字节）</span>
                     <input
                       type="number"
                       min="1"
@@ -1148,7 +1141,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     pdu?.container == null &&
                     pdu?.multiplexed_parent == null && (
                     <label className="field">
-                      <span>Kind</span>
+                      <span>类型</span>
                       <select
                         value={pduKind}
                         onChange={(event) => {
@@ -1176,13 +1169,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                             (pduKind === "Multiplexed" && multiplexedParts.length > 0)
                           }
                         >
-                          Signal PDU
+                          信号 PDU
                         </option>
                         <option
                           value="Container"
                           disabled={(pdu?.signals.length ?? 0) > 0}
                         >
-                          Container PDU
+                          容器 PDU
                         </option>
                         <option
                           value="Multiplexed"
@@ -1190,7 +1183,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                             (pdu?.signals.length ?? 0) > 0 || contained.length > 0
                           }
                         >
-                          Multiplexed PDU
+                          多路复用 PDU
                         </option>
                         <option
                           value="Secured"
@@ -1200,20 +1193,20 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                             multiplexedParts.length > 0
                           }
                         >
-                          Secured PDU
+                          安全 PDU
                         </option>
                       </select>
                     </label>
                   )}
                   {pdu?.kind === "Secured" && (
                     <div className="field">
-                      <span>Kind</span>
-                      <div className="sender-inherited">Secured PDU</div>
+                      <span>类型</span>
+                      <div className="sender-inherited">安全 PDU</div>
                     </div>
                   )}
                   {pdu?.secured_parent != null && (
                     <div className="field span-2">
-                      <span>Secured payload of</span>
+                      <span>所属安全 PDU</span>
                       <div className="sender-inherited">
                         {snapshot.comm.pdus.find(
                           (item) => item.id === pdu.secured_parent,
@@ -1223,7 +1216,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   )}
                   {pdu?.container != null && (
                     <div className="field span-2">
-                      <span>Contained in</span>
+                      <span>包含于</span>
                       <div className="sender-inherited">
                         {snapshot.comm.pdus.find((item) => item.id === pdu.container)
                           ?.name ?? `PDU ${pdu.container}`}
@@ -1232,7 +1225,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   )}
                   {pdu?.multiplexed_parent != null && (
                     <div className="field span-2">
-                      <span>Multiplexed part of</span>
+                      <span>所属多路复用 PDU</span>
                       <div className="sender-inherited">
                         {snapshot.comm.pdus.find(
                           (item) => item.id === pdu.multiplexed_parent,
@@ -1242,7 +1235,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   )}
                   {pdu?.container == null && pdu?.multiplexed_parent == null && (
                   <label className="field">
-                    <span>Frame</span>
+                    <span>帧</span>
                     <SearchSelect
                       value={frameId}
                       disabled={securedOwner != null && !securedOwnerCrypto}
@@ -1256,9 +1249,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                           current.filter((id) => allowed.includes(id)),
                         );
                       }}
-                      placeholder="Select frame…"
+                      placeholder="选择帧…"
                       options={[
-                        { value: "", label: "(none)" },
+                        { value: "", label: "（无）" },
                         ...snapshot.comm.frames
                           .filter((item) => pduKind !== "Container" || item.can_fd)
                           .map((item) => ({ value: String(item.id), label: item.name })),
@@ -1266,14 +1259,14 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     />
                     {pduKind === "Container" && (
                       <span className="inline-note">
-                        A ContainerIPdu needs a CAN FD frame.
+                        ContainerIPdu 需要 CAN FD 帧。
                       </span>
                     )}
                     {securedOwner != null && (
                       <span className="inline-note">
                         {securedOwnerCrypto
-                          ? `${securedOwner.name} sends the authenticator separately, so this payload needs its own frame.`
-                          : `This payload travels inside ${securedOwner.name} and must not have its own frame.`}
+                          ? `${securedOwner.name} 单独发送认证码，因此该负载需要独立的帧。`
+                          : `该负载在 ${securedOwner.name} 内部传输，不能有独立的帧。`}
                       </span>
                     )}
                   </label>
@@ -1281,7 +1274,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   {pduKind === "Container" && pdu?.container == null && (
                     <>
                       <label className="field">
-                        <span>Header type</span>
+                        <span>头类型</span>
                         <select
                           value={headerType}
                           onChange={(event) => {
@@ -1311,13 +1304,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                             }
                           }}
                         >
-                          <option value="Short">Short header</option>
-                          <option value="Long">Long header</option>
-                          <option value="None">No header</option>
+                          <option value="Short">短头</option>
+                          <option value="Long">长头</option>
+                          <option value="None">无头</option>
                         </select>
                       </label>
                       <div className="field span-2">
-                        <span>Contained PDUs</span>
+                        <span>包含的 PDU</span>
                         <Checklist
                           options={containedOptions.map((item) => ({
                             id: item.id,
@@ -1355,12 +1348,11 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                               });
                             });
                           }}
-                          placeholder="Add signal PDUs…"
-                          empty="No unframed signal PDU is available."
+                          placeholder="添加信号 PDU…"
+                          empty="没有可用的未映射帧的信号 PDU。"
                         />
                         <span className="inline-note">
-                          Contained PDUs must be signal PDUs that are not mapped to a
-                          frame. Create them with Frame = (none) first.
+                          包含的 PDU 必须是不映射到帧的信号 PDU。请先把帧设为（无）再创建。
                         </span>
                       </div>
                       {contained.map((mapping) => {
@@ -1381,8 +1373,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                               }
                               title={
                                 headerType === "None"
-                                  ? "Byte offset in the container"
-                                  : "Header ID"
+                                  ? "容器内字节偏移"
+                                  : "头 ID"
                               }
                               onInput={(event) => {
                                 const value = Number(
@@ -1401,7 +1393,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                             />
                             <button
                               type="button"
-                              title="Remove from the container"
+                              title="从容器中移除"
                               onClick={() =>
                                 setContained((current) =>
                                   current.filter(
@@ -1420,7 +1412,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   {pduKind === "Multiplexed" && pdu?.container == null && (
                     <>
                       <label className="field">
-                        <span>Selector start (bit)</span>
+                        <span>选择器起始位置（位）</span>
                         <input
                           type="number"
                           min="0"
@@ -1434,7 +1426,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         />
                       </label>
                       <label className="field">
-                        <span>Selector length (bit)</span>
+                        <span>选择器长度（位）</span>
                         <input
                           type="number"
                           min="1"
@@ -1449,7 +1441,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         />
                       </label>
                       <label className="field">
-                        <span>Selector byte order</span>
+                        <span>选择器字节序</span>
                         <select
                           value={selectorByteOrder}
                           onChange={(event) =>
@@ -1464,13 +1456,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         </select>
                       </label>
                       <label className="field">
-                        <span>Selector signal</span>
+                        <span>选择器信号</span>
                         <SearchSelect
                           value={selectorSignal}
                           onChange={setSelectorSignal}
-                          placeholder="Select selector signal…"
+                          placeholder="选择选择器信号…"
                           options={[
-                            { value: "", label: "(none)" },
+                            { value: "", label: "（无）" },
                             ...selectorCandidates.map((signal) => ({
                               value: String(signal.id),
                               label: signal.name,
@@ -1479,7 +1471,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         />
                       </label>
                       <div className="field span-2">
-                        <span>Parts</span>
+                        <span>部件</span>
                         <Checklist
                           options={multiplexedOptions.map((item) => ({
                             id: item.id,
@@ -1503,13 +1495,12 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                               }),
                             );
                           }}
-                          placeholder="Add signal PDUs…"
-                          empty="No unframed signal PDU is available."
+                          placeholder="添加信号 PDU…"
+                          empty="没有可用的未映射帧的信号 PDU。"
                         />
                         <span className="inline-note">
-                          Each part is an I-SIGNAL-I-PDU. A numeric code makes it a
-                          dynamic part; clear the code to make it static. The selector
-                          signal must occupy the selector bits in a dynamic part.
+                          每个部件是一个 I-SIGNAL-I-PDU。填写数字编码即为动态部件；清空编码则为静态部件。
+                          选择器信号必须占据动态部件中的选择器位。
                         </span>
                       </div>
                       {multiplexedParts.map((part) => {
@@ -1526,8 +1517,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                               type="number"
                               min="0"
                               value={part.selector_code ?? ""}
-                              placeholder="static"
-                              title="Selector code; empty means static part"
+                              placeholder="静态"
+                              title="选择器编码；留空表示静态部件"
                               onInput={(event) => {
                                 const raw = (
                                   event.currentTarget as HTMLInputElement
@@ -1542,7 +1533,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                                 );
                               }}
                             />
-                            <label className="check" title="Initial dynamic part">
+                            <label className="check" title="初始动态部件">
                               <input
                                 type="checkbox"
                                 checked={part.initial}
@@ -1560,11 +1551,11 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                                   );
                                 }}
                               />
-                              initial
+                              初始
                             </label>
                             <button
                               type="button"
-                              title="Remove from the multiplexed PDU"
+                              title="从多路复用 PDU 中移除"
                               onClick={() =>
                                 setMultiplexedParts((current) =>
                                   current.filter(
@@ -1583,13 +1574,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   {pduKind === "Secured" && pdu?.container == null && (
                     <>
                       <label className="field span-2">
-                        <span>Payload PDU</span>
+                        <span>负载 PDU</span>
                         <SearchSelect
                           value={securedPayload}
                           onChange={setSecuredPayload}
-                          placeholder="Select the protected PDU…"
+                          placeholder="选择被保护的 PDU…"
                           options={[
-                            { value: "", label: "(none)" },
+                            { value: "", label: "（无）" },
                             ...snapshot.comm.pdus
                               .filter(
                                 (item) =>
@@ -1602,8 +1593,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                           ]}
                         />
                         <span className="inline-note">
-                          The payload holds the application signals. A Secured PDU
-                          cannot protect another Secured PDU.
+                          负载承载应用信号。安全 PDU 不能保护另一个安全 PDU。
                         </span>
                       </label>
                       <label className="check field">
@@ -1616,10 +1606,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                             )
                           }
                         />
-                        Separate authenticator message
+                        认证码单独成报文
                       </label>
                       <label className="field">
-                        <span>Secured header</span>
+                        <span>安全头</span>
                         <select
                           value={securedHeader}
                           onChange={(event) =>
@@ -1629,10 +1619,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                             )
                           }
                         >
-                          <option value="NoHeader">No header</option>
-                          <option value="Header08">8-bit header</option>
-                          <option value="Header16">16-bit header</option>
-                          <option value="Header32">32-bit header</option>
+                          <option value="NoHeader">无头</option>
+                          <option value="Header08">8 位头</option>
+                          <option value="Header16">16 位头</option>
+                          <option value="Header32">32 位头</option>
                         </select>
                       </label>
                       <label className="check field">
@@ -1645,10 +1635,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                             )
                           }
                         />
-                        Dynamic runtime length
+                        动态运行时长度
                       </label>
                       <label className="field">
-                        <span>Data ID</span>
+                        <span>数据 ID</span>
                         <input
                           type="number"
                           min="0"
@@ -1661,7 +1651,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         />
                       </label>
                       <label className="field">
-                        <span>Freshness value ID</span>
+                        <span>新鲜度值 ID</span>
                         <input
                           type="number"
                           min="0"
@@ -1674,13 +1664,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         />
                       </label>
                       <div className="field span-2">
-                        <span>Secure communication</span>
+                        <span>安全通信</span>
                         <div className="mapping-summary">
-                          <span>Authentication props</span>
+                          <span>认证属性</span>
                           <strong>{secureAuthentication?.name ?? "—"}</strong>
-                          <span>Freshness props</span>
+                          <span>新鲜度属性</span>
                           <strong>{secureFreshness?.name ?? "—"}</strong>
-                          <span>Payload</span>
+                          <span>负载</span>
                           <strong>
                             {securedPayloadPdu
                               ? `${securedPayloadPdu.name} · ${securedPayloadPdu.length} B`
@@ -1689,8 +1679,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         </div>
                         <span className="inline-note">
                           {securedCrypto
-                            ? "The payload must be mapped to its own frame; the secured PDU carries the authenticator in a separate message."
-                            : "The payload must not have its own frame; it travels inside this secured PDU."}
+                            ? "负载必须映射到独立的帧；安全 PDU 在单独的报文中承载认证码。"
+                            : "负载不能有独立的帧；它在安全 PDU 内部传输。"}
                         </span>
                       </div>
                     </>
@@ -1700,26 +1690,25 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   {pdu?.kind === "Secured" ? (
                     <>
                       <div className="field">
-                        <span>Senders</span>
+                        <span>发送方</span>
                         <div className="sender-inherited">
                           {ecuNames(securedDirectionSenders)}
                         </div>
                       </div>
                       <div className="field">
-                        <span>Receivers</span>
+                        <span>接收方</span>
                         <div className="sender-inherited">
                           {ecuNames(securedDirectionReceivers)}
                         </div>
                       </div>
                       <span className="inline-note">
-                        A Secured PDU takes its directions from the payload PDU and the
-                        frame. Edit them on the payload or frame.
+                        安全 PDU 的方向来自负载 PDU 和帧。请在负载或帧上编辑。
                       </span>
                     </>
                   ) : (
                     <>
                   <div className="field sender-field">
-                    <span>Senders</span>
+                    <span>发送方</span>
                     <Checklist
                       options={snapshot.comm.ecus
                         .filter((ecu) => pduSenderOptions.includes(ecu.id))
@@ -1731,15 +1720,15 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                           current.filter((id) => !ids.includes(id)),
                         );
                       }}
-                      placeholder="Select ECUs…"
-                      empty="Select senders on the parent frame first."
+                      placeholder="选择 ECU…"
+                      empty="请先在父帧上选择发送方。"
                     />
                   </div>
                   <div className="field span-2 sender-relations">
-                    <span>Sender / Receiver Relations</span>
+                    <span>发送方/接收方关系</span>
                     <div className="relation-grid">
                       <div className="relation-list">
-                        <span className="relation-label">ECUs</span>
+                        <span className="relation-label">ECU</span>
                         <select
                           multiple
                           size={4}
@@ -1761,7 +1750,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         <button
                           type="button"
                           disabled={leftPick === ""}
-                          title="Add receiver"
+                          title="添加接收方"
                           onClick={() => {
                             if (leftPick === "") return;
                             const id = Number(leftPick);
@@ -1776,7 +1765,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         <button
                           type="button"
                           disabled={rightPick === ""}
-                          title="Remove receiver"
+                          title="移除接收方"
                           onClick={() => {
                             if (rightPick === "") return;
                             const id = Number(rightPick);
@@ -1790,7 +1779,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         </button>
                       </div>
                       <div className="relation-list">
-                        <span className="relation-label">Receiver(s)</span>
+                        <span className="relation-label">接收方</span>
                         <select
                           multiple
                           size={4}
@@ -1822,9 +1811,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
             <>
               <div className="frame-columns span-2">
                 <div className="frame-column">
-              <h3 className="frame-section-title">Placement</h3>
+              <h3 className="frame-section-title">位置</h3>
               <label className="field">
-                <span>Network</span>
+                <span>网络</span>
                 <select
                   value={networkId}
                   onChange={(event) => {
@@ -1863,7 +1852,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       if (!checked && Number(length) > 8) setLength("8");
                     }}
                   />
-                  CAN FD frame
+                  CAN FD 帧
                 </label>
               )}
               {!ethernetNetwork && (
@@ -1880,20 +1869,20 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               )}
               {!ethernetNetwork && (
                 <label className="field">
-                  <span>Addressing mode</span>
+                  <span>寻址方式</span>
                   <select
                     value={extended}
                     onChange={(event) =>
                       setExtended((event.currentTarget as HTMLSelectElement).value)
                     }
                   >
-                    <option value="STANDARD">Standard (11-bit)</option>
-                    <option value="EXTENDED">Extended (29-bit)</option>
+                    <option value="STANDARD">标准（11 位）</option>
+                    <option value="EXTENDED">扩展（29 位）</option>
                   </select>
                 </label>
               )}
               <label className="field">
-                <span>Length (byte)</span>
+                <span>长度（字节）</span>
                 <input
                   type="number"
                   min="1"
@@ -1905,12 +1894,12 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 />
               </label>
               <label className="field">
-                <span>Cycle (ms)</span>
+                <span>周期（ms）</span>
                 <input
                   type="number"
                   min="1"
                   value={cycle}
-                  placeholder="(none)"
+                  placeholder="（无）"
                   onInput={(event) =>
                     setCycle((event.currentTarget as HTMLInputElement).value)
                   }
@@ -1925,7 +1914,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       setFrameVlanId(event.currentTarget.value)
                     }
                   >
-                    <option value="">Untagged</option>
+                    <option value="">不打标签</option>
                     {selectedNetwork?.vlans.map((vlan) => (
                       <option value={vlan} key={vlan}>
                         {vlan}
@@ -1934,7 +1923,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   </select>
                   {selectedNetwork && selectedNetwork.vlans.length === 0 && (
                     <span className="inline-note">
-                      Configure VLAN IDs on the network first.
+                      请先在网络上配置 VLAN ID。
                     </span>
                   )}
                 </label>
@@ -1942,16 +1931,15 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               {ethernetNetwork && (
                 <div className="field span-2">
                   <span className="inline-note">
-                    Ethernet frames carry one PDU in this tool and have no CAN ID.
-                    AUTOSAR does not define a frame type on ETHERNET-FRAME; destination
-                    MAC and sockets belong to the connector, and the VLAN selects the
-                    frame's physical channel.
+                    本工具中以太网帧只承载一个 PDU，且没有 CAN ID。AUTOSAR 未在
+                    ETHERNET-FRAME 上定义帧类型；目的 MAC 和套接字属于连接器，VLAN
+                    决定帧的物理通道。
                   </span>
                 </div>
               )}
-              <h3 className="frame-section-title">Content</h3>
+              <h3 className="frame-section-title">内容</h3>
               <div className="field span-2">
-                <span>PDU / Frame Mapping</span>
+                <span>PDU/帧映射</span>
                 <SearchSelect
                   value={framePduId}
                   onChange={(value) => {
@@ -1963,9 +1951,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     setLeftPick("");
                     setRightPick("");
                   }}
-                  placeholder="Select PDU…"
+                  placeholder="选择 PDU…"
                   options={[
-                    { value: "", label: "(no PDU)" },
+                    { value: "", label: "（无 PDU）" },
                     ...snapshot.comm.pdus
                       .filter(
                         (item) =>
@@ -1975,9 +1963,9 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         value: String(item.id),
                         label: `${item.name}${
                           item.kind === "Container"
-                            ? " (container)"
+                            ? "（容器）"
                             : item.kind === "Multiplexed"
-                              ? " (multiplexed)"
+                              ? "（多路复用）"
                               : ""
                         }`,
                       })),
@@ -1986,15 +1974,15 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 {selectedPdu ? (
                   <div className="mapping-summary">
                     <strong>{selectedPdu.name}</strong>
-                    <span>{selectedPdu.length} bytes</span>
+                    <span>{selectedPdu.length} 字节</span>
                     <span>
                       {selectedPduSenders.length === 0
-                        ? "no sender"
+                        ? "无发送方"
                         : selectedPduSenders
                             .map(
                               (id) =>
                                 snapshot.comm.ecus.find((ecu) => ecu.id === id)?.name ??
-                                "sender missing",
+                                "发送方缺失",
                             )
                             .join(", ")}
                     </span>
@@ -2007,21 +1995,21 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                                 (item) => item.id === mapping.pdu,
                               )?.signals.length ?? 0),
                             0,
-                          )} signals`
-                        : `${selectedPdu.signals.length} signals`}
+                          )} 个信号`
+                        : `${selectedPdu.signals.length} 个信号`}
                     </span>
                   </div>
                 ) : (
                   <span className="inline-note">
-                    A CAN frame carries one PDU. On CAN FD, a ContainerIPdu can gather
-                    several signal PDUs in that frame.
+                    一个 CAN 帧承载一个 PDU。在 CAN FD 上，ContainerIPdu 可在该帧中汇集
+                    多个信号 PDU。
                   </span>
                 )}
               </div>
               {framePduId !== "" && (
                 <>
                   <label className="field">
-                    <span>PDU start (bit)</span>
+                    <span>PDU 起始位置（位）</span>
                     <input
                       type="number"
                       min="0"
@@ -2033,7 +2021,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     />
                   </label>
                   <label className="field">
-                    <span>PDU byte order</span>
+                    <span>PDU 字节序</span>
                     <select
                       value={pduByteOrder}
                       onChange={(event) =>
@@ -2043,24 +2031,24 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       }
                     >
                       <option value="LeastSignificantFirst">
-                        Intel / little endian
+                        Intel / 小端
                       </option>
                       <option value="MostSignificantFirst">
-                        Motorola / big endian
+                        Motorola / 大端
                       </option>
                     </select>
                   </label>
                   <p className="hint span-2">
-                    PDU-TO-FRAME-MAPPING places the PDU at a byte-aligned bit
-                    position and states its packing byte order.
+                    PDU-TO-FRAME-MAPPING 把 PDU 放在按字节对齐的位位置上，并声明其打包
+                    字节序。
                   </p>
                 </>
               )}
               </div>
               <div className="frame-column frame-relations">
-                <h3 className="frame-section-title">Sender / Receiver</h3>
+                <h3 className="frame-section-title">发送方/接收方</h3>
               <div className="field sender-field">
-                <span>Frame senders</span>
+                <span>帧发送方</span>
                 <Checklist
                   options={snapshot.comm.ecus.map((ecu) => ({ id: ecu.id, label: ecu.name }))}
                   selected={frameSenders}
@@ -2068,17 +2056,17 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     setFrameSenders(ids);
                     setReceivers((current) => current.filter((id) => !ids.includes(id)));
                   }}
-                  placeholder="Select ECUs…"
-                  empty="Add ECUs to the matrix first."
+                  placeholder="选择 ECU…"
+                  empty="请先向矩阵添加 ECU。"
                 />
               </div>
               {framePduId !== "" && (
                 <>
                   <div className="field span-2 sender-relations">
-                    <span>Sender / Receiver Relations</span>
+                    <span>发送方/接收方关系</span>
                     <div className="relation-grid">
                       <div className="relation-list">
-                        <span className="relation-label">ECUs</span>
+                        <span className="relation-label">ECU</span>
                         <select
                           multiple
                           size={4}
@@ -2100,7 +2088,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         <button
                           type="button"
                           disabled={leftPick === ""}
-                          title="Add receiver"
+                          title="添加接收方"
                           onClick={() => {
                             if (leftPick === "") return;
                             const id = Number(leftPick);
@@ -2115,7 +2103,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         <button
                           type="button"
                           disabled={rightPick === ""}
-                          title="Remove receiver"
+                          title="移除接收方"
                           onClick={() => {
                             if (rightPick === "") return;
                             const id = Number(rightPick);
@@ -2129,7 +2117,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                         </button>
                       </div>
                       <div className="relation-list">
-                        <span className="relation-label">Receiver(s)</span>
+                        <span className="relation-label">接收方</span>
                         <select
                           multiple
                           size={4}
@@ -2154,7 +2142,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               )}
               {framePduId === "" && (
                 <p className="hint">
-                  Choose a PDU on the left to edit its sender and receivers.
+                  在左侧选择一个 PDU 以编辑其发送方和接收方。
                 </p>
               )}
               </div>
@@ -2165,7 +2153,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
           {kind === "Network" && (
             <>
               <label className="field span-2">
-                <span>Medium</span>
+                <span>介质</span>
                 <select
                   value={medium}
                   onChange={(event) => {
@@ -2188,7 +2176,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 </select>
               </label>
               <label className="field span-2">
-                <span>{ethernetMedium ? "Link speed" : "Nominal bit rate"}</span>
+                <span>{ethernetMedium ? "链路速率" : "标称比特率"}</span>
                 <select
                   value={rateValue}
                   onChange={(event) => {
@@ -2221,19 +2209,19 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     }
                   }}
                 >
-                  <option value="none">Not specified</option>
+                  <option value="none">未指定</option>
                   {rates.map((rate) => (
                     <option value={rate} key={rate}>
                       {formatBitRate(rate)}
                     </option>
                   ))}
-                  <option value="custom-rate">Custom bit rate…</option>
-                  <option value="raw">Advanced: raw cluster text</option>
+                  <option value="custom-rate">自定义比特率…</option>
+                  <option value="raw">高级：原始簇文本</option>
                 </select>
               </label>
               {clusterMode === "baud" && !rates.includes(Number(baud)) && (
                 <label className="field span-2">
-                  <span>Custom bit rate (bit/s)</span>
+                  <span>自定义比特率（bit/s）</span>
                   <input
                     type="number"
                     min="1"
@@ -2247,7 +2235,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               )}
               {clusterMode === "custom" && (
                 <label className="field span-2">
-                  <span>Raw cluster text</span>
+                  <span>原始簇文本</span>
                   <input
                     value={rawCluster}
                     placeholder={ethernetMedium ? "Ethernet, 100000000 bit/s" : "CAN, 500000 bit/s"}
@@ -2259,7 +2247,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               )}
               {ethernetMedium && (
                 <label className="field span-2">
-                  <span>Physical layer</span>
+                  <span>物理层</span>
                   <select
                     value={physicalLayer}
                     onChange={(event) => {
@@ -2278,7 +2266,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       }
                     }}
                   >
-                    <option value="">Auto from link speed</option>
+                    <option value="">按链路速率自动</option>
                     {ETHERNET_PHYSICAL_LAYERS.map((layer) => (
                       <option value={layer.value} key={layer.value}>
                         {layer.label}
@@ -2286,26 +2274,24 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     ))}
                   </select>
                   <span className="inline-note">
-                    Written as CouplingPort.physicalLayerType; it determines the
-                    link speed on each Ethernet ECU.
+                    写为 CouplingPort.physicalLayerType；它决定每个以太网 ECU 的链路速率。
                   </span>
                 </label>
               )}
               {ethernetMedium && (
                 <label className="field span-2">
-                  <span>VLAN IDs</span>
+                  <span>VLAN ID</span>
                   <input
                     value={vlanIds}
-                    placeholder="100, 200 (empty = untagged)"
+                    placeholder="100, 200（留空为不打标签）"
                     onInput={(event) =>
                       setVlanIds((event.currentTarget as HTMLInputElement).value)
                     }
                   />
                   <span className="inline-note">
-                    Comma-separated IEEE 802.1Q VLAN identifiers; each configured
-                    VLAN is written as its own Ethernet physical channel. Membership
-                    and default VLAN are chosen per ECU in the ECU editor; new VLANs
-                    are added to existing members. Leave empty for an untagged channel.
+                    以逗号分隔的 IEEE 802.1Q VLAN 标识；每个配置的 VLAN 写为独立的以太网
+                    物理通道。成员关系和默认 VLAN 在 ECU 编辑器中按 ECU 选择；新 VLAN
+                    会加入现有成员。留空表示不打标签的通道。
                   </span>
                 </label>
               )}
@@ -2318,12 +2304,12 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                       setCanFd((event.currentTarget as HTMLInputElement).checked)
                     }
                   />
-                  Supports CAN FD
+                  支持 CAN FD
                 </label>
               )}
               {!ethernetMedium && canFd && (
                 <label className="field span-2">
-                  <span>CAN FD data bit rate</span>
+                  <span>CAN FD 数据段比特率</span>
                   <select
                     value={dataRate}
                     onChange={(event) =>
@@ -2342,18 +2328,18 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 </label>
               )}
               <div className="field span-2">
-                <span>Bit rates</span>
+                <span>比特率</span>
                 <div className="preview-line">{clusterReadable || "—"}</div>
                 <span className="inline-note">
                   {ethernetMedium
-                    ? "The writer expects Ethernet, <link speed> bit/s."
+                    ? "写入器期望格式为 Ethernet, <link speed> bit/s。"
                     : canFd
-                      ? "CAN FD keeps the nominal bit rate and adds a separate data-phase bit rate."
-                      : "The writer expects CAN, <nominal bit rate> bit/s."}
+                      ? "CAN FD 保留标称比特率，并增加独立的数据段比特率。"
+                      : "写入器期望格式为 CAN, <nominal bit rate> bit/s。"}
                 </span>
               </div>
               <div className="field span-2">
-                <span>ECUs</span>
+                <span>ECU</span>
                 <Checklist
                   options={snapshot.comm.ecus.map((ecu) => ({
                     id: ecu.id,
@@ -2361,14 +2347,14 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }))}
                   selected={networkEcus}
                   onChange={setNetworkEcus}
-                  placeholder="Select ECUs…"
-                  empty="No ECUs in the matrix."
+                  placeholder="选择 ECU…"
+                  empty="矩阵中没有 ECU。"
                   summary={(selected, options) =>
                     selected.length === 0
-                      ? "No ECUs"
+                      ? "未选择 ECU"
                       : selected.length === options.length
-                        ? `All ${options.length} ECUs`
-                        : `${selected.length} of ${options.length} ECUs`
+                        ? `全部 ${options.length} 个 ECU`
+                        : `已选 ${selected.length}/${options.length} 个 ECU`
                   }
                 />
               </div>
@@ -2378,7 +2364,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
           {kind === "SignalGroup" && (
             <>
               <div className="field span-2">
-                <span>Members</span>
+                <span>成员</span>
                 <Checklist
                   options={snapshot.comm.signals.map((item) => ({
                     id: item.id,
@@ -2386,25 +2372,25 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   }))}
                   selected={members}
                   onChange={setMembers}
-                  placeholder="Select signals…"
-                  empty="No signals in the matrix."
+                  placeholder="选择信号…"
+                  empty="矩阵中没有信号。"
                   summary={(selected, options) =>
                     selected.length === 0
-                      ? "Select signals…"
-                      : `${selected.length} of ${options.length} signals`
+                      ? "选择信号…"
+                      : `已选 ${selected.length}/${options.length} 个信号`
                   }
                 />
               </div>
               <div className="field span-2">
-                <span>Senders</span>
+                <span>发送方</span>
                 <Checklist
                   options={snapshot.comm.ecus
                     .filter((ecu) => groupAllowedSenderIds.has(ecu.id))
                     .map((ecu) => ({ id: ecu.id, label: ecu.name }))}
                   selected={groupSenders}
                   onChange={setGroupSenders}
-                  placeholder="Select ECUs…"
-                  empty="Select members whose PDUs have senders first."
+                  placeholder="选择 ECU…"
+                  empty="请先选择其 PDU 已有发送方的成员。"
                 />
               </div>
             </>
@@ -2415,10 +2401,10 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
 
         <div className="modal-actions">
           <button type="button" onClick={onClose}>
-            Cancel
+            取消
           </button>
           <button type="submit" className="primary" disabled={saving}>
-            {saving ? "Saving…" : editKey == null ? `Create ${label}` : "Save changes"}
+            {saving ? "保存中…" : editKey == null ? `新建${label}` : "保存修改"}
           </button>
         </div>
       </form>

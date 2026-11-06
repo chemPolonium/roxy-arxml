@@ -25,8 +25,8 @@ export function Checklist({
   selected,
   onChange,
   disabled,
-  placeholder = "Select…",
-  empty = "Nothing to choose.",
+  placeholder = "请选择…",
+  empty = "没有可选项。",
   summary,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -107,7 +107,7 @@ export function Checklist({
             <input
               className="search-select-input"
               value={query}
-              placeholder="Filter by name…"
+              placeholder="按名称筛选…"
               autoFocus
               onInput={(event) =>
                 setQuery((event.currentTarget as HTMLInputElement).value)
@@ -135,7 +135,7 @@ export function Checklist({
             </label>
           ))}
           {shown.length === 0 && (
-            <span className="search-select-empty">No match.</span>
+            <span className="search-select-empty">无匹配项。</span>
           )}
         </div>
       )}

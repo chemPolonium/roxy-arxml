@@ -10,11 +10,11 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use super::{
     AppState, CatalogId, CompuMethodEdit, CreateRequest, CreateResponse, DataTypeEdit, DbcRequest,
-    DescriptionEdit, ElementEdit, ExportEcusRequest, FileResponse, IdRequest, ImportRequest,
-    InspectRequest, InspectResponse, InterfaceDiffRequest, InterfaceEdit, MergeRequest,
-    ObjectRequest, PlanResponse, RenameRequest, RoutingGroupName, RoutingGroupRename,
-    RuleOptionsResponse, RuleSection, RulesRequest, ScopeRequest, Snapshot, TypeIdsRequest,
-    TypeNameRequest, UnitEdit, UpdateRequest,
+    DescriptionEdit, EcuDbcRequest, EcuScopeRequest, ElementEdit, ExportEcusRequest, FileResponse,
+    IdRequest, ImportRequest, InspectRequest, InspectResponse, InterfaceDiffRequest, InterfaceEdit,
+    MergeRequest, ObjectRequest, PlanResponse, RenameRequest, RoutingGroupName, RoutingGroupRename,
+    RuleOptionsResponse, RuleSection, RulesRequest, ScopeRequest, Snapshot, SwcDiffRequest,
+    TypeIdsRequest, TypeNameRequest, UnitEdit, UpdateRequest,
 };
 use crate::model::{
     CompuMethod, CompuMethodId, Diagnostic, EcuId, Phase, Project, Severity, SourceDocument, Stage,
@@ -498,7 +498,7 @@ pub async fn export_plan(State(state): State<AppState>) -> Json<PlanResponse> {
     let project = state.project.read().await;
     let plan = model::plan_export(&project);
     let summary = format!(
-        "{} interfaces · {} data elements · {} data types · {} data type mappings · {} excluded · {} blocking",
+        "{} 个接口 · {} 个数据元素 · {} 个数据类型 · {} 个数据类型映射 · 排除 {} · 阻断 {}",
         plan.interfaces.len(),
         plan.elements.len(),
         plan.types.len(),
@@ -550,6 +550,16 @@ pub async fn compare_interfaces(
 ) -> ApiResult<Json<crate::arxml::interface_diff::InterfaceDiff>> {
     let project = state.project.read().await;
     crate::arxml::interface_diff::compare(&request.text, &project, &request.file_name)
+        .map(Json)
+        .map_err(ApiError::bad)
+}
+
+pub async fn compare_swc(
+    State(state): State<AppState>,
+    Json(request): Json<SwcDiffRequest>,
+) -> ApiResult<Json<crate::arxml::swc_diff::SwcDiff>> {
+    let project = state.project.read().await;
+    crate::arxml::swc_diff::compare(&request.text, &project, &request.file_name)
         .map(Json)
         .map_err(ApiError::bad)
 }
@@ -636,6 +646,95 @@ pub async fn save_matrix_scope(
     let before = project.clone();
     let scoped = crate::scope::for_networks(&project, &networks);
     let filename = matrix_write::default_name(&format!("{}_Scoped", scoped.name));
+    let (content, mut report) = matrix_write::arxml(&scoped);
+    if !content.is_empty() {
+        report.path = Some(filename.clone());
+        project.touch();
+    }
+    project.matrix_report = Some(report.clone());
+    state.remember(before).await;
+    Ok(Json(FileResponse {
+        filename,
+        content,
+        report,
+    }))
+}
+
+pub async fn export_dbc_ecu(
+    State(state): State<AppState>,
+    Json(request): Json<EcuDbcRequest>,
+) -> ApiResult<Json<FileResponse<crate::dbc_export::DbcReport>>> {
+    let project = state.project.read().await;
+    let ecu = EcuId(request.ecu);
+    if project.comm.ecu(ecu).is_none() {
+        return Err(ApiError::bad(format!(
+            "ECU #{} is not in the matrix.",
+            request.ecu
+        )));
+    }
+    let scoped = crate::scope::for_ecu(&project, ecu);
+    let requested = request.network.map(crate::model::NetworkId);
+    let network = requested
+        .filter(|network| {
+            scoped
+                .comm
+                .network(*network)
+                .is_some_and(|network| network.medium.eq_ignore_ascii_case("CAN"))
+        })
+        .or_else(|| {
+            scoped
+                .comm
+                .networks
+                .iter()
+                .find(|network| network.medium.eq_ignore_ascii_case("CAN"))
+                .map(|network| network.id)
+        })
+        .ok_or_else(|| ApiError::bad("The ECU has no CAN/CAN FD network to export."))?;
+    let (content, report) = crate::dbc_export::dbc(&scoped, Some(network));
+    let name = scoped
+        .comm
+        .network(network)
+        .map(|network| network.name.clone())
+        .unwrap_or_else(|| "CAN".into());
+    let filename = crate::dbc_export::default_name(
+        &format!(
+            "{}_{}",
+            scoped.name,
+            project
+                .comm
+                .ecu(ecu)
+                .map(|ecu| ecu.name.as_str())
+                .unwrap_or("ECU")
+        ),
+        &name,
+    );
+    Ok(Json(FileResponse {
+        filename,
+        content,
+        report,
+    }))
+}
+
+pub async fn save_matrix_ecu(
+    State(state): State<AppState>,
+    Json(request): Json<EcuScopeRequest>,
+) -> ApiResult<Json<FileResponse<matrix_write::MatrixReport>>> {
+    let mut project = state.project.write().await;
+    let ecu = EcuId(request.ecu);
+    if project.comm.ecu(ecu).is_none() {
+        return Err(ApiError::bad(format!(
+            "ECU #{} is not in the matrix.",
+            request.ecu
+        )));
+    }
+    let before = project.clone();
+    let scoped = crate::scope::for_ecu(&project, ecu);
+    let ecu_name = project
+        .comm
+        .ecu(ecu)
+        .map(|ecu| ecu.name.clone())
+        .unwrap_or_default();
+    let filename = matrix_write::default_name(&format!("{}_{}_Extract", scoped.name, ecu_name));
     let (content, mut report) = matrix_write::arxml(&scoped);
     if !content.is_empty() {
         report.path = Some(filename.clone());

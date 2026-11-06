@@ -1278,9 +1278,9 @@ pub fn import_note(file: Option<&str>) -> Diagnostic {
     let mut note = Diagnostic::new(
         Severity::Info,
         "RXA-1000",
-        format!("{file} was loaded as the built-in sample model, not parsed as ARXML."),
+        format!("{file} 作为内置示例模型载入，不是解析的 ARXML。"),
         Phase::Import,
     );
-    note.suggested_action = Some("Use Import ARXML to work on a real matrix.".into());
+    note.suggested_action = Some("请使用“导入 ARXML”处理真实矩阵。".into());
     note
 }

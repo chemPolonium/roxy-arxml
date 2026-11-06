@@ -1096,6 +1096,92 @@ fn someip_methods_become_client_server_interfaces() {
     assert_eq!(export::check_references(&text), Vec::<String>::new());
 }
 
+/// SOME/IP operation and argument names are AUTOSAR short names too: spaces and
+/// non-ASCII text are sanitized, and collisions inside one interface are
+/// suffixed instead of producing two identical operations.
+#[test]
+fn someip_operation_and_argument_names_are_made_valid_and_unique() {
+    let mut project = generated();
+    let camera = project
+        .comm
+        .someip_services
+        .iter_mut()
+        .find(|service| service.name == "CameraService")
+        .expect("CameraService");
+    camera.methods[0].name = "Get Camera Status".into();
+    camera.methods[0].arguments[0].name = "Object Count".into();
+    let duplicate = camera.methods[0].clone();
+    camera.methods.push(duplicate);
+    let duplicate_argument = camera.methods[0].arguments[0].clone();
+    camera.methods[0].arguments.push(duplicate_argument);
+
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(text.contains("<SHORT-NAME>GetCameraStatus</SHORT-NAME>"));
+    assert!(text.contains("<SHORT-NAME>GetCameraStatus2</SHORT-NAME>"));
+    assert!(text.contains("<SHORT-NAME>ObjectCount</SHORT-NAME>"));
+    assert!(text.contains("<SHORT-NAME>ObjectCount2</SHORT-NAME>"));
+    assert!(!text.contains("<SHORT-NAME>Get Camera Status</SHORT-NAME>"));
+    assert!(
+        report
+            .lines
+            .iter()
+            .filter(|line| line.code == "RXA-3210")
+            .count()
+            >= 4,
+        "the report names every rewritten operation and argument"
+    );
+    assert_eq!(export::check_references(&text), Vec::<String>::new());
+}
+
+/// A Client-Server operation cannot be written with an argument that has no
+/// generated data element; the export stops instead of silently dropping it.
+#[test]
+fn a_someip_argument_without_a_generated_element_blocks_the_export() {
+    let mut project = generated();
+    let camera = project
+        .comm
+        .someip_services
+        .iter_mut()
+        .find(|service| service.name == "CameraService")
+        .expect("CameraService");
+    camera.methods[0].arguments[0].signal = None;
+
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(text.is_empty());
+    assert!(report.blocked(), "{}", report.headline());
+    assert!(
+        report.lines.iter().any(|line| {
+            line.code == "RXA-3213"
+                && line.reason.contains("no I-Signal")
+                && line.subject.contains("GetCameraStatus")
+        }),
+        "the report names the argument and the missing signal"
+    );
+}
+
+/// A service that only has field accessors still produces its getter/setter
+/// operations; it is not mistaken for an empty service.
+#[test]
+fn a_service_with_only_field_accessors_exports_operations() {
+    let mut project = generated();
+    let camera = project
+        .comm
+        .someip_services
+        .iter_mut()
+        .find(|service| service.name == "CameraService")
+        .expect("CameraService");
+    camera.methods.clear();
+
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(text.contains("<SHORT-NAME>GetObjectCount</SHORT-NAME>"));
+    assert!(text.contains("<SHORT-NAME>SetObjectCount</SHORT-NAME>"));
+}
+
 /// Provider and consumer ECUs get Client-Server service ports beside their
 /// Sender-Receiver ports.
 #[test]
@@ -1125,4 +1211,24 @@ fn service_ports_follow_provider_and_consumer_ecus() {
         .expect("EngineControl");
     assert_eq!(engine.required_services[0].name, "VehicleSpeedService");
     assert_eq!(engine.required_services[0].event_groups, vec![2]);
+}
+
+/// A signal's initial value is carried by its interface data element.
+#[test]
+fn a_data_element_carries_its_initial_value() {
+    let mut project = generated();
+    if let Some(element) = project
+        .model
+        .elements
+        .iter_mut()
+        .find(|element| element.source_signal.is_some() && element.name == "EngineSpeed")
+    {
+        element.init_value = Some(1.5);
+    }
+    let plan = model::plan_export(&project);
+    let (text, report) = export::arxml(&project, &plan);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(text.contains("<INIT-VALUE>"));
+    assert!(text.contains("<VALUE>1.5</VALUE>"));
+    assert_eq!(export::check_references(&text), Vec::<String>::new());
 }

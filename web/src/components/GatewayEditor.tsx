@@ -136,19 +136,19 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
     event.preventDefault();
     setError(null);
     if (gateway === "" || sourceNetwork === "" || targetNetwork === "") {
-      setError("Choose the gateway ECU and both networks.");
+      setError("请选择网关 ECU 和两个网络。");
       return;
     }
     if (sourceNetwork === targetNetwork) {
-      setError("Source and target network must be different.");
+      setError("源网络和目标网络必须不同。");
       return;
     }
     if (sourcePdu === "" || targetPdu === "") {
-      setError("Choose a PDU that reaches each network.");
+      setError("请选择能到达各网络的 PDU。");
       return;
     }
     if (sourcePdu === targetPdu) {
-      setError("Source and target PDU must be different.");
+      setError("源 PDU 和目标 PDU 必须不同。");
       return;
     }
     const edit: GatewayEdit = {
@@ -173,7 +173,7 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
 
   const remove = async () => {
     if (id == null) return;
-    if (!window.confirm("Delete this gateway route?")) return;
+    if (!window.confirm("删除此网关路由？")) return;
     setSaving(true);
     try {
       const next = await api.deleteGateway(id);
@@ -195,20 +195,20 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
     >
       <form className="modal" onSubmit={(event) => void submit(event)}>
         <div className="modal-head">
-          <h2>{id == null ? "New" : "Edit"} gateway route</h2>
+          <h2>{id == null ? "新建" : "编辑"}网关路由</h2>
           <button type="button" className="link" onClick={onClose}>
-            close
+            关闭
           </button>
         </div>
 
         <div className="form-grid">
           <label className="field span-2">
-            <span>Gateway ECU</span>
+            <span>网关 ECU</span>
             <select
               value={gateway}
               onChange={(event) => setGateway(event.currentTarget.value)}
             >
-              <option value="">(choose an ECU on both networks)</option>
+              <option value="">（选择同时连接两个网络的 ECU）</option>
               {gatewayOptions.map((ecu) => (
                 <option value={ecu.id} key={ecu.id}>
                   {ecu.name}
@@ -217,18 +217,18 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
             </select>
             {gatewayOptions.length === 0 && (
               <span className="inline-note">
-                No ECU is attached to both selected networks.
+                没有 ECU 同时连接到所选的两个网络。
               </span>
             )}
           </label>
 
           <label className="field">
-            <span>Source network</span>
+            <span>源网络</span>
             <select
               value={sourceNetwork}
               onChange={(event) => changeSourceNetwork(event.currentTarget.value)}
             >
-              <option value="">(choose network)</option>
+              <option value="">（选择网络）</option>
               {snapshot.comm.networks.map((network) => (
                 <option value={network.id} key={network.id}>
                   {network.name}
@@ -237,12 +237,12 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
             </select>
           </label>
           <label className="field">
-            <span>Source PDU</span>
+            <span>源 PDU</span>
             <select
               value={sourcePdu}
               onChange={(event) => setSourcePdu(event.currentTarget.value)}
             >
-              <option value="">(choose a PDU)</option>
+              <option value="">（选择 PDU）</option>
               {sourceOptions.map((pdu) => (
                 <option value={pdu.id} key={pdu.id}>
                   {pdu.name}
@@ -251,18 +251,18 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
             </select>
             {sourceOptions.length === 0 && (
               <span className="inline-note">
-                No PDU reaches this network through a frame or SoAd bundle.
+                没有 PDU 通过帧或 SoAd 连接束到达此网络。
               </span>
             )}
           </label>
 
           <label className="field">
-            <span>Target network</span>
+            <span>目标网络</span>
             <select
               value={targetNetwork}
               onChange={(event) => changeTargetNetwork(event.currentTarget.value)}
             >
-              <option value="">(choose network)</option>
+              <option value="">（选择网络）</option>
               {snapshot.comm.networks
                 .filter((network) => String(network.id) !== sourceNetwork)
                 .map((network) => (
@@ -273,12 +273,12 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
             </select>
           </label>
           <label className="field">
-            <span>Target PDU</span>
+            <span>目标 PDU</span>
             <select
               value={targetPdu}
               onChange={(event) => setTargetPdu(event.currentTarget.value)}
             >
-              <option value="">(choose a PDU)</option>
+              <option value="">（选择 PDU）</option>
               {targetOptions.map((pdu) => (
                 <option value={pdu.id} key={pdu.id}>
                   {pdu.name}
@@ -287,7 +287,7 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
             </select>
             {targetOptions.length === 0 && (
               <span className="inline-note">
-                No PDU reaches this network through a frame or SoAd bundle.
+                没有 PDU 通过帧或 SoAd 连接束到达此网络。
               </span>
             )}
           </label>
@@ -304,14 +304,14 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
               onClick={() => void remove()}
               disabled={saving}
             >
-              Delete
+              删除
             </button>
           )}
           <button type="button" onClick={onClose}>
-            Cancel
+            取消
           </button>
           <button type="submit" className="primary" disabled={saving}>
-            {saving ? "Saving…" : id == null ? "Create route" : "Save changes"}
+            {saving ? "保存中…" : id == null ? "创建路由" : "保存修改"}
           </button>
         </div>
       </form>

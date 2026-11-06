@@ -40,18 +40,18 @@ import {
 } from "./pages";
 
 const STAGE_LABEL: Record<Snapshot["stage"], string> = {
-  Empty: "Nothing imported",
-  Imported: "Matrix imported",
-  Generated: "Interfaces generated",
-  Validated: "Validated",
-  Exported: "Exported",
+  Empty: "尚未导入",
+  Imported: "已导入矩阵",
+  Generated: "已生成接口",
+  Validated: "已校验",
+  Exported: "已导出",
 };
 
 const SCOPE_NOUN: Partial<Record<PageId, string>> = {
-  frames: "frames",
-  pdus: "PDUs",
-  groups: "signal groups",
-  signals: "signals",
+  frames: "帧",
+  pdus: "PDU",
+  groups: "信号组",
+  signals: "信号",
 };
 
 type PanelAxis = "left" | "right" | "bottom";
@@ -522,7 +522,51 @@ export function App() {
         setError(
           blocked
             ? `${blocked.code} ${blocked.reason}`
-            : file.report.lines[0]?.reason ?? "DBC export produced no file.",
+            : file.report.lines[0]?.reason ?? "DBC 导出未生成文件。",
+        );
+        return;
+      }
+      download(file.filename, file.content, "text/plain;charset=utf-8");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportEcuExtract = async (ecu: number) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const file = await api.saveMatrixEcu(ecu);
+      if (!file.content) {
+        const blocked = file.report.lines.find((line) => line.kind === "Blocked");
+        setError(
+          blocked
+            ? `${blocked.code} ${blocked.reason}`
+            : file.report.lines[0]?.reason ?? "ECU 抽取未生成文件。",
+        );
+        return;
+      }
+      download(file.filename, file.content);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportEcuDbc = async (ecu: number, network: number) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const file = await api.exportDbcEcu(ecu, network);
+      if (!file.content) {
+        const blocked = file.report.lines.find((line) => line.kind === "Blocked");
+        setError(
+          blocked
+            ? `${blocked.code} ${blocked.reason}`
+            : file.report.lines[0]?.reason ?? "ECU DBC 导出未生成文件。",
         );
         return;
       }
@@ -544,7 +588,7 @@ export function App() {
         setError(
           blocked
             ? `${blocked.code} ${blocked.reason}`
-            : file.report.lines[0]?.reason ?? "Scoped matrix export produced no file.",
+            : file.report.lines[0]?.reason ?? "按范围导出矩阵未生成文件。",
         );
         return;
       }
@@ -573,7 +617,7 @@ export function App() {
   };
 
   const saveRename = async (name: string): Promise<string | null> => {
-    if (!renameTarget || !snapshot) return "No object is being renamed.";
+    if (!renameTarget || !snapshot) return "当前没有正在重命名的对象。";
     const taken = <T extends { id: number; name: string }>(items: T[]) =>
       items.some((item) => item.id !== renameTarget.id && item.name === name);
     const comm = snapshot.comm;
@@ -585,7 +629,7 @@ export function App() {
       (renameTarget.kind === "Signal" && taken(comm.signals)) ||
       (renameTarget.kind === "SignalGroup" && taken(comm.groups));
     if (duplicate) {
-      return `${name} is already used by another ${kindLabel(renameTarget.kind)}.`;
+      return `${name} 已被另一个${kindLabel(renameTarget.kind)}使用。`;
     }
     try {
       const next = await api.rename(renameTarget.kind, renameTarget.id, name);
@@ -600,7 +644,7 @@ export function App() {
   const deleteSelected = (key: Key) => {
     if (!snapshot) return;
     const name = nameOf(snapshot, key);
-    if (!window.confirm(`Delete ${name || key.kind}? This removes its dependent objects too.`)) {
+    if (!window.confirm(`删除 ${name || key.kind}？其依赖对象也会一并删除。`)) {
       return;
     }
     void run(
@@ -641,7 +685,7 @@ export function App() {
     }
   };
 
-  const saveMatrixEdit = async (edit: MatrixEdit): Promise<string | null> => {    if (!editor) return "The matrix form is not open.";
+  const saveMatrixEdit = async (edit: MatrixEdit): Promise<string | null> => {    if (!editor) return "矩阵表单未打开。";
     try {
       if (editor.editKey == null) {
         const response = await api.createObject(editor.kind, edit);
@@ -664,7 +708,7 @@ export function App() {
       | (Omit<Unit, "id"> & { id?: number })
       | (Omit<CompuMethod, "id"> & { id?: number }),
   ): Promise<string | null> => {
-    if (!editor) return "The catalog form is not open.";
+    if (!editor) return "目录表单未打开。";
     try {
       const next =
         editor.kind === "Unit"
@@ -690,7 +734,7 @@ export function App() {
   };
 
   if (!snapshot) {
-    return <div className="boot">Connecting to the Roxy backend…</div>;
+    return <div className="boot">正在连接 Roxy 后端…</div>;
   }
 
   const scope: TableScope = {
@@ -702,7 +746,7 @@ export function App() {
   const table = tableFor(snapshot, page, scope);
   const allTable = showScope ? tableFor(snapshot, page, EMPTY_SCOPE) : table;
   const activeScope = scope.network != null || scope.ecu != null;
-  const scopeNoun = SCOPE_NOUN[page] ?? "rows";
+  const scopeNoun = SCOPE_NOUN[page] ?? "行";
   const clearScope = () => {
     setScopeNetwork("");
     setScopeEcu("");
@@ -777,7 +821,7 @@ export function App() {
         copied = false;
       }
       area.remove();
-      if (!copied) setError("Could not copy the name to the clipboard.");
+      if (!copied) setError("无法将名称复制到剪贴板。");
     };
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(text).catch(fallback);
@@ -803,15 +847,15 @@ export function App() {
       isGeneratedKind(key.kind);
     if (editable) {
       items.push({
-        label: "Edit",
+        label: "编辑",
         action: () => setEditor({ kind: key.kind, editKey: key }),
       });
     }
     if (isMatrixKind(key.kind)) {
-      items.push({ label: "Rename", action: () => renameSelected(key) });
+      items.push({ label: "重命名", action: () => renameSelected(key) });
     }
     if (name) {
-      items.push({ label: "Copy name", action: () => copyName(name) });
+      items.push({ label: "复制名称", action: () => copyName(name) });
     }
 
     const navigation: ContextMenuItem[] = [];
@@ -827,10 +871,10 @@ export function App() {
         frame?.pdu == null
           ? null
           : snapshot.comm.pdus.find((item) => item.id === frame.pdu) ?? null;
-      if (pdu) open("Pdu", pdu.id, "Open PDU", pdu.name);
+      if (pdu) open("Pdu", pdu.id, "打开 PDU", pdu.name);
       if (page !== "communication") {
         navigation.push({
-          label: "Open in Communication Matrix",
+          label: "在通信矩阵中打开",
           action: () => {
             setFilter("");
             setPage("communication");
@@ -845,30 +889,30 @@ export function App() {
           pdu.frame == null
             ? null
             : snapshot.comm.frames.find((item) => item.id === pdu.frame) ?? null;
-        if (frame) open("Frame", frame.id, "Open frame", frame.name);
+        if (frame) open("Frame", frame.id, "打开帧", frame.name);
         if (pdu.container != null) {
           const parent = snapshot.comm.pdus.find(
             (item) => item.id === pdu.container,
           );
-          if (parent) open("Pdu", parent.id, "Open container", parent.name);
+          if (parent) open("Pdu", parent.id, "打开容器", parent.name);
         }
         if (pdu.multiplexed_parent != null) {
           const parent = snapshot.comm.pdus.find(
             (item) => item.id === pdu.multiplexed_parent,
           );
-          if (parent) open("Pdu", parent.id, "Open multiplexed PDU", parent.name);
+          if (parent) open("Pdu", parent.id, "打开多路复用 PDU", parent.name);
         }
         if (pdu.secured_parent != null) {
           const parent = snapshot.comm.pdus.find(
             (item) => item.id === pdu.secured_parent,
           );
-          if (parent) open("Pdu", parent.id, "Open secured PDU", parent.name);
+          if (parent) open("Pdu", parent.id, "打开安全 PDU", parent.name);
         }
         if (pdu.secured_payload != null) {
           const payload = snapshot.comm.pdus.find(
             (item) => item.id === pdu.secured_payload,
           );
-          if (payload) open("Pdu", payload.id, "Open payload", payload.name);
+          if (payload) open("Pdu", payload.id, "打开载荷", payload.name);
         }
         const signalPdu =
           pdu.kind === "Signal"
@@ -879,7 +923,7 @@ export function App() {
               : null;
         if (signalPdu && signalPdu.signals.length > 0) {
           navigation.push({
-            label: "Show signals",
+            label: "显示信号",
             hint: signalPdu.name,
             action: () => showFiltered("signals", signalPdu.name),
           });
@@ -889,28 +933,28 @@ export function App() {
       const signal = snapshot.comm.signals.find((item) => item.id === key.id);
       if (signal) {
         const pdu = snapshot.comm.pdus.find((item) => item.id === signal.pdu);
-        if (pdu) open("Pdu", pdu.id, "Open PDU", pdu.name);
+        if (pdu) open("Pdu", pdu.id, "打开 PDU", pdu.name);
         const element = snapshot.model.elements.find(
           (item) => item.source_signal === key.id,
         );
-        if (element) open("DataElement", element.id, "Open data element", element.name);
+        if (element) open("DataElement", element.id, "打开数据元素", element.name);
       }
     } else if (key.kind === "Network") {
       const network = snapshot.comm.networks.find((item) => item.id === key.id);
       if (network) {
         navigation.push(
           {
-            label: "Show frames on this network",
+            label: "显示此网络上的帧",
             hint: network.name,
             action: () => filterByNetwork(network.id, "frames"),
           },
           {
-            label: "Show PDUs on this network",
+            label: "显示此网络上的 PDU",
             hint: network.name,
             action: () => filterByNetwork(network.id, "pdus"),
           },
           {
-            label: "Show ECUs on this network",
+            label: "显示此网络上的 ECU",
             action: () => {
               clearScope();
               setPage("ecus");
@@ -925,27 +969,27 @@ export function App() {
       if (ecu) {
         navigation.push(
           {
-            label: "Show sent frames",
+            label: "显示发送的帧",
             hint: ecu.name,
             action: () => filterByEcu(ecu.id, "sent", "frames"),
           },
           {
-            label: "Show received frames",
+            label: "显示接收的帧",
             hint: ecu.name,
             action: () => filterByEcu(ecu.id, "received", "frames"),
           },
           {
-            label: "Show sent signals",
+            label: "显示发送的信号",
             hint: ecu.name,
             action: () => filterByEcu(ecu.id, "sent", "signals"),
           },
           {
-            label: "Show received signals",
+            label: "显示接收的信号",
             hint: ecu.name,
             action: () => filterByEcu(ecu.id, "received", "signals"),
           },
           {
-            label: "Show its networks",
+            label: "显示所属网络",
             action: () => {
               clearScope();
               setPage("networks");
@@ -961,7 +1005,7 @@ export function App() {
       );
       if (interfaceItem) {
         navigation.push({
-          label: "Show data elements",
+          label: "显示数据元素",
           hint: interfaceItem.name,
           action: () => showFiltered("elements", interfaceItem.name),
         });
@@ -973,26 +1017,26 @@ export function App() {
           const signal = snapshot.comm.signals.find(
             (item) => item.id === element.source_signal,
           );
-          if (signal) open("Signal", signal.id, "Open source signal", signal.name);
+          if (signal) open("Signal", signal.id, "打开源信号", signal.name);
         }
         if (element.data_type != null) {
           const type = snapshot.model.types.find(
             (item) => item.id === element.data_type,
           );
-          if (type) open("DataType", type.id, "Open data type", type.name);
+          if (type) open("DataType", type.id, "打开数据类型", type.name);
         }
         const interfaceItem = snapshot.model.interfaces.find(
           (item) => item.id === element.interface_id,
         );
         if (interfaceItem) {
-          open("Interface", interfaceItem.id, "Open interface", interfaceItem.name);
+          open("Interface", interfaceItem.id, "打开接口", interfaceItem.name);
         }
       }
     } else if (key.kind === "DataType") {
       const type = snapshot.model.types.find((item) => item.id === key.id);
       if (type) {
         navigation.push({
-          label: "Show data elements using it",
+          label: "显示使用它的数据元素",
           hint: type.name,
           action: () => showFiltered("elements", type.name),
         });
@@ -1001,7 +1045,7 @@ export function App() {
       const unit = snapshot.comm.units.find((item) => item.id === key.id);
       if (unit?.display_name) {
         navigation.push({
-          label: "Show signals using this unit",
+          label: "显示使用此单位的信号",
           hint: unit.display_name,
           action: () => showFiltered("signals", unit.display_name),
         });
@@ -1010,7 +1054,7 @@ export function App() {
       const base = snapshot.comm.base_types.find((item) => item.id === key.id);
       if (base) {
         navigation.push({
-          label: "Show signals using this type",
+          label: "显示使用此类型的信号",
           hint: base.name,
           action: () => showFiltered("signals", base.name),
         });
@@ -1022,7 +1066,7 @@ export function App() {
     });
     if (isMatrixKind(key.kind) || isCatalogKind(key.kind)) {
       items.push({
-        label: "Delete",
+        label: "删除",
         danger: true,
         separated: true,
         action: () => deleteSelected(key),
@@ -1041,16 +1085,16 @@ export function App() {
   const sourceCount = snapshot.source_file?.split(" + ").length ?? 0;
   const sourceLabel =
     sourceCount > 1
-      ? `${sourceCount} source files`
+      ? `${sourceCount} 个源文件`
       : snapshot.source_file ?? "";
   const canAppend = snapshot.counts.signals > 0 && !snapshot.mock && !sourceIsDbc;
   const appendTitle = sourceIsDbc
-    ? "A DBC is one self-contained matrix; import ARXML extracts instead."
+    ? "DBC 是单一的自包含矩阵，请改为导入 ARXML 抽取文件。"
     : snapshot.mock
-      ? "Import a real matrix before adding ARXML files."
+      ? "请先导入真实矩阵，再追加 ARXML 文件。"
       : snapshot.counts.signals === 0
-        ? "Import a matrix first."
-        : "Add more ARXML files to the current matrix.";
+        ? "请先导入矩阵。"
+        : "向当前矩阵追加更多 ARXML 文件。";
 
   return (
     <div className="app">
@@ -1058,28 +1102,28 @@ export function App() {
         <div className="brand">
           <span className="logo">R</span>
           <div>
-            <h1>{snapshot.name || "Untitled project"}</h1>
+            <h1>{snapshot.name || "未命名项目"}</h1>
             <div className="subtle" title={snapshot.source_file ?? undefined}>
               {STAGE_LABEL[snapshot.stage]}
               {sourceLabel ? ` · ${sourceLabel}` : ""}
-              {snapshot.mock ? " · sample model" : ""}
+              {snapshot.mock ? " · 示例模型" : ""}
             </div>
           </div>
         </div>
         <div className="actions">
           <button
             disabled={busy || !snapshot.can_undo}
-            title="Undo (Ctrl+Z)"
+            title="撤销（Ctrl+Z）"
             onClick={() => void undo()}
           >
-            Undo
+            撤销
           </button>
           <button
             disabled={busy || !snapshot.can_redo}
-            title="Redo (Ctrl+Shift+Z / Ctrl+Y)"
+            title="重做（Ctrl+Shift+Z / Ctrl+Y）"
             onClick={() => void redo()}
           >
-            Redo
+            重做
           </button>
           <input
             ref={fileInput}
@@ -1093,7 +1137,7 @@ export function App() {
             }}
           />
           <button disabled={busy} onClick={() => fileInput.current?.click()}>
-            Import Matrix
+            导入矩阵
           </button>
           <input
             ref={addFileInput}
@@ -1111,7 +1155,7 @@ export function App() {
             title={appendTitle}
             onClick={() => addFileInput.current?.click()}
           >
-            Add ARXML
+            追加 ARXML
           </button>
           <input
             ref={compareFileInput}
@@ -1128,59 +1172,59 @@ export function App() {
             disabled={busy || snapshot.counts.signals === 0}
             title={
               snapshot.counts.signals === 0
-                ? "Import a master matrix first"
-                : "Compare a supplier ARXML or DBC with the master matrix without changing it"
+                ? "请先导入主矩阵"
+                : "将供应商 ARXML 或 DBC 与主矩阵对比，不修改主矩阵"
             }
             onClick={() => compareFileInput.current?.click()}
           >
-            Compare File
+            对比文件
           </button>
           <button disabled={busy} onClick={() => void loadSample()}>
-            Load Sample
+            加载示例
           </button>
           <button
             className="primary"
             disabled={busy || snapshot.counts.signals === 0}
-            title={snapshot.counts.signals === 0 ? "Import a matrix first" : undefined}
+            title={snapshot.counts.signals === 0 ? "请先导入矩阵" : undefined}
             onClick={() => void generateNow()}
           >
-            Generate Interfaces
+            生成接口
           </button>
           <button
             disabled={busy || snapshot.counts.elements === 0 || needsGeneration}
             title={
               needsGeneration
-                ? "Generate interfaces again to include the appended matrix"
+                ? "请重新生成接口以纳入已追加的矩阵"
                 : snapshot.counts.elements === 0
-                  ? "Generate interfaces first"
+                  ? "请先生成接口"
                   : undefined
             }
             onClick={() => void validate()}
           >
-            Validate
+            校验
           </button>
           <button disabled={busy} onClick={() => setPage("rules")}>
-            Rules
+            映射规则
           </button>
           <button
             disabled={busy || snapshot.counts.elements === 0 || needsGeneration}
             title={
               needsGeneration
-                ? "Generate interfaces again to include the appended matrix"
+                ? "请重新生成接口以纳入已追加的矩阵"
                 : snapshot.counts.elements === 0
-                  ? "Generate interfaces first"
+                  ? "请先生成接口"
                   : undefined
             }
             onClick={() => void exportArxml()}
           >
-            Export ARXML
+            导出 ARXML
           </button>
           <button
             disabled={busy || snapshot.counts.signals === 0}
-            title={snapshot.counts.signals === 0 ? "Import a matrix first" : undefined}
+            title={snapshot.counts.signals === 0 ? "请先导入矩阵" : undefined}
             onClick={() => void saveMatrix()}
           >
-            Save Matrix
+            保存矩阵
           </button>
         </div>
       </header>
@@ -1189,7 +1233,7 @@ export function App() {
         <div className="error-bar">
           <span>{error}</span>
           <button className="link" onClick={() => setError(null)}>
-            dismiss
+            关闭
           </button>
         </div>
       )}
@@ -1201,7 +1245,7 @@ export function App() {
         }}
       >
         <nav className="sidebar">
-          <div className="sidebar-title">PAGES</div>
+          <div className="sidebar-title">页面</div>
           {PAGES.map((item) => (
             <button
               key={item.id}
@@ -1215,10 +1259,10 @@ export function App() {
             </button>
           ))}
           <div className="sidebar-summary">
-            <div>{snapshot.counts.signals} signals</div>
-            <div>{snapshot.counts.interfaces} interfaces</div>
-            <div>{snapshot.counts.elements} data elements</div>
-            <div>{snapshot.counts.types} data types</div>
+            <div>{snapshot.counts.signals} 个信号</div>
+            <div>{snapshot.counts.interfaces} 个接口</div>
+            <div>{snapshot.counts.elements} 个数据元素</div>
+            <div>{snapshot.counts.types} 个数据类型</div>
           </div>
         </nav>
 
@@ -1226,7 +1270,7 @@ export function App() {
           className="resize-handle vertical"
           role="separator"
           aria-orientation="vertical"
-          title="Drag to resize the page list; double-click to reset"
+          title="拖动可调整页面列表宽度，双击恢复默认"
           onPointerDown={(event) => startResize("left", event)}
           onDblClick={resetLayout}
         />
@@ -1234,20 +1278,20 @@ export function App() {
         <main className="main">
           <div className="main-head">
             <div>
-              <h2>{pageInfo?.label ?? "Workbench"}</h2>
+              <h2>{pageInfo?.label ?? "工作台"}</h2>
               <span className="subtle">{reportHeadline(snapshot)}</span>
             </div>
             {tablePage && (
               <input
                 className="filter"
-                placeholder="Filter rows…"
+                placeholder="筛选行…"
                 value={filter}
                 onInput={(event) => setFilter((event.currentTarget as HTMLInputElement).value)}
               />
             )}
             {page === "types" && reviewCount > 0 && (
               <button className="primary" disabled={busy} onClick={() => void confirmTypes()}>
-                Confirm {reviewCount} data types
+                确认 {reviewCount} 个数据类型
               </button>
             )}
             {matrixKind && (
@@ -1256,7 +1300,7 @@ export function App() {
                 disabled={busy}
                 onClick={() => setEditor({ kind: matrixKind, editKey: null })}
               >
-                New {kindLabel(matrixKind)}
+                新建 {kindLabel(matrixKind)}
               </button>
             )}
             {catalogKind && (
@@ -1265,16 +1309,16 @@ export function App() {
                 disabled={busy}
                 onClick={() => setEditor({ kind: catalogKind, editKey: null })}
               >
-                New {kindLabel(catalogKind)}
+                新建 {kindLabel(catalogKind)}
               </button>
             )}
           </div>
 
           {showScope && (
             <div className="scope-bar">
-              <span className="scope-title">SCOPE</span>
+              <span className="scope-title">范围</span>
               <label className="scope-field">
-                Network
+                网络
                 <select
                   value={scopeNetwork}
                   className={scopeNetwork === "" ? "" : "active"}
@@ -1282,7 +1326,7 @@ export function App() {
                     setScopeNetwork((event.currentTarget as HTMLSelectElement).value)
                   }
                 >
-                  <option value="">All networks</option>
+                  <option value="">全部网络</option>
                   {snapshot.comm.networks.map((network) => (
                     <option value={network.id} key={network.id}>
                       {network.name}
@@ -1300,7 +1344,7 @@ export function App() {
                     setScopeEcu((event.currentTarget as HTMLSelectElement).value)
                   }
                 >
-                  <option value="">All ECUs</option>
+                  <option value="">全部 ECU</option>
                   {snapshot.comm.ecus.map((ecu) => (
                     <option value={ecu.id} key={ecu.id}>
                       {ecu.name}
@@ -1310,7 +1354,7 @@ export function App() {
               </label>
               {scopeEcu !== "" && (
                 <label className="scope-field">
-                  Direction
+                  方向
                   <select
                     value={scopeDirection}
                     onChange={(event) =>
@@ -1320,9 +1364,9 @@ export function App() {
                       )
                     }
                   >
-                    <option value="either">Sent or received</option>
-                    <option value="sent">Sent</option>
-                    <option value="received">Received</option>
+                    <option value="either">发送或接收</option>
+                    <option value="sent">发送</option>
+                    <option value="received">接收</option>
                   </select>
                 </label>
               )}
@@ -1332,10 +1376,10 @@ export function App() {
                 disabled={!activeScope}
                 onClick={clearScope}
               >
-                Clear
+                清除
               </button>
               <span className="scope-count">
-                {table.rows.length} of {allTable.rows.length} {scopeNoun}
+                {table.rows.length} / {allTable.rows.length} {scopeNoun}
               </span>
             </div>
           )}
@@ -1349,6 +1393,8 @@ export function App() {
                 onExportEcus={(ecus) => void setExportEcus(ecus)}
                 onExportDbc={(network) => void exportDbc(network)}
                 onExportScopedArxml={(networks) => void exportScopedMatrix(networks)}
+                onExportEcuExtract={(ecu) => void exportEcuExtract(ecu)}
+                onExportEcuDbc={(ecu, network) => void exportEcuDbc(ecu, network)}
               />
             ) : page === "communication" ? (
               <CommunicationMatrix
@@ -1379,7 +1425,7 @@ export function App() {
                 onDeleteRoutingGroup={(name) => {
                   if (
                     window.confirm(
-                      `Delete routing group ${name} from every SoAd route?`,
+                      `从所有 SoAd 路由中删除路由组 ${name}？`,
                     )
                   ) {
                     void run(() => api.deleteRoutingGroup(name));
@@ -1398,7 +1444,7 @@ export function App() {
             ) : page === "export" ? (
               <ExportPreview
                 plan={plan?.plan ?? null}
-                summary={plan?.summary ?? "No export plan yet."}
+                summary={plan?.summary ?? "暂无导出计划。"}
                 baseline={plan?.baseline ?? null}
                 busy={busy}
                 onExport={() => void exportArxml()}
@@ -1422,7 +1468,7 @@ export function App() {
           className="resize-handle vertical"
           role="separator"
           aria-orientation="vertical"
-          title="Drag to resize the inspector; double-click to reset"
+          title="拖动可调整属性面板宽度，双击恢复默认"
           onPointerDown={(event) => startResize("right", event)}
           onDblClick={resetLayout}
         />
@@ -1465,7 +1511,7 @@ export function App() {
           report={supplierDiff}
           onClose={() => setSupplierDiff(null)}
           onApply={async (rows) => {
-            if (!supplierFiles) return "The compared file is no longer available.";
+            if (!supplierFiles) return "对比的文件已不可用。";
             try {
               const next = await api.mergeChanges(supplierFiles, rows, false, {
                 added: supplierDiff?.added ?? 0,
@@ -1480,7 +1526,7 @@ export function App() {
             }
           }}
           onAddAll={async () => {
-            if (!supplierFiles) return "The compared file is no longer available.";
+            if (!supplierFiles) return "对比的文件已不可用。";
             try {
               const next = await api.mergeChanges(supplierFiles, [], true, {
                 added: supplierDiff?.added ?? 0,
@@ -1499,9 +1545,9 @@ export function App() {
       {routingGroupRename != null && (
         <RenameDialog
           key={`routing-group-${routingGroupRename}`}
-          kind="routing group"
+          kind="路由组"
           current={routingGroupRename}
-          note="Every SoAd route that references this group is updated; the writer defines the new name in /Matrix/RoutingGroups."
+          note="引用此组的所有 SoAd 路由都会被更新；写出器在 /Matrix/RoutingGroups 中定义新名称。"
           onClose={() => setRoutingGroupRename(null)}
           onSave={async (name) => {
             try {
@@ -1589,7 +1635,7 @@ export function App() {
           onClose={closeContextMenu}
         />
       )}
-      {busy && <div className="busy">Working…</div>}
+      {busy && <div className="busy">处理中…</div>}
     </div>
   );
 }
@@ -1601,6 +1647,8 @@ function Overview({
   onExportEcus,
   onExportDbc,
   onExportScopedArxml,
+  onExportEcuExtract,
+  onExportEcuDbc,
 }: {
   snapshot: Snapshot;
   busy: boolean;
@@ -1608,28 +1656,45 @@ function Overview({
   onExportEcus: (ecus: number[]) => void;
   onExportDbc: (network: number) => void;
   onExportScopedArxml: (networks: number[]) => void;
+  onExportEcuExtract: (ecu: number) => void;
+  onExportEcuDbc: (ecu: number, network: number) => void;
 }) {
   const warnings = snapshot.diagnostics.filter((item) => item.severity === "Warning").length;
   const errors = snapshot.diagnostics.filter((item) => item.severity === "Error").length;
   const [scopeNotice, setScopeNotice] = useState<string | null>(null);
   const [dbcNetwork, setDbcNetwork] = useState<number | null>(null);
+  const [extractEcu, setExtractEcu] = useState<number | null>(
+    snapshot.comm.ecus[0]?.id ?? null,
+  );
+  const [extractDbcNetwork, setExtractDbcNetwork] = useState<number | null>(null);
   const allEcus = snapshot.comm.ecus.map((ecu) => ecu.id);
   const canNetworks = snapshot.comm.networks.filter(
     (network) => network.medium.toUpperCase() === "CAN",
   );
+  const extractCanNetworks = snapshot.comm.networks.filter(
+    (network) =>
+      network.medium.toUpperCase() === "CAN" &&
+      extractEcu != null &&
+      network.ecus.includes(extractEcu),
+  );
+  const selectedExtractDbc = extractCanNetworks.some(
+    (network) => network.id === extractDbcNetwork,
+  )
+    ? extractDbcNetwork
+    : extractCanNetworks[0]?.id ?? null;
   const selectedDbc = canNetworks.some((network) => network.id === dbcNetwork)
     ? dbcNetwork
     : canNetworks[0]?.id ?? null;
   const selectedEcus =
     snapshot.export_ecus.length === 0 ? new Set(allEcus) : new Set(snapshot.export_ecus);
   const cards = [
-    ["Signals", snapshot.counts.signals],
-    ["PDUs", snapshot.counts.pdus],
-    ["Frames", snapshot.counts.frames],
-    ["ECUs", snapshot.counts.ecus],
-    ["Interfaces", snapshot.counts.interfaces],
-    ["Data elements", snapshot.counts.elements],
-    ["Data types", snapshot.counts.types],
+    ["信号", snapshot.counts.signals],
+    ["PDU", snapshot.counts.pdus],
+    ["帧", snapshot.counts.frames],
+    ["ECU", snapshot.counts.ecus],
+    ["接口", snapshot.counts.interfaces],
+    ["数据元素", snapshot.counts.elements],
+    ["数据类型", snapshot.counts.types],
   ] as const;
 
   return (
@@ -1643,14 +1708,13 @@ function Overview({
         ))}
       </div>
       <section className="panel">
-        <h3>Export scope</h3>
+        <h3>导出范围</h3>
         {snapshot.comm.ecus.length === 0 ? (
-          <p className="hint">No ECUs loaded.</p>
+          <p className="hint">未加载 ECU。</p>
         ) : (
           <>
             <p className="hint">
-              The dependency closure of the ECUs in scope is written. All ECUs are in
-              scope when none is selected explicitly.
+              写出范围内 ECU 的依赖闭包。未显式选择时，全部 ECU 都在范围内。
             </p>
             {scopeNotice && <p className="note tone-warning">{scopeNotice}</p>}
             <Checklist
@@ -1663,42 +1727,115 @@ function Overview({
                 const next = allEcus.filter((id) => ids.includes(id));
                 if (next.length === 0) {
                   setScopeNotice(
-                    "At least one ECU must stay in scope; an empty selection would export every ECU.",
+                    "范围内至少保留一个 ECU；清空选择将导出全部 ECU。",
                   );
                   return;
                 }
                 setScopeNotice(null);
                 onExportEcus(next.length === allEcus.length ? [] : next);
               }}
-              placeholder="Select ECUs…"
-              empty="No ECUs loaded."
+              placeholder="选择 ECU…"
+              empty="未加载 ECU。"
               summary={(selected, options) =>
                 selected.length === 0
-                  ? "No ECUs in scope"
+                  ? "范围内没有 ECU"
                   : selected.length === options.length
-                    ? `All ${options.length} ECUs`
-                    : `${selected.length} of ${options.length} ECUs`
+                    ? `全部 ${options.length} 个 ECU`
+                    : `${selected.length} / ${options.length} 个 ECU`
               }
             />
           </>
         )}
       </section>
       <section className="panel">
-        <h3>CAN / DBC export</h3>
+        <h3>ECU 抽取</h3>
+        {snapshot.comm.ecus.length === 0 ? (
+          <p className="hint">未加载 ECU。</p>
+        ) : (
+          <>
+            <p className="hint">
+              写出单个 ECU 的通信子集：其网络、帧、PDU、信号、SoAd/SOME/IP
+              关系和网关路由。矩阵 ARXML 已通过 MATLAB R2025b 的 XSD 校验并可导入，
+              DaVinci 导入待验收；ECU DBC 是当前可直接用于 DaVinci Com/CanIf 的
+              CAN 输入。SWC 与端口来自 System Composer。
+            </p>
+            <div className="dbc-actions">
+              <label>
+                ECU
+                <select
+                  value={extractEcu ?? ""}
+                  onChange={(event) =>
+                    setExtractEcu(Number(event.currentTarget.value))
+                  }
+                >
+                  {snapshot.comm.ecus.map((ecu) => (
+                    <option value={ecu.id} key={ecu.id}>
+                      {ecu.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="primary"
+                type="button"
+                disabled={busy || extractEcu == null}
+                onClick={() => {
+                  if (extractEcu != null) onExportEcuExtract(extractEcu);
+                }}
+              >
+                导出 ECU 抽取
+              </button>
+            </div>
+            <div className="dbc-actions" style={{ marginTop: "8px" }}>
+              <label>
+                DBC 网络
+                <select
+                  value={selectedExtractDbc ?? ""}
+                  onChange={(event) =>
+                    setExtractDbcNetwork(Number(event.currentTarget.value))
+                  }
+                >
+                  {extractCanNetworks.length === 0 && (
+                    <option value="">（无 CAN 网络）</option>
+                  )}
+                  {extractCanNetworks.map((network) => (
+                    <option value={network.id} key={network.id}>
+                      {network.name}
+                      {network.can_fd ? " · CAN FD" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={busy || extractEcu == null || selectedExtractDbc == null}
+                onClick={() => {
+                  if (extractEcu != null && selectedExtractDbc != null) {
+                    onExportEcuDbc(extractEcu, selectedExtractDbc);
+                  }
+                }}
+              >
+                导出 ECU DBC
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+      <section className="panel">
+        <h3>CAN / DBC 导出</h3>
         {canNetworks.length === 0 ? (
           <p className="hint">
-            No CAN or CAN FD network is loaded, so there is no DBC network to write.
+            未加载 CAN 或 CAN FD 网络，因此没有可写出的 DBC 网络。
           </p>
         ) : (
           <>
             <p className="hint">
-              Write one CAN/CAN FD network as a Vector DBC for CANoe, test benches
-              or downstream tools. DBC carries the communication matrix, not the
-              generated interface model.
+              将一个 CAN/CAN FD 网络写为 Vector DBC，供 CANoe、测试台或下游工具使用。
+              DBC 承载通信矩阵，不含生成的接口模型。
             </p>
             <div className="dbc-actions">
               <label>
-                Network
+                网络
                 <select
                   value={selectedDbc ?? ""}
                   onChange={(event) =>
@@ -1721,31 +1858,30 @@ function Overview({
                   if (selectedDbc != null) onExportDbc(selectedDbc);
                 }}
               >
-                Export DBC
+                导出 DBC
               </button>
             </div>
             <p className="hint">
-              ContainerIPdu blocks DBC export because DBC has no container layer.
-              SecOC structure is not represented; the ARXML remains authoritative.
+              ContainerIPdu 会阻止 DBC 导出，因为 DBC 没有容器层。
+              SecOC 结构不会被表示；ARXML 仍是权威来源。
             </p>
           </>
         )}
       </section>
       {snapshot.supplier_files.length > 0 && (
         <section className="panel">
-          <h3>Supplier files</h3>
+          <h3>供应商文件</h3>
           <p className="hint">
-            Files compared and applied to this project, newest first. The
-            fingerprint identifies the exact file version.
+            已与此项目对比并应用的文件，最新的在前。指纹标识确切的文件版本。
           </p>
           <div className="table-wrap compact">
             <table>
               <thead>
                 <tr>
-                  <th>File</th>
-                  <th>Applied</th>
-                  <th>Added / Changed / Missing</th>
-                  <th>At</th>
+                  <th>文件</th>
+                  <th>已应用</th>
+                  <th>新增 / 更改 / 缺失</th>
+                  <th>时间</th>
                   <th>DBC</th>
                 </tr>
               </thead>
@@ -1812,23 +1948,22 @@ function Overview({
       )}
       <div className="overview-row">
         <section className="panel">
-          <h3>Current model</h3>
+          <h3>当前模型</h3>
           <p>{reportHeadline(snapshot)}</p>
           <p className="hint">
-            {errors} error(s), {warnings} warning(s). Generate after changing the matrix
-            or the mapping rules.
+            {errors} 个错误，{warnings} 个警告。更改矩阵或映射规则后请重新生成。
           </p>
           <button className="primary" onClick={onGenerate} disabled={snapshot.counts.signals === 0}>
-            Generate Interfaces
+            生成接口
           </button>
         </section>
         <section className="panel">
-          <h3>Workflow</h3>
+          <h3>工作流</h3>
           <ol>
-            <li>Import an ARXML or DBC matrix, or load the sample.</li>
-            <li>Review the pages and the Problems panel.</li>
-            <li>Adjust Mapping Rules, then Generate Interfaces.</li>
-            <li>Validate, then export the ARXML for System Composer.</li>
+            <li>导入 ARXML 或 DBC 矩阵，或加载示例。</li>
+            <li>查看各页面和问题面板。</li>
+            <li>调整映射规则，然后生成接口。</li>
+            <li>校验后导出供 System Composer 使用的 ARXML。</li>
           </ol>
         </section>
       </div>

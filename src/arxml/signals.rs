@@ -718,9 +718,40 @@ impl<'a> Reader<'a> {
             return;
         }
         let mut read = 0usize;
+        let mut merged: HashMap<String, SignalGroupId> = HashMap::new();
+        let mut members_by_group: HashMap<SignalGroupId, BTreeSet<IsignalId>> = HashMap::new();
         for (path, node) in groups {
             let name = short_name(node);
-            let mut members: Vec<IsignalId> = vec![];
+            // Per-PDU I-SIGNAL-GROUPs share one SYSTEM-SIGNAL-GROUP. Reading
+            // them back as one logical group keeps the matrix model stable.
+            let system_group = node
+                .children()
+                .find(|child| child.has_tag_name("SYSTEM-SIGNAL-GROUP-REF"))
+                .and_then(|child| child.text())
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string);
+            let key = system_group
+                .clone()
+                .unwrap_or_else(|| format!("/Name/{name}"));
+            let group_id = match merged.get(&key) {
+                Some(id) => *id,
+                None => {
+                    let logical = system_group
+                        .as_deref()
+                        .and_then(|path| path.rsplit('/').next())
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or(&name)
+                        .to_string();
+                    let id = SignalGroupId(comm.groups.len() as u32);
+                    comm.groups.push(SignalGroup { id, name: logical });
+                    comm.set_description(Key::new(Kind::SignalGroup, id), desc(node).as_deref());
+                    merged.insert(key, id);
+                    read += 1;
+                    id
+                }
+            };
+            let members = members_by_group.entry(group_id).or_default();
             for reference_node in node
                 .descendants()
                 .filter(|child| child.has_tag_name("I-SIGNAL-REF"))
@@ -733,8 +764,9 @@ impl<'a> Reader<'a> {
                     continue;
                 };
                 match self.signal_ids.get(target).copied() {
-                    Some(id) if !members.contains(&id) => members.push(id),
-                    Some(_) => {}
+                    Some(id) => {
+                        members.insert(id);
+                    }
                     None => self.report_action(
                         Severity::Warning,
                         "RXA-1122",
@@ -746,15 +778,13 @@ impl<'a> Reader<'a> {
                     ),
                 }
             }
+        }
+        for (group_id, members) in members_by_group {
             if members.is_empty() {
                 continue;
             }
-            members.sort();
-            let group_id = SignalGroupId(comm.groups.len() as u32);
-            comm.groups.push(SignalGroup { id: group_id, name });
-            comm.set_description(Key::new(Kind::SignalGroup, group_id), desc(node).as_deref());
+            let members: Vec<IsignalId> = members.into_iter().collect();
             comm.replace_group_members(group_id, &members);
-            read += 1;
         }
         if read > 0 {
             self.report(

@@ -215,7 +215,7 @@ impl Writer {
         let mut out = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
              <!--Written by Roxy ARXML from a communication matrix; every object below traces back to a signal.-->\n\
-             <AUTOSAR xmlns=\"http://autosar.org/schema/r4.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://autosar.org/schema/r4.0 AUTOSAR_00052.xsd\">\n    <AR-PACKAGES>\n",
+             <AUTOSAR xmlns=\"http://autosar.org/schema/r4.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://autosar.org/schema/r4.0 AUTOSAR_00050.xsd\">\n    <AR-PACKAGES>\n",
         );
         for (name, node) in &root {
             out.push_str(&render_package(name, node, 3));

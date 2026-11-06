@@ -30,7 +30,7 @@ export function DataTable({ model, selected, filter, onSelect, onContextMenu }: 
   }, [model, filter, sort]);
 
   if (model.columns.length === 0) {
-    return <div className="empty">Nothing on this page yet.</div>;
+    return <div className="empty">此页面暂无内容。</div>;
   }
 
   return (
@@ -105,7 +105,7 @@ export function DataTable({ model, selected, filter, onSelect, onContextMenu }: 
           {rows.length === 0 && (
             <tr>
               <td className="empty" colSpan={model.columns.length}>
-                No row matches the current scope or filter.
+                没有符合当前范围或筛选条件的行。
               </td>
             </tr>
           )}

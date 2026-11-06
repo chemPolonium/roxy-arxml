@@ -32,16 +32,16 @@ export function Inspector({
   if (selected == null) {
     return (
       <aside className="inspector">
-        <h2>PROPERTIES</h2>
-        <p className="empty">Select a row to inspect it.</p>
+        <h2>属性</h2>
+        <p className="empty">选择一行以查看属性。</p>
       </aside>
     );
   }
   if (loading || inspect == null) {
     return (
       <aside className="inspector">
-        <h2>PROPERTIES</h2>
-        <p className="empty">Loading…</p>
+        <h2>属性</h2>
+        <p className="empty">加载中…</p>
       </aside>
     );
   }
@@ -53,16 +53,16 @@ export function Inspector({
 
   return (
     <aside className="inspector">
-      <h2>PROPERTIES</h2>
+      <h2>属性</h2>
       <div className="inspector-path">
         <span>{inspect.description || selected.kind}</span>
         {editable && (
           <span className="inspector-actions">
-            <button onClick={() => onEdit(selected)}>Edit</button>
-            {matrixKind && <button onClick={() => onRename(selected)}>Rename</button>}
+            <button onClick={() => onEdit(selected)}>编辑</button>
+            {matrixKind && <button onClick={() => onRename(selected)}>重命名</button>}
             {!generatedKind && (
               <button className="danger" onClick={() => onDelete(selected)}>
-                Delete
+                删除
               </button>
             )}
           </span>
@@ -90,7 +90,7 @@ export function Inspector({
       ))}
       {inspect.notes.length > 0 && (
         <section className="inspector-group">
-          <h3>Why This Needs Attention</h3>
+          <h3>需要关注的原因</h3>
           {inspect.notes.map((note) => (
             <div className={`note tone-${note.severity.toLowerCase()}`} key={note.code + note.message}>
               <strong>{note.code}</strong> {note.message}
@@ -149,12 +149,12 @@ function FieldValue({
       <SearchSelect
         value={current}
         disabled={busy}
-        placeholder="(none)"
+        placeholder="（无）"
         onChange={(value) => {
           if (value !== "") onElementEdit(id, { data_type: Number(value) });
         }}
         options={[
-          ...(current === "" ? [{ value: "", label: "(none)" }] : []),
+          ...(current === "" ? [{ value: "", label: "（无）" }] : []),
           ...types.map((type) => ({
             value: String(type.id),
             label: type.name,
@@ -172,7 +172,7 @@ function FieldValue({
         key={`description-${key.kind}-${key.id}-${text}`}
         defaultValue={text}
         rows={3}
-        placeholder="Describe what this object means…"
+        placeholder="说明此对象的含义…"
         disabled={busy}
         onBlur={(event) => {
           const value = event.currentTarget.value.trim();
@@ -206,7 +206,7 @@ function FieldValue({
 function ValueView({ value, onSelect }: { value: Value; onSelect: (key: Key) => void }) {
   if (value === "Empty") return <span className="muted">—</span>;
   if ("Text" in value) return <>{value.Text || "—"}</>;
-  if ("Bool" in value) return <span className={value.Bool ? "yes" : "no"}>{value.Bool ? "yes" : "no"}</span>;
+  if ("Bool" in value) return <span className={value.Bool ? "yes" : "no"}>{value.Bool ? "是" : "否"}</span>;
   if ("Ref" in value) {
     return (
       <button className="link" onClick={() => onSelect(value.Ref.target)}>
@@ -233,7 +233,7 @@ export function rowValueText(row: Row): string {
   const value = row.value;
   if (value === "Empty") return "";
   if ("Text" in value) return value.Text;
-  if ("Bool" in value) return value.Bool ? "yes" : "no";
+  if ("Bool" in value) return value.Bool ? "是" : "否";
   if ("Ref" in value) return value.Ref.label;
   if ("Refs" in value) return value.Refs.map(([label]) => label).join(", ");
   return "";

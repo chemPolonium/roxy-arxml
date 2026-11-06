@@ -218,7 +218,15 @@ fn a_secured_pdu_survives_a_matrix_write_and_read() {
     assert!(!report.blocked(), "{}", report.headline());
     assert_eq!(crate::export::check_references(&text), Vec::<String>::new());
     assert!(text.contains("<SECURED-I-PDU>"));
-    assert!(text.contains("<PAYLOAD-REF DEST=\"PDU-TRIGGERING\">/Matrix/PduTriggerings/SecuredMsg/PayloadPdu</PAYLOAD-REF>"));
+    let payload_ref = text
+        .split("<PAYLOAD-REF DEST=\"PDU-TRIGGERING\">")
+        .nth(1)
+        .and_then(|text| text.split("</PAYLOAD-REF>").next())
+        .expect("the secured PDU names its payload triggering");
+    assert!(
+        payload_ref.starts_with("/Cluster/") && payload_ref.contains("/PayloadPdu"),
+        "payload triggering stays in the physical channel: {payload_ref}"
+    );
     assert!(text.contains("<USE-AS-CRYPTOGRAPHIC-I-PDU>false</USE-AS-CRYPTOGRAPHIC-I-PDU>"));
     assert!(text.contains("<USE-SECURED-PDU-HEADER>NO-HEADER</USE-SECURED-PDU-HEADER>"));
     assert!(text.contains("<AUTH-INFO-TX-LENGTH>4</AUTH-INFO-TX-LENGTH>"));

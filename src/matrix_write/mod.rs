@@ -194,6 +194,10 @@ struct MatrixWriter<'a> {
     secure_fresh_paths: HashMap<SecureFreshnessPropsId, String>,
     signal_short: HashMap<IsignalId, String>,
     signal_paths: HashMap<IsignalId, String>,
+    /// The path of the I-SIGNAL-TRIGGERING written for the channel being built.
+    signal_trigger_paths: HashMap<IsignalId, String>,
+    /// The path of each per-PDU I-SIGNAL-GROUP triggering on that channel.
+    group_trigger_paths: HashMap<(SignalGroupId, PduId), String>,
     system_paths: HashMap<IsignalId, String>,
     signal_pdu: HashMap<IsignalId, PduId>,
     signal_start: HashMap<IsignalId, u32>,
@@ -229,8 +233,11 @@ struct MatrixWriter<'a> {
     routing_group_names: Names,
     /// Original routing-group reference to the path this writer defines.
     routing_group_paths: BTreeMap<String, String>,
-    /// `I-PDU-PORT` instances per ECU for SoAd-routed PDUs, in name order.
-    pdu_ports: BTreeMap<EcuId, Vec<(PduId, String, bool)>>,
+    /// `I-PDU-PORT` instances per ECU for frame roots and SoAd-routed PDUs,
+    /// in name order; the last flag says whether the port is on Ethernet.
+    pdu_ports: BTreeMap<EcuId, Vec<(PduId, String, bool, bool)>>,
+    /// `I-SIGNAL-PORT` instances per ECU; the last flag says Ethernet.
+    signal_ports: BTreeMap<EcuId, Vec<(IsignalId, String, bool, bool)>>,
 }
 
 mod signals;

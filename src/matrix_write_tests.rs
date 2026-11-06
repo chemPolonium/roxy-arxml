@@ -86,6 +86,119 @@ fn sorted_shapes(comm: &model::Comm) -> Vec<String> {
 }
 
 #[test]
+fn signal_triggerings_and_ports_reach_the_vector_signal_views() {
+    let project = sample();
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(text.contains("<I-SIGNAL-TRIGGERINGS>"), "{text}");
+    assert!(
+        text.contains("<SHORT-NAME>EngineSpeedSignalTriggering</SHORT-NAME>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<I-SIGNAL-PORT-REF DEST=\"I-SIGNAL-PORT\">/ECU/EngineControl/EngineControlConnector/EngineSpeedOut</I-SIGNAL-PORT-REF>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<I-SIGNAL-PORT-REF DEST=\"I-SIGNAL-PORT\">/ECU/TransmissionControl/TransmissionControlConnector/EngineSpeedIn</I-SIGNAL-PORT-REF>"),
+        "{text}"
+    );
+    assert!(text.contains("<I-SIGNAL-PORT>"), "{text}");
+    assert!(
+        text.contains("<DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>"),
+        "{text}"
+    );
+    assert!(!text.contains("<I-SIGNAL-TYPE>"), "{text}");
+    assert!(!text.contains("<TRANSFER-PROPERTY>"), "{text}");
+    assert!(!text.contains("<DYNAMIC-LENGTH>"), "{text}");
+    assert!(
+        text.contains(
+            "<FIBEX-ELEMENT-REF DEST=\"I-SIGNAL\">/Matrix/Signals/EngineStatus/EngineSpeed</FIBEX-ELEMENT-REF>"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "<I-SIGNAL-TRIGGERING-REF DEST=\"I-SIGNAL-TRIGGERING\">/Cluster/CanPt/CanPtChannel/EngineTemperatureSignalTriggering</I-SIGNAL-TRIGGERING-REF>"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("<SHORT-NAME>WheelSpeeds</SHORT-NAME>"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "<SYSTEM-SIGNAL-REF DEST=\"SYSTEM-SIGNAL\">/Matrix/SystemSignals/WheelSpeed/WheelSpeedFrontLeft</SYSTEM-SIGNAL-REF>"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "<FIBEX-ELEMENT-REF DEST=\"I-SIGNAL-GROUP\">/Matrix/SignalGroups/WheelSpeed/WheelSpeeds</FIBEX-ELEMENT-REF>"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "<SYSTEM-SIGNAL-GROUP-REF DEST=\"SYSTEM-SIGNAL-GROUP\">/Matrix/SystemSignalGroups/WheelSpeeds</SYSTEM-SIGNAL-GROUP-REF>"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("<SHORT-NAME>WheelSpeedsSignalGroupTriggering</SHORT-NAME>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<I-SIGNAL-GROUP-REF DEST=\"I-SIGNAL-GROUP\">/Matrix/SignalGroups/WheelSpeed/WheelSpeeds</I-SIGNAL-GROUP-REF>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<I-SIGNAL-GROUP-REF DEST=\"I-SIGNAL-GROUP\">/Matrix/SignalGroups/EngineStatus/PowertrainSignals</I-SIGNAL-GROUP-REF>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<I-SIGNAL-GROUP-REF DEST=\"I-SIGNAL-GROUP\">/Matrix/SignalGroups/GearboxStatus/PowertrainSignals</I-SIGNAL-GROUP-REF>"),
+        "{text}"
+    );
+    assert!(text.contains("<SHORT-NAME>System</SHORT-NAME>"), "{text}");
+    assert!(text.contains("<FIBEX-ELEMENTS>"), "{text}");
+    assert!(
+        text.contains("<FIBEX-ELEMENT-REF DEST=\"CAN-CLUSTER\">/Cluster/CanPt</FIBEX-ELEMENT-REF>"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_matrix_declares_a_schema_the_old_vector_editor_supports() {
+    let project = sample();
+    let (text, _) = matrix_write::arxml(&project);
+    assert!(text.contains("AUTOSAR_00050.xsd"), "{text}");
+}
+
+#[test]
+fn every_can_channel_lists_its_ecus_as_comm_connectors() {
+    let project = sample();
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!report.blocked(), "{}", report.headline());
+    let canpt = text
+        .split("<CAN-CLUSTER>")
+        .find(|part| part.contains("<SHORT-NAME>CanPt</SHORT-NAME>"))
+        .expect("CanPt cluster");
+    assert!(canpt.contains("<COMM-CONNECTORS>"), "{canpt}");
+    assert!(
+        canpt.contains(
+            "DEST=\"CAN-COMMUNICATION-CONNECTOR\">/ECU/EngineControl/EngineControlConnector"
+        ),
+        "{canpt}"
+    );
+    assert!(
+        canpt.contains("<PDU-TRIGGERING-REF DEST=\"PDU-TRIGGERING\">/Cluster/CanPt/CanPtChannel/EngineStatusPduTriggering</PDU-TRIGGERING-REF>"),
+        "{canpt}"
+    );
+}
+
+#[test]
 fn a_can_fd_frame_writes_its_frame_support() {
     let project = sample();
     let (text, report) = matrix_write::arxml(&project);
@@ -94,6 +207,18 @@ fn a_can_fd_frame_writes_its_frame_support() {
     assert!(
         text.contains("<CAN-FD-FRAME-SUPPORT>true</CAN-FD-FRAME-SUPPORT>"),
         "a CAN FD frame must state its per-frame support"
+    );
+    let triggering = text
+        .split("<CAN-FRAME-TRIGGERING>")
+        .find(|part| part.contains("<SHORT-NAME>HighVoltageStatus</SHORT-NAME>"))
+        .expect("HighVoltageStatus triggering");
+    let support = triggering
+        .find("<CAN-FD-FRAME-SUPPORT>")
+        .expect("CAN FD support");
+    let identifier = triggering.find("<IDENTIFIER>").expect("identifier");
+    assert!(
+        support < identifier,
+        "CAN-FD-FRAME-SUPPORT must precede IDENTIFIER"
     );
     let back = read_back(&project);
     let status = back
@@ -245,7 +370,20 @@ fn the_sample_matrix_survives_a_write_and_a_read() {
             .unwrap_or_else(|| panic!("frame {} missing", frame.name));
         assert_eq!(written.can_id, frame.can_id, "CAN id of {}", frame.name);
         assert_eq!(written.length, frame.length, "length of {}", frame.name);
-        assert_eq!(written.cycle_ms, frame.cycle_ms, "cycle of {}", frame.name);
+        let signal_root = project
+            .comm
+            .frame_pdu_id(frame.id)
+            .and_then(|id| project.comm.pdu(id))
+            .is_some_and(|pdu| pdu.kind == model::PduKind::Signal);
+        if signal_root {
+            assert_eq!(written.cycle_ms, frame.cycle_ms, "cycle of {}", frame.name);
+        } else {
+            assert_eq!(
+                written.cycle_ms, None,
+                "AUTOSAR carries no timing on the non-signal root of {}",
+                frame.name
+            );
+        }
         assert_eq!(written.can_fd, frame.can_fd, "CAN FD of {}", frame.name);
         assert_eq!(
             project.comm.network(frame.network).map(|net| &net.name),
@@ -596,7 +734,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
     assert!(text.contains("<ETHERNET-CLUSTER>"), "{text}");
     assert!(text.contains("<ETHERNET-FRAME>"), "{text}");
     assert!(text.contains("<ETHERNET-FRAME-TRIGGERING>"), "{text}");
-    assert!(text.contains("<VLAN-CONFIG>"), "{text}");
+    assert!(text.contains("<VLAN>"), "{text}");
     assert!(
         text.contains("<VLAN-IDENTIFIER>42</VLAN-IDENTIFIER>"),
         "{text}"
@@ -1474,73 +1612,30 @@ fn descriptions_survive_a_matrix_write_and_read() {
     );
 }
 
-/// SOME/IP service instances keep their IDs, versions, event groups and method
-/// arguments across a matrix write and read.
+/// R23-11 SystemTemplate has no portable SOME/IP service instance element, so
+/// the matrix ARXML omits the deployment; the project and interface export
+/// still carry it.
 #[test]
-fn someip_services_survive_a_matrix_write() {
+fn someip_services_stay_out_of_the_matrix_arxml() {
     let project = sample();
+    let (text, report) = matrix_write::arxml(&project);
+    assert!(!report.blocked(), "{}", report.headline());
+    assert!(
+        !text.contains("SOMEIP-SERVICE-INSTANCE-DEPLOYMENT"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("SOMEIP-SERVICE-INTERFACE-DEPLOYMENT"),
+        "{text}"
+    );
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.code == "RXA-3320" && line.reason.contains("does not carry")),
+        "the report names the omitted service deployment"
+    );
+    assert_eq!(project.comm.someip_services.len(), 2);
     let back = read_back(&project);
-    assert_eq!(back.comm.someip_services.len(), 2);
-    let camera = back
-        .comm
-        .someip_services
-        .iter()
-        .find(|service| service.name == "CameraService")
-        .expect("CameraService");
-    assert_eq!(camera.service_id, 0x1001);
-    assert_eq!(camera.instance_id, 1);
-    assert_eq!(camera.major_version, 1);
-    assert_eq!(camera.minor_version, 0);
-    assert_eq!(
-        camera
-            .network
-            .and_then(|id| back.comm.network(id))
-            .map(|network| network.name.as_str()),
-        Some("EthBackbone")
-    );
-    assert_eq!(
-        camera
-            .provider
-            .and_then(|id| back.comm.ecu(id))
-            .map(|ecu| ecu.name.as_str()),
-        Some("CameraSensor")
-    );
-    let group = &camera.event_groups[0];
-    assert_eq!((group.id, group.name.as_str()), (1, "CameraEvents"));
-    assert_eq!(group.events[0].id, 0x8001);
-    assert_eq!(
-        group.events[0]
-            .signal
-            .and_then(|id| back.comm.signal(id))
-            .map(|signal| signal.name.as_str()),
-        Some("ObjectCount")
-    );
-    let method = &camera.methods[0];
-    assert_eq!((method.id, method.name.as_str()), (1, "GetCameraStatus"));
-    assert_eq!(method.arguments[0].name, "ObjectCount");
-    assert_eq!(
-        method.arguments[0].direction,
-        model::SomeIpArgumentDirection::In
-    );
-    assert_eq!(camera.fields[0].name, "ObjectCount");
-    assert_eq!(camera.fields[0].getter_id, Some(1));
-    assert_eq!(camera.fields[0].setter_id, Some(2));
-    assert_eq!(camera.fields[0].notifier_id, Some(0x8001));
-    let consumer = &camera.consumers[0];
-    assert_eq!(
-        back.comm.ecu(consumer.ecu).map(|ecu| ecu.name.as_str()),
-        Some("SafetyController")
-    );
-    assert_eq!(
-        consumer
-            .socket
-            .and_then(|id| back.comm.socket_address(id))
-            .map(|socket| socket.name.as_str()),
-        Some("SafetyControllerClient")
-    );
-    assert_eq!(consumer.event_groups, vec![1]);
-    assert_eq!(camera.sd.multicast_address.as_deref(), Some("239.0.0.1"));
-    assert_eq!(camera.sd.multicast_port, Some(30490));
-    assert_eq!(camera.sd.ttl, Some(3));
-    assert_eq!(camera.sd.cyclic_offer_delay, Some(1000));
+    assert!(back.comm.someip_services.is_empty());
 }

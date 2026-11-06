@@ -118,7 +118,7 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
     const used = new Set(routes.map((route) => route.pdu));
     const next = availablePdus.find((pdu) => !used.has(pdu.id));
     if (!next) {
-      setError("Every PDU is already routed by this bundle.");
+      setError("此连接束已路由所有 PDU。");
       return;
     }
     setRoutes((current) => [
@@ -131,21 +131,21 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
     event.preventDefault();
     setError(null);
     if (name.trim() === "") {
-      setError("A name is required.");
+      setError("名称为必填项。");
       return;
     }
     if (networkId === "") {
-      setError("Add an Ethernet network first.");
+      setError("请先添加 Ethernet 网络。");
       return;
     }
     if (kind === "socket") {
       if (ecuId === "") {
-        setError("Choose the ECU that owns this SocketAddress.");
+        setError("请选择拥有此 SocketAddress 的 ECU。");
         return;
       }
       const parsedPort = numberOrNull(port);
       if (parsedPort != null && (!Number.isInteger(parsedPort) || parsedPort < 0 || parsedPort > 65535)) {
-        setError("Port must be an integer between 0 and 65535.");
+        setError("端口必须是 0 到 65535 之间的整数。");
         return;
       }
       const edit: SoAdSocketEdit = {
@@ -179,22 +179,22 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
     }
 
     if (client === "" || server === "") {
-      setError("Choose both the client and server SocketAddress.");
+      setError("请同时选择客户端和服务器 SocketAddress。");
       return;
     }
     if (client === server) {
-      setError("Client and server must be different sockets.");
+      setError("客户端和服务器必须是不同的套接字。");
       return;
     }
     if (routes.length === 0) {
-      setError("Add at least one PDU route.");
+      setError("请至少添加一条 PDU 路由。");
       return;
     }
     const parsedRoutes = [];
     for (const route of routes) {
       const header = route.header.trim() === "" ? null : Number(route.header);
       if (header != null && (!Number.isInteger(header) || header < 0)) {
-        setError("Header ID must be a non-negative integer.");
+        setError("报头 ID 必须是非负整数。");
         return;
       }
       parsedRoutes.push({
@@ -226,8 +226,8 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
 
   const remove = async () => {
     if (id == null) return;
-    const label = name.trim() || (kind === "socket" ? "SocketAddress" : "SoAd bundle");
-    if (!window.confirm(`Delete ${label}?`)) return;
+    const label = name.trim() || (kind === "socket" ? "套接字地址" : "SoAd 连接束");
+    if (!window.confirm(`确定删除 ${label}？`)) return;
     setSaving(true);
     try {
       const next =
@@ -241,7 +241,7 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
     }
   };
 
-  const label = kind === "socket" ? "SocketAddress" : "SoAd bundle";
+  const label = kind === "socket" ? "套接字地址" : "SoAd 连接束";
 
   return (
     <div
@@ -253,16 +253,16 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
       <form className="modal frame-modal" onSubmit={(event) => void submit(event)}>
         <div className="modal-head">
           <h2>
-            {id == null ? "New" : "Edit"} {label}
+            {id == null ? "新建" : "编辑"} {label}
           </h2>
           <button type="button" className="link" onClick={onClose}>
-            close
+            关闭
           </button>
         </div>
 
         <div className="form-grid">
           <label className="field span-2">
-            <span>Name</span>
+            <span>名称</span>
             <input
               autoFocus
               value={name}
@@ -270,12 +270,12 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
             />
           </label>
           <label className="field">
-            <span>Network</span>
+            <span>网络</span>
             <select
               value={networkId}
               onChange={(event) => changeNetwork(event.currentTarget.value)}
             >
-              {networkList.length === 0 && <option value="">(no Ethernet network)</option>}
+              {networkList.length === 0 && <option value="">（无 Ethernet 网络）</option>}
               {networkList.map((item) => (
                 <option value={item.id} key={item.id}>
                   {item.name}
@@ -289,7 +289,7 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
               value={vlanId}
               onChange={(event) => setVlanId(event.currentTarget.value)}
             >
-              <option value="">(untagged)</option>
+              <option value="">（不打标签）</option>
               {(network?.vlans ?? []).map((vlan) => (
                 <option value={vlan} key={vlan}>
                   VLAN {vlan}
@@ -306,7 +306,7 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                   value={ecuId}
                   onChange={(event) => setEcuId(event.currentTarget.value)}
                 >
-                  <option value="">(choose ECU)</option>
+                  <option value="">（选择 ECU）</option>
                   {snapshot.comm.ecus.map((ecu) => (
                     <option value={ecu.id} key={ecu.id}>
                       {ecu.name}
@@ -315,7 +315,7 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                 </select>
               </label>
               <label className="field">
-                <span>Application endpoint</span>
+                <span>应用端点</span>
                 <input
                   value={endpoint}
                   onInput={(event) =>
@@ -324,7 +324,7 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                 />
               </label>
               <label className="field">
-                <span>IPv4 address</span>
+                <span>IPv4 地址</span>
                 <input
                   value={ipAddress}
                   placeholder="192.168.0.10"
@@ -334,7 +334,7 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                 />
               </label>
               <label className="field">
-                <span>Network mask</span>
+                <span>子网掩码</span>
                 <input
                   value={networkMask}
                   placeholder="255.255.255.0"
@@ -344,20 +344,20 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                 />
               </label>
               <label className="field">
-                <span>Address source</span>
+                <span>地址来源</span>
                 <select
                   value={addressSource}
                   onChange={(event) => setAddressSource(event.currentTarget.value)}
                 >
                   {ADDRESS_SOURCES.map((source) => (
                     <option value={source} key={source || "none"}>
-                      {source || "(unstated)"}
+                      {source || "（未声明）"}
                     </option>
                   ))}
                 </select>
               </label>
               <label className="field">
-                <span>Default gateway</span>
+                <span>默认网关</span>
                 <input
                   value={defaultGateway}
                   placeholder="192.168.0.1"
@@ -367,31 +367,31 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                 />
               </label>
               <label className="field">
-                <span>Transport</span>
+                <span>传输</span>
                 <select
                   value={transport}
                   onChange={(event) => setTransport(event.currentTarget.value)}
                 >
                   <option value="UDP">UDP</option>
                   <option value="TCP">TCP</option>
-                  <option value="—">(unstated)</option>
+                  <option value="—">（未声明）</option>
                 </select>
               </label>
               <label className="field">
-                <span>Port</span>
+                <span>端口</span>
                 <input
                   type="number"
                   min="0"
                   max="65535"
                   value={port}
-                  placeholder="(none)"
+                  placeholder="（无）"
                   onInput={(event) =>
                     setPort((event.currentTarget as HTMLInputElement).value)
                   }
                 />
               </label>
               <label className="field span-2">
-                <span>Provided services</span>
+                <span>提供的服务</span>
                 <input
                   value={provided}
                   placeholder="ServiceA, ServiceB"
@@ -401,7 +401,7 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                 />
               </label>
               <label className="field span-2">
-                <span>Consumed services</span>
+                <span>消费的服务</span>
                 <input
                   value={consumed}
                   placeholder="ServiceC"
@@ -414,12 +414,12 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
           ) : (
             <>
               <label className="field">
-                <span>Client socket</span>
+                <span>客户端套接字</span>
                 <select
                   value={client}
                   onChange={(event) => setClient(event.currentTarget.value)}
                 >
-                  <option value="">(choose socket)</option>
+                  <option value="">（选择套接字）</option>
                   {sockets.map((item) => (
                     <option value={item.id} key={item.id}>
                       {item.name}
@@ -428,12 +428,12 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                 </select>
               </label>
               <label className="field">
-                <span>Server socket</span>
+                <span>服务器套接字</span>
                 <select
                   value={server}
                   onChange={(event) => setServer(event.currentTarget.value)}
                 >
-                  <option value="">(choose socket)</option>
+                  <option value="">（选择套接字）</option>
                   {sockets.map((item) => (
                     <option value={item.id} key={item.id}>
                       {item.name}
@@ -442,7 +442,7 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                 </select>
               </label>
               <div className="field span-2">
-                <span>PDU routes</span>
+                <span>PDU 路由</span>
                 <div
                   style={{
                     display: "grid",
@@ -485,7 +485,7 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                       </select>
                       <input
                         value={route.header}
-                        placeholder="Header ID"
+                        placeholder="报头 ID"
                         onInput={(event) =>
                           updateRoute(index, {
                             header: (event.currentTarget as HTMLInputElement).value,
@@ -494,7 +494,7 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                       />
                       <input
                         value={route.groups}
-                        placeholder="Routing groups (comma separated)"
+                        placeholder="路由组（逗号分隔）"
                         onInput={(event) =>
                           updateRoute(index, {
                             groups: (event.currentTarget as HTMLInputElement).value,
@@ -510,15 +510,15 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
                           )
                         }
                       >
-                        Remove
+                        移除
                       </button>
                     </div>
                   ))}
                   {routes.length === 0 && (
-                    <span className="inline-note">No PDU routes yet.</span>
+                    <span className="inline-note">尚无 PDU 路由。</span>
                   )}
                   <button type="button" className="link" onClick={addRoute}>
-                    + Add PDU route
+                    + 添加 PDU 路由
                   </button>
                 </div>
               </div>
@@ -537,14 +537,14 @@ export function SoadEditor({ kind, id, snapshot, onClose, onSaved }: Props) {
               onClick={() => void remove()}
               disabled={saving}
             >
-              Delete
+              删除
             </button>
           )}
           <button type="button" onClick={onClose}>
-            Cancel
+            取消
           </button>
           <button type="submit" className="primary" disabled={saving}>
-            {saving ? "Saving…" : id == null ? `Create ${label}` : "Save changes"}
+            {saving ? "保存中…" : id == null ? `新建${label}` : "保存修改"}
           </button>
         </div>
       </form>

@@ -387,8 +387,12 @@ fn a_multiplexed_pdu_survives_a_matrix_write_and_read() {
     assert!(text.contains("<SELECTOR-FIELD-CODE>1</SELECTOR-FIELD-CODE>"));
     assert!(text.contains("<STATIC-PART>"));
     assert!(
-        text.contains("<I-SIGNAL-I-PDU-REF DEST=\"MULTIPLEXED-I-PDU\">"),
-        "PDU groups reference the multiplexed parent"
+        !text.contains("<I-SIGNAL-I-PDU-REF DEST=\"MULTIPLEXED-I-PDU\">"),
+        "PDU groups may only list ISignalIPdus"
+    );
+    assert!(
+        report.lines.iter().any(|line| line.code == "RXA-3322"),
+        "the report names the group membership it leaves out"
     );
     assert!(
         text.matches("/Selector</I-SIGNAL-REF>").count() >= 2,

@@ -106,6 +106,31 @@ fn name_note(lines: &mut Vec<ReportLine>, key: Key, label: &str, original: &str,
     ));
 }
 
+/// SOME/IP operation and argument names live inside one Client-Server interface,
+/// not one package, so they get the same sanitizing and uniqueness without a
+/// matrix Key.
+fn someip_name_note(lines: &mut Vec<ReportLine>, subject: &str, original: &str, written: &str) {
+    if original == written {
+        return;
+    }
+    let reason = if written == identifier(original) {
+        format!(
+            "ARXML short names must start with a letter and use only letters and digits, so it is written as {written}."
+        )
+    } else {
+        format!(
+            "Another operation or argument in the same Client-Server interface already uses {original}, so it is written as {written}."
+        )
+    };
+    lines.push(ReportLine::new(
+        ReportKind::Note,
+        "RXA-3210",
+        None,
+        format!("{subject} {original}"),
+        reason,
+    ));
+}
+
 /// The physical range stated by every exported signal that uses this type.
 /// `None` when any of them states no range or has no source signal: a bound
 /// inferred from the others would be a claim the matrix never made.
@@ -700,13 +725,23 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
                 Key::new(Kind::DataElement, element.id),
                 "          ",
             );
+            let init_value = element
+                .init_value
+                .map(|value| {
+                    format!(
+                        "          <INIT-VALUE>\n            <NUMERICAL-VALUE-SPECIFICATION>\n              <VALUE>{}</VALUE>\n            </NUMERICAL-VALUE-SPECIFICATION>\n          </INIT-VALUE>\n",
+                        number(value)
+                    )
+                })
+                .unwrap_or_default();
             let _ = write!(
                 elements,
-                "        <VARIABLE-DATA-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <CATEGORY>VALUE</CATEGORY>\n          <SW-DATA-DEF-PROPS>\n            <SW-DATA-DEF-PROPS-VARIANTS>\n              <SW-DATA-DEF-PROPS-CONDITIONAL>\n                <SW-ADDR-METHOD-REF DEST=\"SW-ADDR-METHOD\">{}/VAR</SW-ADDR-METHOD-REF>\n                <SW-CALIBRATION-ACCESS>READ-ONLY</SW-CALIBRATION-ACCESS>\n                <SW-IMPL-POLICY>STANDARD</SW-IMPL-POLICY>\n              </SW-DATA-DEF-PROPS-CONDITIONAL>\n            </SW-DATA-DEF-PROPS-VARIANTS>\n          </SW-DATA-DEF-PROPS>\n          <TYPE-TREF DEST=\"{dest}\">{}</TYPE-TREF>\n        </VARIABLE-DATA-PROTOTYPE>",
+                "        <VARIABLE-DATA-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <CATEGORY>VALUE</CATEGORY>\n          <SW-DATA-DEF-PROPS>\n            <SW-DATA-DEF-PROPS-VARIANTS>\n              <SW-DATA-DEF-PROPS-CONDITIONAL>\n                <SW-ADDR-METHOD-REF DEST=\"SW-ADDR-METHOD\">{}/VAR</SW-ADDR-METHOD-REF>\n                <SW-CALIBRATION-ACCESS>READ-ONLY</SW-CALIBRATION-ACCESS>\n                <SW-IMPL-POLICY>STANDARD</SW-IMPL-POLICY>\n              </SW-DATA-DEF-PROPS-CONDITIONAL>\n            </SW-DATA-DEF-PROPS-VARIANTS>\n          </SW-DATA-DEF-PROPS>\n          <TYPE-TREF DEST=\"{dest}\">{}</TYPE-TREF>\n{}        </VARIABLE-DATA-PROTOTYPE>",
                 escape(&element_name),
                 description,
                 escape(&addr),
-                escape(type_ref)
+                escape(type_ref),
+                init_value
             );
             written_elements += 1;
         }
@@ -758,53 +793,102 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
     let mut services = String::new();
     let mut service_names = Names::default();
     for service in &project.comm.someip_services {
-        if service.methods.is_empty() {
+        let field_operations = service
+            .fields
+            .iter()
+            .map(|field| {
+                usize::from(field.getter_id.is_some()) + usize::from(field.setter_id.is_some())
+            })
+            .sum::<usize>();
+        if service.methods.is_empty() && field_operations == 0 {
             continue;
         }
         let mut operations = String::new();
+        let mut operation_names = Names::default();
         let argument_xml = |name: &str,
                             signal: Option<crate::model::IsignalId>,
-                            direction: &str| {
-            let signal_id = signal?;
+                            direction: &str|
+         -> Result<String, String> {
+            let signal_id = signal
+                .ok_or_else(|| "It names no I-Signal in the service deployment.".to_string())?;
             let element = project
                 .model
                 .elements
                 .iter()
-                .find(|element| element.source_signal == Some(signal_id))?;
-            let data_type = element.data_type?;
-            let (application, type_ref) = written.get(&data_type)?;
+                .find(|element| element.source_signal == Some(signal_id))
+                .ok_or_else(|| {
+                    "Its signal has no generated data element; check the mapping rules and ECU selection."
+                        .to_string()
+                })?;
+            let data_type = element.data_type.ok_or_else(|| {
+                "Its signal has no generated data type; regenerate the interface model.".to_string()
+            })?;
+            let (application, type_ref) = written.get(&data_type).ok_or_else(|| {
+                "Its data type was not among the types this export writes; regenerate the interface model."
+                    .to_string()
+            })?;
             let dest = if *application {
                 "APPLICATION-PRIMITIVE-DATA-TYPE"
             } else {
                 "IMPLEMENTATION-DATA-TYPE"
             };
-            Some(format!(
+            Ok(format!(
                 "            <ARGUMENT-DATA-PROTOTYPE>\n              <SHORT-NAME>{}</SHORT-NAME>\n              <TYPE-TREF DEST=\"{dest}\">{}</TYPE-TREF>\n              <DIRECTION>{direction}</DIRECTION>\n            </ARGUMENT-DATA-PROTOTYPE>\n",
                 escape(name),
                 escape(type_ref)
             ))
         };
         for method in &service.methods {
+            let operation_name = operation_names.unique(&method.name);
+            someip_name_note(
+                &mut lines,
+                &format!("SOME/IP operation of {}", service.name),
+                &method.name,
+                &operation_name,
+            );
             let mut arguments = String::new();
+            let mut argument_names = Names::default();
             for argument in &method.arguments {
+                let argument_name = argument_names.unique(&argument.name);
+                someip_name_note(
+                    &mut lines,
+                    &format!("SOME/IP argument in {operation_name}"),
+                    &argument.name,
+                    &argument_name,
+                );
                 let direction = match argument.direction {
                     crate::model::SomeIpArgumentDirection::In => "IN",
                     crate::model::SomeIpArgumentDirection::Out => "OUT",
                     crate::model::SomeIpArgumentDirection::InOut => "INOUT",
                 };
-                if let Some(xml) = argument_xml(&argument.name, argument.signal, direction) {
-                    arguments.push_str(&xml);
+                match argument_xml(&argument_name, argument.signal, direction) {
+                    Ok(xml) => arguments.push_str(&xml),
+                    Err(reason) => lines.push(
+                        ReportLine::new(
+                            ReportKind::Blocked,
+                            "RXA-3213",
+                            None,
+                            format!(
+                                "SOME/IP operation {}.{operation_name} argument {}",
+                                service.name, argument.name
+                            ),
+                            reason,
+                        )
+                        .action(
+                            "Bind the argument to a generated signal or remove it from the method, then export again.",
+                        ),
+                    ),
                 }
             }
             let _ = write!(
                 operations,
                 "        <CLIENT-SERVER-OPERATION>\n          <SHORT-NAME>{}</SHORT-NAME>\n          <ARGUMENTS>\n{}          </ARGUMENTS>\n        </CLIENT-SERVER-OPERATION>\n",
-                escape(&method.name),
+                escape(&operation_name),
                 arguments
             );
         }
         for field in &service.fields {
-            for (direction, operation) in [("OUT", "Get"), ("IN", "Set")] {
+            for (direction, prefix) in [("OUT", "Get"), ("IN", "Set")] {
                 let enabled = if direction == "OUT" {
                     field.getter_id.is_some()
                 } else {
@@ -813,15 +897,45 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
                 if !enabled {
                     continue;
                 }
+                let raw_name = format!("{prefix}{}", field.name);
+                let operation_name = operation_names.unique(&raw_name);
+                someip_name_note(
+                    &mut lines,
+                    &format!("SOME/IP operation of {}", service.name),
+                    &raw_name,
+                    &operation_name,
+                );
                 let mut arguments = String::new();
-                if let Some(xml) = argument_xml(&field.name, field.signal, direction) {
-                    arguments.push_str(&xml);
+                let mut argument_names = Names::default();
+                let argument_name = argument_names.unique(&field.name);
+                someip_name_note(
+                    &mut lines,
+                    &format!("SOME/IP argument in {operation_name}"),
+                    &field.name,
+                    &argument_name,
+                );
+                match argument_xml(&argument_name, field.signal, direction) {
+                    Ok(xml) => arguments.push_str(&xml),
+                    Err(reason) => lines.push(
+                        ReportLine::new(
+                            ReportKind::Blocked,
+                            "RXA-3213",
+                            None,
+                            format!(
+                                "SOME/IP operation {operation_name} argument {}",
+                                field.name
+                            ),
+                            reason,
+                        )
+                        .action(
+                            "Bind the field to a generated signal or remove the accessor, then export again.",
+                        ),
+                    ),
                 }
                 let _ = write!(
                     operations,
-                    "        <CLIENT-SERVER-OPERATION>\n          <SHORT-NAME>{}{}</SHORT-NAME>\n          <ARGUMENTS>\n{}          </ARGUMENTS>\n        </CLIENT-SERVER-OPERATION>\n",
-                    operation,
-                    escape(&field.name),
+                    "        <CLIENT-SERVER-OPERATION>\n          <SHORT-NAME>{}</SHORT-NAME>\n          <ARGUMENTS>\n{}          </ARGUMENTS>\n        </CLIENT-SERVER-OPERATION>\n",
+                    escape(&operation_name),
                     arguments
                 );
             }
@@ -842,8 +956,9 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
             None,
             format!("SOME/IP service {}", service.name),
             format!(
-                "{} method(s) written as Client-Server operations; {} event(s) stay in the service deployment.",
+                "{} method(s) and {} field accessor(s) written as Client-Server operations; {} event(s) stay in the service deployment.",
                 service.methods.len(),
+                field_operations,
                 service
                     .event_groups
                     .iter()

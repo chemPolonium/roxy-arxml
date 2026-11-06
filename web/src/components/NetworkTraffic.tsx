@@ -15,17 +15,17 @@ export function NetworkTraffic({
   report: TrafficReport | null;
   onSelect: (key: Key) => void;
 }) {
-  if (!report) return <div className="empty">Loading network traffic…</div>;
+  if (!report) return <div className="empty">正在加载网络流量…</div>;
   if (report.networks.length === 0) {
-    return <div className="empty">No networks in this matrix.</div>;
+    return <div className="empty">此矩阵中没有网络。</div>;
   }
   return (
     <div className="traffic">
       <section className="panel">
         <div className="panel-head">
-          <h3>Estimate assumptions</h3>
+          <h3>估算前提</h3>
           <button type="button" onClick={() => downloadTraffic(report)}>
-            Download CSV
+            下载 CSV
           </button>
         </div>
         {report.notes.map((note) => (
@@ -36,20 +36,18 @@ export function NetworkTraffic({
       </section>
       {report.gateways.length > 0 && (
         <section className="panel">
-          <h3>Gateway candidates</h3>
+          <h3>候选网关</h3>
           <p className="hint">
-            ECUs attached to more than one network. This is a topology view, not
-            an explicit forwarding rule: gateway routing still has to be designed
-            and verified separately.
+            连接一个以上网络的 ECU。这只是拓扑视图，不是显式转发规则：网关路由仍需单独设计和验证。
           </p>
-          <div className="table-wrap compact">
+          <div className="table-wrap compact traffic-table">
             <table>
               <thead>
                 <tr>
                   <th>ECU</th>
-                  <th>Networks</th>
-                  <th className="right">Tx frames</th>
-                  <th className="right">Rx frames</th>
+                  <th>网络</th>
+                  <th className="right">发送帧</th>
+                  <th className="right">接收帧</th>
                 </tr>
               </thead>
               <tbody>
@@ -144,38 +142,38 @@ function NetworkPanel({
         <span className={`traffic-status tone-${status.tone}`}>{status.label}</span>
       </div>
       <div className="traffic-metrics">
-        <Metric label="Payload" value={bytes(network.payload_bytes_per_second)} />
-        <Metric label="Capacity" value={
+        <Metric label="载荷" value={bytes(network.payload_bytes_per_second)} />
+        <Metric label="容量" value={
           network.capacity_bytes_per_second == null
             ? "—"
             : bytes(network.capacity_bytes_per_second)
         } />
         <Metric
-          label="Payload load"
+          label="载荷负载"
           value={percent(network.utilization_percent)}
         />
         <Metric
-          label="Bus load"
+          label="总线负载"
           value={percent(network.estimated_bus_load_percent)}
           tone={status.tone}
         />
         <Metric
-          label="Cyclic / event"
+          label="周期 / 事件"
           value={`${network.cyclic_frames} / ${network.event_frames}`}
         />
         <Metric
-          label="CAN IDs"
+          label="CAN ID"
           value={
             network.medium.toUpperCase() === "CAN"
-              ? `${network.standard_ids} std / ${network.extended_ids} ext`
+              ? `${network.standard_ids} 标准 / ${network.extended_ids} 扩展`
               : "—"
           }
         />
         <Metric
           label={
             network.longest_frame == null
-              ? "Longest frame"
-              : `Longest · ${network.longest_frame}`
+              ? "最长帧"
+              : `最长 · ${network.longest_frame}`
           }
           value={
             network.longest_frame_ms == null
@@ -184,18 +182,18 @@ function NetworkPanel({
           }
         />
       </div>
-      <div className="table-wrap compact">
+      <div className="table-wrap compact traffic-table">
         <table>
           <thead>
             <tr>
-              <th>Frame</th>
+              <th>帧</th>
               <th>ID</th>
-              <th className="right">Length</th>
-              <th className="right">Cycle</th>
-              <th className="right">Frames/s</th>
-              <th className="right">Payload</th>
-              <th className="right" title="Payload share / bus share">
-                Share P/B
+              <th className="right">长度</th>
+              <th className="right">周期</th>
+              <th className="right">帧/秒</th>
+              <th className="right">载荷</th>
+              <th className="right" title="载荷占比 / 总线占比">
+                占比 P/B
               </th>
             </tr>
           </thead>
@@ -233,7 +231,7 @@ function FrameRow({
         {frame.can_id == null
           ? "—"
           : `0x${frame.can_id.toString(16).toUpperCase()}${
-              frame.extended ? " ext" : ""
+              frame.extended ? " 扩展" : ""
             }`}
       </td>
       <td
@@ -241,13 +239,13 @@ function FrameRow({
         title={
           frame.bus_time_ms == null
             ? undefined
-            : `${frame.bus_time_ms.toFixed(3)} ms on the wire`
+            : `${frame.bus_time_ms.toFixed(3)} ms 总线时间`
         }
       >
         {frame.length} B
       </td>
       <td className="right">
-        {frame.periodic ? `${frame.cycle_ms} ms` : "event"}
+        {frame.periodic ? `${frame.cycle_ms} ms` : "事件"}
       </td>
       <td className="right">{frame.periodic ? frame.frames_per_second.toFixed(1) : "—"}</td>
       <td className="right">
@@ -255,7 +253,7 @@ function FrameRow({
       </td>
       <td
         className={`right ${shareTone(frame.bus_share_percent)}`}
-        title={`Payload ${percent(frame.share_percent)} / bus ${percent(
+        title={`载荷占比 ${percent(frame.share_percent)} / 总线占比 ${percent(
           frame.bus_share_percent,
         )}`}
       >
@@ -285,13 +283,13 @@ function Metric({
 function trafficStatus(status: TrafficStatus): { label: string; tone: string } {
   switch (status) {
     case "Over":
-      return { label: "Over capacity", tone: "danger" };
+      return { label: "超出容量", tone: "danger" };
     case "High":
-      return { label: "High load", tone: "warning" };
+      return { label: "高负载", tone: "warning" };
     case "Unknown":
-      return { label: "Unknown", tone: "muted" };
+      return { label: "未知", tone: "muted" };
     default:
-      return { label: "OK", tone: "success" };
+      return { label: "正常", tone: "success" };
   }
 }
 

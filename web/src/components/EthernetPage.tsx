@@ -64,8 +64,8 @@ export function EthernetPage({
   );
   const ipHint = (socket: SocketAddress) =>
     [
-      socket.network_mask == null ? null : `mask ${socket.network_mask}`,
-      socket.default_gateway == null ? null : `gateway ${socket.default_gateway}`,
+      socket.network_mask == null ? null : `掩码 ${socket.network_mask}`,
+      socket.default_gateway == null ? null : `网关 ${socket.default_gateway}`,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -73,47 +73,46 @@ export function EthernetPage({
   return (
     <div className="traffic">
       <section className="panel">
-        <h3>Ethernet SoAd / SocketAddress</h3>
+        <h3>以太网 SoAd / 套接字地址</h3>
         <p className="hint">
-          SocketAddress, IPv4, UDP/TCP ports, SOME/IP services and SoAd PDU
-          routes. Click a row to edit it; Save Matrix writes the supported subset
-          into the owning Ethernet physical channel. SOME/IP service instances
-          and service-discovery timing are not carried.
+          SocketAddress、IPv4 地址、UDP/TCP 端口、SOME/IP 服务与 SoAd PDU
+          路由。点击行即可编辑；保存矩阵时会把支持的部分写入所属的 Ethernet
+          物理通道。SOME/IP 服务实例与服务发现时序不会写入。
         </p>
         <div className="traffic-metrics">
-          <Metric label="SocketAddress" value={`${sockets.length}`} />
-          <Metric label="SoAd bundles" value={`${bundles.length}`} />
-          <Metric label="SOME/IP endpoints" value={`${services}`} />
-          <Metric label="SoAd issues" value={`${issues}`} />
+          <Metric label="套接字地址" value={`${sockets.length}`} />
+          <Metric label="SoAd 连接束" value={`${bundles.length}`} />
+          <Metric label="SOME/IP 端点" value={`${services}`} />
+          <Metric label="SoAd 问题" value={`${issues}`} />
         </div>
         {issues > 0 && (
-          <p className="hint">See Problems for the SocketAddress/SoAd consistency findings.</p>
+          <p className="hint">SocketAddress/SoAd 的一致性检查结果请见“问题”页面。</p>
         )}
       </section>
 
       {sockets.length === 0 && bundles.length === 0 ? (
         <div className="empty">
-          No SocketAddress or SoAd objects in the imported files.
+          导入的文件中没有 SocketAddress 或 SoAd 对象。
         </div>
       ) : (
         <>
           <section className="panel">
             <div className="panel-head">
-              <h3>Socket addresses</h3>
+              <h3>套接字地址</h3>
               <button className="link" onClick={() => onEditSocket(null)}>
-                + New socket
+                + 新建套接字
               </button>
             </div>
             <div className="table-wrap compact">
               <table>
                 <thead>
                   <tr>
-                    <th>Name</th>
+                    <th>名称</th>
                     <th>ECU</th>
-                    <th>Network</th>
+                    <th>网络</th>
                     <th>IPv4</th>
-                    <th>Transport</th>
-                    <th>Services</th>
+                    <th>传输</th>
+                    <th>服务</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -162,19 +161,19 @@ export function EthernetPage({
 
           <section className="panel">
             <div className="panel-head">
-              <h3>SoAd connections</h3>
+              <h3>SoAd 连接</h3>
               <button className="link" onClick={() => onEditBundle(null)}>
-                + New bundle
+                + 新建连接束
               </button>
             </div>
             <div className="table-wrap compact">
               <table>
                 <thead>
                   <tr>
-                    <th>Bundle</th>
-                    <th>Client</th>
-                    <th>Server</th>
-                    <th>PDU routes</th>
+                    <th>连接束</th>
+                    <th>客户端</th>
+                    <th>服务器</th>
+                    <th>PDU 路由</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -213,7 +212,7 @@ export function EthernetPage({
                               </button>
                               {route.header_id == null
                                 ? ""
-                                : ` · header ${route.header_id}`}
+                                : ` · 报头 ${route.header_id}`}
                               {route.routing_groups.length > 0
                                 ? ` · ${route.routing_groups.join(", ")}`
                                 : ""}
@@ -233,18 +232,18 @@ export function EthernetPage({
 
           {routingGroups.length > 0 && (
             <section className="panel">
-              <h3>Routing groups</h3>
+              <h3>路由组</h3>
               <p className="hint">
-                Renaming updates every SoAd route that references the group; the
-                writer defines the group in /Matrix/RoutingGroups.
+                重命名会更新所有引用该组的 SoAd 路由；写回时在
+                /Matrix/RoutingGroups 中定义该组。
               </p>
               <div className="table-wrap compact">
                 <table>
                   <thead>
                     <tr>
-                      <th>Name</th>
-                      <th>References</th>
-                      <th>Routes</th>
+                      <th>名称</th>
+                      <th>引用</th>
+                      <th>路由</th>
                       <th />
                     </tr>
                   </thead>
@@ -261,13 +260,13 @@ export function EthernetPage({
                             className="link"
                             onClick={() => onRenameRoutingGroup(group.name)}
                           >
-                            Rename
+                            重命名
                           </button>{" "}
                           <button
                             className="link"
                             onClick={() => onDeleteRoutingGroup(group.name)}
                           >
-                            Delete
+                            删除
                           </button>
                         </td>
                       </tr>

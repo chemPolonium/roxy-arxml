@@ -65,6 +65,11 @@ pub struct ScopeRequest {
 }
 
 #[derive(Deserialize)]
+pub struct EcuScopeRequest {
+    pub ecu: u32,
+}
+
+#[derive(Deserialize)]
 pub struct MergeRow {
     pub kind: String,
     pub name: String,
@@ -178,7 +183,20 @@ pub struct InterfaceDiffRequest {
 }
 
 #[derive(Deserialize)]
+pub struct SwcDiffRequest {
+    pub file_name: String,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
 pub struct DbcRequest {
+    pub network: Option<u32>,
+}
+
+#[derive(Deserialize)]
+pub struct EcuDbcRequest {
+    pub ecu: u32,
+    #[serde(default)]
     pub network: Option<u32>,
 }
 

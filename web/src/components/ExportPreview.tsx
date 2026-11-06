@@ -15,6 +15,7 @@ import type {
   InterfaceDiff,
   InterfaceDiffEntry,
   Key,
+  SwcDiff,
 } from "../types";
 
 interface Props {
@@ -38,30 +39,30 @@ export function ExportPreview({
   onTraceability,
   onSelect,
 }: Props) {
-  if (plan == null) return <div className="empty">Generate interfaces first.</div>;
+  if (plan == null) return <div className="empty">请先生成接口。</div>;
   const blocked = plan.blockers.some((blocker) => blocker.severity === "Error");
   const nothing = plan.elements.length === 0;
   const disabled = busy || blocked || nothing;
   const title = blocked
-    ? "Fix the blocking problems first"
+    ? "请先修复阻塞问题"
     : nothing
-      ? "Generate interfaces first"
+      ? "请先生成接口"
       : undefined;
   return (
     <div className="export-preview">
       <div className="main-head inside">
         <div>
-          <h3>What will be written</h3>
+          <h3>将要写入的内容</h3>
           <span className="subtle">{summary}</span>
         </div>
         <div className="actions">
           <button
             type="button"
             disabled={busy}
-            title="Signal → PDU → Frame → ECUs → Interface → Data element → Type"
+            title="信号 → PDU → 帧 → ECU → 接口 → 数据元素 → 类型"
             onClick={onTraceability}
           >
-            Traceability CSV
+            可追溯性 CSV
           </button>
           <button
             className="primary"
@@ -69,28 +70,26 @@ export function ExportPreview({
             title={title}
             onClick={onExport}
           >
-            Export ARXML
+            导出 ARXML
           </button>
         </div>
       </div>
       {nothing ? (
         <p className="hint">
-          There is nothing to export yet. Import a matrix and generate interfaces;
-          this page will list exactly what the file will contain.
+          还没有可导出的内容。请先导入矩阵并生成接口；此页面会列出该文件将包含的确切内容。
         </p>
       ) : (
         <p className="hint">
-          Only the interface binding material is written: interfaces, data types and
-          the data type mapping set. The application component is built in System
-          Composer
+          只写入接口绑定所需的内容：接口、数据类型和数据类型映射集。应用组件在 System
+          Composer 中构建
           {plan.mappings > 0
-            ? `; point its data type mapping reference at <package>/DataTypeMappings/RoxyDataTypeMappings for the ${plan.mappings} application data type(s).`
-            : "; no data type mapping is needed while every type is an implementation type."}
+            ? `；请将其数据类型映射引用指向 <package>/DataTypeMappings/RoxyDataTypeMappings，对应 ${plan.mappings} 个应用数据类型。`
+            : "；当所有类型都是实现数据类型时，无需数据类型映射。"}
         </p>
       )}
       {plan.blockers.length > 0 && (
         <div className="panel">
-          <h3>Blockers</h3>
+          <h3>阻塞问题</h3>
           {plan.blockers.map((blocker) => (
             <div className="note tone-error" key={blocker.code + blocker.message}>
               <strong>{blocker.code}</strong> {blocker.message}
@@ -111,17 +110,17 @@ export function ExportPreview({
         onSelect={onSelect}
       />
       <InterfaceDrift onSelect={onSelect} />
+      <SwcPortCheck />
       <div className="overview-row">
-        <PlanGroup title="Interfaces" items={plan.interfaces} onSelect={onSelect} />
-        <PlanGroup title="Data elements" items={plan.elements} onSelect={onSelect} />
+        <PlanGroup title="接口" items={plan.interfaces} onSelect={onSelect} />
+        <PlanGroup title="数据元素" items={plan.elements} onSelect={onSelect} />
       </div>
-      <PlanGroup title="Data types" items={plan.types} onSelect={onSelect} />
+      <PlanGroup title="数据类型" items={plan.types} onSelect={onSelect} />
       {plan.multiplexed.length > 0 && (
         <div className="panel">
-          <h3>Multiplexed variants</h3>
+          <h3>多路复用变体</h3>
           <p className="hint">
-            Each selector branch is written as ordinary data elements. The component
-            must use the selector value to choose the active branch.
+            每个选择器分支都作为普通数据元素写入。组件必须依据选择器值选择激活的分支。
           </p>
           {plan.multiplexed.map((mux) => (
             <div className="mux-preview" key={`${mux.pdu.kind}-${mux.pdu.id}`}>
@@ -130,14 +129,14 @@ export function ExportPreview({
                   {mux.name}
                 </button>
                 <span className="muted">
-                  selector:{" "}
+                  选择器：
                   {mux.selector ? (
                     <button
                       className="link"
                       onClick={() => onSelect(mux.selector!.key)}
                     >
                       {mux.selector.name}
-                      {!mux.selector.exported ? " (not exported)" : ""}
+                      {!mux.selector.exported ? "（未导出）" : ""}
                     </button>
                   ) : (
                     "—"
@@ -148,8 +147,8 @@ export function ExportPreview({
                 <table>
                   <thead>
                     <tr>
-                      <th>Branch</th>
-                      <th>Signals</th>
+                      <th>分支</th>
+                      <th>信号</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -157,7 +156,7 @@ export function ExportPreview({
                       <tr key={variant.code}>
                         <td>
                           m{variant.code}
-                          {variant.initial ? " · initial" : ""}
+                          {variant.initial ? " · 初始" : ""}
                         </td>
                         <td>
                           <VariantSignals
@@ -169,7 +168,7 @@ export function ExportPreview({
                     ))}
                     {mux.static_signals.length > 0 && (
                       <tr>
-                        <td>static</td>
+                        <td>静态</td>
                         <td>
                           <VariantSignals
                             signals={mux.static_signals}
@@ -187,14 +186,14 @@ export function ExportPreview({
       )}
       {plan.excluded.length > 0 && (
         <div className="panel">
-          <h3>Excluded</h3>
+          <h3>已排除</h3>
           <div className="table-wrap compact">
             <table>
               <thead>
                 <tr>
-                  <th>Object</th>
-                  <th>Why it is out</th>
-                  <th>What to do</th>
+                  <th>对象</th>
+                  <th>排除原因</th>
+                  <th>建议操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -263,49 +262,45 @@ function BaselineChanges({
   return (
     <div className="panel">
       <div className="panel-head">
-        <h3>Changes since baseline</h3>
+        <h3>相对基线的变更</h3>
         <div className="actions">
           <button type="button" disabled={!baseline} onClick={downloadBaseline}>
-            Download CSV
+            下载 CSV
           </button>
           <button type="button" disabled={busy} onClick={onSetBaseline}>
-            Set baseline
+            设为基线
           </button>
         </div>
       </div>
       <p className="hint">
-        A baseline is captured automatically when ARXML is exported, or by the
-        button above. Compare the current interfaces, service operations, data
-        elements, type references and ECU ports with that handoff.
+        导出 ARXML 时会自动记录基线，也可使用上方按钮手动设置。对比当前接口、服务操作、数据元素、类型引用和 ECU 端口与那次交付的差异。
       </p>
       {!baseline ? (
-        <p className="hint">No baseline yet. Set one before the next edit.</p>
+        <p className="hint">尚无基线。请在下次修改前设置基线。</p>
       ) : !hasChanges ? (
         <div className="drift-summary tone-success">
-          In sync with the baseline from {baseline.stamp}:{" "}
-          {baseline.unchanged} interface(s),{" "}
-          {baseline.current_services} service(s).
+          {`与基线一致（${baseline.stamp}）：${baseline.unchanged} 个接口，${baseline.current_services} 个服务。`}
         </div>
       ) : (
         <>
           <div className="drift-summary tone-warning">
-            {baseline.changed} interface(s) changed · {baseline.added} added ·{" "}
-            {baseline.removed} removed · {baseline.services_changed} service(s)
-            changed · {baseline.services_added} service added ·{" "}
-            {baseline.services_removed} service removed ·{" "}
-            {baseline.ports_changed} ECU port(s) changed ·{" "}
-            {baseline.matrix_changed} matrix change(s) ·{" "}
-            {baseline.unchanged} unchanged (baseline {baseline.stamp})
+            {baseline.changed} 个接口已更改 · {baseline.added} 个新增 ·{" "}
+            {baseline.removed} 个移除 · {baseline.services_changed} 个服务已更改 ·{" "}
+            {baseline.services_added} 个服务新增 ·{" "}
+            {baseline.services_removed} 个服务移除 ·{" "}
+            {baseline.ports_changed} 个 ECU 端口已更改 ·{" "}
+            {baseline.matrix_changed} 个矩阵变更 ·{" "}
+            {baseline.unchanged} 个未更改（基线 {baseline.stamp}）
           </div>
           {differences.length > 0 && (
             <div className="table-wrap compact">
               <table>
                 <thead>
                   <tr>
-                    <th>Object</th>
-                    <th>Kind</th>
-                    <th>Status</th>
-                    <th>Change</th>
+                    <th>对象</th>
+                    <th>种类</th>
+                    <th>状态</th>
+                    <th>变更</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -325,8 +320,8 @@ function BaselineChanges({
               <table>
                 <thead>
                   <tr>
-                    <th>ECU port</th>
-                    <th>Change</th>
+                    <th>ECU 端口</th>
+                    <th>变更</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -342,9 +337,9 @@ function BaselineChanges({
               <table>
                 <thead>
                   <tr>
-                    <th>Matrix object</th>
-                    <th>Status</th>
-                    <th>Change</th>
+                    <th>矩阵对象</th>
+                    <th>状态</th>
+                    <th>变更</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -390,9 +385,9 @@ function BaselineRow({
         {entry.changes.length === 0 ? (
           <span className="muted">
             {entry.status === "Added"
-              ? `new ${entry.kind.toLowerCase()}`
+              ? `新增 ${entry.kind.toLowerCase()}`
               : entry.status === "Removed"
-                ? `removed ${entry.kind.toLowerCase()} since baseline`
+                ? `自基线以来移除 ${entry.kind.toLowerCase()}`
                 : "—"}
           </span>
         ) : (
@@ -419,7 +414,7 @@ function BaselineMatrixRow({ change }: { change: BaselineMatrixChange }) {
       <td>
         {change.changes.length === 0 ? (
           <span className="muted">
-            {change.status === "Added" ? "added since baseline" : "removed since baseline"}
+            {change.status === "Added" ? "自基线以来新增" : "自基线以来移除"}
           </span>
         ) : (
           <div className="diff-list">
@@ -449,7 +444,18 @@ function BaselinePortRow({ port }: { port: BaselinePortChange }) {
 }
 
 function baselineLabel(status: BaselineEntry["status"]): string {
-  return status;
+  switch (status) {
+    case "Added":
+      return "新增";
+    case "Changed":
+      return "已更改";
+    case "Removed":
+      return "已移除";
+    case "Unchanged":
+      return "未更改";
+    default:
+      return status;
+  }
 }
 
 function baselineTone(status: BaselineEntry["status"]): string {
@@ -490,13 +496,13 @@ function InterfaceDrift({ onSelect }: { onSelect: (key: Key) => void }) {
   return (
     <div className="panel">
       <div className="panel-head">
-        <h3>Interface drift check</h3>
+        <h3>接口差异检查</h3>
         <button
           type="button"
           disabled={busy}
           onClick={() => input.current?.click()}
         >
-          {busy ? "Comparing…" : "Compare ARXML…"}
+          {busy ? "比较中…" : "比较 ARXML…"}
         </button>
         <input
           ref={input}
@@ -507,10 +513,7 @@ function InterfaceDrift({ onSelect }: { onSelect: (key: Key) => void }) {
         />
       </div>
       <p className="hint">
-        Compare the interface ARXML currently used in System Composer with this
-        generated model. Roxy reports renamed Sender-Receiver/Client-Server
-        interfaces, added or removed elements/operations, and changed type or
-        argument signatures; it does not merge the file.
+        将 System Composer 中当前使用的接口 ARXML 与此处生成的模型进行比较。Roxy 会报告重命名的发送方-接收方/客户端-服务器接口、新增或移除的元素/操作，以及类型或参数签名变更；不会合并该文件。
       </p>
       {error && <div className="form-error">{error}</div>}
       {diff && (
@@ -521,20 +524,20 @@ function InterfaceDrift({ onSelect }: { onSelect: (key: Key) => void }) {
             }`}
           >
             {differences.length === 0
-              ? `In sync with ${diff.file_name}: ${diff.matching} interface(s), ${diff.model_interfaces} in the model.`
-              : `${diff.matching} in sync · ${diff.changed} changed · ${diff.missing} missing in file · ${diff.extra} only in file (${diff.file_name})`}
+              ? `与 ${diff.file_name} 一致：${diff.matching} 个接口，模型中共 ${diff.model_interfaces} 个。`
+              : `${diff.matching} 个一致 · ${diff.changed} 个已更改 · ${diff.missing} 个文件中缺失 · ${diff.extra} 个仅存在于文件（${diff.file_name}）`}
           </div>
           {differences.length > 0 && (
             <div className="table-wrap compact">
               <table>
                 <thead>
                   <tr>
-                    <th>Interface</th>
-                    <th>Kind</th>
-                    <th>Status</th>
-                    <th>Model elements</th>
-                    <th>File elements</th>
-                    <th>Difference</th>
+                    <th>接口</th>
+                    <th>种类</th>
+                    <th>状态</th>
+                    <th>模型元素</th>
+                    <th>文件元素</th>
+                    <th>差异</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -551,14 +554,14 @@ function InterfaceDrift({ onSelect }: { onSelect: (key: Key) => void }) {
                         ) : (
                           <>
                             {entry.name}{" "}
-                            <span className="muted">(not generated)</span>
+                            <span className="muted">（未生成）</span>
                           </>
                         )}
                       </td>
                       <td className="muted">
                         {entry.kind === "ClientServer"
-                          ? "Client-Server"
-                          : "Sender-Receiver"}
+                          ? "客户端-服务器"
+                          : "发送方-接收方"}
                       </td>
                       <td className="tone-warning">
                         {diffStatusLabel(entry.status)}
@@ -568,6 +571,122 @@ function InterfaceDrift({ onSelect }: { onSelect: (key: Key) => void }) {
                       <td>
                         <DiffDetails entry={entry} />
                       </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function SwcPortCheck() {
+  const input = useRef<HTMLInputElement>(null);
+  const [diff, setDiff] = useState<SwcDiff | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const compare = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setDiff(await api.compareSwc(file.name, await file.text()));
+    } catch (reason) {
+      setDiff(null);
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = "";
+    }
+  };
+
+  const downloadCsv = () => {
+    if (!diff) return;
+    const rows: string[][] = [["Ecu", "Direction", "Interface", "Status", "Detail"]];
+    for (const entry of diff.entries) {
+      rows.push([
+        entry.ecu,
+        entry.direction,
+        entry.interface,
+        entry.status,
+        entry.detail ?? "",
+      ]);
+    }
+    download(`swc-port-check-${diff.file_name}.csv`, toCsv(rows));
+  };
+
+  const differences =
+    diff?.entries.filter((entry) => entry.status !== "Match") ?? [];
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h3>SWC 端口检查</h3>
+        <div className="actions">
+          <button type="button" disabled={!diff || differences.length === 0} onClick={downloadCsv}>
+            下载 CSV
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => input.current?.click()}
+          >
+            {busy ? "比较中…" : "比较 SWC ARXML…"}
+          </button>
+        </div>
+        <input
+          ref={input}
+          type="file"
+          accept=".arxml,.xml"
+          hidden
+          onChange={(event) => void compare(event.currentTarget.files?.[0])}
+        />
+      </div>
+      <p className="hint">
+        上传 System Composer 导出的 SWC ARXML（含组件与端口，可与接口定义同一文件），
+        按当前导出 ECU 范围比较组件、端口方向、接口引用及元素/操作是否一致。
+        接口定义不在文件中时按名称匹配，不比较元素。只检查，不合并。
+      </p>
+      {error && <div className="form-error">{error}</div>}
+      {diff && (
+        <>
+          <div
+            className={`drift-summary ${
+              differences.length === 0 ? "tone-success" : "tone-warning"
+            }`}
+          >
+            {differences.length === 0
+              ? `与 ${diff.file_name} 一致：${diff.matching} 个端口，导出范围共 ${diff.model_ports} 个。`
+              : `${diff.matching} 个一致 · ${diff.changed} 个已更改 · ${diff.missing} 个文件中缺失 · ${diff.extra} 个仅存在于文件（${diff.file_name}）`}
+            {diff.unresolved > 0
+              ? ` · ${diff.unresolved} 个端口的接口不在文件中也未生成，未比较`
+              : ""}
+          </div>
+          {differences.length > 0 && (
+            <div className="table-wrap compact">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ECU / 组件</th>
+                    <th>方向</th>
+                    <th>接口</th>
+                    <th>状态</th>
+                    <th>差异</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {differences.map((entry) => (
+                    <tr key={`${entry.ecu}-${entry.direction}-${entry.interface}`}>
+                      <td>{entry.ecu}</td>
+                      <td className="muted">{entry.direction}</td>
+                      <td>{entry.interface}</td>
+                      <td className="tone-warning">
+                        {diffStatusLabel(entry.status)}
+                      </td>
+                      <td>{entry.detail ?? ""}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -597,7 +716,7 @@ function DiffDetails({ entry }: { entry: InterfaceDiffEntry }) {
           +
           {entry.elements.filter((element) => element.status !== "Match")
             .length - changed.length}{" "}
-          more
+          项
         </span>
       )}
     </div>
@@ -607,26 +726,26 @@ function DiffDetails({ entry }: { entry: InterfaceDiffEntry }) {
 function describeElement(element: ElementDiff): string {
   switch (element.status) {
     case "TypeChanged":
-      return `type ${element.model_type ?? "—"} → ${element.file_type ?? "—"}`;
+      return `类型 ${element.model_type ?? "—"} → ${element.file_type ?? "—"}`;
     case "MissingInFile":
-      return "missing in file";
+      return "文件中缺失";
     case "OnlyInFile":
-      return "only in file";
+      return "仅存在于文件";
     default:
-      return "match";
+      return "一致";
   }
 }
 
 function diffStatusLabel(status: InterfaceDiffEntry["status"]): string {
   switch (status) {
     case "Changed":
-      return "Changed";
+      return "已更改";
     case "MissingInFile":
-      return "Missing in file";
+      return "文件中缺失";
     case "OnlyInFile":
-      return "Only in file";
+      return "仅存在于文件";
     default:
-      return "Match";
+      return "一致";
   }
 }
 
@@ -700,27 +819,24 @@ function PortMap({
   return (
     <div className="panel">
       <div className="panel-head">
-        <h3>ECU port map</h3>
+        <h3>ECU 端口映射</h3>
         <button type="button" onClick={downloadCsv}>
-          Download CSV
+          下载 CSV
         </button>
       </div>
       <p className="hint">
-        The interfaces each selected ECU needs as a component port in System
-        Composer. Interfaces are exported here; the component, its ports and its
-        behavior are built in System Composer. A missing entry is a signal that
-        reaches the ECU but has no generated data element to bind.
+        每个所选 ECU 在 System Composer 中作为组件端口需要的接口。接口在此导出；组件、其端口和行为在 System Composer 中构建。缺失条目表示该信号已到达 ECU，但没有可绑定的已生成数据元素。
       </p>
       <div className="table-wrap compact port-map">
         <table>
           <thead>
             <tr>
               <th>ECU</th>
-              <th>Send (Tx)</th>
-              <th>Receive (Rx)</th>
-              <th>Server (provides)</th>
-              <th>Client (requires)</th>
-              <th>Missing interface</th>
+              <th>发送（Tx）</th>
+              <th>接收（Rx）</th>
+              <th>服务器（提供）</th>
+              <th>客户端（需要）</th>
+              <th>缺失接口</th>
             </tr>
           </thead>
           <tbody>
@@ -764,20 +880,19 @@ function GatewayMapping({
   const cycle = (value: number | null) => (value == null ? "—" : `${value} ms`);
   return (
     <div className="panel">
-      <h3>Gateway mapping</h3>
+      <h3>网关映射</h3>
       <p className="hint">
-        Cross-network PDU routes stay in the matrix and in the Gateways CSV; the
-        interface ARXML does not carry them.
+        跨网络的 PDU 路由保留在矩阵和 Gateways CSV 中；接口 ARXML 不包含这些路由。
       </p>
       <div className="table-wrap compact">
         <table>
           <thead>
             <tr>
-              <th>Gateway</th>
-              <th>Source</th>
-              <th>Source cycle</th>
-              <th>Target</th>
-              <th>Target cycle</th>
+              <th>网关</th>
+              <th>源</th>
+              <th>源周期</th>
+              <th>目标</th>
+              <th>目标周期</th>
             </tr>
           </thead>
           <tbody>
@@ -809,23 +924,22 @@ function ServiceMapping({
   if (services.length === 0) return null;
   return (
     <div className="panel">
-      <h3>SOME/IP services</h3>
+      <h3>SOME/IP 服务</h3>
       <p className="hint">
-        Method deployments become Client-Server interface operations; event
-        groups stay in the matrix and service discovery timing is not exported.
+        方法部署会成为客户端-服务器接口操作；事件组保留在矩阵中，服务发现时序不会导出。
       </p>
       <div className="table-wrap compact">
         <table>
           <thead>
             <tr>
-              <th>Service</th>
-              <th>Service / Instance</th>
-              <th>Version</th>
-              <th>Provider</th>
-              <th>Event groups / events</th>
-              <th>Fields / consumers</th>
-              <th>Methods / args</th>
-              <th>Client-Server</th>
+              <th>服务</th>
+              <th>服务 / 实例</th>
+              <th>版本</th>
+              <th>提供方</th>
+              <th>事件组 / 事件</th>
+              <th>字段 / 消费方</th>
+              <th>方法 / 参数</th>
+              <th>客户端-服务器</th>
             </tr>
           </thead>
           <tbody>
@@ -849,7 +963,7 @@ function ServiceMapping({
                 <td>
                   {service.methods} / {service.arguments}
                 </td>
-                <td>{service.exported ? "yes" : "events only"}</td>
+                <td>{service.exported ? "是" : "仅事件"}</td>
               </tr>
             ))}
           </tbody>
@@ -871,9 +985,9 @@ function ServicePortList({
         <span
           className="port-chip"
           key={`${port.name}-${port.event_groups.join(",")}`}
-          title={`service ${port.service_id}/${port.instance_id}${
+          title={`服务 ${port.service_id}/${port.instance_id}${
             port.event_groups.length > 0
-              ? ` · event groups ${port.event_groups.join(", ")}`
+              ? ` · 事件组 ${port.event_groups.join(", ")}`
               : ""
           }`}
         >
@@ -899,13 +1013,13 @@ function PortList({
           key={`${port.key.kind}-${port.key.id}`}
           className="link port-chip"
           title={`${port.package} · ${port.elements.join(", ")}${
-            port.exported ? "" : " · not exported"
+            port.exported ? "" : " · 未导出"
           }`}
           onClick={() => onSelect(port.key)}
         >
           {port.name}
           <span className="muted"> · {port.elements.length}</span>
-          {!port.exported && <span className="muted"> (out)</span>}
+          {!port.exported && <span className="muted">（未包含）</span>}
         </button>
       ))}
     </div>
@@ -961,7 +1075,7 @@ function PlanGroup({
     <section className="panel">
       <h3>{title}</h3>
       {items.length === 0 ? (
-        <p className="hint">Nothing.</p>
+        <p className="hint">无。</p>
       ) : (
         <div className="plan-list">
           {items.map((item) => (
@@ -990,11 +1104,11 @@ function VariantSignals({
         <button
           key={`${signal.key.kind}-${signal.key.id}`}
           className="link"
-          title={signal.exported ? undefined : "Not exported for the selected ECUs"}
+          title={signal.exported ? undefined : "所选 ECU 未导出该信号"}
           onClick={() => onSelect(signal.key)}
         >
           {signal.name}
-          {!signal.exported ? " (not exported)" : ""}
+          {!signal.exported ? "（未导出）" : ""}
         </button>
       ))}
     </div>

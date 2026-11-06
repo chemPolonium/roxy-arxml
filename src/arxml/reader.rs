@@ -16,7 +16,37 @@ impl<'a> Reader<'a> {
             return comm;
         }
 
+        let mut seen_ecus: HashMap<String, EcuId> = HashMap::new();
+        let mut merged_ecus = 0usize;
         for (path, node) in self.nodes("ECU-INSTANCE") {
+            let name = short_name(node);
+            let key = name.to_ascii_lowercase();
+            if let Some(&id) = seen_ecus.get(&key) {
+                merged_ecus += 1;
+                let ethernet_mac = self.read_ecu_mac(node, &path);
+                if let Some(ecu) = comm.ecu_mut(id) {
+                    if ecu.ethernet_mac.is_none() {
+                        ecu.ethernet_mac = ethernet_mac;
+                    }
+                }
+                if let Some(layer) = self.read_physical_layer(node, &path) {
+                    self.ecu_physical_layers.entry(id).or_insert(layer);
+                }
+                if comm.description(Key::new(Kind::Ecu, id)).is_none()
+                    && let Some(text) = desc(node)
+                {
+                    comm.set_description(Key::new(Kind::Ecu, id), Some(&text));
+                }
+                self.report(
+                    Severity::Warning,
+                    "RXA-1156",
+                    format!(
+                        "ECU {name} is defined more than once (the same short name appears in another package); the instances are read as one ECU."
+                    ),
+                    &path,
+                );
+                continue;
+            }
             let id = EcuId(comm.ecus.len() as u32);
             let ethernet_mac = self.read_ecu_mac(node, &path);
             if let Some(layer) = self.read_physical_layer(node, &path) {
@@ -24,10 +54,30 @@ impl<'a> Reader<'a> {
             }
             comm.ecus.push(Ecu {
                 id,
-                name: short_name(node),
+                name: name.clone(),
                 ethernet_mac,
             });
             comm.set_description(Key::new(Kind::Ecu, id), desc(node).as_deref());
+            seen_ecus.insert(key, id);
+        }
+        let vector_saved = self
+            .objects
+            .keys()
+            .any(|path| path.contains("VectorAutosarExplorerGeneratedObjects"));
+        if vector_saved || merged_ecus > 0 {
+            self.report(
+                Severity::Info,
+                "RXA-1158",
+                format!(
+                    "Vector AUTOSAR Explorer saved objects detected{}. Same-name ECUs are merged into the canonical /ECU model and physical-channel COMM-CONNECTORS decide network membership.",
+                    if merged_ecus > 0 {
+                        format!(" ({merged_ecus} duplicate ECU instance(s) merged)")
+                    } else {
+                        String::new()
+                    }
+                ),
+                "/",
+            );
         }
         for (_, node) in self.nodes("CAN-CLUSTER") {
             // Vector writes the bit rate as SPEED, some tools as BAUDRATE.
@@ -280,6 +330,9 @@ impl<'a> Reader<'a> {
         self.read_signal_ports(&mut comm);
         self.read_signal_groups(&mut comm);
         self.read_someip(&mut comm);
+
+        let channel_members = self.read_channel_members(&network_ids, &ecu_ids);
+        self.apply_channel_members(&mut comm, &channel_members);
 
         let ecu_networks: Vec<(EcuId, Vec<NetworkId>)> = comm
             .ecus
@@ -985,7 +1038,7 @@ impl<'a> Reader<'a> {
             let header_size = u64::from(header_type.header_size());
             let mut contained: Vec<ContainedPduMapping> = vec![];
             for trigger_path in references(node, "CONTAINED-PDU-TRIGGERING-REF") {
-                let Some(trigger) = self.objects.get(&trigger_path).copied() else {
+                let Some(trigger) = self.triggering(&trigger_path) else {
                     self.report_action(
                         Severity::Error,
                         "RXA-1140",
@@ -2319,11 +2372,129 @@ fn direct_cluster_number(node: Node<'_, '_>, tag: &str) -> Option<f64> {
 
 /// `/Vector/ECUs/ADAS/...` and `/ECU/E1/...` both name the ECU after the
 /// `ECU`/`ECUs` package segment.
+impl<'a> Reader<'a> {
+    /// ECUs explicitly attached to each network through a physical channel's
+    /// `COMM-CONNECTORS`. A channel that lists connectors is authoritative:
+    /// stale frame/signal port references to ECUs that are no longer attached
+    /// are ignored instead of keeping a ghost ECU on that network.
+    fn read_channel_members(
+        &self,
+        network_ids: &HashMap<String, u32>,
+        ecu_ids: &HashMap<String, u32>,
+    ) -> HashMap<u32, HashSet<EcuId>> {
+        let mut members: HashMap<u32, HashSet<EcuId>> = HashMap::new();
+        for tag in ["CAN-CLUSTER", "ETHERNET-CLUSTER"] {
+            for (_, cluster_node) in self.nodes(tag) {
+                let Some(&network) = network_ids.get(&short_name(cluster_node)) else {
+                    continue;
+                };
+                for connector in references(cluster_node, "COMMUNICATION-CONNECTOR-REF") {
+                    let Some(ecu) = connector_ecu(&connector).and_then(|name| ecu_ids.get(name))
+                    else {
+                        continue;
+                    };
+                    members.entry(network).or_default().insert(EcuId(*ecu));
+                }
+            }
+        }
+        members
+    }
+
+    /// Drop ports and relations that the channel membership no longer allows,
+    /// then add the membership as the ECU's network set. Files without
+    /// `COMM-CONNECTORS` keep the frame-port fallback.
+    fn apply_channel_members(&mut self, comm: &mut Comm, members: &HashMap<u32, HashSet<EcuId>>) {
+        for (network, attached) in members {
+            if attached.is_empty() {
+                continue;
+            }
+            let network_id = NetworkId(*network);
+            let pdus: HashSet<PduId> = comm
+                .frames
+                .iter()
+                .filter(|frame| frame.network == network_id)
+                .flat_map(|frame| frame_pdus(comm, frame.id))
+                .collect();
+            let mut removed = 0usize;
+            comm.pdu_ecu_relations.retain(|relation| {
+                if pdus.contains(&relation.pdu) && !attached.contains(&relation.ecu) {
+                    removed += 1;
+                    false
+                } else {
+                    true
+                }
+            });
+            if removed > 0 {
+                self.report(
+                    Severity::Info,
+                    "RXA-1157",
+                    format!(
+                        "{} ECU relation(s) on network {} came from frame/signal ports of an ECU that the channel's COMM-CONNECTORS do not list; they are ignored.",
+                        removed,
+                        comm.network(network_id)
+                            .map(|network| network.name.as_str())
+                            .unwrap_or("?")
+                    ),
+                    "/",
+                );
+            }
+            for ecu in attached {
+                let networks = self.ecu_networks.entry(*ecu).or_default();
+                // Channel membership adds a network for an ECU that has no
+                // frame ports at all. An ECU with existing ports keeps the
+                // networks those ports stated; a signal-group sender can be
+                // listed on a channel without being a node of that bus.
+                if networks.is_empty() {
+                    networks.insert(network_id);
+                }
+            }
+        }
+        for (ecu, networks) in &mut self.ecu_networks {
+            networks.retain(|network| {
+                members
+                    .get(&network.get())
+                    .is_none_or(|attached| attached.is_empty() || attached.contains(ecu))
+            });
+        }
+    }
+}
+
+/// Every PDU carried by a frame, including container children, multiplexed
+/// parts and a secured payload.
+fn frame_pdus(comm: &Comm, frame: crate::model::FrameId) -> Vec<PduId> {
+    let Some(root) = comm.frame_pdu_id(frame) else {
+        return vec![];
+    };
+    let mut out = vec![root];
+    if let Some(pdu) = comm.pdu(root) {
+        if pdu.kind == PduKind::Container {
+            out.extend(
+                comm.container_mappings(root)
+                    .into_iter()
+                    .map(|mapping| mapping.pdu),
+            );
+        } else if pdu.kind == PduKind::Multiplexed {
+            out.extend(
+                comm.multiplexed_parts(root)
+                    .into_iter()
+                    .map(|part| part.part),
+            );
+        } else if pdu.kind == PduKind::Secured
+            && let Some(payload) = comm.secured_payload(root)
+        {
+            out.push(payload);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 fn connector_ecu(path: &str) -> Option<&str> {
     let parts: Vec<&str> = path.split('/').collect();
     let index = parts
         .iter()
-        .position(|part| *part == "ECU" || *part == "ECUs")?;
+        .position(|part| *part == "ECU" || *part == "ECUs" || *part == "ECU_INSTANCES")?;
     parts
         .get(index + 1)
         .copied()

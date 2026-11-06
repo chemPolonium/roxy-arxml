@@ -22,7 +22,7 @@ export function SearchSelect({
   value,
   options,
   onChange,
-  placeholder = "Select…",
+  placeholder = "请选择…",
   disabled = false,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -124,7 +124,7 @@ export function SearchSelect({
             ref={input}
             className="search-select-input"
             value={query}
-            placeholder="Filter by name…"
+            placeholder="按名称筛选…"
             onInput={(event) =>
               setQuery((event.currentTarget as HTMLInputElement).value)
             }
@@ -145,7 +145,7 @@ export function SearchSelect({
               </button>
             ))}
             {filtered.length === 0 && (
-              <span className="search-select-empty">No match.</span>
+              <span className="search-select-empty">无匹配项。</span>
             )}
           </div>
         </div>

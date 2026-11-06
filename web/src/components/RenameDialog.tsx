@@ -36,7 +36,7 @@ export function RenameDialog({ kind, current, note, onClose, onSave }: Props) {
     event.preventDefault();
     const next = name.trim();
     if (next === "") {
-      setError(`A ${kind} needs a name.`);
+      setError(`${kind}需要名称。`);
       input.current?.focus();
       return;
     }
@@ -65,14 +65,14 @@ export function RenameDialog({ kind, current, note, onClose, onSave }: Props) {
     >
       <form className="modal rename-modal" onSubmit={(event) => void submit(event)}>
         <div className="modal-head">
-          <h2>Rename {kind}</h2>
+          <h2>重命名{kind}</h2>
           <button type="button" className="link" disabled={saving} onClick={onClose}>
-            close
+            关闭
           </button>
         </div>
         <div className="form-grid">
           <label className="field span-2">
-            <span>Name</span>
+            <span>名称</span>
             <input
               ref={input}
               value={name}
@@ -84,20 +84,20 @@ export function RenameDialog({ kind, current, note, onClose, onSave }: Props) {
           </label>
           <span className="inline-note span-2">
             {note ??
-              "Only the name changes; references and the object's identity stay the same."}
+              "只更改名称；引用和对象标识保持不变。"}
           </span>
           {error && <div className="form-error span-2">{error}</div>}
         </div>
         <div className="modal-actions">
           <button type="button" disabled={saving} onClick={onClose}>
-            Cancel
+            取消
           </button>
           <button
             type="submit"
             className="primary"
             disabled={saving || name.trim() === "" || unchanged}
           >
-            {saving ? "Renaming…" : "Rename"}
+            {saving ? "重命名中…" : "重命名"}
           </button>
         </div>
       </form>

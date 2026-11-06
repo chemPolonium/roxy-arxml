@@ -109,10 +109,13 @@ pub fn router(state: AppState) -> Router {
         .route("/network-load", get(handlers::network_load))
         .route("/traceability", get(handlers::traceability))
         .route("/interfaces/compare", post(handlers::compare_interfaces))
+        .route("/swc/compare", post(handlers::compare_swc))
         .route("/export", post(handlers::export))
         .route("/export-dbc", post(handlers::export_dbc))
         .route("/matrix/save", post(handlers::save_matrix))
         .route("/matrix/save-scope", post(handlers::save_matrix_scope))
+        .route("/matrix/save-ecu", post(handlers::save_matrix_ecu))
+        .route("/export-dbc-ecu", post(handlers::export_dbc_ecu))
         .route("/export-ecus", post(handlers::export_ecus))
         .route("/matrix/rename", post(handlers::rename_object))
         .route("/matrix/delete", post(handlers::delete_object))
@@ -190,7 +193,7 @@ async fn static_file(uri: Uri) -> Response {
 /// Run the HTTP server. `ROXY_ADDR` overrides the default local address; the
 /// local workbench is opened in the default browser unless `ROXY_NO_OPEN=1`.
 pub async fn run() -> Result<(), String> {
-    let address = std::env::var("ROXY_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
+    let address = std::env::var("ROXY_ADDR").unwrap_or_else(|_| "127.0.0.1:2011".into());
     let listener = tokio::net::TcpListener::bind(&address)
         .await
         .map_err(|error| format!("Could not listen on {address}: {error}"))?;

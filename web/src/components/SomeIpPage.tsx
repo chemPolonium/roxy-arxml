@@ -136,50 +136,48 @@ export function SomeIpPage({
   return (
     <div className="traffic">
       <section className="panel">
-        <h3>SOME/IP service instances</h3>
+        <h3>SOME/IP 服务实例</h3>
         <p className="hint">
-          A service instance deployment carries its service and instance IDs,
-          version, provider ECU, event groups and methods. Methods become
-          Client-Server operations in the interface export; event groups stay in
-          the matrix. Service discovery timing is not modeled.
+          服务实例部署包含服务 ID 与实例 ID、版本、提供方 ECU、事件组和方法。方法在接口导出中生成
+          客户端-服务器操作；事件组保留在矩阵中。服务发现时序不在本工具中建模。
         </p>
         <div className="traffic-metrics">
-          <Metric label="Services" value={`${services.length}`} />
-          <Metric label="Consumers" value={`${consumers}`} />
-          <Metric label="Events / fields" value={`${events} / ${fields}`} />
-          <Metric label="Methods / args" value={`${methods} / ${argumentsCount}`} />
+          <Metric label="服务" value={`${services.length}`} />
+          <Metric label="消费方" value={`${consumers}`} />
+          <Metric label="事件 / 字段" value={`${events} / ${fields}`} />
+          <Metric label="方法 / 参数" value={`${methods} / ${argumentsCount}`} />
         </div>
       </section>
 
       <section className="panel">
         <div className="panel-head">
-          <h3>Deployments</h3>
+          <h3>部署</h3>
           <div>
             <button
               className="link"
               onClick={exportCsv}
               disabled={services.length === 0}
             >
-              Export CSV
+              导出 CSV
             </button>{" "}
             <button className="link" onClick={() => onEdit(null)}>
-              + New service
+              + 新建服务
             </button>
           </div>
         </div>
         {services.length === 0 ? (
-          <div className="empty">No SOME/IP service instance in the matrix.</div>
+          <div className="empty">矩阵中没有 SOME/IP 服务实例。</div>
         ) : (
           <div className="table-wrap compact">
             <table>
               <thead>
                 <tr>
-                  <th>Service</th>
-                  <th>ID / instance</th>
-                  <th>Provider</th>
-                  <th>Consumers</th>
-                  <th>Contract</th>
-                  <th>Network</th>
+                  <th>服务</th>
+                  <th>ID / 实例</th>
+                  <th>提供方</th>
+                  <th>消费方</th>
+                  <th>契约</th>
+                  <th>网络</th>
                 </tr>
               </thead>
               <tbody>
@@ -205,7 +203,7 @@ export function SomeIpPage({
                             : ` · ${socketName(consumer.socket)}`}
                           {consumer.event_groups.length === 0
                             ? ""
-                            : ` · groups ${consumer.event_groups.join(", ")}`}
+                            : ` · 事件组 ${consumer.event_groups.join(", ")}`}
                         </div>
                       ))}
                       {service.consumers.length === 0 && (
@@ -214,14 +212,14 @@ export function SomeIpPage({
                     </td>
                     <td>
                       <div>
-                        Events{" "}
+                        事件{" "}
                         {service.event_groups.reduce(
                           (sum, group) => sum + group.events.length,
                           0,
                         )}
                       </div>
-                      <div>Fields {service.fields.length}</div>
-                      <div>Methods {service.methods.length}</div>
+                      <div>字段 {service.fields.length}</div>
+                      <div>方法 {service.methods.length}</div>
                     </td>
                     <td className="muted">{networkName(service.network)}</td>
                   </tr>
@@ -234,21 +232,20 @@ export function SomeIpPage({
 
       {services.length > 0 && (
         <section className="panel">
-          <h3>Service matrix</h3>
+          <h3>服务矩阵</h3>
           <p className="hint">
-            Provider, consumers, socket endpoints and SD multicast for each
-            service instance. Event groups and fields are the service contract;
-            unicast transport stays on the SocketAddress.
+            每个服务实例的提供方、消费方、套接字端点与服务发现多播。事件组和字段构成服务契约；
+            单播传输仍由 SocketAddress 决定。
           </p>
           <div className="table-wrap compact">
             <table>
               <thead>
                 <tr>
-                  <th>Service</th>
-                  <th>Provider</th>
-                  <th>Consumers</th>
-                  <th>Endpoints</th>
-                  <th>Service discovery</th>
+                  <th>服务</th>
+                  <th>提供方</th>
+                  <th>消费方</th>
+                  <th>端点</th>
+                  <th>服务发现</th>
                 </tr>
               </thead>
               <tbody>

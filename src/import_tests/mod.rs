@@ -77,6 +77,35 @@ fn codes(import: &crate::arxml::Import) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Vector AUTOSAR Explorer keeps the original `/ECU` instances and adds its
+/// own same-name ECUs under `VectorAutosarExplorerGeneratedObjects`; the two
+/// describe one ECU and must not become two rows in the matrix.
+#[test]
+fn duplicate_ecu_instances_with_one_short_name_are_read_as_one_ecu() {
+    let marker = "</AR-PACKAGES>";
+    let at = MATRIX.rfind(marker).expect("closing package list");
+    let generated = r#"<AR-PACKAGE><SHORT-NAME>VectorAutosarExplorerGeneratedObjects</SHORT-NAME><ELEMENTS>
+      <ECU-INSTANCE><SHORT-NAME>E1</SHORT-NAME></ECU-INSTANCE>
+    </ELEMENTS></AR-PACKAGE>"#;
+    let mut xml = MATRIX.to_string();
+    xml.insert_str(at, generated);
+    let import = read(&xml);
+    assert_eq!(import.comm.ecus.len(), 1, "{:?}", import.comm.ecus);
+    assert_eq!(import.comm.ecus[0].name, "E1");
+    assert!(
+        codes(&import)
+            .iter()
+            .any(|(code, message)| code == "RXA-1156" && message.contains("E1")),
+        "{:?}",
+        codes(&import)
+    );
+    assert!(
+        codes(&import).iter().any(|(code, _)| code == "RXA-1158"),
+        "{:?}",
+        codes(&import)
+    );
+}
+
 pub(crate) mod append;
 mod container;
 mod ethernet;

@@ -320,7 +320,14 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
             signal,
             rules.data_type_sharing,
         );
-        let element_id = build.element(name.clone(), interface_id, type_id, signal.id, access);
+        let element_id = build.element(
+            name.clone(),
+            interface_id,
+            type_id,
+            signal.id,
+            access,
+            signal.init_value,
+        );
         placed.insert(
             (interface_id, name.clone()),
             (element_id, type_shape, signal.length),
@@ -919,6 +926,7 @@ impl Builder {
         type_id: DataTypeId,
         signal_id: IsignalId,
         access: &str,
+        init_value: Option<f64>,
     ) -> DataElementId {
         let id = DataElementId(self.elements.len() as u32);
         self.elements.push(DataElement {
@@ -927,6 +935,7 @@ impl Builder {
             interface_id,
             data_type: Some(type_id),
             source_signal: Some(signal_id),
+            init_value,
             access: access.to_string(),
             status: GenStatus::Generated,
             note: None,
