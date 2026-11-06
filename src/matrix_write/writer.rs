@@ -1622,7 +1622,8 @@ impl<'a> MatrixWriter<'a> {
                         if !frames.is_empty() {
                             cluster.push_str("          <FRAME-TRIGGERINGS>\n");
                             for frame in &frames {
-                                cluster.push_str(&indent_lines(&self.triggering_xml(frame), 12));
+                                cluster
+                                    .push_str(&indent_lines(&self.triggering_xml(frame, None), 12));
                             }
                             cluster.push_str("          </FRAME-TRIGGERINGS>\n");
                         }
@@ -1665,7 +1666,7 @@ impl<'a> MatrixWriter<'a> {
                     .frames
                     .iter()
                     .filter(|frame| frame.network == network.id)
-                    .map(|frame| self.triggering_xml(frame))
+                    .map(|frame| self.triggering_xml(frame, None))
                     .collect();
                 cluster.push_str("          <FRAME-TRIGGERINGS>\n");
                 for triggering in &triggerings {
@@ -1821,7 +1822,7 @@ impl<'a> MatrixWriter<'a> {
         let mut channels_xml = String::new();
         for channel in &channels {
             let mut channel_xml = format!(
-                "        <FLEXRAY-PHYSICAL-CHANNEL>\n          <SHORT-NAME>{short}Channel{channel}</SHORT-NAME>\n          <CHANNEL-NAME>{channel}</CHANNEL-NAME>\n"
+                "        <FLEXRAY-PHYSICAL-CHANNEL>\n          <SHORT-NAME>{short}Channel{channel}</SHORT-NAME>\n"
             );
             let ecus = self.comm.ecus_of_network(network.id);
             if !ecus.is_empty() {
@@ -1839,6 +1840,62 @@ impl<'a> MatrixWriter<'a> {
                     );
                 }
                 channel_xml.push_str("          </COMM-CONNECTORS>\n");
+            }
+            let channel_short = format!("{short}Channel{channel}");
+            let mut channel_pdus = BTreeSet::new();
+            for frame in self
+                .comm
+                .frames
+                .iter()
+                .filter(|frame| frame.network == network.id)
+            {
+                let on_channel =
+                    frame
+                        .flexray
+                        .as_ref()
+                        .is_some_and(|schedule| match schedule.channel {
+                            crate::model::FlexRayChannels::Ab => true,
+                            crate::model::FlexRayChannels::A => *channel == "A",
+                            crate::model::FlexRayChannels::B => *channel == "B",
+                        });
+                if !on_channel {
+                    continue;
+                }
+                for mapping in self
+                    .comm
+                    .frame_pdu_mappings
+                    .iter()
+                    .filter(|mapping| mapping.frame == frame.id)
+                {
+                    channel_pdus.insert(mapping.pdu);
+                }
+            }
+            let mut pdu_triggerings = String::new();
+            if !channel_pdus.is_empty() {
+                pdu_triggerings.push_str("          <PDU-TRIGGERINGS>\n");
+                for pdu_id in channel_pdus {
+                    let Some(pdu) = self.comm.pdu(pdu_id) else {
+                        continue;
+                    };
+                    let Some(pdu_short) = self.pdu_short.get(&pdu_id) else {
+                        continue;
+                    };
+                    let trigger = format!("{pdu_short}PduTriggering");
+                    let path = format!(
+                        "/Cluster/{}/{channel_short}/{}",
+                        escape(short),
+                        escape(&trigger)
+                    );
+                    self.pdu_trigger_paths.insert(pdu_id, path.clone());
+                    let _ = write!(
+                        pdu_triggerings,
+                        "            <PDU-TRIGGERING>\n              <SHORT-NAME>{}</SHORT-NAME>\n              <I-PDU-REF DEST=\"{}\">{}</I-PDU-REF>\n            </PDU-TRIGGERING>\n",
+                        escape(&trigger),
+                        pdu_tag(pdu),
+                        escape(&self.pdu_paths[&pdu_id])
+                    );
+                }
+                pdu_triggerings.push_str("          </PDU-TRIGGERINGS>\n");
             }
             channel_xml.push_str("          <FRAME-TRIGGERINGS>\n");
             for frame in self
@@ -1860,14 +1917,22 @@ impl<'a> MatrixWriter<'a> {
                 if !on_channel {
                     continue;
                 }
-                channel_xml.push_str(&indent_lines(&self.triggering_xml(frame), 12));
+                channel_xml.push_str(&indent_lines(
+                    &self.triggering_xml(frame, Some(channel)),
+                    12,
+                ));
             }
-            channel_xml
-                .push_str("          </FRAME-TRIGGERINGS>\n        </FLEXRAY-PHYSICAL-CHANNEL>\n");
+            channel_xml.push_str("          </FRAME-TRIGGERINGS>\n");
+            channel_xml.push_str(&pdu_triggerings);
+            let _ = writeln!(
+                channel_xml,
+                "          <CHANNEL-NAME>{channel}</CHANNEL-NAME>"
+            );
+            channel_xml.push_str("        </FLEXRAY-PHYSICAL-CHANNEL>\n");
             channels_xml.push_str(&channel_xml);
         }
         let mut xml = format!(
-            "<FLEXRAY-CLUSTER>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <FLEXRAY-CLUSTER-VARIANTS>\n    <FLEXRAY-CLUSTER-CONDITIONAL>\n      <PROTOCOL-NAME>FlexRay</PROTOCOL-NAME>\n      <PROTOCOL-VERSION>3.0.1</PROTOCOL-VERSION>\n      <BAUDRATE>{}</BAUDRATE>\n      <PHYSICAL-CHANNELS>\n{channels_xml}      </PHYSICAL-CHANNELS>\n",
+            "<FLEXRAY-CLUSTER>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <FLEXRAY-CLUSTER-VARIANTS>\n    <FLEXRAY-CLUSTER-CONDITIONAL>\n      <BAUDRATE>{}</BAUDRATE>\n      <PHYSICAL-CHANNELS>\n{channels_xml}      </PHYSICAL-CHANNELS>\n      <PROTOCOL-NAME>FlexRay</PROTOCOL-NAME>\n      <PROTOCOL-VERSION>2.1</PROTOCOL-VERSION>\n",
             cluster.bit_rate
         );
         let _ = writeln!(
@@ -2654,6 +2719,8 @@ impl<'a> MatrixWriter<'a> {
             let short = &self.network_short[&network.id];
             let dest = if network.medium.eq_ignore_ascii_case("Ethernet") {
                 "ETHERNET-CLUSTER"
+            } else if network.medium.eq_ignore_ascii_case("FlexRay") {
+                "FLEXRAY-CLUSTER"
             } else {
                 "CAN-CLUSTER"
             };
@@ -2677,11 +2744,20 @@ impl<'a> MatrixWriter<'a> {
             let Some(path) = self.frame_paths.get(&frame.id) else {
                 continue;
             };
-            let dest = frame
-                .ethernet
-                .as_ref()
-                .map(|ethernet| ethernet.kind_tag())
-                .unwrap_or("CAN-FRAME");
+            let flexray = frame.flexray.is_some()
+                || self
+                    .comm
+                    .network(frame.network)
+                    .is_some_and(|network| network.medium.eq_ignore_ascii_case("FlexRay"));
+            let dest = if flexray {
+                "FLEXRAY-FRAME"
+            } else {
+                frame
+                    .ethernet
+                    .as_ref()
+                    .map(|ethernet| ethernet.kind_tag())
+                    .unwrap_or("CAN-FRAME")
+            };
             let _ = write!(
                 refs,
                 "    <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST=\"{dest}\">{}</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>\n",
@@ -2760,8 +2836,11 @@ impl<'a> MatrixWriter<'a> {
     }
 
     /// One frame triggering, at zero indentation; the cluster indents it into place.
-    fn triggering_xml(&self, frame: &crate::model::Frame) -> String {
-        let field = self.trigger_short[&frame.id].clone();
+    fn triggering_xml(&self, frame: &crate::model::Frame, channel: Option<&str>) -> String {
+        let field = match channel {
+            Some(channel) => format!("{}{channel}", self.trigger_short[&frame.id]),
+            None => self.trigger_short[&frame.id].clone(),
+        };
         let frame_path = &self.frame_paths[&frame.id];
         let ethernet = frame.ethernet.is_some()
             || self
@@ -2782,9 +2861,6 @@ impl<'a> MatrixWriter<'a> {
         };
         let mut ports = vec![];
         for ecu in &self.comm.ecus {
-            if flexray {
-                break;
-            }
             if let Some(list) = self.ecu_ports.get(&ecu.id)
                 && let Some((_, port)) = list.iter().find(|(id, _)| *id == frame.id)
             {
@@ -2808,17 +2884,39 @@ impl<'a> MatrixWriter<'a> {
             }
             xml.push_str("  </FRAME-PORT-REFS>\n");
         }
-        let pdu_trigger_refs = self
-            .comm
-            .frame_pdu_id(frame.id)
-            .and_then(|pdu| self.pdu_trigger_paths.get(&pdu))
-            .map(|path| {
-                format!(
-                    "  <PDU-TRIGGERINGS>\n    <PDU-TRIGGERING-REF-CONDITIONAL>\n      <PDU-TRIGGERING-REF DEST=\"PDU-TRIGGERING\">{}</PDU-TRIGGERING-REF>\n    </PDU-TRIGGERING-REF-CONDITIONAL>\n  </PDU-TRIGGERINGS>\n",
-                    escape(path)
-                )
-            })
-            .unwrap_or_default();
+        let pdu_trigger_refs = if flexray {
+            let mut refs = String::new();
+            for mapping in self
+                .comm
+                .frame_pdu_mappings
+                .iter()
+                .filter(|mapping| mapping.frame == frame.id)
+            {
+                if let Some(path) = self.pdu_trigger_paths.get(&mapping.pdu) {
+                    let _ = writeln!(
+                        refs,
+                        "    <PDU-TRIGGERING-REF-CONDITIONAL><PDU-TRIGGERING-REF DEST=\"PDU-TRIGGERING\">{}</PDU-TRIGGERING-REF></PDU-TRIGGERING-REF-CONDITIONAL>",
+                        escape(path)
+                    );
+                }
+            }
+            if refs.is_empty() {
+                String::new()
+            } else {
+                format!("  <PDU-TRIGGERINGS>\n{refs}  </PDU-TRIGGERINGS>\n")
+            }
+        } else {
+            self.comm
+                .frame_pdu_id(frame.id)
+                .and_then(|pdu| self.pdu_trigger_paths.get(&pdu))
+                .map(|path| {
+                    format!(
+                        "  <PDU-TRIGGERINGS>\n    <PDU-TRIGGERING-REF-CONDITIONAL>\n      <PDU-TRIGGERING-REF DEST=\"PDU-TRIGGERING\">{}</PDU-TRIGGERING-REF>\n    </PDU-TRIGGERING-REF-CONDITIONAL>\n  </PDU-TRIGGERINGS>\n",
+                        escape(path)
+                    )
+                })
+                .unwrap_or_default()
+        };
         if flexray {
             let flexray_frame = frame.flexray.clone().unwrap_or_default();
             let _ = write!(
@@ -2829,6 +2927,7 @@ impl<'a> MatrixWriter<'a> {
             if let Some(message_id) = flexray_frame.message_id {
                 let _ = writeln!(xml, "  <MESSAGE-ID>{message_id}</MESSAGE-ID>");
             }
+            xml.push_str("  <ALLOW-DYNAMIC-L-SDU-LENGTH>true</ALLOW-DYNAMIC-L-SDU-LENGTH>\n");
             let _ = writeln!(
                 xml,
                 "  <PAYLOAD-PREAMBLE-INDICATOR>{}</PAYLOAD-PREAMBLE-INDICATOR>",
@@ -3480,9 +3579,24 @@ impl<'a> MatrixWriter<'a> {
                 })
                 .cloned()
                 .collect();
+            let flexray_ports: Vec<_> = ports
+                .iter()
+                .filter(|(frame_id, _)| {
+                    self.comm.frame(*frame_id).is_some_and(|frame| {
+                        frame.flexray.is_some()
+                            || self.comm.network(frame.network).is_some_and(|network| {
+                                network.medium.eq_ignore_ascii_case("FlexRay")
+                            })
+                    })
+                })
+                .cloned()
+                .collect();
             let can_ports: Vec<_> = ports
                 .iter()
-                .filter(|(frame_id, _)| !ethernet_ports.iter().any(|(id, _)| id == frame_id))
+                .filter(|(frame_id, _)| {
+                    !ethernet_ports.iter().any(|(id, _)| id == frame_id)
+                        && !flexray_ports.iter().any(|(id, _)| id == frame_id)
+                })
                 .cloned()
                 .collect();
 
@@ -3603,12 +3717,35 @@ impl<'a> MatrixWriter<'a> {
             if has_flexray {
                 let _ = write!(
                     xml,
-                    "    <FLEXRAY-COMMUNICATION-CONNECTOR>\n      <SHORT-NAME>{short}FlexRayConnector</SHORT-NAME>\n      <COMM-CONTROLLER-REF DEST=\"FLEXRAY-COMMUNICATION-CONTROLLER\">/ECU/{short}/{short}FlexRayController</COMM-CONTROLLER-REF>\n    </FLEXRAY-COMMUNICATION-CONNECTOR>\n"
+                    "    <FLEXRAY-COMMUNICATION-CONNECTOR>\n      <SHORT-NAME>{short}FlexRayConnector</SHORT-NAME>\n      <COMM-CONTROLLER-REF DEST=\"FLEXRAY-COMMUNICATION-CONTROLLER\">/ECU/{short}/{short}FlexRayController</COMM-CONTROLLER-REF>\n"
                 );
+                self.write_frame_ports(&mut xml, &flexray_ports, &ecu);
+                xml.push_str("    </FLEXRAY-COMMUNICATION-CONNECTOR>\n");
             }
             xml.push_str("  </CONNECTORS>\n</ECU-INSTANCE>");
             self.tree.push(&["ECU"], xml);
         }
+    }
+
+    fn write_frame_ports(
+        &self,
+        xml: &mut String,
+        ports: &[(FrameId, String)],
+        ecu: &crate::model::Ecu,
+    ) {
+        if ports.is_empty() {
+            return;
+        }
+        xml.push_str("      <ECU-COMM-PORT-INSTANCES>\n");
+        for (frame_id, port) in ports {
+            let direction = self.comm.frame_senders(*frame_id).contains(&ecu.id);
+            let _ = write!(
+                xml,
+                "        <FRAME-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n        </FRAME-PORT>\n",
+                if direction { "OUT" } else { "IN" }
+            );
+        }
+        xml.push_str("      </ECU-COMM-PORT-INSTANCES>\n");
     }
 
     fn write_ports(

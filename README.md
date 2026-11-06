@@ -697,6 +697,9 @@ FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`�
 
 - CANoe 12 的 COM `Databases.Add` 对生成的 3.1 FIBEX 返回 `E_FAIL`；CANoe GUI 的数据库
   导入尚未完成验收，当前验证以 Vector FIBEX Explorer 检查器为准；
+- 生成的 matrix ARXML 能通过 MATLAB R2025b XSD，也能被 Vector AUTOSAR Explorer 打开并
+  识别 FlexRay cluster，但 CANoe 的 `Databases.Add` 仍返回 `E_FAIL`，AUTOSAR Explorer
+  的 Frames 列表为空；CANoe/AUTOSAR Explorer 读 ARXML 信号尚未通过；
 - FIBEX 的 controller 参数目前使用一组簇级默认值，尚未按每个 ECU 的实际配置展开；
 - ARXML 的 FlexRay controller 时序属性仍是空默认值，尚未按簇参数展开；
 - 不支持导入 FlexRay ARXML/FIBEX；

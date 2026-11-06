@@ -22,6 +22,12 @@
             <FLEXRAY-COMMUNICATION-CONNECTOR>
               <SHORT-NAME>FlexSenderFlexRayConnector</SHORT-NAME>
               <COMM-CONTROLLER-REF DEST="FLEXRAY-COMMUNICATION-CONTROLLER">/ECU/FlexSender/FlexSenderFlexRayController</COMM-CONTROLLER-REF>
+              <ECU-COMM-PORT-INSTANCES>
+                <FRAME-PORT>
+                  <SHORT-NAME>FlexFramePort</SHORT-NAME>
+                  <COMMUNICATION-DIRECTION>OUT</COMMUNICATION-DIRECTION>
+                </FRAME-PORT>
+              </ECU-COMM-PORT-INSTANCES>
             </FLEXRAY-COMMUNICATION-CONNECTOR>
           </CONNECTORS>
         </ECU-INSTANCE>
@@ -42,6 +48,12 @@
             <FLEXRAY-COMMUNICATION-CONNECTOR>
               <SHORT-NAME>FlexReceiverFlexRayConnector</SHORT-NAME>
               <COMM-CONTROLLER-REF DEST="FLEXRAY-COMMUNICATION-CONTROLLER">/ECU/FlexReceiver/FlexReceiverFlexRayController</COMM-CONTROLLER-REF>
+              <ECU-COMM-PORT-INSTANCES>
+                <FRAME-PORT>
+                  <SHORT-NAME>FlexFramePort</SHORT-NAME>
+                  <COMMUNICATION-DIRECTION>IN</COMMUNICATION-DIRECTION>
+                </FRAME-PORT>
+              </ECU-COMM-PORT-INSTANCES>
             </FLEXRAY-COMMUNICATION-CONNECTOR>
           </CONNECTORS>
         </ECU-INSTANCE>
@@ -68,13 +80,10 @@
               <SHORT-NAME>FlexBus</SHORT-NAME>
               <FLEXRAY-CLUSTER-VARIANTS>
                 <FLEXRAY-CLUSTER-CONDITIONAL>
-                  <PROTOCOL-NAME>FlexRay</PROTOCOL-NAME>
-                  <PROTOCOL-VERSION>3.0.1</PROTOCOL-VERSION>
                   <BAUDRATE>10000000</BAUDRATE>
                   <PHYSICAL-CHANNELS>
                     <FLEXRAY-PHYSICAL-CHANNEL>
                       <SHORT-NAME>FlexBusChannelA</SHORT-NAME>
-                      <CHANNEL-NAME>A</CHANNEL-NAME>
                       <COMM-CONNECTORS>
                         <COMMUNICATION-CONNECTOR-REF-CONDITIONAL>
                           <COMMUNICATION-CONNECTOR-REF DEST="FLEXRAY-COMMUNICATION-CONNECTOR">/ECU/FlexSender/FlexSenderFlexRayConnector</COMMUNICATION-CONNECTOR-REF>
@@ -85,8 +94,15 @@
                       </COMM-CONNECTORS>
                       <FRAME-TRIGGERINGS>
                         <FLEXRAY-FRAME-TRIGGERING>
-                          <SHORT-NAME>FlexFrameTriggering</SHORT-NAME>
+                          <SHORT-NAME>FlexFrameTriggeringA</SHORT-NAME>
+                          <FRAME-PORT-REFS>
+                          <FRAME-PORT-REF DEST="FRAME-PORT">/ECU/FlexSender/FlexSenderFlexRayConnector/FlexFramePort</FRAME-PORT-REF>
+                          <FRAME-PORT-REF DEST="FRAME-PORT">/ECU/FlexReceiver/FlexReceiverFlexRayConnector/FlexFramePort</FRAME-PORT-REF>
+                          </FRAME-PORT-REFS>
                           <FRAME-REF DEST="FLEXRAY-FRAME">/Matrix/Frames/FlexFrame</FRAME-REF>
+                          <PDU-TRIGGERINGS>
+                            <PDU-TRIGGERING-REF-CONDITIONAL><PDU-TRIGGERING-REF DEST="PDU-TRIGGERING">/Cluster/FlexBus/FlexBusChannelA/FlexPduPduTriggering</PDU-TRIGGERING-REF></PDU-TRIGGERING-REF-CONDITIONAL>
+                          </PDU-TRIGGERINGS>
                           <ABSOLUTELY-SCHEDULED-TIMINGS>
                             <FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>
                               <COMMUNICATION-CYCLE>
@@ -98,13 +114,20 @@
                               <SLOT-ID>10</SLOT-ID>
                             </FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>
                           </ABSOLUTELY-SCHEDULED-TIMINGS>
+                          <ALLOW-DYNAMIC-L-SDU-LENGTH>true</ALLOW-DYNAMIC-L-SDU-LENGTH>
                           <PAYLOAD-PREAMBLE-INDICATOR>false</PAYLOAD-PREAMBLE-INDICATOR>
                         </FLEXRAY-FRAME-TRIGGERING>
                       </FRAME-TRIGGERINGS>
+                      <PDU-TRIGGERINGS>
+                        <PDU-TRIGGERING>
+                          <SHORT-NAME>FlexPduPduTriggering</SHORT-NAME>
+                          <I-PDU-REF DEST="I-SIGNAL-I-PDU">/Matrix/Pdus/FlexPdu</I-PDU-REF>
+                        </PDU-TRIGGERING>
+                      </PDU-TRIGGERINGS>
+                      <CHANNEL-NAME>A</CHANNEL-NAME>
                     </FLEXRAY-PHYSICAL-CHANNEL>
                     <FLEXRAY-PHYSICAL-CHANNEL>
                       <SHORT-NAME>FlexBusChannelB</SHORT-NAME>
-                      <CHANNEL-NAME>B</CHANNEL-NAME>
                       <COMM-CONNECTORS>
                         <COMMUNICATION-CONNECTOR-REF-CONDITIONAL>
                           <COMMUNICATION-CONNECTOR-REF DEST="FLEXRAY-COMMUNICATION-CONNECTOR">/ECU/FlexSender/FlexSenderFlexRayConnector</COMMUNICATION-CONNECTOR-REF>
@@ -115,8 +138,15 @@
                       </COMM-CONNECTORS>
                       <FRAME-TRIGGERINGS>
                         <FLEXRAY-FRAME-TRIGGERING>
-                          <SHORT-NAME>FlexFrameTriggering</SHORT-NAME>
+                          <SHORT-NAME>FlexFrameTriggeringB</SHORT-NAME>
+                          <FRAME-PORT-REFS>
+                          <FRAME-PORT-REF DEST="FRAME-PORT">/ECU/FlexSender/FlexSenderFlexRayConnector/FlexFramePort</FRAME-PORT-REF>
+                          <FRAME-PORT-REF DEST="FRAME-PORT">/ECU/FlexReceiver/FlexReceiverFlexRayConnector/FlexFramePort</FRAME-PORT-REF>
+                          </FRAME-PORT-REFS>
                           <FRAME-REF DEST="FLEXRAY-FRAME">/Matrix/Frames/FlexFrame</FRAME-REF>
+                          <PDU-TRIGGERINGS>
+                            <PDU-TRIGGERING-REF-CONDITIONAL><PDU-TRIGGERING-REF DEST="PDU-TRIGGERING">/Cluster/FlexBus/FlexBusChannelB/FlexPduPduTriggering</PDU-TRIGGERING-REF></PDU-TRIGGERING-REF-CONDITIONAL>
+                          </PDU-TRIGGERINGS>
                           <ABSOLUTELY-SCHEDULED-TIMINGS>
                             <FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>
                               <COMMUNICATION-CYCLE>
@@ -128,11 +158,21 @@
                               <SLOT-ID>10</SLOT-ID>
                             </FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>
                           </ABSOLUTELY-SCHEDULED-TIMINGS>
+                          <ALLOW-DYNAMIC-L-SDU-LENGTH>true</ALLOW-DYNAMIC-L-SDU-LENGTH>
                           <PAYLOAD-PREAMBLE-INDICATOR>false</PAYLOAD-PREAMBLE-INDICATOR>
                         </FLEXRAY-FRAME-TRIGGERING>
                       </FRAME-TRIGGERINGS>
+                      <PDU-TRIGGERINGS>
+                        <PDU-TRIGGERING>
+                          <SHORT-NAME>FlexPduPduTriggering</SHORT-NAME>
+                          <I-PDU-REF DEST="I-SIGNAL-I-PDU">/Matrix/Pdus/FlexPdu</I-PDU-REF>
+                        </PDU-TRIGGERING>
+                      </PDU-TRIGGERINGS>
+                      <CHANNEL-NAME>B</CHANNEL-NAME>
                     </FLEXRAY-PHYSICAL-CHANNEL>
                   </PHYSICAL-CHANNELS>
+                  <PROTOCOL-NAME>FlexRay</PROTOCOL-NAME>
+                  <PROTOCOL-VERSION>2.1</PROTOCOL-VERSION>
                   <COLD-START-ATTEMPTS>2</COLD-START-ATTEMPTS>
                   <CYCLE>0.005</CYCLE>
                   <CYCLE-COUNT-MAX>63</CYCLE-COUNT-MAX>
@@ -249,10 +289,10 @@
         <SYSTEM>
           <SHORT-NAME>System</SHORT-NAME>
           <FIBEX-ELEMENTS>
-            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="CAN-CLUSTER">/Cluster/FlexBus</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
+            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="FLEXRAY-CLUSTER">/Cluster/FlexBus</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
             <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="ECU-INSTANCE">/ECU/FlexSender</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
             <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="ECU-INSTANCE">/ECU/FlexReceiver</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
-            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="CAN-FRAME">/Matrix/Frames/FlexFrame</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
+            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="FLEXRAY-FRAME">/Matrix/Frames/FlexFrame</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
             <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="I-SIGNAL-I-PDU">/Matrix/Pdus/FlexPdu</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
             <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Matrix/Signals/FlexPdu/FlexSignal</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
             <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="I-SIGNAL-I-PDU-GROUP">/Matrix/PduGroups/FlexSenderTx</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>

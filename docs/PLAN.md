@@ -87,7 +87,7 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 | **G5** | 矩阵完整性补齐 | **部分完成** | 信号级网关（转发改名/缩放）已完成；E2E Profile/NM-PNC 声明、gateway/PduR、SOME/IP SD 部署写回、SecOC/E2E/NM 的标准表达、AUTOSAR schema/版本校验待做。 | 按 DaVinci/ECU 代码生成的实际需要排序；先确认 E2E/NM 和 SD 是否必需。 |
 | **G6** | 供应商与变更 | **部分完成** | 供应商版本/指纹、对象级对比、选择性合并、冲突预检已完成；字段级合并、三方合并、大矩阵性能、按网络/供应商导出与来源/基线待补。 | 用真实 Vector/CANoe 语料回归；字段级/三方合并和大矩阵放到 G6/G7。 |
 | **G7** | 工程化与质量 | **部分完成** | 工程文件保存/打开已完成（`.roxyproj` 下载/上传，打开后清空撤销历史）；自动保存、CLI/CI、真实语料、大矩阵性能/确定性/恢复、UI 回归、文档同步待补。 | 打开工程可恢复矩阵、规则、接口模型、基线和供应商记录；UI 双视口/明暗回归待做，自动保存/崩溃恢复仍未实现。 |
-| **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 导出和 FIBEX 3.1.0（静态段 + 动态段 frame triggering + ECU/controller/connector/frame port）已落地；ARXML 通过 R2025b XSD，FIBEX 通过 Vector FIBEX Explorer 检查器（0 errors / 0 warnings）。CANoe GUI 导入和 controller 参数展开待补。LIN/LDF、以太网高级能力、SOME/IP 完整部署仍待确认。 | 完成 CANoe GUI 导入/读信号验收；LIN/以太网高级能力需项目确认后再启动。 |
+| **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 导出和 FIBEX 3.1.0（静态段 + 动态段 frame triggering + ECU/controller/connector/frame port）已落地；ARXML 通过 R2025b XSD，FIBEX 通过 Vector FIBEX Explorer 检查器（0 errors / 0 warnings）。CANoe 对 ARXML 的导入仍失败（COM `E_FAIL`，AUTOSAR Explorer Frames 为空），CANoe GUI 导入和 controller 参数展开待补。LIN/LDF、以太网高级能力、SOME/IP 完整部署仍待确认。 | 优先修 ARXML 的 CANoe/AUTOSAR Explorer 兼容性，再做 CANoe 读信号验收；LIN/以太网高级能力需项目确认后再启动。 |
 
 ## 5. 当前状态
 
@@ -152,8 +152,8 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
    DaVinci 需求确认。本机无 DaVinci 时先不实现，避免臆造 BSW 配置。
 4. **工程化收口**（G7）：自动保存/崩溃恢复、CLI 工程入口、UI 双视口/明暗回归。
 5. **质量收口**（G6/G7）：真实语料、大矩阵性能、字段级/三方合并。
-6. **FlexRay 收尾**（G8）：完成 CANoe GUI 导入/读信号验收并补 controller 参数展开；
-   LIN/LDF、以太网高级能力等先确认项目需求。
+6. **FlexRay 收尾**（G8）：修 ARXML 的 CANoe/AUTOSAR Explorer 兼容性，完成 CANoe
+   读信号验收并补 controller 参数展开；LIN/LDF、以太网高级能力等先确认项目需求。
 
 ## 8. 风险与文档-实现差异
 
