@@ -1814,8 +1814,26 @@ impl<'a> MatrixWriter<'a> {
         let mut channels_xml = String::new();
         for channel in &channels {
             let mut channel_xml = format!(
-                "        <FLEXRAY-PHYSICAL-CHANNEL>\n          <SHORT-NAME>{short}Channel{channel}</SHORT-NAME>\n          <CHANNEL-NAME>{channel}</CHANNEL-NAME>\n          <FRAME-TRIGGERINGS>\n"
+                "        <FLEXRAY-PHYSICAL-CHANNEL>\n          <SHORT-NAME>{short}Channel{channel}</SHORT-NAME>\n          <CHANNEL-NAME>{channel}</CHANNEL-NAME>\n"
             );
+            let ecus = self.comm.ecus_of_network(network.id);
+            if !ecus.is_empty() {
+                channel_xml.push_str("          <COMM-CONNECTORS>\n");
+                for ecu in ecus {
+                    let Some(ecu) = self.comm.ecu(ecu) else {
+                        continue;
+                    };
+                    let Some(ecu_short) = self.ecu_short.get(&ecu.id) else {
+                        continue;
+                    };
+                    let _ = writeln!(
+                        channel_xml,
+                        "            <COMMUNICATION-CONNECTOR-REF-CONDITIONAL>\n              <COMMUNICATION-CONNECTOR-REF DEST=\"FLEXRAY-COMMUNICATION-CONNECTOR\">/ECU/{ecu_short}/{ecu_short}FlexRayConnector</COMMUNICATION-CONNECTOR-REF>\n            </COMMUNICATION-CONNECTOR-REF-CONDITIONAL>"
+                    );
+                }
+                channel_xml.push_str("          </COMM-CONNECTORS>\n");
+            }
+            channel_xml.push_str("          <FRAME-TRIGGERINGS>\n");
             for frame in self
                 .comm
                 .frames
@@ -3423,11 +3441,17 @@ impl<'a> MatrixWriter<'a> {
                 })
                 .collect();
             let has_ethernet = !ethernet_networks.is_empty();
-            let has_can = ecu_networks.iter().any(|id| {
+            let has_flexray = ecu_networks.iter().any(|id| {
                 self.comm
                     .network(*id)
-                    .is_some_and(|network| !network.medium.eq_ignore_ascii_case("Ethernet"))
-            }) || !has_ethernet;
+                    .is_some_and(|network| network.medium.eq_ignore_ascii_case("FlexRay"))
+            });
+            let has_can = ecu_networks.iter().any(|id| {
+                self.comm.network(*id).is_some_and(|network| {
+                    !network.medium.eq_ignore_ascii_case("Ethernet")
+                        && !network.medium.eq_ignore_ascii_case("FlexRay")
+                })
+            }) || (ecu_networks.is_empty() && !has_ethernet && !has_flexray);
             let ports: Vec<(FrameId, String)> =
                 self.ecu_ports.get(&ecu.id).cloned().unwrap_or_default();
             let ethernet_ports: Vec<_> = ports
@@ -3539,6 +3563,12 @@ impl<'a> MatrixWriter<'a> {
                 }
                 xml.push_str("        </ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>\n      </ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>\n    </ETHERNET-COMMUNICATION-CONTROLLER>\n");
             }
+            if has_flexray {
+                let _ = write!(
+                    xml,
+                    "    <FLEXRAY-COMMUNICATION-CONTROLLER>\n      <SHORT-NAME>{short}FlexRayController</SHORT-NAME>\n      <FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>\n        <FLEXRAY-COMMUNICATION-CONTROLLER-CONDITIONAL/>\n      </FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>\n    </FLEXRAY-COMMUNICATION-CONTROLLER>\n"
+                );
+            }
             xml.push_str("  </COMM-CONTROLLERS>\n  <CONNECTORS>\n");
             if has_can {
                 let _ = write!(
@@ -3555,6 +3585,12 @@ impl<'a> MatrixWriter<'a> {
                 );
                 self.write_ports(&mut xml, &ethernet_ports, &ecu, true);
                 xml.push_str("    </ETHERNET-COMMUNICATION-CONNECTOR>\n");
+            }
+            if has_flexray {
+                let _ = write!(
+                    xml,
+                    "    <FLEXRAY-COMMUNICATION-CONNECTOR>\n      <SHORT-NAME>{short}FlexRayConnector</SHORT-NAME>\n      <COMM-CONTROLLER-REF DEST=\"FLEXRAY-COMMUNICATION-CONTROLLER\">/ECU/{short}/{short}FlexRayController</COMM-CONTROLLER-REF>\n    </FLEXRAY-COMMUNICATION-CONNECTOR>\n"
+                );
             }
             xml.push_str("  </CONNECTORS>\n</ECU-INSTANCE>");
             self.tree.push(&["ECU"], xml);

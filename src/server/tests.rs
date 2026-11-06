@@ -2308,6 +2308,17 @@ async fn a_flexray_matrix_is_written_as_arxml() {
     .await;
     assert_eq!(status, StatusCode::OK, "{network}");
     let network_id = network["id"].as_u64().expect("network id");
+    let (status, ecu) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({
+            "kind": "Ecu",
+            "edit": {"name": "FlexEcu", "networks": [network_id]}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ecu}");
 
     let (status, frame) = call(
         &app,
@@ -2379,6 +2390,14 @@ async fn a_flexray_matrix_is_written_as_arxml() {
     assert!(content.contains("<FLEXRAY-CLUSTER>"), "{content}");
     assert!(content.contains("<FLEXRAY-FRAME>"), "{content}");
     assert!(content.contains("<SLOT-ID>10</SLOT-ID>"), "{content}");
+    assert!(
+        content.contains("<FLEXRAY-COMMUNICATION-CONTROLLER>"),
+        "{content}"
+    );
+    assert!(
+        content.contains("<FLEXRAY-COMMUNICATION-CONNECTOR>"),
+        "{content}"
+    );
 
     let (status, fibex) = call(
         &app,
@@ -2398,6 +2417,10 @@ async fn a_flexray_matrix_is_written_as_arxml() {
     assert!(fibex.contains("<fx:PDU ID=\"PDU_FlexPdu\">"), "{fibex}");
     assert!(
         fibex.contains("<ho:SIGNAL ID=\"SIGNAL_FlexSignal\">"),
+        "{fibex}"
+    );
+    assert!(
+        fibex.contains("<ho:CONTROLLER ID=\"ECU_FlexEcu\">"),
         "{fibex}"
     );
     roxmltree::Document::parse(fibex).expect("FIBEX must be well-formed XML");

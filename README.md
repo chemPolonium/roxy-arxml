@@ -691,7 +691,8 @@ coding 和控制器。动态段帧目前只在报告中说明（`RXA-3411`），
 
 - 每个 FlexRay 帧只编辑一个 PDU；多 PDU/帧的模型和 UI 仍在补齐；
 - FIBEX 只写静态段；动态段帧的调度字段未写出；
-- ECU 的 FlexRay communication controller/connector 尚未单独写出（CAN/Ethernet 不受影响）；
+- ECU 的 FlexRay communication controller/connector 已写出，但 controller 的时序属性仍是空默认值，
+  尚未按簇参数展开（CAN/Ethernet 不受影响）；
 - 不支持导入 FlexRay ARXML/FIBEX；
 - FlexRay 不用 DBC，`CAN / DBC export` 不适用于 FlexRay 网络。
 
