@@ -151,8 +151,8 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
    DaVinci 需求确认。本机无 DaVinci 时先不实现，避免臆造 BSW 配置。
 4. **工程化收口**（G7）：自动保存/崩溃恢复、CLI 工程入口、UI 双视口/明暗回归。
 5. **质量收口**（G6/G7）：真实语料、大矩阵性能、字段级/三方合并。
-6. **FlexRay 收尾**（G8）：补 FIBEX 动态段、多 PDU/帧和 ECU FlexRay controller/connector，
-   在 CANoe 上验收；LIN/LDF、以太网高级能力等先确认项目需求。
+6. **FlexRay 收尾**（G8）：补 FIBEX 动态段，在 CANoe 上验收；LIN/LDF、以太网高级能力
+   等先确认项目需求。
 
 ## 8. 风险与文档-实现差异
 
