@@ -659,6 +659,7 @@ export interface MatrixEdit {  name?: string;
   physical_layer?: EthernetPhysicalLayer | null;
   flexray_cluster?: FlexRayCluster;
   flexray_frame?: FlexRayFrame;
+  frame_pdus?: { pdu: number; start_position: number; byte_order: ByteOrder }[];
   ethernet_mac?: string | null;
 }
 

@@ -2349,31 +2349,59 @@ async fn a_flexray_matrix_is_written_as_arxml() {
         &app,
         Method::POST,
         "/api/matrix/create",
-        json!({"kind": "Pdu", "edit": {"name": "FlexPdu", "length": 64}}),
+        json!({"kind": "Pdu", "edit": {"name": "FlexPdu", "length": 16}}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{pdu}");
     let pdu_id = pdu["id"].as_u64().expect("pdu id");
-
-    let (status, _) = call(
-        &app,
-        Method::POST,
-        "/api/matrix/update",
-        json!({"kind": "Frame", "id": frame_id, "edit": {"frame_pdu": pdu_id}}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = call(
+    let (status, pdu2) = call(
         &app,
         Method::POST,
         "/api/matrix/create",
-        json!({"kind": "Signal", "edit": {
-            "name": "FlexSignal", "pdu": pdu_id, "start_bit": 0,
-            "length": 16, "factor": 1, "offset": 0
-        }}),
+        json!({"kind": "Pdu", "edit": {"name": "FlexPdu2", "length": 16}}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "{pdu2}");
+    let pdu2_id = pdu2["id"].as_u64().expect("second pdu id");
+
+    let (status, updated) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({
+            "kind": "Frame",
+            "id": frame_id,
+            "edit": {
+                "frame_pdus": [
+                    {"pdu": pdu_id, "start_position": 0, "byte_order": "LeastSignificantFirst"},
+                    {"pdu": pdu2_id, "start_position": 128, "byte_order": "LeastSignificantFirst"}
+                ]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(
+        updated["comm"]["frames"][0]["pdus"]
+            .as_array()
+            .expect("frame PDU mappings")
+            .len(),
+        2,
+        "{updated}"
+    );
+    for (name, pdu_id) in [("FlexSignal", pdu_id), ("FlexSignal2", pdu2_id)] {
+        let (status, _) = call(
+            &app,
+            Method::POST,
+            "/api/matrix/create",
+            json!({"kind": "Signal", "edit": {
+                "name": name, "pdu": pdu_id, "start_bit": 0,
+                "length": 16, "factor": 1, "offset": 0
+            }}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
 
     let (status, file) = call(&app, Method::POST, "/api/matrix/save", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{file}");
@@ -2390,6 +2418,12 @@ async fn a_flexray_matrix_is_written_as_arxml() {
     assert!(content.contains("<FLEXRAY-CLUSTER>"), "{content}");
     assert!(content.contains("<FLEXRAY-FRAME>"), "{content}");
     assert!(content.contains("<SLOT-ID>10</SLOT-ID>"), "{content}");
+    assert_eq!(
+        content.matches("<PDU-TO-FRAME-MAPPING>").count(),
+        2,
+        "{content}"
+    );
+    assert!(content.contains("FlexPdu2"), "{content}");
     assert!(
         content.contains("<FLEXRAY-COMMUNICATION-CONTROLLER>"),
         "{content}"
@@ -2415,8 +2449,13 @@ async fn a_flexray_matrix_is_written_as_arxml() {
         "{fibex}"
     );
     assert!(fibex.contains("<fx:PDU ID=\"PDU_FlexPdu\">"), "{fibex}");
+    assert!(fibex.contains("<fx:PDU ID=\"PDU_FlexPdu2\">"), "{fibex}");
     assert!(
         fibex.contains("<ho:SIGNAL ID=\"SIGNAL_FlexSignal\">"),
+        "{fibex}"
+    );
+    assert!(
+        fibex.contains("<ho:SIGNAL ID=\"SIGNAL_FlexSignal2\">"),
         "{fibex}"
     );
     assert!(

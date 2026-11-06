@@ -189,11 +189,18 @@ impl<'a> MatrixWriter<'a> {
         let mut mapped_frames = HashSet::new();
         for mapping in &self.comm.frame_pdu_mappings {
             if !mapped_frames.insert(mapping.frame) {
-                self.block(
-                    Some(Key::new(Kind::Frame, mapping.frame)),
-                    "Written frames",
-                    "A frame has more than one PDU-to-frame mapping; CAN and LIN allow one PDU per frame.",
-                );
+                let flexray = self
+                    .comm
+                    .frame(mapping.frame)
+                    .and_then(|frame| self.comm.network(frame.network))
+                    .is_some_and(|network| network.medium.eq_ignore_ascii_case("FlexRay"));
+                if !flexray {
+                    self.block(
+                        Some(Key::new(Kind::Frame, mapping.frame)),
+                        "Written frames",
+                        "A frame has more than one PDU-to-frame mapping; CAN and LIN allow one PDU per frame.",
+                    );
+                }
             }
         }
         for signal in &self.comm.signals {
@@ -3351,30 +3358,37 @@ impl<'a> MatrixWriter<'a> {
                 xml.push_str(&description_xml(text, "  "));
             }
             let _ = writeln!(xml, "  <FRAME-LENGTH>{}</FRAME-LENGTH>", frame.length);
-            if let Some(pdu_id) = self.frame_pdu.get(&frame.id).copied()
-                && (tag == "CAN-FRAME" || tag == "ETHERNET-FRAME" || tag == "FLEXRAY-FRAME")
-                && let Some(pdu_path) = self.pdu_paths.get(&pdu_id)
+            let mappings: Vec<&crate::model::FramePduMapping> = self
+                .comm
+                .frame_pdu_mappings
+                .iter()
+                .filter(|mapping| mapping.frame == frame.id)
+                .collect();
+            if (tag == "CAN-FRAME" || tag == "ETHERNET-FRAME" || tag == "FLEXRAY-FRAME")
+                && !mappings.is_empty()
             {
-                let pdu_short = &self.pdu_short[&pdu_id];
-                let dest = self
-                    .comm
-                    .pdu(pdu_id)
-                    .map(pdu_tag)
-                    .unwrap_or("I-SIGNAL-I-PDU");
-                let byte_order = self
-                    .frame_order
-                    .get(&frame.id)
-                    .copied()
-                    .unwrap_or(ByteOrder::LeastSignificantFirst);
-                let start = self.frame_start.get(&frame.id).copied().unwrap_or(0);
-                let _ = write!(
-                    xml,
-                    "  <PDU-TO-FRAME-MAPPINGS>\n    <PDU-TO-FRAME-MAPPING>\n      <SHORT-NAME>{pdu_short}</SHORT-NAME>\n      <PACKING-BYTE-ORDER>{}</PACKING-BYTE-ORDER>\n      <PDU-REF DEST=\"{dest}\">{pdu_path}</PDU-REF>\n      <START-POSITION>{start}</START-POSITION>\n    </PDU-TO-FRAME-MAPPING>\n  </PDU-TO-FRAME-MAPPINGS>\n",
-                    match byte_order {
-                        ByteOrder::MostSignificantFirst => "MOST-SIGNIFICANT-BYTE-FIRST",
-                        ByteOrder::LeastSignificantFirst => "MOST-SIGNIFICANT-BYTE-LAST",
-                    }
-                );
+                xml.push_str("  <PDU-TO-FRAME-MAPPINGS>\n");
+                for mapping in mappings {
+                    let Some(pdu_path) = self.pdu_paths.get(&mapping.pdu) else {
+                        continue;
+                    };
+                    let pdu_short = &self.pdu_short[&mapping.pdu];
+                    let dest = self
+                        .comm
+                        .pdu(mapping.pdu)
+                        .map(pdu_tag)
+                        .unwrap_or("I-SIGNAL-I-PDU");
+                    let _ = write!(
+                        xml,
+                        "    <PDU-TO-FRAME-MAPPING>\n      <SHORT-NAME>{pdu_short}</SHORT-NAME>\n      <PACKING-BYTE-ORDER>{}</PACKING-BYTE-ORDER>\n      <PDU-REF DEST=\"{dest}\">{pdu_path}</PDU-REF>\n      <START-POSITION>{}</START-POSITION>\n    </PDU-TO-FRAME-MAPPING>\n",
+                        match mapping.byte_order {
+                            ByteOrder::MostSignificantFirst => "MOST-SIGNIFICANT-BYTE-FIRST",
+                            ByteOrder::LeastSignificantFirst => "MOST-SIGNIFICANT-BYTE-LAST",
+                        },
+                        mapping.start_position
+                    );
+                }
+                xml.push_str("  </PDU-TO-FRAME-MAPPINGS>\n");
             } else if tag == "CAN-FRAME" || tag == "ETHERNET-FRAME" || tag == "FLEXRAY-FRAME" {
                 self.lines.push(
                     ReportLine::new(

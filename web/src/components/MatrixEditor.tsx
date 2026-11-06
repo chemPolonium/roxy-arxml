@@ -274,6 +274,28 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [framePduId, setFramePduId] = useState(
     frame?.pdu != null && frame.pdu !== NO_ECU ? String(frame.pdu) : "",
   );
+  const [framePdus, setFramePdus] = useState<
+    { pdu: number; start_position: number; byte_order: ByteOrder }[]
+  >(() => {
+    const existing = frame?.pdus ?? [];
+    if (existing.length > 0) {
+      return existing.map((mapping) => ({
+        pdu: mapping.pdu,
+        start_position: mapping.start_position,
+        byte_order: mapping.byte_order,
+      }));
+    }
+    if (frame?.pdu != null && frame.pdu !== NO_ECU) {
+      return [
+        {
+          pdu: frame.pdu,
+          start_position: frame.pdu_start_position,
+          byte_order: frame.pdu_byte_order,
+        },
+      ];
+    }
+    return [];
+  });
   const [cycle, setCycle] = useState(frame?.cycle_ms?.toString() ?? "");
   const [pduStart, setPduStart] = useState(
     String(frame?.pdu_start_position ?? 0),
@@ -441,6 +463,36 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [frMessageId, setFrMessageId] = useState(
     initialFrameFlexRay.message_id?.toString() ?? "",
   );
+  const addFramePdu = () => {
+    const pdu = snapshot.comm.pdus.find(
+      (item) =>
+        item.kind === "Signal" &&
+        !framePdus.some((mapping) => mapping.pdu === item.id),
+    );
+    if (!pdu) {
+      setError("没有可再添加的信号 PDU。");
+      return;
+    }
+    setFramePdus((current) => [
+      ...current,
+      {
+        pdu: pdu.id,
+        start_position: 0,
+        byte_order: "LeastSignificantFirst",
+      },
+    ]);
+  };
+  const updateFramePdu = (
+    index: number,
+    patch: Partial<{ pdu: number; start_position: number; byte_order: ByteOrder }>,
+  ) =>
+    setFramePdus((current) =>
+      current.map((mapping, at) =>
+        at === index ? { ...mapping, ...patch } : mapping,
+      ),
+    );
+  const removeFramePdu = (index: number) =>
+    setFramePdus((current) => current.filter((_, at) => at !== index));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -695,6 +747,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
               ? null
               : (num(frMessageId, "Message ID") ?? null),
         };
+        edit.frame_pdus = framePdus;
+        edit.frame_pdu = null;
       } else if (ethernet) {
         edit.length = num(length, "长度");
         edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "周期");
@@ -723,11 +777,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
       } else {
         edit.frame_vlan = null;
       }
-      edit.frame_pdu = framePduId === "" ? null : Number(framePduId);
-      edit.pdu_start_position = num(pduStart, "PDU 起始位置");
-      edit.pdu_byte_order = pduByteOrder;
+      if (!flexray) {
+        edit.frame_pdu = framePduId === "" ? null : Number(framePduId);
+        edit.pdu_start_position = num(pduStart, "PDU 起始位置");
+        edit.pdu_byte_order = pduByteOrder;
+      }
       edit.senders = frameSenders;
-      if (framePduId !== "") {
+      if (!flexray && framePduId !== "") {
         edit.receivers = receivers;
       }
     } else if (kind === "Network") {
@@ -2193,6 +2249,103 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 </div>
               )}
               <h3 className="frame-section-title">内容</h3>
+              {flexrayNetwork && (
+                <div className="field span-2">
+                  <span>PDU/帧映射</span>
+                  <div className="panel-head">
+                    <span className="inline-note">
+                      FlexRay 帧可承载多个信号 PDU；起始位置按字节对齐。
+                    </span>
+                    <button type="button" className="link" onClick={addFramePdu}>
+                      + 添加 PDU
+                    </button>
+                  </div>
+                  {framePdus.length === 0 ? (
+                    <span className="inline-note">尚未映射 PDU。</span>
+                  ) : (
+                    <div className="table-wrap compact">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>PDU</th>
+                            <th>起始位</th>
+                            <th>字节序</th>
+                            <th />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {framePdus.map((mapping, index) => (
+                            <tr key={`${mapping.pdu}-${index}`}>
+                              <td>
+                                <SearchSelect
+                                  value={String(mapping.pdu)}
+                                  onChange={(value) =>
+                                    updateFramePdu(index, {
+                                      pdu: Number(value),
+                                    })
+                                  }
+                                  placeholder="选择 PDU…"
+                                  options={snapshot.comm.pdus
+                                    .filter((item) => item.kind === "Signal")
+                                    .map((item) => ({
+                                      value: String(item.id),
+                                      label: item.name,
+                                    }))}
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="8"
+                                  value={mapping.start_position}
+                                  onInput={(event) =>
+                                    updateFramePdu(index, {
+                                      start_position: Number(
+                                        (event.currentTarget as HTMLInputElement)
+                                          .value,
+                                      ),
+                                    })
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <select
+                                  value={mapping.byte_order}
+                                  onChange={(event) =>
+                                    updateFramePdu(index, {
+                                      byte_order: (event.currentTarget as HTMLSelectElement)
+                                        .value as ByteOrder,
+                                    })
+                                  }
+                                >
+                                  <option value="LeastSignificantFirst">
+                                    Intel / 小端
+                                  </option>
+                                  <option value="MostSignificantFirst">
+                                    Motorola / 大端
+                                  </option>
+                                </select>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="link"
+                                  onClick={() => removeFramePdu(index)}
+                                >
+                                  移除
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+              {!flexrayNetwork && (
+                <>
               <div className="field span-2">
                 <span>PDU/帧映射</span>
                 <SearchSelect
@@ -2297,6 +2450,8 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     PDU-TO-FRAME-MAPPING 把 PDU 放在按字节对齐的位位置上，并声明其打包
                     字节序。
                   </p>
+                </>
+              )}
                 </>
               )}
               </div>

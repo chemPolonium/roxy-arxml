@@ -672,9 +672,9 @@ Network 的 `Medium` 可选 `FlexRay`。新建 FlexRay 网络时使用默认簇�
 - `通道`：A、B 或 A+B。
 
 Frame 编辑器在 FlexRay 网络上改为填写 `Slot ID`、`基础周期`、`周期重复`（1/2/4/8/16/32/64）、
-`通道`、`Payload preamble` 和可选 `Message ID`。静态帧的 payload 长度必须等于簇的
-`payload_length_static * 2`；动态段帧使用更大的 slot ID。信号、PDU、CompuMethod、量程和接口
-生成流程与 CAN 共用。
+`通道`、`Payload preamble` 和可选 `Message ID`。一个 FlexRay 帧可以映射多个信号 PDU，每个
+PDU 有自己的起始位和字节序；静态帧的 payload 长度必须等于簇的 `payload_length_static * 2`，
+动态段帧使用更大的 slot ID。信号、PDU、CompuMethod、量程和接口生成流程与 CAN 共用。
 
 `Save Matrix` 会写出：
 
@@ -689,7 +689,6 @@ coding 和控制器。动态段帧目前只在报告中说明（`RXA-3411`），
 
 当前限制：
 
-- 每个 FlexRay 帧只编辑一个 PDU；多 PDU/帧的模型和 UI 仍在补齐；
 - FIBEX 只写静态段；动态段帧的调度字段未写出；
 - ECU 的 FlexRay communication controller/connector 已写出，但 controller 的时序属性仍是空默认值，
   尚未按簇参数展开（CAN/Ethernet 不受影响）；

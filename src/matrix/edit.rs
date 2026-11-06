@@ -3,8 +3,9 @@
 use super::*;
 use crate::model::{
     ContainerHeaderType, EcuId, EthernetPhysicalLayer, FlexRayChannels, FlexRayCluster,
-    FlexRayFrame, FrameId, IsignalId, PduId, PduKind, Phase, SecuredPdu, SecuredPduHeader,
-    SystemSignal, SystemSignalId, signal_range_diagnostics, signal_range_issues,
+    FlexRayFrame, FrameId, FramePduMapping, FramePduMappingId, IsignalId, PduId, PduKind, Phase,
+    SecuredPdu, SecuredPduHeader, SystemSignal, SystemSignalId, signal_range_diagnostics,
+    signal_range_issues,
 };
 use std::collections::HashSet;
 
@@ -15,6 +16,15 @@ pub struct ContainedPduEdit {
     pub header_id: u32,
     #[serde(default)]
     pub offset: u32,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct FramePduEdit {
+    pub pdu: u32,
+    #[serde(default)]
+    pub start_position: u32,
+    #[serde(default)]
+    pub byte_order: Option<ByteOrder>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -139,6 +149,10 @@ pub struct MatrixEdit {
     /// `Some(None)` detaches the frame from its PDU; `None` leaves it alone.
     #[serde(default, deserialize_with = "double_option")]
     pub frame_pdu: Option<Option<u32>>,
+    /// Complete PDU mapping list for a FlexRay frame. `None` leaves it alone;
+    /// an empty list clears every mapping.
+    #[serde(default)]
+    pub frame_pdus: Option<Vec<FramePduEdit>>,
     /// `Some(None)` clears the cycle time.
     #[serde(default, deserialize_with = "double_option")]
     pub cycle_ms: Option<Option<u32>>,
@@ -1651,6 +1665,64 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
                 .into(),
         );
     }
+    let multi_mappings = match &edit.frame_pdus {
+        Some(items) => {
+            if !flexray && items.len() > 1 {
+                return Err("Only a FlexRay frame can carry more than one PDU.".into());
+            }
+            let mut ranges: Vec<(u32, u32, String)> = vec![];
+            let mut seen: Vec<PduId> = vec![];
+            for item in items {
+                let pdu_id = PduId(item.pdu);
+                let Some(pdu) = project.comm.pdu(pdu_id) else {
+                    return Err("A mapped PDU is not in the matrix.".into());
+                };
+                if seen.contains(&pdu_id) {
+                    return Err(format!("PDU {} is mapped twice to this frame.", pdu.name));
+                }
+                seen.push(pdu_id);
+                if pdu.kind != PduKind::Signal {
+                    return Err(format!(
+                        "PDU {} is not a signal PDU; a FlexRay frame can map only signal PDUs.",
+                        pdu.name
+                    ));
+                }
+                if item.start_position % 8 != 0 {
+                    return Err(format!(
+                        "PDU {} must start at a byte-aligned bit position.",
+                        pdu.name
+                    ));
+                }
+                let start = item.start_position;
+                let end = start + pdu.length * 8;
+                if end > length * 8 {
+                    return Err(format!(
+                        "PDU {} is {} byte(s) long and does not fit the {} byte(s) of frame {}.",
+                        pdu.name, pdu.length, length, frame.name
+                    ));
+                }
+                if let Some((_, _, other_name)) = ranges
+                    .iter()
+                    .find(|(other_start, other_end, _)| start < *other_end && *other_start < end)
+                {
+                    return Err(format!(
+                        "PDU {} overlaps PDU {} in frame {}.",
+                        pdu.name, other_name, frame.name
+                    ));
+                }
+                ranges.push((start, end, pdu.name.clone()));
+            }
+            Some(items.clone())
+        }
+        None => None,
+    };
+    let target_pdu = match &multi_mappings {
+        Some(items) => items.first().map(|item| PduId(item.pdu)),
+        None => edit
+            .frame_pdu
+            .map(|pdu| pdu.map(PduId))
+            .unwrap_or(current_pdu),
+    };
     let can_id = edit.can_id.unwrap_or(frame.can_id);
     let extended = edit.extended.unwrap_or(frame.extended);
     if !ethernet && !flexray {
@@ -1712,10 +1784,6 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
     }
-    let target_pdu = edit
-        .frame_pdu
-        .map(|pdu| pdu.map(PduId))
-        .unwrap_or(current_pdu);
     if let Some(pdu) = target_pdu
         && project.comm.pdu(pdu).is_none()
     {
@@ -1833,6 +1901,27 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         item.vlan_id = vlan;
         item.ethernet = ethernet_frame;
         item.flexray = flexray_frame;
+    }
+    if let Some(items) = multi_mappings {
+        project
+            .comm
+            .frame_pdu_mappings
+            .retain(|mapping| mapping.frame != FrameId(key.id));
+        for item in items {
+            let pdu = PduId(item.pdu);
+            project
+                .comm
+                .frame_pdu_mappings
+                .retain(|mapping| mapping.pdu != pdu);
+            let id = FramePduMappingId(project.comm.frame_pdu_mappings.len() as u32);
+            project.comm.frame_pdu_mappings.push(FramePduMapping {
+                id,
+                frame: FrameId(key.id),
+                pdu,
+                start_position: item.start_position,
+                byte_order: item.byte_order.unwrap_or(ByteOrder::LeastSignificantFirst),
+            });
+        }
     }
     project
         .comm

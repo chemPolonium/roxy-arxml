@@ -744,7 +744,9 @@ mod tests;
 #[cfg(test)]
 pub use edit::{ContainedPduEdit, EcuVlanConfigEdit, MultiplexedPartEdit, SecuredPduEdit};
 pub use edit::{MatrixEdit, apply_edit, create};
-pub use gateway::{GatewayEdit, GatewaySignalEdit, delete_gateway, save_gateway};
+#[cfg(test)]
+pub use gateway::GatewaySignalEdit;
+pub use gateway::{GatewayEdit, delete_gateway, save_gateway};
 pub use soad::{
     SoAdBundleEdit, SoAdRouteEdit, SoAdSocketEdit, delete_bundle, delete_routing_group,
     delete_socket, rename_routing_group, save_bundle, save_socket,
