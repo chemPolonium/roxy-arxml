@@ -220,6 +220,170 @@ pub struct Network {
     /// Ethernet PHY type; link speed belongs to the coupling port, not the cluster.
     #[serde(default)]
     pub physical_layer: Option<EthernetPhysicalLayer>,
+    /// FlexRay cluster timing; present only for `medium = FlexRay`.
+    #[serde(default)]
+    pub flexray: Option<FlexRayCluster>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FlexRayChannels {
+    #[default]
+    Ab,
+    A,
+    B,
+}
+
+impl FlexRayChannels {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ab => "A+B",
+            Self::A => "A",
+            Self::B => "B",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FlexRayCluster {
+    /// Nominal bit rate in bit/s: 2.5, 5 or 10 Mbit/s.
+    #[serde(default = "flexray_bit_rate")]
+    pub bit_rate: u32,
+    /// `gdCycle`, in microseconds.
+    #[serde(default = "flexray_cycle_us")]
+    pub cycle_length_us: u32,
+    /// Number of static slots in one cycle.
+    #[serde(default = "flexray_static_slots")]
+    pub static_slot_count: u16,
+    /// `gdStaticSlot`, in microseconds.
+    #[serde(default = "flexray_static_slot_us")]
+    pub static_slot_length_us: u32,
+    /// Number of minislots in the dynamic segment; 0 means no dynamic segment.
+    #[serde(default)]
+    pub mini_slot_count: u16,
+    /// `gdMinislot`, in microseconds.
+    #[serde(default = "flexray_mini_slot_us")]
+    pub mini_slot_length_us: u32,
+    /// Symbol window length, in microseconds.
+    #[serde(default = "flexray_symbol_window_us")]
+    pub symbol_window_us: u32,
+    /// Network idle time, in microseconds.
+    #[serde(default = "flexray_nit_us")]
+    pub nit_us: u32,
+    /// Static payload length in 16-bit words (0..127).
+    #[serde(default = "flexray_payload_words")]
+    pub payload_length_static: u8,
+    #[serde(default)]
+    pub channels: FlexRayChannels,
+    #[serde(default = "flexray_coldstart_attempts")]
+    pub coldstart_attempts: u8,
+    /// Highest cycle counter; 63 means a 64-cycle schedule.
+    #[serde(default = "flexray_cycle_count_max")]
+    pub cycle_count_max: u8,
+}
+
+impl Default for FlexRayCluster {
+    fn default() -> Self {
+        Self {
+            bit_rate: flexray_bit_rate(),
+            cycle_length_us: flexray_cycle_us(),
+            static_slot_count: flexray_static_slots(),
+            static_slot_length_us: flexray_static_slot_us(),
+            mini_slot_count: 0,
+            mini_slot_length_us: flexray_mini_slot_us(),
+            symbol_window_us: flexray_symbol_window_us(),
+            nit_us: flexray_nit_us(),
+            payload_length_static: flexray_payload_words(),
+            channels: FlexRayChannels::Ab,
+            coldstart_attempts: flexray_coldstart_attempts(),
+            cycle_count_max: flexray_cycle_count_max(),
+        }
+    }
+}
+
+fn flexray_bit_rate() -> u32 {
+    10_000_000
+}
+fn flexray_cycle_us() -> u32 {
+    5_000
+}
+fn flexray_static_slots() -> u16 {
+    60
+}
+fn flexray_static_slot_us() -> u32 {
+    50
+}
+fn flexray_mini_slot_us() -> u32 {
+    10
+}
+fn flexray_symbol_window_us() -> u32 {
+    10
+}
+fn flexray_nit_us() -> u32 {
+    100
+}
+fn flexray_payload_words() -> u8 {
+    32
+}
+fn flexray_coldstart_attempts() -> u8 {
+    2
+}
+fn flexray_cycle_count_max() -> u8 {
+    63
+}
+
+/// FlexRay frame schedule. The payload is addressed by slot, cycle and channel
+/// instead of a CAN identifier.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FlexRayFrame {
+    /// Static slot number, or the dynamic slot priority.
+    pub slot_id: u16,
+    /// First communication cycle in which the frame appears.
+    #[serde(default)]
+    pub base_cycle: u8,
+    /// Cycle multiplexing repetition; 1, 2, 4, 8, 16, 32 or 64.
+    #[serde(default = "one_cycle_repetition")]
+    pub cycle_repetition: u8,
+    #[serde(default)]
+    pub channel: FlexRayChannels,
+    #[serde(default)]
+    pub payload_preamble: bool,
+    /// Optional receiver filter value for dynamic-segment frames.
+    #[serde(default)]
+    pub message_id: Option<u16>,
+}
+
+fn one_cycle_repetition() -> u8 {
+    1
+}
+
+impl Default for FlexRayFrame {
+    fn default() -> Self {
+        Self {
+            slot_id: 1,
+            base_cycle: 0,
+            cycle_repetition: 1,
+            channel: FlexRayChannels::Ab,
+            payload_preamble: false,
+            message_id: None,
+        }
+    }
+}
+
+impl FlexRayFrame {
+    pub fn is_static(&self, cluster: &FlexRayCluster) -> bool {
+        self.slot_id <= cluster.static_slot_count
+    }
+
+    pub fn is_active_in(&self, cycle: u8) -> bool {
+        cycle >= self.base_cycle
+            && self.cycle_repetition != 0
+            && (cycle - self.base_cycle) % self.cycle_repetition == 0
+    }
+
+    /// The repetition period in milliseconds when the cluster cycle is known.
+    pub fn period_ms(&self, cluster: &FlexRayCluster) -> f64 {
+        f64::from(cluster.cycle_length_us) * f64::from(self.cycle_repetition) / 1000.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -577,6 +741,8 @@ pub struct Frame {
     /// Present when the frame belongs to an Ethernet network. CAN frames keep
     /// `None`; `can_id` is ignored for Ethernet frames.
     pub ethernet: Option<EthernetFrame>,
+    /// Present when the frame belongs to a FlexRay network; `can_id` is ignored.
+    pub flexray: Option<FlexRayFrame>,
     /// VLAN carrying this frame's Ethernet triggering. `None` is untagged.
     pub vlan_id: Option<u16>,
 }
@@ -1218,11 +1384,27 @@ struct FrameWire {
     can_fd: bool,
     #[serde(default)]
     ethernet: Option<EthernetFrame>,
+    /// FlexRay schedule; `None` for CAN and Ethernet frames.
+    #[serde(default)]
+    flexray: Option<FlexRayFrame>,
+    /// All PDU-to-frame mappings. FlexRay frames may carry several PDUs;
+    /// `pdu`/`pdu_start_position` remain the legacy single-PDU projection.
+    #[serde(default)]
+    pdus: Vec<FramePduWire>,
     /// VLAN carrying the Ethernet frame triggering; `None` is untagged.
     #[serde(default)]
     vlan_id: Option<u16>,
     #[serde(default)]
     senders: Vec<EcuId>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct FramePduWire {
+    pdu: PduId,
+    #[serde(default)]
+    start_position: u32,
+    #[serde(default = "default_pdu_byte_order")]
+    byte_order: ByteOrder,
 }
 
 fn missing_ecu() -> EcuId {
@@ -1335,6 +1517,8 @@ struct NetworkWire {
     #[serde(default)]
     physical_layer: Option<EthernetPhysicalLayer>,
     #[serde(default)]
+    flexray: Option<FlexRayCluster>,
+    #[serde(default)]
     ecus: Vec<EcuId>,
 }
 
@@ -1415,6 +1599,16 @@ impl From<&Comm> for CommWire {
             .frames
             .iter()
             .map(|frame| {
+                let mappings: Vec<FramePduWire> = comm
+                    .frame_pdu_mappings
+                    .iter()
+                    .filter(|mapping| mapping.frame == frame.id)
+                    .map(|mapping| FramePduWire {
+                        pdu: mapping.pdu,
+                        start_position: mapping.start_position,
+                        byte_order: mapping.byte_order,
+                    })
+                    .collect();
                 let mapping = comm.frame_pdu_mapping(frame.id);
                 FrameWire {
                     id: frame.id,
@@ -1433,6 +1627,8 @@ impl From<&Comm> for CommWire {
                     extended: frame.extended,
                     can_fd: frame.can_fd,
                     ethernet: frame.ethernet.clone(),
+                    flexray: frame.flexray.clone(),
+                    pdus: mappings,
                     vlan_id: frame.vlan_id,
                     senders: comm.frame_relation_senders(frame.id),
                 }
@@ -1476,6 +1672,7 @@ impl From<&Comm> for CommWire {
                     vlan_id: network.vlans.first().copied(),
                     vlans: network.vlans.clone(),
                     physical_layer: network.physical_layer,
+                    flexray: network.flexray.clone(),
                     ecus: comm.ecus_of_network(network.id),
                 })
                 .collect(),
@@ -1637,6 +1834,7 @@ impl From<CommWire> for Comm {
                     data_rate: network.data_rate,
                     vlans,
                     physical_layer: network.physical_layer,
+                    flexray: network.flexray,
                 }
             })
             .collect();
@@ -1768,13 +1966,21 @@ impl From<CommWire> for Comm {
             .frames
             .into_iter()
             .map(|frame| {
-                if !frame.pdu.is_none() {
-                    frame_pdu_mappings.push(FramePduMapping {
-                        id: FramePduMappingId(frame_pdu_mappings.len() as u32),
-                        frame: frame.id,
+                let mut mappings = frame.pdus;
+                if mappings.is_empty() && !frame.pdu.is_none() {
+                    mappings.push(FramePduWire {
                         pdu: frame.pdu,
                         start_position: frame.pdu_start_position,
                         byte_order: frame.pdu_byte_order,
+                    });
+                }
+                for mapping in mappings {
+                    frame_pdu_mappings.push(FramePduMapping {
+                        id: FramePduMappingId(frame_pdu_mappings.len() as u32),
+                        frame: frame.id,
+                        pdu: mapping.pdu,
+                        start_position: mapping.start_position,
+                        byte_order: mapping.byte_order,
                     });
                 }
                 for ecu in frame.senders {
@@ -1796,6 +2002,7 @@ impl From<CommWire> for Comm {
                     extended: frame.extended,
                     can_fd: frame.can_fd,
                     ethernet: frame.ethernet,
+                    flexray: frame.flexray,
                     vlan_id: frame.vlan_id,
                 }
             })

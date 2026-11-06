@@ -2276,6 +2276,112 @@ async fn a_project_can_be_saved_and_reopened_through_the_api() {
 }
 
 #[tokio::test]
+async fn a_flexray_matrix_is_written_as_arxml() {
+    let app = app();
+    let (status, network) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({
+            "kind": "Network",
+            "edit": {
+                "name": "FlexBus",
+                "medium": "FlexRay",
+                "cluster": "FlexRay, 10000000 bit/s",
+                "flexray_cluster": {
+                    "bit_rate": 10000000,
+                    "cycle_length_us": 5000,
+                    "static_slot_count": 60,
+                    "static_slot_length_us": 50,
+                    "mini_slot_count": 0,
+                    "mini_slot_length_us": 10,
+                    "symbol_window_us": 10,
+                    "nit_us": 100,
+                    "payload_length_static": 32,
+                    "channels": "Ab",
+                    "coldstart_attempts": 2,
+                    "cycle_count_max": 63
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{network}");
+    let network_id = network["id"].as_u64().expect("network id");
+
+    let (status, frame) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({
+            "kind": "Frame",
+            "edit": {
+                "name": "FlexFrame",
+                "network": network_id,
+                "length": 64,
+                "flexray_frame": {
+                    "slot_id": 10,
+                    "base_cycle": 0,
+                    "cycle_repetition": 2,
+                    "channel": "Ab",
+                    "payload_preamble": false,
+                    "message_id": null
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{frame}");
+    let frame_id = frame["id"].as_u64().expect("frame id");
+
+    let (status, pdu) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Pdu", "edit": {"name": "FlexPdu", "length": 64}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pdu}");
+    let pdu_id = pdu["id"].as_u64().expect("pdu id");
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/update",
+        json!({"kind": "Frame", "id": frame_id, "edit": {"frame_pdu": pdu_id}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({"kind": "Signal", "edit": {
+            "name": "FlexSignal", "pdu": pdu_id, "start_bit": 0,
+            "length": 16, "factor": 1, "offset": 0
+        }}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, file) = call(&app, Method::POST, "/api/matrix/save", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let content = file["content"].as_str().expect("matrix ARXML");
+    assert!(!content.is_empty(), "{file}");
+    assert!(
+        !file["report"]["lines"]
+            .as_array()
+            .expect("report lines")
+            .iter()
+            .any(|line| line["kind"] == "Blocked"),
+        "{file}"
+    );
+    assert!(content.contains("<FLEXRAY-CLUSTER>"), "{content}");
+    assert!(content.contains("<FLEXRAY-FRAME>"), "{content}");
+    assert!(content.contains("<SLOT-ID>10</SLOT-ID>"), "{content}");
+}
+
+#[tokio::test]
 async fn a_gateway_signal_mapping_can_be_saved_through_the_api() {
     let app = app();
     let (status, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;

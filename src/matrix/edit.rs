@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::model::{
-    ContainerHeaderType, EcuId, EthernetPhysicalLayer, FrameId, IsignalId, PduId, PduKind, Phase,
-    SecuredPdu, SecuredPduHeader, SystemSignal, SystemSignalId, signal_range_diagnostics,
-    signal_range_issues,
+    ContainerHeaderType, EcuId, EthernetPhysicalLayer, FlexRayChannels, FlexRayCluster,
+    FlexRayFrame, FrameId, IsignalId, PduId, PduKind, Phase, SecuredPdu, SecuredPduHeader,
+    SystemSignal, SystemSignalId, signal_range_diagnostics, signal_range_issues,
 };
 use std::collections::HashSet;
 
@@ -160,6 +160,12 @@ pub struct MatrixEdit {
     /// `Some(None)` clears the ECU's Ethernet MAC address.
     #[serde(default, deserialize_with = "double_option")]
     pub ethernet_mac: Option<Option<String>>,
+    /// Complete FlexRay cluster settings, used when the network medium is FlexRay.
+    #[serde(default)]
+    pub flexray_cluster: Option<FlexRayCluster>,
+    /// FlexRay schedule for this frame; ignored for CAN/Ethernet frames.
+    #[serde(default)]
+    pub flexray_frame: Option<FlexRayFrame>,
 }
 
 /// JSON has no "missing" value, so `Option<Option<T>>` would collapse both the
@@ -1470,6 +1476,87 @@ fn edit_pdu(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), St
     Ok(())
 }
 
+fn validate_flexray_cluster(cluster: &FlexRayCluster) -> Result<(), String> {
+    if !matches!(cluster.bit_rate, 2_500_000 | 5_000_000 | 10_000_000) {
+        return Err("A FlexRay bit rate is 2.5, 5 or 10 Mbit/s.".into());
+    }
+    if !(1_000..=16_000).contains(&cluster.cycle_length_us) {
+        return Err("The FlexRay cycle length must be between 1 and 16 ms.".into());
+    }
+    if cluster.static_slot_count == 0 || cluster.static_slot_count > 1023 {
+        return Err("A FlexRay cluster has 1 to 1023 static slots.".into());
+    }
+    if cluster.static_slot_length_us == 0 {
+        return Err("The static slot length must be positive.".into());
+    }
+    if cluster.payload_length_static == 0 || cluster.payload_length_static > 127 {
+        return Err("The static payload is 1 to 127 16-bit words.".into());
+    }
+    if cluster.mini_slot_count > 7986 {
+        return Err("A FlexRay cluster has at most 7986 minislots.".into());
+    }
+    if cluster.mini_slot_count > 0 && cluster.mini_slot_length_us == 0 {
+        return Err(
+            "The minislot length must be positive when the dynamic segment is used.".into(),
+        );
+    }
+    if cluster.coldstart_attempts > 31 {
+        return Err("Cold-start attempts must be 0 to 31.".into());
+    }
+    if cluster.cycle_count_max > 63 {
+        return Err("The cycle counter maximum must be 0 to 63.".into());
+    }
+    let static_time = u64::from(cluster.static_slot_count)
+        .saturating_mul(u64::from(cluster.static_slot_length_us));
+    let dynamic_time =
+        u64::from(cluster.mini_slot_count).saturating_mul(u64::from(cluster.mini_slot_length_us));
+    let total = static_time
+        .saturating_add(dynamic_time)
+        .saturating_add(u64::from(cluster.symbol_window_us))
+        .saturating_add(u64::from(cluster.nit_us));
+    if total > u64::from(cluster.cycle_length_us) {
+        return Err(
+            "Static slots, minislots, symbol window and NIT exceed the FlexRay cycle length."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn validate_flexray_frame(
+    frame: &FlexRayFrame,
+    cluster: &FlexRayCluster,
+    length: u32,
+) -> Result<(), String> {
+    if frame.slot_id == 0 || frame.slot_id > 2047 {
+        return Err("A FlexRay slot ID is 1 to 2047.".into());
+    }
+    if frame.base_cycle > cluster.cycle_count_max {
+        return Err(format!(
+            "Base cycle {} exceeds the cluster's cycle counter maximum {}.",
+            frame.base_cycle, cluster.cycle_count_max
+        ));
+    }
+    if !matches!(frame.cycle_repetition, 1 | 2 | 4 | 8 | 16 | 32 | 64) {
+        return Err("Cycle repetition must be 1, 2, 4, 8, 16, 32 or 64.".into());
+    }
+    if frame.channel == FlexRayChannels::Ab && cluster.channels != FlexRayChannels::Ab {
+        return Err("The frame uses both channels but the cluster is single-channel.".into());
+    }
+    if length == 0 || length > 254 || length % 2 != 0 {
+        return Err("A FlexRay frame is an even number of bytes from 2 to 254.".into());
+    }
+    if frame.is_static(cluster) {
+        let expected = u32::from(cluster.payload_length_static) * 2;
+        if length != expected {
+            return Err(format!(
+                "A static FlexRay frame must use the cluster payload of {expected} byte(s)."
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), String> {
     let Some(frame) = project.comm.frame(key.id).cloned() else {
         return Err("That frame is no longer in the matrix.".into());
@@ -1483,12 +1570,40 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         .comm
         .network(network)
         .is_some_and(|network| network.medium.eq_ignore_ascii_case("ETHERNET"));
+    let flexray = project
+        .comm
+        .network(network)
+        .is_some_and(|network| network.medium.eq_ignore_ascii_case("FLEXRAY"));
     let network_can_fd = project
         .comm
         .network(network)
         .is_some_and(|network| network.can_fd);
     let length = edit.length.unwrap_or(frame.length);
-    let frame_can_fd = !ethernet && (edit.can_fd.unwrap_or(frame.can_fd));
+    let frame_can_fd = !ethernet && !flexray && (edit.can_fd.unwrap_or(frame.can_fd));
+    let flexray_cluster = project
+        .comm
+        .network(network)
+        .and_then(|network| network.flexray.as_ref())
+        .cloned()
+        .unwrap_or_default();
+    let flexray_frame = if flexray {
+        let value = edit
+            .flexray_frame
+            .clone()
+            .or_else(|| frame.flexray.clone())
+            .unwrap_or(FlexRayFrame {
+                slot_id: 1,
+                base_cycle: 0,
+                cycle_repetition: 1,
+                channel: flexray_cluster.channels,
+                payload_preamble: false,
+                message_id: None,
+            });
+        validate_flexray_frame(&value, &flexray_cluster, length)?;
+        Some(value)
+    } else {
+        None
+    };
     let vlan = if ethernet {
         match edit.frame_vlan {
             Some(vlan) => vlan,
@@ -1514,7 +1629,9 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
             return Err(format!("VLAN {vlan} is not configured on network {name}."));
         }
     }
-    if ethernet {
+    if flexray {
+        // `validate_flexray_frame` already checked the payload and static length.
+    } else if ethernet {
         if length == 0 || length > 9000 {
             return Err("An Ethernet frame is 1 to 9000 bytes long.".into());
         }
@@ -1536,7 +1653,7 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
     }
     let can_id = edit.can_id.unwrap_or(frame.can_id);
     let extended = edit.extended.unwrap_or(frame.extended);
-    if !ethernet {
+    if !ethernet && !flexray {
         if extended {
             if can_id > 0x1FFF_FFFF {
                 return Err("An extended CAN identifier is at most 0x1FFFFFFF.".into());
@@ -1707,14 +1824,15 @@ fn edit_frame(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<(), 
         None
     };
     if let Some(item) = project.comm.frame_mut(key.id) {
-        item.can_id = if ethernet { 0 } else { can_id };
-        item.extended = if ethernet { false } else { extended };
+        item.can_id = if ethernet || flexray { 0 } else { can_id };
+        item.extended = if ethernet || flexray { false } else { extended };
         item.length = length;
         item.network = network;
-        item.cycle_ms = cycle;
+        item.cycle_ms = if flexray { None } else { cycle };
         item.can_fd = frame_can_fd;
         item.vlan_id = vlan;
         item.ethernet = ethernet_frame;
+        item.flexray = flexray_frame;
     }
     project
         .comm
@@ -1743,13 +1861,14 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
         .unwrap_or(&current.medium)
         .to_string();
     let ethernet = medium.eq_ignore_ascii_case("Ethernet");
-    if !ethernet && !medium.eq_ignore_ascii_case("CAN") {
-        return Err("A network medium is CAN or Ethernet.".into());
+    let flexray = medium.eq_ignore_ascii_case("FlexRay");
+    if !ethernet && !flexray && !medium.eq_ignore_ascii_case("CAN") {
+        return Err("A network medium is CAN, Ethernet or FlexRay.".into());
     }
-    let mut can_fd = !ethernet && (edit.can_fd.unwrap_or(current.can_fd || legacy_fd));
+    let mut can_fd = !ethernet && !flexray && (edit.can_fd.unwrap_or(current.can_fd || legacy_fd));
     let mut data_rate = match edit.data_rate {
         Some(rate) => rate,
-        None if ethernet => None,
+        None if ethernet || flexray => None,
         None => current.data_rate,
     };
     if can_fd {
@@ -1766,6 +1885,21 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
         can_fd = false;
         data_rate = None;
     }
+    let flexray_cluster = if flexray {
+        let value = edit
+            .flexray_cluster
+            .clone()
+            .or_else(|| current.flexray.clone())
+            .unwrap_or_default();
+        validate_flexray_cluster(&value)?;
+        Some(value)
+    } else {
+        None
+    };
+    let flexray_bit_rate = flexray_cluster
+        .as_ref()
+        .map(|cluster| cluster.bit_rate)
+        .unwrap_or_default();
     let vlans = if ethernet {
         let mut ids = edit.vlans.clone().unwrap_or_else(|| current.vlans.clone());
         if ids.iter().any(|id| *id > 4095) {
@@ -1804,12 +1938,39 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
     if let Some(item) = project.comm.network_mut(key.id) {
         if let Some(cluster) = &edit.cluster {
             item.cluster = cluster.trim().to_string();
+        } else if flexray {
+            item.cluster = format!("FlexRay, {flexray_bit_rate} bit/s");
         }
         item.medium = medium;
         item.can_fd = can_fd;
         item.data_rate = data_rate;
         item.vlans = vlans;
         item.physical_layer = physical_layer;
+        item.flexray = flexray_cluster.clone();
+    }
+    if flexray {
+        let cluster = flexray_cluster.clone().unwrap_or_default();
+        for frame in project
+            .comm
+            .frames
+            .iter_mut()
+            .filter(|frame| frame.network == NetworkId(key.id))
+        {
+            if frame.flexray.is_none() {
+                frame.flexray = Some(FlexRayFrame {
+                    slot_id: 1,
+                    base_cycle: 0,
+                    cycle_repetition: 1,
+                    channel: cluster.channels,
+                    payload_preamble: false,
+                    message_id: None,
+                });
+                frame.can_id = 0;
+                frame.extended = false;
+                frame.can_fd = false;
+                frame.length = u32::from(cluster.payload_length_static) * 2;
+            }
+        }
     }
     if let Some(connector) = project
         .comm

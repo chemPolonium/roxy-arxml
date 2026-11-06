@@ -433,6 +433,9 @@ export function tableFor(
           const ethernet =
             frame.ethernet != null ||
             frameNetwork?.medium.toLowerCase() === "ethernet";
+          const flexray =
+            frame.flexray != null ||
+            frameNetwork?.medium.toLowerCase() === "flexray";
           const senderIds = frameSenderIds(frame);
           return {
             key: { kind: "Frame", id: frame.id },
@@ -462,14 +465,31 @@ export function tableFor(
               },
               senderCell(senderIds),
               {
-                text: ethernet
-                  ? "—"
-                  : `0x${frame.can_id.toString(16).toUpperCase()}${frame.extended ? " 扩展" : ""}${frame.can_fd ? " · FD" : ""}`,
-                title: ethernet ? "以太网帧没有 CAN ID" : undefined,
-                tone: ethernet ? "muted" : undefined,
+                text: flexray
+                  ? `Slot ${frame.flexray?.slot_id ?? "—"} · ${frame.flexray?.base_cycle ?? 0}+${frame.flexray?.cycle_repetition ?? 1} · ${
+                      frame.flexray?.channel ?? "Ab"
+                    }`
+                  : ethernet
+                    ? "—"
+                    : `0x${frame.can_id.toString(16).toUpperCase()}${frame.extended ? " 扩展" : ""}${frame.can_fd ? " · FD" : ""}`,
+                title: flexray
+                  ? "FlexRay slot / base cycle+repetition / channel"
+                  : ethernet
+                    ? "以太网帧没有 CAN ID"
+                    : undefined,
+                tone: flexray || ethernet ? "muted" : undefined,
               },
               { text: `${frame.length} B`, right: true },
-              { text: frame.cycle_ms == null ? "—" : `${frame.cycle_ms} ms`, right: true },
+              {
+                text: flexray
+                  ? frameNetwork?.flexray == null
+                    ? "—"
+                    : `${((frameNetwork.flexray.cycle_length_us * (frame.flexray?.cycle_repetition ?? 1)) / 1000).toFixed(3)} ms`
+                  : frame.cycle_ms == null
+                    ? "—"
+                    : `${frame.cycle_ms} ms`,
+                right: true,
+              },
             ],
           };
         }),

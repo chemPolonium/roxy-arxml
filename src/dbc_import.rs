@@ -75,6 +75,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
         data_rate: None,
         vlans: vec![],
         physical_layer: None,
+        flexray: None,
     });
 
     let mut diagnostics: Vec<Diagnostic> = vec![];
@@ -135,6 +136,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
             extended: matches!(message.id, MessageId::Extended(_)),
             can_fd: can_fd && length > 8,
             ethernet: None,
+            flexray: None,
             vlan_id: None,
         });
         let selector = message.signals.iter().find(|signal| {

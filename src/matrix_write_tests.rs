@@ -617,6 +617,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         data_rate: None,
         vlans: vec![42],
         physical_layer: Some(model::EthernetPhysicalLayer::Base100T1),
+        flexray: None,
     }];
     project.comm.ecu_network_relations = vec![
         model::EcuNetworkRelation {
@@ -661,6 +662,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
             frame_type: "IEEE802.3".into(),
             ..Default::default()
         }),
+        flexray: None,
         vlan_id: Some(42),
     }];
     project.comm.pdus = vec![Pdu {
@@ -1209,6 +1211,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
             data_rate: None,
             vlans: vec![],
             physical_layer: None,
+            flexray: None,
         }],
         frames: vec![
             model::Frame {
@@ -1221,6 +1224,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 extended: false,
                 can_fd: false,
                 ethernet: None,
+                flexray: None,
                 vlan_id: None,
             },
             model::Frame {
@@ -1233,6 +1237,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 extended: false,
                 can_fd: false,
                 ethernet: None,
+                flexray: None,
                 vlan_id: None,
             },
         ],

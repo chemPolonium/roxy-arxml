@@ -577,6 +577,34 @@ impl<'a> MatrixWriter<'a> {
                         "An IEEE 1722 frame needs relative presentation time, stream identifier, sub-type and version.",
                     );
                 }
+            } else if let Some(network) = self.comm.network(frame.network)
+                && network.medium.eq_ignore_ascii_case("FlexRay")
+            {
+                let cluster = network.flexray.clone().unwrap_or_default();
+                match &frame.flexray {
+                    None => self.block(
+                        Some(Key::new(Kind::Frame, frame.id)),
+                        &format!("Frame {}", frame.name),
+                        "A FlexRay frame needs a slot and cycle schedule.",
+                    ),
+                    Some(schedule) => {
+                        if frame.length == 0 || frame.length > 254 || frame.length % 2 != 0 {
+                            self.block(
+                                Some(Key::new(Kind::Frame, frame.id)),
+                                &format!("Frame {}", frame.name),
+                                "A FlexRay frame is an even number of bytes from 2 to 254.",
+                            );
+                        } else if schedule.slot_id <= cluster.static_slot_count
+                            && frame.length != u32::from(cluster.payload_length_static) * 2
+                        {
+                            self.block(
+                                Some(Key::new(Kind::Frame, frame.id)),
+                                &format!("Frame {}", frame.name),
+                                "A static FlexRay frame must use the cluster's static payload length.",
+                            );
+                        }
+                    }
+                }
             } else if let Some(network) = self.comm.network(frame.network) {
                 if frame.vlan_id.is_some() {
                     self.block(
@@ -1507,11 +1535,17 @@ impl<'a> MatrixWriter<'a> {
         for network in self.comm.networks.clone() {
             let short = self.network_short[&network.id].clone();
             let ethernet = network.medium.eq_ignore_ascii_case("Ethernet");
+            let flexray = network.medium.eq_ignore_ascii_case("FlexRay");
             let description = self
                 .comm
                 .description(Key::new(Kind::Network, network.id))
                 .map(|text| description_xml(text, "  "))
                 .unwrap_or_default();
+            if flexray {
+                let xml = self.flexray_cluster(&network, &short, &description);
+                self.tree.push(&["Matrix", "Clusters"], xml);
+                continue;
+            }
             let mut cluster = if ethernet {
                 format!(
                     "<ETHERNET-CLUSTER>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <ETHERNET-CLUSTER-VARIANTS>\n    <ETHERNET-CLUSTER-CONDITIONAL>\n"
@@ -1770,6 +1804,103 @@ impl<'a> MatrixWriter<'a> {
     /// One `I-SIGNAL-TRIGGERING` per signal carried on this channel. Tools such
     /// as Vector AUTOSAR Explorer build their channel and ECU signal views from
     /// these triggerings, not from the I-SIGNAL package alone.
+    fn flexray_cluster(&mut self, network: &Network, short: &str, description: &str) -> String {
+        let cluster = network.flexray.clone().unwrap_or_default();
+        let channels: Vec<&str> = match cluster.channels {
+            crate::model::FlexRayChannels::Ab => vec!["A", "B"],
+            crate::model::FlexRayChannels::A => vec!["A"],
+            crate::model::FlexRayChannels::B => vec!["B"],
+        };
+        let mut channels_xml = String::new();
+        for channel in &channels {
+            let mut channel_xml = format!(
+                "        <FLEXRAY-PHYSICAL-CHANNEL>\n          <SHORT-NAME>{short}Channel{channel}</SHORT-NAME>\n          <CHANNEL-NAME>{channel}</CHANNEL-NAME>\n          <FRAME-TRIGGERINGS>\n"
+            );
+            for frame in self
+                .comm
+                .frames
+                .iter()
+                .filter(|frame| frame.network == network.id)
+            {
+                let frame_channel = frame
+                    .flexray
+                    .as_ref()
+                    .map(|frame| frame.channel)
+                    .unwrap_or(crate::model::FlexRayChannels::Ab);
+                let on_channel = match frame_channel {
+                    crate::model::FlexRayChannels::Ab => true,
+                    crate::model::FlexRayChannels::A => *channel == "A",
+                    crate::model::FlexRayChannels::B => *channel == "B",
+                };
+                if !on_channel {
+                    continue;
+                }
+                channel_xml.push_str(&indent_lines(&self.triggering_xml(frame), 12));
+            }
+            channel_xml
+                .push_str("          </FRAME-TRIGGERINGS>\n        </FLEXRAY-PHYSICAL-CHANNEL>\n");
+            channels_xml.push_str(&channel_xml);
+        }
+        let mut xml = format!(
+            "<FLEXRAY-CLUSTER>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <FLEXRAY-CLUSTER-VARIANTS>\n    <FLEXRAY-CLUSTER-CONDITIONAL>\n      <PROTOCOL-NAME>FlexRay</PROTOCOL-NAME>\n      <PROTOCOL-VERSION>3.0.1</PROTOCOL-VERSION>\n      <BAUDRATE>{}</BAUDRATE>\n      <PHYSICAL-CHANNELS>\n{channels_xml}      </PHYSICAL-CHANNELS>\n",
+            cluster.bit_rate
+        );
+        let _ = writeln!(
+            xml,
+            "      <COLD-START-ATTEMPTS>{}</COLD-START-ATTEMPTS>",
+            cluster.coldstart_attempts
+        );
+        let _ = writeln!(
+            xml,
+            "      <CYCLE>{}</CYCLE>",
+            number(f64::from(cluster.cycle_length_us) / 1_000_000.0)
+        );
+        let _ = writeln!(
+            xml,
+            "      <CYCLE-COUNT-MAX>{}</CYCLE-COUNT-MAX>",
+            cluster.cycle_count_max
+        );
+        let _ = writeln!(
+            xml,
+            "      <MINISLOT-DURATION>{}</MINISLOT-DURATION>",
+            number(f64::from(cluster.mini_slot_length_us) / 1_000_000.0)
+        );
+        let _ = writeln!(
+            xml,
+            "      <NETWORK-IDLE-TIME>{}</NETWORK-IDLE-TIME>",
+            number(f64::from(cluster.nit_us) / 1_000_000.0)
+        );
+        let _ = writeln!(
+            xml,
+            "      <NUMBER-OF-MINISLOTS>{}</NUMBER-OF-MINISLOTS>",
+            cluster.mini_slot_count
+        );
+        let _ = writeln!(
+            xml,
+            "      <NUMBER-OF-STATIC-SLOTS>{}</NUMBER-OF-STATIC-SLOTS>",
+            cluster.static_slot_count
+        );
+        let _ = writeln!(
+            xml,
+            "      <PAYLOAD-LENGTH-STATIC>{}</PAYLOAD-LENGTH-STATIC>",
+            cluster.payload_length_static
+        );
+        let _ = writeln!(
+            xml,
+            "      <STATIC-SLOT-DURATION>{}</STATIC-SLOT-DURATION>",
+            number(f64::from(cluster.static_slot_length_us) / 1_000_000.0)
+        );
+        let _ = writeln!(
+            xml,
+            "      <SYMBOL-WINDOW>{}</SYMBOL-WINDOW>",
+            number(f64::from(cluster.symbol_window_us) / 1_000_000.0)
+        );
+        xml.push_str(
+            "    </FLEXRAY-CLUSTER-CONDITIONAL>\n  </FLEXRAY-CLUSTER-VARIANTS>\n</FLEXRAY-CLUSTER>",
+        );
+        xml
+    }
+
     fn channel_signal_triggerings(&mut self, network: &Network, vlan: Option<u16>) -> String {
         let network_short = self.network_short[&network.id].clone();
         let ethernet = network.medium.eq_ignore_ascii_case("Ethernet");
@@ -2612,19 +2743,31 @@ impl<'a> MatrixWriter<'a> {
                 .comm
                 .network(frame.network)
                 .is_some_and(|network| network.medium.eq_ignore_ascii_case("Ethernet"));
-        let mut xml = if ethernet {
+        let flexray = frame.flexray.is_some()
+            || self
+                .comm
+                .network(frame.network)
+                .is_some_and(|network| network.medium.eq_ignore_ascii_case("FlexRay"));
+        let mut xml = if flexray {
+            format!("<FLEXRAY-FRAME-TRIGGERING>\n  <SHORT-NAME>{field}</SHORT-NAME>\n")
+        } else if ethernet {
             format!("<ETHERNET-FRAME-TRIGGERING>\n  <SHORT-NAME>{field}</SHORT-NAME>\n")
         } else {
             format!("<CAN-FRAME-TRIGGERING>\n  <SHORT-NAME>{field}</SHORT-NAME>\n")
         };
         let mut ports = vec![];
         for ecu in &self.comm.ecus {
+            if flexray {
+                break;
+            }
             if let Some(list) = self.ecu_ports.get(&ecu.id)
                 && let Some((_, port)) = list.iter().find(|(id, _)| *id == frame.id)
             {
                 let ecu_short = &self.ecu_short[&ecu.id];
                 let connector = if ethernet {
                     "EthernetConnector"
+                } else if flexray {
+                    "FlexRayConnector"
                 } else {
                     "Connector"
                 };
@@ -2651,7 +2794,23 @@ impl<'a> MatrixWriter<'a> {
                 )
             })
             .unwrap_or_default();
-        if ethernet {
+        if flexray {
+            let flexray_frame = frame.flexray.clone().unwrap_or_default();
+            let _ = write!(
+                xml,
+                "  <FRAME-REF DEST=\"FLEXRAY-FRAME\">{frame_path}</FRAME-REF>\n{pdu_trigger_refs}  <ABSOLUTELY-SCHEDULED-TIMINGS>\n    <FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>\n      <COMMUNICATION-CYCLE>\n        <CYCLE-REPETITION>\n          <BASE-CYCLE>{}</BASE-CYCLE>\n          <CYCLE-REPETITION>{}</CYCLE-REPETITION>\n        </CYCLE-REPETITION>\n      </COMMUNICATION-CYCLE>\n      <SLOT-ID>{}</SLOT-ID>\n    </FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>\n  </ABSOLUTELY-SCHEDULED-TIMINGS>\n",
+                flexray_frame.base_cycle, flexray_frame.cycle_repetition, flexray_frame.slot_id,
+            );
+            if let Some(message_id) = flexray_frame.message_id {
+                let _ = writeln!(xml, "  <MESSAGE-ID>{message_id}</MESSAGE-ID>");
+            }
+            let _ = writeln!(
+                xml,
+                "  <PAYLOAD-PREAMBLE-INDICATOR>{}</PAYLOAD-PREAMBLE-INDICATOR>",
+                flexray_frame.payload_preamble
+            );
+            xml.push_str("</FLEXRAY-FRAME-TRIGGERING>");
+        } else if ethernet {
             let dest = frame
                 .ethernet
                 .as_ref()
@@ -3153,7 +3312,14 @@ impl<'a> MatrixWriter<'a> {
                     .comm
                     .network(frame.network)
                     .is_some_and(|network| network.medium.eq_ignore_ascii_case("Ethernet"));
-            let tag = if ethernet {
+            let flexray = frame.flexray.is_some()
+                || self
+                    .comm
+                    .network(frame.network)
+                    .is_some_and(|network| network.medium.eq_ignore_ascii_case("FlexRay"));
+            let tag = if flexray {
+                "FLEXRAY-FRAME"
+            } else if ethernet {
                 frame
                     .ethernet
                     .as_ref()
@@ -3168,7 +3334,7 @@ impl<'a> MatrixWriter<'a> {
             }
             let _ = writeln!(xml, "  <FRAME-LENGTH>{}</FRAME-LENGTH>", frame.length);
             if let Some(pdu_id) = self.frame_pdu.get(&frame.id).copied()
-                && (tag == "CAN-FRAME" || tag == "ETHERNET-FRAME")
+                && (tag == "CAN-FRAME" || tag == "ETHERNET-FRAME" || tag == "FLEXRAY-FRAME")
                 && let Some(pdu_path) = self.pdu_paths.get(&pdu_id)
             {
                 let pdu_short = &self.pdu_short[&pdu_id];
@@ -3191,7 +3357,7 @@ impl<'a> MatrixWriter<'a> {
                         ByteOrder::LeastSignificantFirst => "MOST-SIGNIFICANT-BYTE-LAST",
                     }
                 );
-            } else if tag == "CAN-FRAME" || tag == "ETHERNET-FRAME" {
+            } else if tag == "CAN-FRAME" || tag == "ETHERNET-FRAME" || tag == "FLEXRAY-FRAME" {
                 self.lines.push(
                     ReportLine::new(
                         ReportKind::NeedsReview,

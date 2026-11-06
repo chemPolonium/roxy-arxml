@@ -48,6 +48,32 @@ export type EthernetPhysicalLayer =
   | "Base1000T"
   | "Ieee80211p";
 
+export type FlexRayChannels = "Ab" | "A" | "B";
+
+export interface FlexRayCluster {
+  bit_rate: number;
+  cycle_length_us: number;
+  static_slot_count: number;
+  static_slot_length_us: number;
+  mini_slot_count: number;
+  mini_slot_length_us: number;
+  symbol_window_us: number;
+  nit_us: number;
+  payload_length_static: number;
+  channels: FlexRayChannels;
+  coldstart_attempts: number;
+  cycle_count_max: number;
+}
+
+export interface FlexRayFrame {
+  slot_id: number;
+  base_cycle: number;
+  cycle_repetition: number;
+  channel: FlexRayChannels;
+  payload_preamble: boolean;
+  message_id: number | null;
+}
+
 export interface Network {
   id: number;
   name: string;
@@ -59,6 +85,7 @@ export interface Network {
   vlan_id: number | null;
   vlans: number[];
   physical_layer: EthernetPhysicalLayer | null;
+  flexray: FlexRayCluster | null;
   ecus: number[];
 }
 
@@ -79,6 +106,8 @@ export interface Frame {
   extended: boolean;
   can_fd: boolean;
   ethernet: EthernetFrame | null;
+  flexray: FlexRayFrame | null;
+  pdus: { pdu: number; start_position: number; byte_order: ByteOrder }[];
   /// VLAN of the Ethernet frame triggering; `null` is untagged.
   vlan_id: number | null;
   senders: number[];
@@ -628,6 +657,8 @@ export interface MatrixEdit {  name?: string;
   vlans?: number[];
   frame_vlan?: number | null;
   physical_layer?: EthernetPhysicalLayer | null;
+  flexray_cluster?: FlexRayCluster;
+  flexray_frame?: FlexRayFrame;
   ethernet_mac?: string | null;
 }
 

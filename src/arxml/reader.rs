@@ -97,6 +97,7 @@ impl<'a> Reader<'a> {
                 data_rate,
                 vlans: vec![],
                 physical_layer: None,
+                flexray: None,
             });
             let id = NetworkId(comm.networks.len() as u32 - 1);
             comm.set_description(Key::new(Kind::Network, id), desc(node).as_deref());
@@ -126,6 +127,7 @@ impl<'a> Reader<'a> {
                 data_rate: None,
                 vlans,
                 physical_layer,
+                flexray: None,
             });
             let id = NetworkId(comm.networks.len() as u32 - 1);
             comm.set_description(Key::new(Kind::Network, id), desc(node).as_deref());
@@ -148,6 +150,7 @@ impl<'a> Reader<'a> {
                 extended: false,
                 can_fd: false,
                 ethernet: is_ethernet.then(|| Self::read_ethernet_frame(*node)),
+                flexray: None,
                 vlan_id: None,
             });
             let id = FrameId(comm.frames.len() as u32 - 1);

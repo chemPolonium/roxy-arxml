@@ -498,6 +498,7 @@ pub fn add_network(project: &mut Project, name: &str) -> Option<u32> {
         data_rate: None,
         vlans: vec![],
         physical_layer: None,
+        flexray: None,
     });
     project.matrix_edited = true;
     project.touch();
@@ -513,16 +514,38 @@ pub fn add_frame(project: &mut Project, name: &str, network: u32) -> Option<u32>
         return None;
     }
     let id = next_id(&project.comm.frames, |frame| frame.id.get());
+    let flexray = project
+        .comm
+        .network(network)
+        .filter(|network| network.medium.eq_ignore_ascii_case("FlexRay"))
+        .map(|network| crate::model::FlexRayFrame {
+            slot_id: 1,
+            base_cycle: 0,
+            cycle_repetition: 1,
+            channel: network
+                .flexray
+                .as_ref()
+                .map(|cluster| cluster.channels)
+                .unwrap_or_default(),
+            payload_preamble: false,
+            message_id: None,
+        });
     project.comm.frames.push(Frame {
         id: FrameId(id),
         name: name.trim().to_string(),
         can_id: 0,
         network: NetworkId(network),
-        length: 8,
+        length: flexray
+            .as_ref()
+            .and_then(|_| project.comm.network(network))
+            .and_then(|network| network.flexray.as_ref())
+            .map(|cluster| u32::from(cluster.payload_length_static) * 2)
+            .unwrap_or(8),
         cycle_ms: None,
         extended: false,
         can_fd: false,
         ethernet: None,
+        flexray,
         vlan_id: None,
     });
     project.matrix_edited = true;

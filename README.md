@@ -1,9 +1,9 @@
 # Roxy ARXML
 
 AUTOSAR Classic 的整车通信矩阵与接口绑定工作台：以工具内矩阵为主数据，编制和编辑 CAN、
-CAN FD 与车载以太网通信，供应商 ARXML/DBC 可导入或追加为输入；按规则生成 MATLAB System
-Composer 可导入的 Sender-Receiver / Client-Server 接口、数据元素和数据类型，检查问题，再输出
-DBC 或新的 matrix ARXML。
+CAN FD、FlexRay 与车载以太网通信，供应商 ARXML/DBC 可导入或追加为输入；按规则生成 MATLAB
+System Composer 可导入的 Sender-Receiver / Client-Server 接口、数据元素和数据类型，检查问题，
+再输出 DBC 或新的 matrix ARXML。
 
 软件只负责到“制定 DBC / 通信矩阵”和“导出 Interface ARXML”为止；SWC、组件、端口和端口绑定
 由 System Composer 完成，Simulink 导出的 ARXML + C 代码交给 DaVinci Configurator 生成 ECU
@@ -121,12 +121,12 @@ Info 级事实留在对应的日志里。
 | Overview | 载入示例、查看汇总、按 ECU 或 Network 导出、导出单 ECU 的 ECU Extract、查看供应商文件记录和最近导出报告。 |
 | Communication Matrix | 按 ECU 行/列查看消息方向和数量；选中格子列出 Frame/SoAd bundle；页尾列出缺少发送方/接收方的消息和网关路由。 |
 | Network Traffic | 按 Network 查看 Frame、周期、负载和发送方，用于检查总线压力。 |
-| Networks | 新建/修改/删除 Network；设置 CAN/CAN FD 速率、Ethernet VLAN 列表和 PHY。 |
+| Networks | 新建/修改/删除 Network；设置 CAN/CAN FD 速率、FlexRay 簇参数、Ethernet VLAN 列表和 PHY。 |
 | Ethernet | 查看和编辑 SocketAddress、IPv4/掩码/网关、UDP/TCP 端口、SoAd Connection Bundle、PDU 路由和 routing group；校验问题进入 Problems。 |
 | SOME/IP Services | 新建/修改/删除 SOME/IP 服务实例，维护 service/instance ID、版本、provider ECU、event group、event、field、method、消费者和 SD 配置；查看服务矩阵并导出 CSV。 |
 | Gateways | 新建/修改/删除 PDU 级网关路由；可选信号级改名/缩放；查看源/目标网络、PDU 和周期；导出 CSV。 |
 | ECUs | 维护 ECU、所属 Network、Ethernet MAC、VLAN 成员和默认 VLAN。 |
-| Frames | 维护 Frame、CAN ID、长度、周期、发送方、Ethernet VLAN；Scope 栏按 Network/ECU/方向过滤。 |
+| Frames | 维护 Frame、CAN ID、FlexRay slot/base cycle/repetition、长度、周期、发送方、Ethernet VLAN；Scope 栏按 Network/ECU/方向过滤。 |
 | PDUs | 维护 PDU 类型（Signal、Container、Multiplexed、Secured）、长度、父 PDU、发送方/接收方和帧映射。 |
 | Signals | 维护信号布局、位宽、字节序、因子/偏移、量程、单位、编码、初始值和 update bit。 |
 | Signal Groups | 维护信号组成员和组发送方。 |
@@ -661,6 +661,35 @@ ApplicationDataType（`RXA-3209`）。operation 和 argument 名称按 AUTOSAR �
 省略。页面下方的 `Service matrix` 汇总 provider、consumers、
 endpoint 和 SD 多播。event group 留在矩阵中，不写成 operation；完整 SD 传输部署、事件组订阅
 语义和 field notifier 行为仍不携带。
+
+## FlexRay
+
+Network 的 `Medium` 可选 `FlexRay`。新建 FlexRay 网络时使用默认簇参数，随后在 Network 编辑器
+中设置：
+
+- `Cycle`、`静态槽数`、`静态槽长`、`静态 payload（16-bit word）`；
+- `Mini slot 数/长度`、`Symbol window`、`NIT`、`Coldstart attempts`、`Cycle counter max`；
+- `通道`：A、B 或 A+B。
+
+Frame 编辑器在 FlexRay 网络上改为填写 `Slot ID`、`基础周期`、`周期重复`（1/2/4/8/16/32/64）、
+`通道`、`Payload preamble` 和可选 `Message ID`。静态帧的 payload 长度必须等于簇的
+`payload_length_static * 2`；动态段帧使用更大的 slot ID。信号、PDU、CompuMethod、量程和接口
+生成流程与 CAN 共用。
+
+`Save Matrix` 会写出：
+
+- `FLEXRAY-CLUSTER`、`FLEXRAY-PHYSICAL-CHANNEL`（A/B）、`FLEXRAY-FRAME`、带 slot/base cycle/
+  repetition 的 `FLEXRAY-FRAME-TRIGGERING`，以及 `PDU-TO-FRAME-MAPPINGS`；
+- 文件头按 Export Preview 的 Schema 选择写 `AUTOSAR_00050.xsd` 或 `AUTOSAR_00052.xsd`；
+- 同一份 FlexRay 矩阵已用 MATLAB R2025b 的 `arxml.importer` 通过 XSD 校验。
+
+当前限制：
+
+- 每个 FlexRay 帧只编辑一个 PDU；多 PDU/帧的模型和 UI 仍在补齐；
+- 尚未导出 FIBEX；CANoe 的 FlexRay 数据库通常使用 FIBEX，需要后续验收；
+- ECU 的 FlexRay communication controller/connector 尚未单独写出（CAN/Ethernet 不受影响）；
+- 不支持导入 FlexRay ARXML/FIBEX；
+- FlexRay 不用 DBC，`CAN / DBC export` 不适用于 FlexRay 网络。
 
 ## AUTOSAR 命名
 

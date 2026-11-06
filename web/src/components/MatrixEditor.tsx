@@ -5,6 +5,9 @@ import type {
   ContainerHeaderType,
   EcuVlanConfig,
   EthernetPhysicalLayer,
+  FlexRayChannels,
+  FlexRayCluster,
+  FlexRayFrame,
   Key,
   Kind,
   MatrixEdit,
@@ -29,6 +32,26 @@ const NO_ECU = 0xffffffff;
 const CAN_RATES = [125000, 250000, 500000, 1000000];
 const CAN_FD_DATA_RATES = [1000000, 2000000, 4000000, 5000000, 8000000];
 const ETHERNET_RATES = [100_000_000, 1_000_000_000, 10_000_000];
+const FLEXRAY_RATES = [10_000_000, 5_000_000, 2_500_000];
+const FLEXRAY_CHANNELS: { value: FlexRayChannels; label: string }[] = [
+  { value: "Ab", label: "A + B" },
+  { value: "A", label: "A" },
+  { value: "B", label: "B" },
+];
+const DEFAULT_FLEXRAY_CLUSTER: FlexRayCluster = {
+  bit_rate: 10_000_000,
+  cycle_length_us: 5000,
+  static_slot_count: 60,
+  static_slot_length_us: 50,
+  mini_slot_count: 0,
+  mini_slot_length_us: 10,
+  symbol_window_us: 10,
+  nit_us: 100,
+  payload_length_static: 32,
+  channels: "Ab",
+  coldstart_attempts: 2,
+  cycle_count_max: 63,
+};
 const ETHERNET_PHYSICAL_LAYERS: {
   value: EthernetPhysicalLayer;
   label: string;
@@ -262,8 +285,14 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     network?.cluster ?? "CAN, 500000 bit/s",
     network?.medium ?? "CAN",
   );
-  const [clusterMode, setClusterMode] = useState<ClusterMode>(initialCluster.mode);
-  const [baud, setBaud] = useState(initialCluster.baud);
+  const [clusterMode, setClusterMode] = useState<ClusterMode>(
+    network?.medium.toLowerCase() === "flexray" ? "baud" : initialCluster.mode,
+  );
+  const [baud, setBaud] = useState(
+    network?.flexray != null
+      ? String(network.flexray.bit_rate)
+      : initialCluster.baud,
+  );
   const [rawCluster, setRawCluster] = useState(initialCluster.raw);
   const [medium, setMedium] = useState(
     network?.medium === "CAN FD" ? "CAN" : network?.medium ?? "CAN",
@@ -354,6 +383,64 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
   const [physicalLayer, setPhysicalLayer] = useState<EthernetPhysicalLayer | "">(
     network?.physical_layer ?? "",
   );
+  const initialFlexRay = network?.flexray ?? DEFAULT_FLEXRAY_CLUSTER;
+  const [frCycleUs, setFrCycleUs] = useState(
+    String(initialFlexRay.cycle_length_us),
+  );
+  const [frStaticSlots, setFrStaticSlots] = useState(
+    String(initialFlexRay.static_slot_count),
+  );
+  const [frStaticSlotUs, setFrStaticSlotUs] = useState(
+    String(initialFlexRay.static_slot_length_us),
+  );
+  const [frMiniSlots, setFrMiniSlots] = useState(
+    String(initialFlexRay.mini_slot_count),
+  );
+  const [frMiniSlotUs, setFrMiniSlotUs] = useState(
+    String(initialFlexRay.mini_slot_length_us),
+  );
+  const [frSymbolWindowUs, setFrSymbolWindowUs] = useState(
+    String(initialFlexRay.symbol_window_us),
+  );
+  const [frNitUs, setFrNitUs] = useState(String(initialFlexRay.nit_us));
+  const [frPayloadWords, setFrPayloadWords] = useState(
+    String(initialFlexRay.payload_length_static),
+  );
+  const [frChannels, setFrChannels] = useState<FlexRayChannels>(
+    initialFlexRay.channels,
+  );
+  const [frColdstart, setFrColdstart] = useState(
+    String(initialFlexRay.coldstart_attempts),
+  );
+  const [frCycleMax, setFrCycleMax] = useState(
+    String(initialFlexRay.cycle_count_max),
+  );
+  const initialFrameFlexRay: FlexRayFrame = frame?.flexray ?? {
+    slot_id: 1,
+    base_cycle: 0,
+    cycle_repetition: 1,
+    channel: initialFlexRay.channels,
+    payload_preamble: false,
+    message_id: null,
+  };
+  const [frSlotId, setFrSlotId] = useState(
+    String(initialFrameFlexRay.slot_id),
+  );
+  const [frBaseCycle, setFrBaseCycle] = useState(
+    String(initialFrameFlexRay.base_cycle),
+  );
+  const [frRepetition, setFrRepetition] = useState(
+    String(initialFrameFlexRay.cycle_repetition),
+  );
+  const [frChannel, setFrChannel] = useState<FlexRayChannels>(
+    initialFrameFlexRay.channel,
+  );
+  const [frPreamble, setFrPreamble] = useState(
+    initialFrameFlexRay.payload_preamble,
+  );
+  const [frMessageId, setFrMessageId] = useState(
+    initialFrameFlexRay.message_id?.toString() ?? "",
+  );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -362,6 +449,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     (item) => item.id === idOf(networkId),
   );
   const ethernetNetwork = selectedNetwork?.medium.toLowerCase() === "ethernet";
+  const flexrayNetwork = selectedNetwork?.medium.toLowerCase() === "flexray";
   const selectedPdu = snapshot.comm.pdus.find(
     (item) => item.id === idOf(framePduId),
   );
@@ -455,8 +543,17 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
     }
   }
   const ethernetMedium = medium.trim().toLowerCase() === "ethernet";
-  const rates = ethernetMedium ? ETHERNET_RATES : CAN_RATES;
-  const clusterPrefix = ethernetMedium ? "Ethernet" : "CAN";
+  const flexrayMedium = medium.trim().toLowerCase() === "flexray";
+  const rates = ethernetMedium
+    ? ETHERNET_RATES
+    : flexrayMedium
+      ? FLEXRAY_RATES
+      : CAN_RATES;
+  const clusterPrefix = ethernetMedium
+    ? "Ethernet"
+    : flexrayMedium
+      ? "FlexRay"
+      : "CAN";
   const rateValue =
     clusterMode === "custom"
       ? "raw"
@@ -483,7 +580,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
           : canFd
             ? `${nominalPreview} nominal / ${dataRatePreview} data`
             : nominalPreview;
-  const mediums = ["CAN", "Ethernet"];
+  const mediums = ["CAN", "Ethernet", "FlexRay"];
   if (!mediums.includes(medium)) mediums.push(medium);
 
   const submit = async (event: Event) => {
@@ -580,7 +677,25 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         (item) => item.id === Number(networkId),
       );
       const ethernet = selectedNetwork?.medium.toLowerCase() === "ethernet";
-      if (ethernet) {
+      const flexray = selectedNetwork?.medium.toLowerCase() === "flexray";
+      if (flexray) {
+        edit.length = num(length, "长度");
+        edit.cycle_ms = null;
+        edit.can_id = 0;
+        edit.extended = false;
+        edit.can_fd = false;
+        edit.flexray_frame = {
+          slot_id: num(frSlotId, "槽位") ?? 1,
+          base_cycle: num(frBaseCycle, "基础周期") ?? 0,
+          cycle_repetition: num(frRepetition, "周期重复") ?? 1,
+          channel: frChannel,
+          payload_preamble: frPreamble,
+          message_id:
+            frMessageId.trim() === ""
+              ? null
+              : (num(frMessageId, "Message ID") ?? null),
+        };
+      } else if (ethernet) {
         edit.length = num(length, "长度");
         edit.cycle_ms = cycle.trim() === "" ? null : num(cycle, "周期");
       } else {
@@ -628,9 +743,35 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
         edit.cluster = rawCluster;
         if (rawCluster.trim() === "") problem = "高级模式下簇文本不能为空。";
       }
-      edit.medium = ethernetMedium ? "Ethernet" : "CAN";
-      edit.can_fd = !ethernetMedium && canFd;
-      edit.data_rate = !ethernetMedium && canFd ? Number(dataRate) : null;
+      edit.medium = ethernetMedium
+        ? "Ethernet"
+        : flexrayMedium
+          ? "FlexRay"
+          : "CAN";
+      if (flexrayMedium) {
+        edit.flexray_cluster = {
+          bit_rate: Number(baud),
+          cycle_length_us: Number(frCycleUs),
+          static_slot_count: Number(frStaticSlots),
+          static_slot_length_us: Number(frStaticSlotUs),
+          mini_slot_count: Number(frMiniSlots),
+          mini_slot_length_us: Number(frMiniSlotUs),
+          symbol_window_us: Number(frSymbolWindowUs),
+          nit_us: Number(frNitUs),
+          payload_length_static: Number(frPayloadWords),
+          channels: frChannels,
+          coldstart_attempts: Number(frColdstart),
+          cycle_count_max: Number(frCycleMax),
+        };
+        edit.cluster = `FlexRay, ${baud} bit/s`;
+        edit.can_fd = false;
+        edit.data_rate = null;
+        edit.vlans = [];
+        edit.physical_layer = null;
+      } else {
+        edit.can_fd = !ethernetMedium && canFd;
+        edit.data_rate = !ethernetMedium && canFd ? Number(dataRate) : null;
+      }
       if (ethernetMedium) {
         const ids: number[] = [];
         for (const part of vlanIds.split(",")) {
@@ -1822,7 +1963,20 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     const next = snapshot.comm.networks.find(
                       (item) => item.id === idOf(value),
                     );
-                    if (next?.medium.toLowerCase() !== "ethernet" && !next?.can_fd) {
+                    if (next?.medium.toLowerCase() === "flexray") {
+                      setFrameCanFd(false);
+                      setLength(
+                        String(
+                          (next.flexray?.payload_length_static ?? 32) * 2,
+                        ),
+                      );
+                      setFrChannel(
+                        next.flexray?.channels ?? "Ab",
+                      );
+                    } else if (
+                      next?.medium.toLowerCase() !== "ethernet" &&
+                      !next?.can_fd
+                    ) {
                       setFrameCanFd(false);
                       if (Number(length) > 8) setLength("8");
                     }
@@ -1841,7 +1995,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   ))}
                 </select>
               </label>
-              {!ethernetNetwork && selectedNetwork?.can_fd && (
+              {!ethernetNetwork && !flexrayNetwork && selectedNetwork?.can_fd && (
                 <label className="check span-2">
                   <input
                     type="checkbox"
@@ -1855,7 +2009,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   CAN FD 帧
                 </label>
               )}
-              {!ethernetNetwork && (
+              {!ethernetNetwork && !flexrayNetwork && (
                 <label className="field">
                   <span>CAN ID</span>
                   <input
@@ -1867,7 +2021,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   />
                 </label>
               )}
-              {!ethernetNetwork && (
+              {!ethernetNetwork && !flexrayNetwork && (
                 <label className="field">
                   <span>寻址方式</span>
                   <select
@@ -1886,25 +2040,126 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                 <input
                   type="number"
                   min="1"
-                  max={ethernetNetwork ? 9000 : frameCanFd ? 64 : 8}
+                  max={
+                    ethernetNetwork
+                      ? 9000
+                      : flexrayNetwork
+                        ? 254
+                        : frameCanFd
+                          ? 64
+                          : 8
+                  }
                   value={length}
                   onInput={(event) =>
                     setLength((event.currentTarget as HTMLInputElement).value)
                   }
                 />
               </label>
-              <label className="field">
-                <span>周期（ms）</span>
-                <input
-                  type="number"
-                  min="1"
-                  value={cycle}
-                  placeholder="（无）"
-                  onInput={(event) =>
-                    setCycle((event.currentTarget as HTMLInputElement).value)
-                  }
-                />
-              </label>
+              {!flexrayNetwork && (
+                <label className="field">
+                  <span>周期（ms）</span>
+                  <input
+                    type="number"
+                    min="1"
+                    value={cycle}
+                    placeholder="（无）"
+                    onInput={(event) =>
+                      setCycle((event.currentTarget as HTMLInputElement).value)
+                    }
+                  />
+                </label>
+              )}
+              {flexrayNetwork && (
+                <>
+                  <label className="field">
+                    <span>Slot ID</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="2047"
+                      value={frSlotId}
+                      onInput={(event) =>
+                        setFrSlotId(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>基础周期</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="63"
+                      value={frBaseCycle}
+                      onInput={(event) =>
+                        setFrBaseCycle(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>周期重复</span>
+                    <select
+                      value={frRepetition}
+                      onChange={(event) =>
+                        setFrRepetition(
+                          (event.currentTarget as HTMLSelectElement).value,
+                        )
+                      }
+                    >
+                      {[1, 2, 4, 8, 16, 32, 64].map((value) => (
+                        <option value={value} key={value}>
+                          {value}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>通道</span>
+                    <select
+                      value={frChannel}
+                      onChange={(event) =>
+                        setFrChannel(
+                          (event.currentTarget as HTMLSelectElement)
+                            .value as FlexRayChannels,
+                        )
+                      }
+                    >
+                      {FLEXRAY_CHANNELS.map((channel) => (
+                        <option value={channel.value} key={channel.value}>
+                          {channel.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Message ID</span>
+                    <input
+                      value={frMessageId}
+                      placeholder="（动态段可选）"
+                      onInput={(event) =>
+                        setFrMessageId(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="check span-2">
+                    <input
+                      type="checkbox"
+                      checked={frPreamble}
+                      onChange={(event) =>
+                        setFrPreamble(
+                          (event.currentTarget as HTMLInputElement).checked,
+                        )
+                      }
+                    />
+                    Payload preamble
+                  </label>
+                </>
+              )}
               {ethernetNetwork && (
                 <label className="field">
                   <span>VLAN</span>
@@ -2160,8 +2415,13 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                     const next = (event.currentTarget as HTMLSelectElement).value;
                     setMedium(next);
                     const ethernet = next.trim().toLowerCase() === "ethernet";
+                    const flexray = next.trim().toLowerCase() === "flexray";
                     setCanFd(false);
-                    const nextRates = ethernet ? ETHERNET_RATES : CAN_RATES;
+                    const nextRates = ethernet
+                      ? ETHERNET_RATES
+                      : flexray
+                        ? FLEXRAY_RATES
+                        : CAN_RATES;
                     if (!nextRates.includes(Number(baud))) {
                       setBaud(String(nextRates[0]));
                       setClusterMode("baud");
@@ -2295,7 +2555,165 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   </span>
                 </label>
               )}
-              {!ethernetMedium && (
+              {flexrayMedium && (
+                <>
+                  <label className="field">
+                    <span>Cycle（µs）</span>
+                    <input
+                      type="number"
+                      min="1000"
+                      max="16000"
+                      value={frCycleUs}
+                      onInput={(event) =>
+                        setFrCycleUs(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>静态槽数</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="1023"
+                      value={frStaticSlots}
+                      onInput={(event) =>
+                        setFrStaticSlots(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>静态槽长（µs）</span>
+                    <input
+                      type="number"
+                      min="1"
+                      value={frStaticSlotUs}
+                      onInput={(event) =>
+                        setFrStaticSlotUs(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>静态 payload（word）</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="127"
+                      value={frPayloadWords}
+                      onInput={(event) =>
+                        setFrPayloadWords(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Mini slot 数</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="7986"
+                      value={frMiniSlots}
+                      onInput={(event) =>
+                        setFrMiniSlots(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Mini slot 长（µs）</span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={frMiniSlotUs}
+                      onInput={(event) =>
+                        setFrMiniSlotUs(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Symbol window（µs）</span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={frSymbolWindowUs}
+                      onInput={(event) =>
+                        setFrSymbolWindowUs(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>NIT（µs）</span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={frNitUs}
+                      onInput={(event) =>
+                        setFrNitUs(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>通道</span>
+                    <select
+                      value={frChannels}
+                      onChange={(event) =>
+                        setFrChannels(
+                          (event.currentTarget as HTMLSelectElement)
+                            .value as FlexRayChannels,
+                        )
+                      }
+                    >
+                      {FLEXRAY_CHANNELS.map((channel) => (
+                        <option value={channel.value} key={channel.value}>
+                          {channel.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Coldstart attempts</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="31"
+                      value={frColdstart}
+                      onInput={(event) =>
+                        setFrColdstart(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Cycle counter max</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="63"
+                      value={frCycleMax}
+                      onInput={(event) =>
+                        setFrCycleMax(
+                          (event.currentTarget as HTMLInputElement).value,
+                        )
+                      }
+                    />
+                  </label>
+                </>
+              )}
+              {!ethernetMedium && !flexrayMedium && (
                 <label className="check span-2">
                   <input
                     type="checkbox"
@@ -2307,7 +2725,7 @@ export function MatrixEditor({ kind, editKey, snapshot, onClose, onSave }: Props
                   支持 CAN FD
                 </label>
               )}
-              {!ethernetMedium && canFd && (
+              {!ethernetMedium && !flexrayMedium && canFd && (
                 <label className="field span-2">
                   <span>CAN FD 数据段比特率</span>
                   <select

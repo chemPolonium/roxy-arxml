@@ -405,6 +405,7 @@ pub fn sample(source_file: Option<String>) -> Project {
                 data_rate: *data_rate,
                 vlans: vlan_id.iter().copied().collect(),
                 physical_layer: *physical_layer,
+                flexray: None,
             }
         },
     )
@@ -506,6 +507,7 @@ pub fn sample(source_file: Option<String>) -> Project {
                 frame_type: "IEEE802.3".into(),
                 ..Default::default()
             }),
+            flexray: None,
             vlan_id: ethernet
                 .then(|| networks[*network as usize].vlans.first().copied())
                 .flatten(),
@@ -685,6 +687,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             extended: false,
             can_fd: can_fd && length > 8,
             ethernet: None,
+            flexray: None,
             vlan_id: None,
         });
         frame_mappings.push(crate::model::FramePduMapping {
