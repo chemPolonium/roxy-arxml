@@ -124,7 +124,7 @@ Info 级事实留在对应的日志里。
 | Networks | 新建/修改/删除 Network；设置 CAN/CAN FD 速率、Ethernet VLAN 列表和 PHY。 |
 | Ethernet | 查看和编辑 SocketAddress、IPv4/掩码/网关、UDP/TCP 端口、SoAd Connection Bundle、PDU 路由和 routing group；校验问题进入 Problems。 |
 | SOME/IP Services | 新建/修改/删除 SOME/IP 服务实例，维护 service/instance ID、版本、provider ECU、event group、event、field、method、消费者和 SD 配置；查看服务矩阵并导出 CSV。 |
-| Gateways | 新建/修改/删除 PDU 级网关路由；查看源/目标网络、PDU 和周期；导出 CSV。 |
+| Gateways | 新建/修改/删除 PDU 级网关路由；可选信号级改名/缩放；查看源/目标网络、PDU 和周期；导出 CSV。 |
 | ECUs | 维护 ECU、所属 Network、Ethernet MAC、VLAN 成员和默认 VLAN。 |
 | Frames | 维护 Frame、CAN ID、长度、周期、发送方、Ethernet VLAN；Scope 栏按 Network/ECU/方向过滤。 |
 | PDUs | 维护 PDU 类型（Signal、Container、Multiplexed、Secured）、长度、父 PDU、发送方/接收方和帧映射。 |
@@ -638,13 +638,16 @@ SoAd connection bundle；点击行打开编辑器，校验问题进入 Problems�
 路由组在 SoAd 路由中以引用编辑；Ethernet 页的 Routing groups 面板可统一重命名和删除，
 重命名会更新所有引用，写出时在 `/Matrix/RoutingGroups` 生成定义。
 
-`Gateways` 页维护 PDU 级跨总线路由：网关 ECU、源网络/源 PDU、目标网络/目标 PDU。保存前要求
-网关同时连接两侧网络，两个 PDU 分别通过 Frame 或 SoAd bundle 到达对应网络；重复路由和不可达
-路径会被拒绝，已失效的路由进入 Problems（`RXA-1155`）。Communication Matrix 页列出每条路由
-的源端与目标端，路由表可导出 CSV；Export Preview 的 `Gateway mapping` 表列出两侧周期，
-目标帧更慢时提示转发消息会被丢弃。标准 R23-11 SystemTemplate 没有可移植的 gateway-route
-元素，因此 Save Matrix 不写这些路由，由 `RXA-3319` 在报告中说明；按网络导出时只保留两侧都在
-范围内的路由。删除网络、PDU 或 ECU 会同时删除引用它们的路由。
+`Gateways` 页维护 PDU 级跨总线路由：网关 ECU、源网络/源 PDU、目标网络/目标 PDU。每条路由
+可选配置信号级映射：把源 PDU 的信号转发为目标 PDU 的信号，并按
+`target = source × factor + offset` 缩放；源/目标信号必须属于各自 PDU，同一信号不能重复映射，
+factor 必须有限且非零。保存前要求网关同时连接两侧网络，两个 PDU 分别通过 Frame 或 SoAd bundle
+到达对应网络；重复路由和不可达路径会被拒绝，已失效的路由进入 Problems（`RXA-1155`）。
+Communication Matrix 页列出每条路由的源端与目标端，路由表和信号映射可导出 CSV；Export
+Preview 的 `Gateway mapping` 表列出两侧周期和信号映射数量，目标帧更慢时提示转发消息会被丢弃。
+标准 R23-11 SystemTemplate 没有可移植的 gateway-route 元素，因此 Save Matrix 不写这些路由，
+由 `RXA-3319` 在报告中说明；按网络导出时只保留两侧都在范围内的路由。删除网络、PDU 或 ECU
+会同时删除引用它们的路由。
 
 `SOME/IP Services` 页维护服务实例部署：service ID、instance ID、major/minor version、
 provider ECU、event group（event ID、名称、关联 I-Signal）、field（field ID、getter/setter/
@@ -722,7 +725,7 @@ endpoint 和 SD 多播。event group 留在矩阵中，不写成 operation；完
 | POST | `/api/soad/bundle/delete` | 删除 SoAd connection bundle |
 | POST | `/api/soad/routing-group/rename` | 重命名 routing group 并更新所有引用 |
 | POST | `/api/soad/routing-group/delete` | 从所有路线删除 routing group 引用 |
-| POST | `/api/gateway` | 新建或修改 PDU 级网关路由 |
+| POST | `/api/gateway` | 新建或修改网关路由（含可选信号级映射） |
 | POST | `/api/gateway/delete` | 删除网关路由 |
 | POST | `/api/someip/service` | 新建或修改 SOME/IP 服务实例 |
 | POST | `/api/someip/service/delete` | 删除 SOME/IP 服务实例 |

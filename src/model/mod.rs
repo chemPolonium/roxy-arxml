@@ -1046,6 +1046,24 @@ pub struct GatewayRoute {
     pub source_pdu: PduId,
     pub target_network: NetworkId,
     pub target_pdu: PduId,
+    /// Optional signal-level forwarding, including a rename and a linear
+    /// conversion (`target = source * factor + offset`).
+    #[serde(default)]
+    pub signal_mappings: Vec<GatewaySignalMapping>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GatewaySignalMapping {
+    pub source: IsignalId,
+    pub target: IsignalId,
+    #[serde(default = "default_gateway_factor")]
+    pub factor: f64,
+    #[serde(default)]
+    pub offset: f64,
+}
+
+fn default_gateway_factor() -> f64 {
+    1.0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

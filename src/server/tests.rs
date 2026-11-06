@@ -2276,6 +2276,56 @@ async fn a_project_can_be_saved_and_reopened_through_the_api() {
 }
 
 #[tokio::test]
+async fn a_gateway_signal_mapping_can_be_saved_through_the_api() {
+    let app = app();
+    let (status, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{sample}");
+    let route = &sample["comm"]["gateway_routes"][0];
+    let source_pdu = route["source_pdu"].as_u64().expect("source PDU");
+    let target_pdu = route["target_pdu"].as_u64().expect("target PDU");
+    let signals = sample["comm"]["signals"].as_array().expect("signals");
+    let source_signal = signals
+        .iter()
+        .find(|signal| signal["pdu"].as_u64() == Some(source_pdu))
+        .expect("source signal")["id"]
+        .as_u64()
+        .expect("source signal id");
+    let target_signal = signals
+        .iter()
+        .find(|signal| signal["pdu"].as_u64() == Some(target_pdu))
+        .expect("target signal")["id"]
+        .as_u64()
+        .expect("target signal id");
+
+    let (status, state) = call(
+        &app,
+        Method::POST,
+        "/api/gateway",
+        json!({
+            "id": route["id"],
+            "gateway": route["gateway"],
+            "source_network": route["source_network"],
+            "source_pdu": route["source_pdu"],
+            "target_network": route["target_network"],
+            "target_pdu": route["target_pdu"],
+            "signal_mappings": [{
+                "source": source_signal,
+                "target": target_signal,
+                "factor": 0.5,
+                "offset": 1.0
+            }]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    let saved = &state["project"]["comm"]["gateway_routes"][0]["signal_mappings"][0];
+    assert_eq!(saved["source"], source_signal);
+    assert_eq!(saved["target"], target_signal);
+    assert_eq!(saved["factor"], 0.5);
+    assert_eq!(saved["offset"], 1.0);
+}
+
+#[tokio::test]
 async fn the_schema_release_can_be_switched_for_matrix_and_interface_exports() {
     let app = app();
     let (status, _) = call(&app, Method::POST, "/api/sample", Value::Null).await;

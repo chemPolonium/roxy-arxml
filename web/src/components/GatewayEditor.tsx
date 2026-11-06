@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { api } from "../api";
-import type { GatewayEdit, Snapshot } from "../types";
+import type { GatewayEdit, GatewaySignalEdit, Snapshot } from "../types";
 
 interface Props {
   id: number | null;
@@ -42,6 +42,34 @@ function routedPdus(snapshot: Snapshot, networkId: number | null) {
   return snapshot.comm.pdus.filter((pdu) =>
     pduOnNetwork(snapshot, pdu.id, networkId),
   );
+}
+
+/// Every signal a PDU carries, including its contained, multiplexed and
+/// secured child PDUs. The gateway backend validates against the same set.
+function pduSignals(snapshot: Snapshot, pduId: number | null) {
+  if (pduId == null) return [];
+  const signalIds = new Set<number>();
+  const seen = new Set<number>();
+  const visit = (id: number) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const pdu = snapshot.comm.pdus.find((item) => item.id === id);
+    if (!pdu) return;
+    for (const signal of snapshot.comm.signals) {
+      if (signal.pdu === id) signalIds.add(signal.id);
+    }
+    for (const child of snapshot.comm.pdus) {
+      if (
+        child.container === id ||
+        child.multiplexed_parent === id ||
+        child.secured_parent === id
+      ) {
+        visit(child.id);
+      }
+    }
+  };
+  visit(pduId);
+  return snapshot.comm.signals.filter((signal) => signalIds.has(signal.id));
 }
 
 function firstRoute(snapshot: Snapshot) {
@@ -89,6 +117,9 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
         "",
     ),
   );
+  const [signalMappings, setSignalMappings] = useState<GatewaySignalEdit[]>(
+    route?.signal_mappings?.map((mapping) => ({ ...mapping })) ?? [],
+  );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -96,6 +127,72 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
   const targetId = targetNetwork === "" ? null : Number(targetNetwork);
   const sourceOptions = routedPdus(snapshot, sourceId);
   const targetOptions = routedPdus(snapshot, targetId);
+  const sourceSignals = pduSignals(
+    snapshot,
+    sourcePdu === "" ? null : Number(sourcePdu),
+  );
+  const targetSignals = pduSignals(
+    snapshot,
+    targetPdu === "" ? null : Number(targetPdu),
+  );
+
+  const changeSourcePdu = (value: string) => {
+    setSourcePdu(value);
+    const available = new Set(
+      pduSignals(snapshot, value === "" ? null : Number(value)).map(
+        (signal) => signal.id,
+      ),
+    );
+    setSignalMappings((current) =>
+      current.filter((mapping) => available.has(mapping.source)),
+    );
+  };
+
+  const changeTargetPdu = (value: string) => {
+    setTargetPdu(value);
+    const available = new Set(
+      pduSignals(snapshot, value === "" ? null : Number(value)).map(
+        (signal) => signal.id,
+      ),
+    );
+    setSignalMappings((current) =>
+      current.filter((mapping) => available.has(mapping.target)),
+    );
+  };
+
+  const addSignalMapping = () => {
+    const source = sourceSignals.find(
+      (signal) =>
+        !signalMappings.some((mapping) => mapping.source === signal.id),
+    );
+    const target = targetSignals.find(
+      (signal) =>
+        !signalMappings.some((mapping) => mapping.target === signal.id),
+    );
+    if (!source || !target) {
+      setError("源 PDU 或目标 PDU 中没有可再映射的信号。");
+      return;
+    }
+    setSignalMappings((current) => [
+      ...current,
+      { source: source.id, target: target.id, factor: 1, offset: 0 },
+    ]);
+  };
+
+  const updateSignalMapping = (
+    index: number,
+    patch: Partial<GatewaySignalEdit>,
+  ) =>
+    setSignalMappings((current) =>
+      current.map((mapping, at) =>
+        at === index ? { ...mapping, ...patch } : mapping,
+      ),
+    );
+
+  const removeSignalMapping = (index: number) =>
+    setSignalMappings((current) =>
+      current.filter((_, at) => at !== index),
+    );
   const gatewayOptions = snapshot.comm.ecus.filter(
     (ecu) =>
       (sourceId == null || ecu.networks.includes(sourceId)) &&
@@ -104,6 +201,7 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
 
   const changeSourceNetwork = (value: string) => {
     setSourceNetwork(value);
+    setSignalMappings([]);
     const next = routedPdus(snapshot, value === "" ? null : Number(value));
     if (!next.some((pdu) => String(pdu.id) === sourcePdu)) {
       setSourcePdu(String(next[0]?.id ?? ""));
@@ -119,6 +217,7 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
 
   const changeTargetNetwork = (value: string) => {
     setTargetNetwork(value);
+    setSignalMappings([]);
     const next = routedPdus(snapshot, value === "" ? null : Number(value));
     if (!next.some((pdu) => String(pdu.id) === targetPdu)) {
       setTargetPdu(String(next[0]?.id ?? ""));
@@ -151,6 +250,18 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
       setError("源 PDU 和目标 PDU 必须不同。");
       return;
     }
+    if (
+      signalMappings.some(
+        (mapping) =>
+          mapping.source === mapping.target ||
+          !Number.isFinite(mapping.factor) ||
+          mapping.factor === 0 ||
+          !Number.isFinite(mapping.offset),
+      )
+    ) {
+      setError("信号映射需要不同的源/目标信号，以及有限的非零 factor 和 offset。");
+      return;
+    }
     const edit: GatewayEdit = {
       id,
       gateway: Number(gateway),
@@ -158,6 +269,7 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
       source_pdu: Number(sourcePdu),
       target_network: Number(targetNetwork),
       target_pdu: Number(targetPdu),
+      signal_mappings: signalMappings,
     };
     setSaving(true);
     try {
@@ -240,7 +352,9 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
             <span>源 PDU</span>
             <select
               value={sourcePdu}
-              onChange={(event) => setSourcePdu(event.currentTarget.value)}
+              onChange={(event) =>
+                changeSourcePdu(event.currentTarget.value)
+              }
             >
               <option value="">（选择 PDU）</option>
               {sourceOptions.map((pdu) => (
@@ -276,7 +390,9 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
             <span>目标 PDU</span>
             <select
               value={targetPdu}
-              onChange={(event) => setTargetPdu(event.currentTarget.value)}
+              onChange={(event) =>
+                changeTargetPdu(event.currentTarget.value)
+              }
             >
               <option value="">（选择 PDU）</option>
               {targetOptions.map((pdu) => (
@@ -292,6 +408,126 @@ export function GatewayEditor({ id, snapshot, onClose, onSaved }: Props) {
             )}
           </label>
         </div>
+
+        <div className="panel-head" style={{ marginTop: "10px" }}>
+          <h3>信号映射</h3>
+          <button
+            type="button"
+            className="link"
+            disabled={sourceSignals.length === 0 || targetSignals.length === 0}
+            onClick={addSignalMapping}
+          >
+            + 添加
+          </button>
+        </div>
+        <p className="hint">
+          可选：把源 PDU 的信号转发为目标 PDU 的信号，
+          <code>target = source × factor + offset</code>。不配置时只按 PDU 整体转发。
+        </p>
+        {sourceSignals.length === 0 || targetSignals.length === 0 ? (
+          <div className="empty">源 PDU 或目标 PDU 没有可映射的信号。</div>
+        ) : signalMappings.length === 0 ? (
+          <div className="empty">未配置信号级映射。</div>
+        ) : (
+          <div className="table-wrap compact">
+            <table>
+              <thead>
+                <tr>
+                  <th>源信号</th>
+                  <th>目标信号</th>
+                  <th>Factor</th>
+                  <th>Offset</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {signalMappings.map((mapping, index) => (
+                  <tr key={`${mapping.source}-${index}`}>
+                    <td>
+                      <select
+                        value={mapping.source}
+                        onChange={(event) =>
+                          updateSignalMapping(index, {
+                            source: Number(event.currentTarget.value),
+                          })
+                        }
+                      >
+                        {sourceSignals.map((signal) => (
+                          <option
+                            value={signal.id}
+                            key={signal.id}
+                            disabled={signalMappings.some(
+                              (other, at) =>
+                                at !== index && other.source === signal.id,
+                            )}
+                          >
+                            {signal.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        value={mapping.target}
+                        onChange={(event) =>
+                          updateSignalMapping(index, {
+                            target: Number(event.currentTarget.value),
+                          })
+                        }
+                      >
+                        {targetSignals.map((signal) => (
+                          <option
+                            value={signal.id}
+                            key={signal.id}
+                            disabled={signalMappings.some(
+                              (other, at) =>
+                                at !== index && other.target === signal.id,
+                            )}
+                          >
+                            {signal.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        step="any"
+                        value={mapping.factor}
+                        onChange={(event) =>
+                          updateSignalMapping(index, {
+                            factor: Number(event.currentTarget.value),
+                          })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        step="any"
+                        value={mapping.offset}
+                        onChange={(event) =>
+                          updateSignalMapping(index, {
+                            offset: Number(event.currentTarget.value),
+                          })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => removeSignalMapping(index)}
+                      >
+                        移除
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         {error && <div className="form-error">{error}</div>}
 

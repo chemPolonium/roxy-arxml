@@ -903,7 +903,7 @@ function GatewayMapping({
     <div className="panel">
       <h3>网关映射</h3>
       <p className="hint">
-        跨网络的 PDU 路由保留在矩阵和 Gateways CSV 中；接口 ARXML 不包含这些路由。
+        跨网络的 PDU 路由和可选信号级映射保留在矩阵和 Gateways CSV 中；接口 ARXML 不包含这些路由。
       </p>
       <div className="table-wrap compact">
         <table>
@@ -914,6 +914,7 @@ function GatewayMapping({
               <th>源周期</th>
               <th>目标</th>
               <th>目标周期</th>
+              <th>信号映射</th>
             </tr>
           </thead>
           <tbody>
@@ -928,6 +929,7 @@ function GatewayMapping({
                   {route.target_network} · {route.target_pdu}
                 </td>
                 <td>{cycle(route.target_cycle_ms)}</td>
+                <td>{route.signal_mappings}</td>
               </tr>
             ))}
           </tbody>

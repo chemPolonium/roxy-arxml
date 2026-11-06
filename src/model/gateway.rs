@@ -101,6 +101,35 @@ impl Comm {
                     format!("Target PDU of gateway {gateway} is not routed on {target}."),
                 ));
             }
+            let source_signals = self.pdu_signal_ids(route.source_pdu);
+            let target_signals = self.pdu_signal_ids(route.target_pdu);
+            for mapping in &route.signal_mappings {
+                let source_signal = self.signal(mapping.source);
+                let target_signal = self.signal(mapping.target);
+                if source_signal.is_none()
+                    || target_signal.is_none()
+                    || !source_signals.contains(&mapping.source)
+                    || !target_signals.contains(&mapping.target)
+                {
+                    issues.push(route_issue(
+                        &path,
+                        "A gateway signal mapping names a signal that is not carried by its source or target PDU.",
+                    ));
+                    continue;
+                }
+                if !mapping.factor.is_finite() || mapping.factor == 0.0 {
+                    issues.push(route_issue(
+                        &path,
+                        "A gateway signal mapping has a zero or non-finite factor.",
+                    ));
+                }
+                if !mapping.offset.is_finite() {
+                    issues.push(route_issue(
+                        &path,
+                        "A gateway signal mapping has a non-finite offset.",
+                    ));
+                }
+            }
             if let (Some(source_cycle), Some(target_cycle)) = (
                 self.frame_cycle_on(route.source_pdu, route.source_network),
                 self.frame_cycle_on(route.target_pdu, route.target_network),

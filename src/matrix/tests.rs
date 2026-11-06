@@ -1426,6 +1426,7 @@ fn gateway_routes_are_validated_created_and_deleted() {
         source_pdu: route.source_pdu.get(),
         target_network: route.target_network.get(),
         target_pdu: route.target_pdu.get(),
+        signal_mappings: vec![],
     };
     assert!(
         save_gateway(&mut project, &edit).is_err(),
@@ -1436,6 +1437,7 @@ fn gateway_routes_are_validated_created_and_deleted() {
         source_pdu: route.target_pdu.get(),
         target_network: route.source_network.get(),
         target_pdu: route.source_pdu.get(),
+        signal_mappings: vec![],
         ..edit.clone()
     };
     assert!(
@@ -1446,6 +1448,7 @@ fn gateway_routes_are_validated_created_and_deleted() {
         id: None,
         source_network: route.target_network.get(),
         source_pdu: route.source_pdu.get(),
+        signal_mappings: vec![],
         ..edit.clone()
     };
     assert!(
@@ -1456,6 +1459,7 @@ fn gateway_routes_are_validated_created_and_deleted() {
         &mut project,
         &GatewayEdit {
             id: Some(route.id.get()),
+            signal_mappings: vec![],
             ..edit
         },
     );
@@ -1466,6 +1470,70 @@ fn gateway_routes_are_validated_created_and_deleted() {
         project.comm.gateway_diagnostics().is_empty(),
         "{:?}",
         project.comm.gateway_diagnostics()
+    );
+}
+
+#[test]
+fn gateway_signal_mappings_are_validated_and_saved() {
+    let mut project = project();
+    let route = project.comm.gateway_routes[0].clone();
+    let source_signals = project.comm.pdu_signal_ids(route.source_pdu);
+    let target_signals = project.comm.pdu_signal_ids(route.target_pdu);
+    assert!(
+        !source_signals.is_empty() && !target_signals.is_empty(),
+        "the sample route needs signals on both sides"
+    );
+    let edit = |source: u32, target: u32, factor: f64| GatewayEdit {
+        id: Some(route.id.get()),
+        gateway: route.gateway.get(),
+        source_network: route.source_network.get(),
+        source_pdu: route.source_pdu.get(),
+        target_network: route.target_network.get(),
+        target_pdu: route.target_pdu.get(),
+        signal_mappings: vec![GatewaySignalEdit {
+            source,
+            target,
+            factor,
+            offset: 1.0,
+        }],
+    };
+    let id = save_gateway(
+        &mut project,
+        &edit(source_signals[0].get(), target_signals[0].get(), 0.5),
+    )
+    .expect("a signal-level mapping is valid");
+    let saved = project
+        .comm
+        .gateway_routes
+        .iter()
+        .find(|route| route.id.get() == id)
+        .expect("saved route");
+    assert_eq!(saved.signal_mappings.len(), 1);
+    assert_eq!(saved.signal_mappings[0].factor, 0.5);
+    assert!(
+        project.comm.gateway_diagnostics().is_empty(),
+        "{:?}",
+        project.comm.gateway_diagnostics()
+    );
+
+    let outside = project
+        .comm
+        .signals
+        .iter()
+        .find(|signal| !source_signals.contains(&signal.id))
+        .map(|signal| signal.id.get())
+        .expect("a signal outside the source PDU");
+    assert!(
+        save_gateway(&mut project, &edit(outside, target_signals[0].get(), 1.0)).is_err(),
+        "a source signal outside the source PDU must be refused"
+    );
+    assert!(
+        save_gateway(
+            &mut project,
+            &edit(source_signals[0].get(), target_signals[0].get(), 0.0)
+        )
+        .is_err(),
+        "a zero factor must be refused"
     );
 }
 
@@ -1524,6 +1592,7 @@ fn a_slower_gateway_target_is_reported_and_exported() {
             source_pdu: source.get(),
             target_network: 1,
             target_pdu: target.get(),
+            signal_mappings: vec![],
         },
     )
     .expect("the gateway connects both CAN networks");

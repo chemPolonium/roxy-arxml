@@ -393,6 +393,20 @@ export interface SupplierFileRecord {
   networks: string[];
 }
 
+export interface GatewaySignalMapping {
+  source: number;
+  target: number;
+  factor: number;
+  offset: number;
+}
+
+export interface GatewaySignalEdit {
+  source: number;
+  target: number;
+  factor: number;
+  offset: number;
+}
+
 export interface GatewayRoute {
   id: number;
   gateway: number;
@@ -400,6 +414,7 @@ export interface GatewayRoute {
   source_pdu: number;
   target_network: number;
   target_pdu: number;
+  signal_mappings: GatewaySignalMapping[];
 }
 
 export interface GatewayEdit {
@@ -409,6 +424,7 @@ export interface GatewayEdit {
   source_pdu: number;
   target_network: number;
   target_pdu: number;
+  signal_mappings?: GatewaySignalEdit[];
 }
 
 export interface Comm {
@@ -823,6 +839,7 @@ export interface ExportGatewayRoute {
   target_network: string;
   target_pdu: string;
   target_cycle_ms: number | null;
+  signal_mappings: number;
 }
 
 export interface ExportService {

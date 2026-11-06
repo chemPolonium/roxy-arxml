@@ -40,6 +40,12 @@ export function GatewayPage({
     snapshot.comm.networks.find((network) => network.id === id)?.name ?? "—";
   const pduName = (id: number) =>
     snapshot.comm.pdus.find((pdu) => pdu.id === id)?.name ?? "—";
+  const signalName = (id: number) =>
+    snapshot.comm.signals.find((signal) => signal.id === id)?.name ?? "—";
+  const mappingCount = routes.reduce(
+    (total, route) => total + route.signal_mappings.length,
+    0,
+  );
   const gateways = new Set(routes.map((route) => route.gateway));
   const media = new Set(
     routes.map((route) => {
@@ -68,13 +74,26 @@ export function GatewayPage({
   }).length;
   const exportCsv = () => {
     const rows = [
-      ["Gateway", "Source network", "Source PDU", "Target network", "Target PDU"],
+      [
+        "Gateway",
+        "Source network",
+        "Source PDU",
+        "Target network",
+        "Target PDU",
+        "Signal mappings",
+      ],
       ...routes.map((route) => [
         ecuName(route.gateway),
         networkName(route.source_network),
         pduName(route.source_pdu),
         networkName(route.target_network),
         pduName(route.target_pdu),
+        route.signal_mappings
+          .map(
+            (mapping) =>
+              `${signalName(mapping.source)} -> ${signalName(mapping.target)} (x${mapping.factor}+${mapping.offset})`,
+          )
+          .join("; "),
       ]),
     ];
     download("gateway-routes.csv", toCsv(rows), "text/csv;charset=utf-8");
@@ -92,6 +111,7 @@ export function GatewayPage({
           <Metric label="路由" value={`${routes.length}`} />
           <Metric label="网关" value={`${gateways.size}`} />
           <Metric label="介质转换" value={`${media.size}`} />
+          <Metric label="信号映射" value={`${mappingCount}`} />
           <Metric label="目标帧较慢" value={`${slow}`} />
           <Metric label="网关问题" value={`${issues}`} />
         </div>
@@ -136,6 +156,7 @@ export function GatewayPage({
                   <th>周期</th>
                   <th>目标网络</th>
                   <th>目标 PDU</th>
+                  <th>信号映射</th>
                 </tr>
               </thead>
               <tbody>
@@ -156,6 +177,7 @@ export function GatewayPage({
                     </td>
                     <td className="muted">{networkName(route.target_network)}</td>
                     <td>{pduName(route.target_pdu)}</td>
+                    <td className="muted">{route.signal_mappings.length}</td>
                   </tr>
                 ))}
               </tbody>

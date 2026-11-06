@@ -46,6 +46,7 @@ pub struct ExportGatewayRoute {
     pub target_network: String,
     pub target_pdu: String,
     pub target_cycle_ms: Option<u32>,
+    pub signal_mappings: usize,
 }
 
 /// A SOME/IP service instance that becomes a Client-Server interface.
@@ -482,6 +483,7 @@ fn gateway_routes(project: &Project) -> Vec<ExportGatewayRoute> {
                 target_network: network(route.target_network),
                 target_pdu: pdu(route.target_pdu),
                 target_cycle_ms: comm.frame_cycle_on(route.target_pdu, route.target_network),
+                signal_mappings: route.signal_mappings.len(),
             }
         })
         .collect()

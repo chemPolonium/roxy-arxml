@@ -1245,6 +1245,7 @@ pub fn sample(source_file: Option<String>) -> Project {
                 source_pdu: source,
                 target_network: crate::model::NetworkId(3),
                 target_pdu: target,
+                signal_mappings: vec![],
             });
     }
     crate::model::sync_encoding_catalog(&mut project);

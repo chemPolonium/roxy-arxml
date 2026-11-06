@@ -1,7 +1,9 @@
 //! Creating and editing PDU gateway routes.
 
 use super::*;
-use crate::model::{EcuId, GatewayRoute, GatewayRouteId, NetworkId, PduId};
+use crate::model::{
+    EcuId, GatewayRoute, GatewayRouteId, GatewaySignalMapping, IsignalId, NetworkId, PduId,
+};
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct GatewayEdit {
@@ -12,6 +14,22 @@ pub struct GatewayEdit {
     pub source_pdu: u32,
     pub target_network: u32,
     pub target_pdu: u32,
+    #[serde(default)]
+    pub signal_mappings: Vec<GatewaySignalEdit>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct GatewaySignalEdit {
+    pub source: u32,
+    pub target: u32,
+    #[serde(default = "one")]
+    pub factor: f64,
+    #[serde(default)]
+    pub offset: f64,
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 pub fn save_gateway(project: &mut Project, edit: &GatewayEdit) -> Result<u32, String> {
@@ -116,6 +134,80 @@ fn normalize(project: &Project, edit: &GatewayEdit) -> Result<GatewayRoute, Stri
     }) {
         return Err("That gateway route already exists.".into());
     }
+    let source_signals = project.comm.pdu_signal_ids(source_pdu);
+    let target_signals = project.comm.pdu_signal_ids(target_pdu);
+    let mut signal_mappings: Vec<GatewaySignalMapping> = vec![];
+    for (index, mapping) in edit.signal_mappings.iter().enumerate() {
+        let source = IsignalId(mapping.source);
+        let target = IsignalId(mapping.target);
+        let source_name = project
+            .comm
+            .signal(source)
+            .map(|signal| signal.name.as_str())
+            .unwrap_or("unknown");
+        let target_name = project
+            .comm
+            .signal(target)
+            .map(|signal| signal.name.as_str())
+            .unwrap_or("unknown");
+        if project.comm.signal(source).is_none() {
+            return Err(format!(
+                "Signal mapping {} names source signal #{}, which is not in the matrix.",
+                index + 1,
+                mapping.source
+            ));
+        }
+        if project.comm.signal(target).is_none() {
+            return Err(format!(
+                "Signal mapping {} names target signal #{}, which is not in the matrix.",
+                index + 1,
+                mapping.target
+            ));
+        }
+        if !source_signals.contains(&source) {
+            return Err(format!(
+                "Signal {source_name} is not carried by the source PDU."
+            ));
+        }
+        if !target_signals.contains(&target) {
+            return Err(format!(
+                "Signal {target_name} is not carried by the target PDU."
+            ));
+        }
+        if !mapping.factor.is_finite() || mapping.factor == 0.0 {
+            return Err(format!(
+                "Signal mapping {source_name} → {target_name} needs a finite, non-zero factor."
+            ));
+        }
+        if !mapping.offset.is_finite() {
+            return Err(format!(
+                "Signal mapping {source_name} → {target_name} needs a finite offset."
+            ));
+        }
+        if signal_mappings
+            .iter()
+            .any(|existing| existing.source == source)
+        {
+            return Err(format!(
+                "Signal {source_name} is already mapped by this route."
+            ));
+        }
+        if signal_mappings
+            .iter()
+            .any(|existing| existing.target == target)
+        {
+            return Err(format!(
+                "Signal {target_name} already receives another source in this route."
+            ));
+        }
+        signal_mappings.push(GatewaySignalMapping {
+            source,
+            target,
+            factor: mapping.factor,
+            offset: mapping.offset,
+        });
+    }
+
     Ok(GatewayRoute {
         id: GatewayRouteId(u32::MAX),
         gateway,
@@ -123,6 +215,7 @@ fn normalize(project: &Project, edit: &GatewayEdit) -> Result<GatewayRoute, Stri
         source_pdu,
         target_network,
         target_pdu,
+        signal_mappings,
     })
 }
 
