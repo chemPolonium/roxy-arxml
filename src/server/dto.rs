@@ -113,6 +113,7 @@ pub struct Snapshot {
     pub can_redo: bool,
     pub counts: Counts,
     pub rules: Rules,
+    pub schema: crate::model::SchemaVersion,
     pub comm: Comm,
     /// The ECU-to-ECU view of `comm`, derived on the server so every client
     /// reads the same pairs and messages.
@@ -143,6 +144,7 @@ impl Snapshot {
             can_redo: false,
             counts: project.counts(),
             rules: project.rules.clone(),
+            schema: project.schema,
             communication_matrix: project.comm.communication_matrix(),
             comm: project.comm.clone(),
             model: project.model.clone(),
@@ -186,6 +188,23 @@ pub struct InterfaceDiffRequest {
 pub struct SwcDiffRequest {
     pub file_name: String,
     pub text: String,
+}
+
+#[derive(Deserialize)]
+pub struct ProjectOpenRequest {
+    pub file_name: String,
+    pub text: String,
+}
+
+#[derive(Serialize)]
+pub struct ProjectFileResponse {
+    pub filename: String,
+    pub content: String,
+}
+
+#[derive(Deserialize)]
+pub struct SchemaRequest {
+    pub schema: crate::model::SchemaVersion,
 }
 
 #[derive(Deserialize)]

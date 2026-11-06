@@ -2201,6 +2201,130 @@ async fn an_ecu_extract_can_be_exported_through_the_api() {
 }
 
 #[tokio::test]
+async fn a_project_can_be_saved_and_reopened_through_the_api() {
+    let app = app();
+    let (status, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{sample}");
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/rules",
+        json!({
+            "rules": {
+                "grouping": "PerFrame",
+                "naming": "KeepSignalName",
+                "type_mapping": "Conservative",
+                "package": "/ApplicationDataTypes",
+                "interface_prefix": "Proj",
+                "skip_duplicate_signals": true,
+                "excluded_pdus": []
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, generated) = call(&app, Method::POST, "/api/generate", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{generated}");
+    let interfaces = generated["model"]["interfaces"]
+        .as_array()
+        .expect("interfaces")
+        .len();
+    assert!(interfaces > 0);
+
+    let (status, file) = call(&app, Method::POST, "/api/project/save", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let filename = file["filename"].as_str().expect("project filename");
+    assert!(filename.ends_with(".roxyproj"), "{filename}");
+    let content = file["content"].as_str().expect("project content");
+    assert!(content.contains("\"format_version\": 6"), "{content}");
+    assert!(
+        content.contains("\"interface_prefix\": \"Proj\""),
+        "{content}"
+    );
+
+    // Replace the live project, then open the saved file over it.
+    let (status, _) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, opened) = call(
+        &app,
+        Method::POST,
+        "/api/project/open",
+        json!({ "file_name": filename, "text": content }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    assert_eq!(opened["rules"]["interface_prefix"], "Proj");
+    assert_eq!(
+        opened["model"]["interfaces"]
+            .as_array()
+            .expect("interfaces after open")
+            .len(),
+        interfaces
+    );
+    assert_eq!(opened["can_undo"], false);
+    assert_eq!(opened["can_redo"], false);
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/project/open",
+        json!({ "file_name": "bad.roxyproj", "text": "{" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn the_schema_release_can_be_switched_for_matrix_and_interface_exports() {
+    let app = app();
+    let (status, _) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, state) = call(
+        &app,
+        Method::POST,
+        "/api/schema",
+        json!({ "schema": "r23-11" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    assert_eq!(state["schema"], "r23-11");
+
+    let (status, matrix) = call(&app, Method::POST, "/api/matrix/save", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{matrix}");
+    assert!(
+        matrix["content"]
+            .as_str()
+            .expect("matrix ARXML")
+            .contains("AUTOSAR_00052.xsd"),
+        "{}",
+        matrix["content"]
+    );
+
+    let (status, export) = call(&app, Method::POST, "/api/export", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{export}");
+    assert!(
+        export["content"]
+            .as_str()
+            .expect("interface ARXML")
+            .contains("AUTOSAR_00052.xsd"),
+        "{}",
+        export["content"]
+    );
+
+    let (status, state) = call(
+        &app,
+        Method::POST,
+        "/api/schema",
+        json!({ "schema": "r21-11" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    assert_eq!(state["schema"], "r21-11");
+}
+
+#[tokio::test]
 async fn an_ecu_dbc_can_be_exported_through_the_api() {
     let app = app();
     let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;

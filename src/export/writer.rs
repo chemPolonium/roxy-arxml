@@ -164,7 +164,7 @@ pub(crate) fn unit_names<'a>(used: impl Iterator<Item = &'a str>) -> Vec<(String
 }
 
 impl Writer {
-    pub(super) fn new(base: String) -> Self {
+    pub(super) fn new(base: String, schema: crate::model::SchemaVersion) -> Self {
         // A package path is always absolute here; "/" alone would produce doubled
         // separators in every reference, so fall back to a usable root.
         let trimmed = base.trim_end_matches('/');
@@ -174,6 +174,7 @@ impl Writer {
             } else {
                 trimmed.to_string()
             },
+            schema,
             packages: vec![],
         }
     }
@@ -212,10 +213,11 @@ impl Writer {
             }
         }
 
-        let mut out = String::from(
+        let mut out = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
              <!--Written by Roxy ARXML from a communication matrix; every object below traces back to a signal.-->\n\
-             <AUTOSAR xmlns=\"http://autosar.org/schema/r4.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://autosar.org/schema/r4.0 AUTOSAR_00050.xsd\">\n    <AR-PACKAGES>\n",
+             <AUTOSAR xmlns=\"http://autosar.org/schema/r4.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://autosar.org/schema/r4.0 {}\">\n    <AR-PACKAGES>\n",
+            self.schema.file()
         );
         for (name, node) in &root {
             out.push_str(&render_package(name, node, 3));

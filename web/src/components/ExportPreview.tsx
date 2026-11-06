@@ -15,6 +15,7 @@ import type {
   InterfaceDiff,
   InterfaceDiffEntry,
   Key,
+  SchemaVersion,
   SwcDiff,
 } from "../types";
 
@@ -22,10 +23,12 @@ interface Props {
   plan: ExportPlan | null;
   summary: string;
   baseline: BaselineDiff | null;
+  schema: SchemaVersion;
   busy: boolean;
   onExport: () => void;
   onSetBaseline: () => void;
   onTraceability: () => void;
+  onSchema: (schema: SchemaVersion) => void;
   onSelect: (key: Key) => void;
 }
 
@@ -33,10 +36,12 @@ export function ExportPreview({
   plan,
   summary,
   baseline,
+  schema,
   busy,
   onExport,
   onSetBaseline,
   onTraceability,
+  onSchema,
   onSelect,
 }: Props) {
   if (plan == null) return <div className="empty">请先生成接口。</div>;
@@ -56,6 +61,22 @@ export function ExportPreview({
           <span className="subtle">{summary}</span>
         </div>
         <div className="actions">
+          <label
+            className="scope-field"
+            title="matrix ARXML 和 Interface ARXML 写出的 AUTOSAR schema"
+          >
+            Schema
+            <select
+              value={schema}
+              disabled={busy}
+              onChange={(event) =>
+                onSchema(event.currentTarget.value as SchemaVersion)
+              }
+            >
+              <option value="r21-11">R21-11 (00050)</option>
+              <option value="r23-11">R23-11 (00052)</option>
+            </select>
+          </label>
           <button
             type="button"
             disabled={busy}

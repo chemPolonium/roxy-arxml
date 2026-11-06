@@ -78,6 +78,7 @@ struct Package {
 
 struct Writer {
     base: String,
+    schema: model::SchemaVersion,
     packages: Vec<Package>,
 }
 
@@ -244,7 +245,7 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
             },
         );
     }
-    let mut writer = Writer::new(project.rules.package.clone());
+    let mut writer = Writer::new(project.rules.package.clone(), project.schema);
     let mut lines: Vec<ReportLine> = vec![];
     let mut written_types = 0usize;
     let mut written_elements = 0usize;

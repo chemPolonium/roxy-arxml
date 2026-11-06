@@ -102,10 +102,14 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 5. 在 `Interfaces / Data Elements / Data Types` 检查结果；类型是按位宽猜测的会标
    `Needs Review`，可一次性 `Confirm N data types`。
 6. `Validate`，在 Problems 面板处理 Error/Warning。
-7. `Export Preview` 检查将写出的对象、排除原因、每个 ECU 的端口映射和相对基线的变化；可上传
-   System Composer 使用的 interface ARXML 做 drift 对比，然后 `Export ARXML` 下载文件。
+7. `Export Preview` 检查将写出的对象、排除原因、每个 ECU 的端口映射和相对基线的变化；可选择
+   导出 schema（R21-11 / R23-11），也可上传 System Composer 使用的 interface ARXML 做 drift
+   对比，然后 `Export ARXML` 下载文件。
 8. `Overview → CAN / DBC export` 或 `Save Matrix`：前者把一个 CAN/CAN FD 网络写成 DBC，
    后者把当前通信矩阵写成新的 ARXML；都不会覆盖源文件。
+9. 工具栏 `保存工程` 把矩阵、规则、接口模型、基线、供应商记录和布局下载为 `.roxyproj`；
+   `打开工程` 读回该文件。工程文件记录源 ARXML/DBC 路径，源文件仍在时重新读取并检查
+   指纹，源文件不在时使用工程内嵌的矩阵。
 
 底部 `Import Log` 记录本次读取的文件和对象；`Problems` 只列需要处理的 Error/Warning，
 Info 级事实留在对应的日志里。
@@ -130,13 +134,13 @@ Info 级事实留在对应的日志里。
 | Base Types | 查看平台基础类型和每个信号的存储类型。 |
 | Units | 维护单位、显示名和 SI 换算。 |
 | Interfaces / Data Elements / Data Types | 检查生成结果、确认需要复核的类型、修改数据元素和类型引用。 |
-| Export Preview | 检查将写出的对象、排除项、ECU port map、网关路由、基线变化和 interface drift，然后导出 ARXML。 |
+| Export Preview | 检查将写出的对象、排除项、ECU port map、网关路由、基线变化和 interface drift；选择 AUTOSAR schema 后导出 ARXML。 |
 | Mapping Rules | 设置接口分组、命名、包路径、接口前缀、类型映射和排除的 PDU。 |
 | Help | 查看命名、编码和诊断说明。 |
 
 表格行支持右键菜单（检查、编辑、重命名、删除、在关联页面打开）；选中对象后右侧
 `Properties` 面板可编辑字段或查看引用。所有编辑都在内存中完成，`Undo` / `Redo` 可回退；
-只有 `Save Matrix`、`Export ARXML` 或 `Export DBC` 才写文件。
+只有 `保存工程`、`Save Matrix`、`Export ARXML` 或 `Export DBC` 会把内容下载/写成文件。
 
 `Add ARXML` 把新文件追加到当前矩阵，而不是替换工程。当前工程优先：已有对象的字段、手工改名、
 手工增删和已有关系都保留；按 ARXML 路径匹配已有对象，路径相同的新定义忽略并报告 `RXA-1114`，
@@ -605,8 +609,9 @@ sender/receiver 名称，但 Communication Matrix 和 Edit Frame 的 ECU 列表�
 `COMM-CONNECTORS` 解析；缺少它时表里能看到名字，ECU 下拉框和矩阵却是空的。Frame triggering
 还会写 `PDU-TRIGGERINGS/PDU-TRIGGERING-REF` 指向通道内的 PDU 触发；Vector 的
 PDU-Frame-Mapping 表按这个引用列出帧内 PDU，只有 `CAN-FRAME/PDU-TO-FRAME-MAPPINGS` 时该表
-仍为空。文件头声明 `AUTOSAR_00050.xsd`（AUTOSAR 4.2.2），这是旧版 Vector 明确支持的
-最高常用版本；同一份内容也通过 MATLAB R2025b 的 4.2.2、4.3.0 和 R23-11 XSD 校验。
+仍为空。文件头默认声明 `AUTOSAR_00050.xsd`（AUTOSAR R21-11），这是旧版 Vector 明确支持的
+常用版本；Export Preview 的 `Schema` 可切换到 `AUTOSAR_00052.xsd`（R23-11）。同一份内容在
+两个 schema 下都通过 MATLAB R2025b 的 XSD 校验。
 顶层还写 `SYSTEM/FIBEX-ELEMENTS`，列出本文件写出的 cluster、ECU、frame、PDU、
 I-SIGNAL、I-SIGNAL-GROUP 和 PDU 组，旧 Vector 用它作为可编辑对象集合；I-SIGNAL 写
 `DATA-TYPE-POLICY>OVERRIDE`，声明基类型和计算方法来自本地的
@@ -679,6 +684,9 @@ endpoint 和 SD 多播。event group 留在矩阵中，不写成 operation；完
 | GET | `/api/state` | 当前工程快照 |
 | POST | `/api/undo` | 撤销上一步编辑 |
 | POST | `/api/redo` | 重做被撤销的编辑 |
+| POST | `/api/project/save` | 把当前工程序列化为 `.roxyproj` 下载内容 |
+| POST | `/api/project/open` | 用上传的 `.roxyproj` 替换当前工程并清空撤销历史 |
+| POST | `/api/schema` | 切换 matrix/interface ARXML 的 AUTOSAR schema（`r21-11` / `r23-11`） |
 | POST | `/api/sample` | 载入内置示例矩阵 |
 | POST | `/api/import` | 上传文件（JSON 中为 Base64 字节） |
 | POST | `/api/import/add` | 追加 ARXML 文件并合并进当前矩阵 |
@@ -894,6 +902,7 @@ src/
   dbc_export.rs        Vector DBC 写出
   import.rs            ARXML/DBC 分派
   append.rs            追加 ARXML 并合并到当前工程
+  project.rs           `.roxyproj` 工程文件读写
   matrix/              通信矩阵内存编辑（重命名、删除、创建、字段修改）
   matrix_write/        通信矩阵写成 ARXML
   export/              接口模型写成 System Composer 可读的 ARXML

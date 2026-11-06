@@ -82,25 +82,25 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 |---|---|---|---|---|
 | **G1** | 通信矩阵主数据 | **已完成** | CAN/CAN FD/Ethernet、Frame/PDU/Signal、Container/Multiplexed/SecOC、SoAd、SOME/IP 服务实例、PDU 级网关、供应商导入/对比/合并、DBC 导出、matrix ARXML、ECU Extract/ECU DBC。SOME/IP 部署和网关路由不写 matrix ARXML（`RXA-3319`/`RXA-3320`），留在工程、CSV 和 interface 导出。 | 用真实供应商语料回归；E2E/NM、信号级网关放到 G5。 |
 | **G2** | System Composer 接口材料 | **已完成** | Sender-Receiver 与 Client-Server Interface、ADT/IDT/DATA-TYPE-MAP、Unit/线性 CompuMethod/Range、命名规则、手工修改保留、ECU port map、traceability、interface drift、SWC 端口对比、baseline。 | MATLAB R2025b 已导入 14 个 DataInterface 和 2 个 ServiceInterface；C/S 参数当前只支持 primitive 标量。 |
-| **G3** | 结构化类型与枚举保真 | **进行中** | 固定长度数组、record/Bus、枚举/值表、C/S 参数数组/record/多参数、async operation、field notifier。 | 目前只完成 R2025b XSD 核对，导出仍是 primitive 标量。下一步：提取 XSD 结构、写 V1–V4 夹具、跑 MATLAB 批处理，决定开放范围。 |
-| **G4** | DaVinci 交付验收 | **部分完成** | matrix ARXML 的 XSD/DaVinci 导入、ECU Extract、ECU DBC、导出 schema 版本选项。 | 本机无 DaVinci；MATLAB XSD 已通过。按 [ACCEPTANCE.md](ACCEPTANCE.md) 在目标环境执行并回填结果；schema 选项未开始。 |
+| **G3** | 结构化类型与枚举保真 | **部分完成** | 固定长度数组、record/Bus、枚举/值表、C/S 参数数组/record/多参数、async operation、field notifier。 | R2025b 实验已完成：固定数组导入为 `ValueType`（DataType、Dimensions），record 导入为 `StructType`；可变数组被拒绝。当前导出仍是 primitive 标量，数组/record 导出待 System Composer 端口绑定验证后再决定。 |
+| **G4** | DaVinci 交付验收 | **部分完成** | matrix ARXML 的 XSD/DaVinci 导入、ECU Extract、ECU DBC；导出 schema 选项已完成（R21-11 / R23-11，写到 matrix 和 interface ARXML）。 | 本机无 DaVinci；MATLAB XSD 已通过。按 [ACCEPTANCE.md](ACCEPTANCE.md) 在目标环境执行并回填结果。 |
 | **G5** | 矩阵完整性补齐 | **未开始** | E2E Profile/NM-PNC 声明、信号级网关（转发改名/缩放）、gateway/PduR、SOME/IP SD 部署写回、SecOC/E2E/NM 的标准表达、AUTOSAR schema/版本校验。 | 按 DaVinci/ECU 代码生成的实际需要排序；先确认哪些是 DaVinci 必需项。 |
 | **G6** | 供应商与变更 | **部分完成** | 供应商版本/指纹、对象级对比、选择性合并、冲突预检已完成；字段级合并、三方合并、大矩阵性能、按网络/供应商导出与来源/基线待补。 | 用真实 Vector/CANoe 语料回归；字段级/三方合并和大矩阵放到 G6/G7。 |
-| **G7** | 工程化与质量 | **部分完成** | 工程文件保存/打开/自动保存、CLI/CI、真实语料、大矩阵性能/确定性/恢复、UI 回归、文档同步。 | **工程文件尚未暴露**：`project.rs` 有保存/加载，但 Web/CLI 无入口；当前 309 测试通过、`tsc` 通过；UI 双视口/明暗回归待做。优先补工程持久化。 |
+| **G7** | 工程化与质量 | **部分完成** | 工程文件保存/打开已完成（`.roxyproj` 下载/上传，打开后清空撤销历史）；自动保存、CLI/CI、真实语料、大矩阵性能/确定性/恢复、UI 回归、文档同步待补。 | 打开工程可恢复矩阵、规则、接口模型、基线和供应商记录；UI 双视口/明暗回归待做，自动保存/崩溃恢复仍未实现。 |
 | **G8** | 条件能力 | **待确认** | LIN/FlexRay（LDF、调度表、PID/checksum）、以太网高级（一帧多 PDU、多播/SD、VLAN PCP/QoS、TSN/gPTP、交换机拓扑）、SOME/IP 完整传输部署。 | 只在明确项目需求且与 DaVinci/ECU 代码生成相关时启动；启动前先确认范围。 |
 
 ## 5. 当前状态
 
-- **版本**：`v0.2.0`，tag 指向当前 HEAD（2026-11-03，ae19b39）；自 2026-10-18 起共 56 个提交。
+- **版本**：基线 `v0.2.0`（2026-11-03，ae19b39）；之后有未发布的提交/工作（工程保存/打开等）。
   Cargo 和 web 版本均为 `0.2.0`。
-- **验证**：本次复跑 `cargo test --all-targets` **309 passed / 0 failed**；`npx tsc --noEmit`
-  通过；文档记录 `vite build` 通过。
-- **工作区**：`v0.2.0` 之后还有未提交工作，包括 G3/G4/G7 的在途改动、3 个新 API
-  （`/api/swc/compare`、`/api/matrix/save-ecu`、`/api/export-dbc-ecu`）、SWC 对比前端面板
-  和本次文档整合。提交前需一并纳入未跟踪的新文件。
-- **已完成**：G1、G2。
-- **部分完成**：G4（本机部分）、G6（对象级对比/合并）、G7。
-- **进行中**：G3 数组/record 实验；G4 DaVinci 外部验收；G7 工程持久化和 UI 回归。
+- **验证**：本次复跑 `cargo test --all-targets` **310 passed / 0 failed**；`npx tsc --noEmit`
+  通过；`vite build` 通过。
+- **工作区**：`v0.2.0` 之后的工作包括工程保存/打开、SWC 对比、ECU Extract/ECU DBC、SWC
+  前端面板和文档整合。提交前需一并纳入未跟踪的新文件。
+- **已完成**：G1、G2；G7 的工程保存/打开部分。
+- **部分完成**：G3（实验完成，导出未开放）、G4（本机部分）、G6（对象级对比/合并）、
+  G7。
+- **进行中**：G4 DaVinci 外部验收；G7 UI 回归和自动保存。
 - **未开始**：G5。
 - **待确认**：G8。
 
@@ -118,6 +118,19 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
   元素；二者保留在工程、CSV、interface 导出和报告中（`RXA-3319`、`RXA-3320`）。
 - **预期诊断**：matrix ARXML 可能出现 `RXA-3319/3320/3321/3322`；DBC 可能出现 `RXA-3402/3404`。
 
+### G3 数组 / record 实验记录（MATLAB R2025b）
+
+手工夹具均带 `IMPLEMENTATION-DATA-TYPE` 和 `DATA-TYPE-MAP`（缺映射时 MATLAB 拒绝导入）：
+
+| 夹具 | 结构 | 结果 |
+|---|---|---|
+| V1 固定数组 | `APPLICATION-ARRAY-DATA-TYPE`，元素 `uint8`，`MAX-NUMBER-OF-ELEMENTS=4` | 导入为 `Simulink.dictionary.archdata.ValueType`，DataType `uint8`，Dimensions `4` |
+| V2 可变数组 | 带 `DYNAMIC-ARRAY-SIZE-PROFILE`、`ARRAY-SIZE-SEMANTICS=VARIABLE-SIZE` | 拒绝：`Variable-size arrays are not supported` |
+| V3 record | `APPLICATION-RECORD-DATA-TYPE`，两个 primitive 元素 | 导入为 `Simulink.dictionary.archdata.StructType`，含 Speed/Counter 两个 StructElement |
+
+结论：固定数组和 record 可以进入数据字典，但当前工具还没有数组/record 的建模和 UI，且尚未
+验证 System Composer 端口绑定；因此 G3 暂不开放导出，先保持 primitive 标量。
+
 ## 7. 排序原则与下一步
 
 排序只看两条：
@@ -133,25 +146,24 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 
 1. **提交当前工作**：v0.2.0 之后的未提交改动、未跟踪的 `swc_diff.rs`/`glossary.ts`/新文档和
    `web/dist` 新资源一起提交；清理 `slprj/` 并加入 `.gitignore`。
-2. **补工程持久化**（G7）：把 `.roxyproj` 的保存/打开（最好加自动保存）接到 UI/CLI，或者
-   修改文档，明确当前是会话态。这是文档与实现差距最大的一项。
+2. **补自动保存**（G7，可选）：显式保存/打开已可用；自动保存、崩溃恢复和 CLI 工程入口仍未做。
 3. **执行 DaVinci 验收**（G4）：按 [ACCEPTANCE.md](ACCEPTANCE.md) 在装有 DaVinci 的环境
    导入 ECU Extract/ECU DBC，回填结果。
-4. **完成数组/record 实验**（G3）：确定 MATLAB 能稳定消费的映射后，再决定是否开放导出。
-5. **启动 G5**：按 DaVinci 需要选择 E2E/NM、信号级网关、SOME/IP SD 写回、schema 版本选项。
+4. **数组/record 导出决策**（G3）：R2025b 实验已完成；下一步在 System Composer 验证端口
+   绑定，通过后再决定是否开放导出。
+5. **启动 G5**：按 DaVinci 需要选择 E2E/NM、信号级网关、SOME/IP SD 写回。
 6. **质量收口**（G6/G7）：真实语料、大矩阵性能、UI 双视口/明暗回归、字段级/三方合并。
 
 ## 8. 风险与文档-实现差异
 
-- **工程文件没有入口**：`src/project.rs` 已到 `FORMAT_VERSION = 6`，能保存规则、接口模型、
-  基线、供应商记录和布局，但 `src/main.rs:9` 明确写着 project-file operations 尚未暴露，
-  HTTP 路由（`src/server/mod.rs:90`）也没有 project 端点。结果是服务进程重启后，矩阵编辑、
-  规则、接口模型、基线和供应商记录都会丢失；README 中“随工程文件保存”的说法和本文件
-  完成标准第 9 条目前只在测试路径成立。
+- **自动保存未实现**：工程保存/打开已可用（`POST /api/project/save`、`POST /api/project/open`），
+  打开后可恢复矩阵、规则、接口模型、基线、供应商记录和布局；但编辑过程没有自动保存或
+  崩溃恢复，仍需手工下载 `.roxyproj`。源文件不在时依赖工程内嵌矩阵。
 - **E2E/NM 尚未实现**：此前的边界文档把 E2E/NM 视为应保留在矩阵中的声明，但代码中
   E2E/NM/PNC 的匹配数为 0；这是 G5 的内容，不是当前能力。
-- **数组/record 未定**：G3 未完成前，结构化类型仍是 primitive 标量；C/S 参数也只支持
-  primitive。
+- **数组/record 导出未开放**：R2025b 已能把固定数组导入为 `ValueType`、把 record 导入为
+  `StructType`，但尚未验证 System Composer 端口绑定；当前导出仍是 primitive 标量，C/S 参数
+  也只支持 primitive。
 - **DaVinci 是外部依赖**：本机没有 DaVinci，G4 无法在仓库内闭环。
 - **未提交工作风险**：`src/arxml/swc_diff.rs`、`web/src/glossary.ts`、`web/dist` 新资源和
   新文档如果漏提交，干净检出会编译/构建失败。

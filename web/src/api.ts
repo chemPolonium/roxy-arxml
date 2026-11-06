@@ -19,8 +19,10 @@ import type {
   SomeIpServiceEdit,
   MatrixReport,
   PlanResponse,
+  ProjectFileResponse,
   RuleOptionsResponse,
   Rules,
+  SchemaVersion,
   Snapshot,
   SupplierDiff,
   SwcDiff,
@@ -51,6 +53,10 @@ export const api = {
   state: () => request<Snapshot>("/api/state"),
   undo: () => post<Snapshot>("/api/undo"),
   redo: () => post<Snapshot>("/api/redo"),
+  saveProject: () => post<ProjectFileResponse>("/api/project/save"),
+  openProject: (file_name: string, text: string) =>
+    post<Snapshot>("/api/project/open", { file_name, text }),
+  setSchema: (schema: SchemaVersion) => post<Snapshot>("/api/schema", { schema }),
   sample: () => post<Snapshot>("/api/sample"),
   importFiles: (files: { name: string; data: string }[]) =>
     post<Snapshot>("/api/import", { files }),

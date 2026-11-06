@@ -3545,10 +3545,11 @@ impl<'a> MatrixWriter<'a> {
     // -- text -----------------------------------------------------------------
 
     pub(super) fn render(&self) -> String {
-        let mut out = String::from(
+        let mut out = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
              <!--Written by Roxy ARXML from the project's in-memory matrix; a new file, not a patch of the source. -->\n\
-             <AUTOSAR xmlns=\"http://autosar.org/schema/r4.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://autosar.org/schema/r4.0 AUTOSAR_00050.xsd\">\n  <AR-PACKAGES>\n",
+             <AUTOSAR xmlns=\"http://autosar.org/schema/r4.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://autosar.org/schema/r4.0 {}\">\n  <AR-PACKAGES>\n",
+            self.project.schema.file()
         );
         for (name, tree) in &self.tree.children {
             render_package(name, tree, 2, &mut out);

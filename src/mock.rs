@@ -988,6 +988,7 @@ pub fn sample(source_file: Option<String>) -> Project {
         dirty: false,
         matrix_edited: false,
         matrix_origin: vec![],
+        schema: Default::default(),
         comm: Comm {
             ecus,
             networks,

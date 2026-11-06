@@ -67,6 +67,34 @@ impl Kind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SchemaVersion {
+    /// `AUTOSAR_00050.xsd`, R21-11. The default also accepted by older
+    /// Vector tools.
+    #[default]
+    #[serde(rename = "r21-11")]
+    R21_11,
+    /// `AUTOSAR_00052.xsd`, R23-11.
+    #[serde(rename = "r23-11")]
+    R23_11,
+}
+
+impl SchemaVersion {
+    pub fn file(self) -> &'static str {
+        match self {
+            Self::R21_11 => "AUTOSAR_00050.xsd",
+            Self::R23_11 => "AUTOSAR_00052.xsd",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::R21_11 => "R21-11",
+            Self::R23_11 => "R23-11",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ByteOrder {
     #[default]
     MostSignificantFirst,
@@ -3738,6 +3766,8 @@ pub struct Project {
     /// what changed since the last handoff.
     pub mapping_baseline: Option<baseline::MappingBaseline>,
     pub rules: Rules,
+    /// AUTOSAR schema release written into matrix and interface ARXML.
+    pub schema: SchemaVersion,
     pub export_ecus: Vec<EcuId>,
     pub diagnostics: Vec<Diagnostic>,
     /// What the last `Generate interfaces` (or preview) decided, line by line.
@@ -3973,9 +4003,7 @@ pub use baseline::{BaselineDiff, MappingBaseline, capture as capture_baseline};
 pub use build::build_generation;
 pub(crate) use build::known_base;
 pub use catalog::sync as sync_encoding_catalog;
-pub use export::{
-    ExportEcuPorts, ExportPlan, ExportPort, ExportServicePort, plan_export,
-};
+pub use export::{ExportEcuPorts, ExportPlan, ExportPort, ExportServicePort, plan_export};
 pub use generation::plan_generation;
 pub use load::{TrafficReport, plan_traffic};
 #[cfg(test)]

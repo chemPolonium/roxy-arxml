@@ -23,12 +23,39 @@ use crate::model::{
 pub const FORMAT_VERSION: u32 = 6;
 pub const PROJECT_EXTENSION: &str = "roxyproj";
 
+/// A file name safe on Windows, used for the browser download.
+pub fn default_name(name: &str) -> String {
+    let sanitized: String = name
+        .trim()
+        .trim_end_matches(".roxyproj")
+        .chars()
+        .map(|character| {
+            if character.is_control()
+                || matches!(
+                    character,
+                    '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+                )
+            {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let stem =
+        sanitized.trim_matches(|character: char| character == '_' || character.is_whitespace());
+    let stem = if stem.is_empty() { "Project" } else { stem };
+    format!("{stem}.{PROJECT_EXTENSION}")
+}
+
 #[derive(Serialize, Deserialize)]
 struct ProjectFile {
     format_version: u32,
     name: String,
     source_file: Option<String>,
     rules: Rules,
+    #[serde(default)]
+    schema: crate::model::SchemaVersion,
     export_ecus: Vec<crate::model::EcuId>,
     model: IfModel,
     /// The report of the last generation, so reopening a project still explains
@@ -95,6 +122,7 @@ impl ProjectFile {
             name: project.name.clone(),
             source_file: project.source_file.clone(),
             rules: project.rules.clone(),
+            schema: project.schema,
             export_ecus: project.export_ecus.clone(),
             model: clone_model(&project.model),
             generation: project.generation.clone(),
@@ -138,26 +166,44 @@ fn clone_model(model: &IfModel) -> IfModel {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
-pub fn save(path: &Path, project: &Project) -> Result<(), String> {
+/// Serialise a project for the browser download or for `save`.
+pub fn to_json(project: &Project) -> Result<String, String> {
     if project.is_empty() {
         return Err("There is nothing to save yet. Import a communication matrix first.".into());
     }
     let file = ProjectFile::from_project(project);
-    let text = serde_json::to_string_pretty(&file)
-        .map_err(|error| format!("Could not serialise the project: {error}"))?;
+    serde_json::to_string_pretty(&file)
+        .map_err(|error| format!("Could not serialise the project: {error}"))
+}
+
+pub fn save(path: &Path, project: &Project) -> Result<(), String> {
+    let text = to_json(project)?;
     std::fs::write(path, text)
         .map_err(|error| format!("Could not write {}: {error}", path.display()))
+}
+
+/// Read a project uploaded by the browser. Source matrix paths are still
+/// re-read when they exist; when they do not, the matrix stored in the project
+/// is used as-is.
+pub fn from_json(text: &str) -> Result<Project, String> {
+    load_text(text, None)
 }
 
 pub fn load(path: &Path) -> Result<Project, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-    let file: ProjectFile = serde_json::from_str(&text)
-        .map_err(|error| format!("{} is not a Roxy project file: {error}", path.display()))?;
+    load_text(&text, Some(path))
+}
+
+fn load_text(text: &str, path: Option<&Path>) -> Result<Project, String> {
+    let label = path
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "This project file".to_string());
+    let file: ProjectFile = serde_json::from_str(text)
+        .map_err(|error| format!("{label} is not a Roxy project file: {error}"))?;
     if file.format_version > FORMAT_VERSION {
         return Err(format!(
-            "{} was written by a newer format (version {}); this build reads up to version {FORMAT_VERSION}.",
-            path.display(),
+            "{label} was written by a newer format (version {}); this build reads up to version {FORMAT_VERSION}.",
             file.format_version
         ));
     }
@@ -319,8 +365,9 @@ pub fn load(path: &Path) -> Result<Project, String> {
         },
     };
     project.name = file.name;
-    project.path = Some(path.to_path_buf());
+    project.path = path.map(|path| path.to_path_buf());
     project.rules = file.rules;
+    project.schema = file.schema;
     project.export_ecus = file.export_ecus;
     project.model = file.model;
     project.generation = file.generation;
@@ -335,11 +382,13 @@ pub fn load(path: &Path) -> Result<Project, String> {
     project.mapping_baseline = file.mapping_baseline;
     project.supplier_files = file.supplier_files;
     project.dirty = false;
+    let source = path
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "an uploaded project file".to_string());
     project.log(
         Phase::Import,
         format!(
-            "Project loaded from {} ({} interfaces, {} data elements).",
-            path.display(),
+            "Project opened from {source} ({} interfaces, {} data elements).",
             project.model.interfaces.len(),
             project.model.elements.len()
         ),

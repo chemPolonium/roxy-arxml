@@ -17,6 +17,7 @@ export type Severity = "Error" | "Warning" | "Info";
 export type GenStatus = "Generated" | "Modified" | "Conflict" | "Orphaned";
 export type Issue = "Ok" | "Warning" | "Error";
 export type Stage = "Empty" | "Imported" | "Generated" | "Validated" | "Exported";
+export type SchemaVersion = "r21-11" | "r23-11";
 export type ByteOrder = "MostSignificantFirst" | "LeastSignificantFirst";
 export type TypeCategory = "Implementation" | "Application" | "Candidate";
 
@@ -715,6 +716,7 @@ export interface Snapshot {
   can_redo: boolean;
   counts: Counts;
   rules: Rules;
+  schema: SchemaVersion;
   comm: Comm;
   communication_matrix: CommunicationMatrix;
   model: IfModel;
@@ -1067,4 +1069,9 @@ export interface FileResponse<T> {
   filename: string;
   content: string;
   report: T;
+}
+
+export interface ProjectFileResponse {
+  filename: string;
+  content: string;
 }

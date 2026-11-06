@@ -12,9 +12,10 @@ use super::{
     AppState, CatalogId, CompuMethodEdit, CreateRequest, CreateResponse, DataTypeEdit, DbcRequest,
     DescriptionEdit, EcuDbcRequest, EcuScopeRequest, ElementEdit, ExportEcusRequest, FileResponse,
     IdRequest, ImportRequest, InspectRequest, InspectResponse, InterfaceDiffRequest, InterfaceEdit,
-    MergeRequest, ObjectRequest, PlanResponse, RenameRequest, RoutingGroupName, RoutingGroupRename,
-    RuleOptionsResponse, RuleSection, RulesRequest, ScopeRequest, Snapshot, SwcDiffRequest,
-    TypeIdsRequest, TypeNameRequest, UnitEdit, UpdateRequest,
+    MergeRequest, ObjectRequest, PlanResponse, ProjectFileResponse, ProjectOpenRequest,
+    RenameRequest, RoutingGroupName, RoutingGroupRename, RuleOptionsResponse, RuleSection,
+    RulesRequest, SchemaRequest, ScopeRequest, Snapshot, SwcDiffRequest, TypeIdsRequest,
+    TypeNameRequest, UnitEdit, UpdateRequest,
 };
 use crate::model::{
     CompuMethod, CompuMethodId, Diagnostic, EcuId, Phase, Project, Severity, SourceDocument, Stage,
@@ -53,6 +54,63 @@ pub async fn api_not_found() -> (StatusCode, &'static str) {
 pub async fn state(State(state): State<AppState>) -> Json<Snapshot> {
     let project = state.project.read().await;
     Json(state.snapshot(&project).await)
+}
+
+pub async fn save_project(State(state): State<AppState>) -> ApiResult<Json<ProjectFileResponse>> {
+    let project = state.project.read().await;
+    let content = crate::project::to_json(&project).map_err(ApiError::bad)?;
+    Ok(Json(ProjectFileResponse {
+        filename: crate::project::default_name(&project.name),
+        content,
+    }))
+}
+
+pub async fn set_schema(
+    State(state): State<AppState>,
+    Json(request): Json<SchemaRequest>,
+) -> Json<Snapshot> {
+    let mut project = state.project.write().await;
+    if project.schema != request.schema {
+        let before = project.clone();
+        project.schema = request.schema;
+        project.touch();
+        project.dirty = true;
+        project.log(
+            Phase::Generation,
+            format!(
+                "AUTOSAR schema set to {} ({}).",
+                request.schema.label(),
+                request.schema.file()
+            ),
+        );
+        state.remember(before).await;
+    }
+    Json(state.snapshot(&project).await)
+}
+
+pub async fn open_project(
+    State(state): State<AppState>,
+    Json(request): Json<ProjectOpenRequest>,
+) -> ApiResult<Json<Snapshot>> {
+    if request.text.trim().is_empty() {
+        return Err(ApiError::bad("The project file is empty."));
+    }
+    let mut project = crate::project::from_json(&request.text).map_err(ApiError::bad)?;
+    if project.name.trim().is_empty() {
+        project.name = request
+            .file_name
+            .trim_end_matches(".roxyproj")
+            .trim()
+            .to_string();
+    }
+    project.log(
+        Phase::Import,
+        format!("Opened project file {}.", request.file_name),
+    );
+    let mut current = state.project.write().await;
+    *current = project;
+    state.clear_history().await;
+    Ok(Json(state.snapshot(&current).await))
 }
 
 pub async fn undo(State(state): State<AppState>) -> Json<Snapshot> {

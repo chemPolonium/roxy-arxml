@@ -71,8 +71,9 @@ SafetyController=4、CameraSensor=5；网络 id：CanPt=0、CanBd=1、CanFd=2、
 
 ## 5. 预期诊断与已知限制
 
-- matrix ARXML 文件头声明 `AUTOSAR_00050.xsd`（AUTOSAR 4.2.2），同一份内容也通过
-  R23-11 XSD；DaVinci 若要求其他模式版本，需要 G4 的导出 schema 选项。
+- matrix ARXML 文件头默认声明 `AUTOSAR_00050.xsd`（AUTOSAR R21-11）；Export Preview 的
+  `Schema` 可切换到 `AUTOSAR_00052.xsd`（R23-11）。两者都通过 MATLAB R2025b 的 XSD 校验；
+  DaVinci 若要求其他模式版本，再扩展 G4 的 schema 选项。
 - SOME/IP 服务实例部署与网关路由不写入 matrix ARXML（`RXA-3320`/`RXA-3319`），
   导入 DaVinci 时这两类按预期缺失。
 - 非信号根 PDU 的周期不写入 ARXML（`RXA-3321`）；`I-SIGNAL-I-PDU-GROUP` 只列
@@ -91,4 +92,4 @@ SafetyController=4、CameraSensor=5；网络 id：CanPt=0、CanBd=1、CanFd=2、
   AUTOSAR 模式版本。
 - 只有部分通过：把失败项按“矩阵表达 / 导出 schema / DaVinci 方言”分类，回到 G5 或
   G4 的 schema 选项。
-- 需要其他 AUTOSAR 模式：启动 G4 的导出 schema 版本选项，不修改默认 `00050`。
+- 需要 R23-11：在 Export Preview 的 `Schema` 选择 R23-11；目标工具要求其他模式时再扩展选项。

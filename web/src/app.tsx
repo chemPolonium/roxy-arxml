@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import type { CompuMethod, ElementEdit, Key, Kind, MatrixEdit, PlanResponse, RuleOptionsResponse, Rules, Snapshot, SupplierDiff, TrafficReport, Unit } from "./types";
+import type { CompuMethod, ElementEdit, Key, Kind, MatrixEdit, PlanResponse, RuleOptionsResponse, Rules, SchemaVersion, Snapshot, SupplierDiff, TrafficReport, Unit } from "./types";
 import { api, download, readBase64 } from "./api";
 import { toCsv } from "./csv";
 import { DataTable } from "./components/Table";
@@ -121,6 +121,7 @@ export function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const addFileInput = useRef<HTMLInputElement>(null);
   const compareFileInput = useRef<HTMLInputElement>(null);
+  const projectFileInput = useRef<HTMLInputElement>(null);
   const [layout, setLayout] = useState<PanelLayout>(loadLayout);
   const dragStart = useRef<{
     axis: PanelAxis;
@@ -342,6 +343,42 @@ export function App() {
       return next;
     });
 
+  const saveProject = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const file = await api.saveProject();
+      if (file.content) {
+        download(file.filename, file.content, "application/json;charset=utf-8");
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openProject = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api.openProject(file.name, await file.text());
+      setSnapshot(next);
+      setPage("overview");
+      setSelected(null);
+      setInspect(null);
+      setEditor(null);
+      setSupplierDiff(null);
+      setBottom("import");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const importFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setBusy(true);
@@ -466,6 +503,9 @@ export function App() {
       setBusy(false);
     }
   };
+
+  const setSchema = (schema: SchemaVersion) =>
+    run(() => api.setSchema(schema));
 
   const downloadTraceability = async () => {
     setBusy(true);
@@ -1126,6 +1166,34 @@ export function App() {
             重做
           </button>
           <input
+            ref={projectFileInput}
+            type="file"
+            accept=".roxyproj,application/json"
+            hidden
+            onChange={(event) => {
+              void openProject((event.currentTarget as HTMLInputElement).files);
+              (event.currentTarget as HTMLInputElement).value = "";
+            }}
+          />
+          <button
+            disabled={busy}
+            title="打开已保存的 .roxyproj 工程"
+            onClick={() => projectFileInput.current?.click()}
+          >
+            打开工程
+          </button>
+          <button
+            disabled={busy || snapshot.counts.signals === 0}
+            title={
+              snapshot.counts.signals === 0
+                ? "请先导入矩阵"
+                : "把矩阵、规则、接口模型、基线和供应商记录下载为 .roxyproj"
+            }
+            onClick={() => void saveProject()}
+          >
+            保存工程
+          </button>
+          <input
             ref={fileInput}
             type="file"
             accept=".arxml,.xml,.dbc"
@@ -1446,10 +1514,12 @@ export function App() {
                 plan={plan?.plan ?? null}
                 summary={plan?.summary ?? "暂无导出计划。"}
                 baseline={plan?.baseline ?? null}
+                schema={snapshot.schema}
                 busy={busy}
                 onExport={() => void exportArxml()}
                 onSetBaseline={() => void setBaseline()}
                 onTraceability={() => void downloadTraceability()}
+                onSchema={(schema) => void setSchema(schema)}
                 onSelect={focusObject}
               />
             ) : (

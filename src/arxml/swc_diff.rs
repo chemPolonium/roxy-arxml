@@ -109,8 +109,8 @@ struct ExpectedPort {
 }
 
 pub fn compare(text: &str, project: &Project, file_name: &str) -> Result<SwcDiff, String> {
-    let document =
-        Document::parse(text).map_err(|error| format!("The component file is not valid XML: {error}"))?;
+    let document = Document::parse(text)
+        .map_err(|error| format!("The component file is not valid XML: {error}"))?;
     let interfaces = interface_index(&document);
     let service_names: BTreeSet<String> = project
         .comm
@@ -152,14 +152,12 @@ pub fn compare(text: &str, project: &Project, file_name: &str) -> Result<SwcDiff
     for ecu in &plan.ecus {
         let expected = expected_ports(ecu, &operations);
         model_ports += expected.len();
-        let component = components
-            .get(&ecu.name)
-            .or_else(|| {
-                components
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case(&ecu.name))
-                    .map(|(_, component)| component)
-            });
+        let component = components.get(&ecu.name).or_else(|| {
+            components
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&ecu.name))
+                .map(|(_, component)| component)
+        });
         let Some(component) = component else {
             for port in &expected {
                 entries.push(SwcPortDiff {
@@ -167,17 +165,17 @@ pub fn compare(text: &str, project: &Project, file_name: &str) -> Result<SwcDiff
                     direction: port.direction.label().into(),
                     interface: port.interface.clone(),
                     status: PortStatus::MissingInFile,
-                    detail: Some(format!(
-                        "Component {} is not in the file.",
-                        ecu.name
-                    )),
+                    detail: Some(format!("Component {} is not in the file.", ecu.name)),
                 });
             }
             continue;
         };
         matched_components.insert(ecu.name.clone());
         for port in &expected {
-            match component.ports.get(&(port.direction, port.interface.clone())) {
+            match component
+                .ports
+                .get(&(port.direction, port.interface.clone()))
+            {
                 Some(file_port) => {
                     let status = match &file_port.members {
                         Some(file_members) if file_members != &port.members => PortStatus::Changed,
@@ -236,9 +234,7 @@ pub fn compare(text: &str, project: &Project, file_name: &str) -> Result<SwcDiff
                 direction: "—".into(),
                 interface: "—".into(),
                 status: PortStatus::OnlyInFile,
-                detail: Some(
-                    "The component matches no ECU in the current export scope.".into(),
-                ),
+                detail: Some("The component matches no ECU in the current export scope.".into()),
             });
         }
     }
@@ -345,11 +341,7 @@ fn service_operations(project: &Project) -> BTreeMap<String, BTreeSet<String>> {
         .collect()
 }
 
-fn member_detail(
-    model: &BTreeSet<String>,
-    file: &BTreeSet<String>,
-    noun: &str,
-) -> Option<String> {
+fn member_detail(model: &BTreeSet<String>, file: &BTreeSet<String>, noun: &str) -> Option<String> {
     let missing: Vec<&String> = model.difference(file).collect();
     let extra: Vec<&String> = file.difference(model).collect();
     if missing.is_empty() && extra.is_empty() {
@@ -504,9 +496,9 @@ fn interface_members(
     reference: &str,
     tag: &str,
 ) -> Option<BTreeSet<String>> {
-    let node = document
-        .descendants()
-        .find(|node| node.is_element() && node.has_tag_name(tag) && path_of(*node).as_deref() == Some(reference))?;
+    let node = document.descendants().find(|node| {
+        node.is_element() && node.has_tag_name(tag) && path_of(*node).as_deref() == Some(reference)
+    })?;
     let member_tag = if tag == "CLIENT-SERVER-INTERFACE" {
         "CLIENT-SERVER-OPERATION"
     } else {
@@ -698,7 +690,9 @@ mod tests {
         assert_eq!(diff.extra, 0);
         assert_eq!(diff.unresolved, 0);
         assert!(
-            diff.entries.iter().all(|entry| entry.status == PortStatus::Match),
+            diff.entries
+                .iter()
+                .all(|entry| entry.status == PortStatus::Match),
             "{:?}",
             diff.entries
         );
@@ -790,7 +784,10 @@ mod tests {
             .expect("an interface another ECU sends");
         let text = swc_file(&project, |text| {
             let anchor = "</PORTS></APPLICATION-SW-COMPONENT-TYPE><APPLICATION-SW-COMPONENT-TYPE><SHORT-NAME>TransmissionControl</SHORT-NAME>";
-            assert!(text.contains(anchor), "the fixture must carry the components");
+            assert!(
+                text.contains(anchor),
+                "the fixture must carry the components"
+            );
             *text = text.replace(
                 anchor,
                 &format!(
@@ -825,7 +822,13 @@ mod tests {
             .find(|entry| entry.ecu == "NotAnEcu")
             .expect("the unmatched component");
         assert_eq!(entry.status, PortStatus::OnlyInFile);
-        assert!(entry.detail.clone().unwrap_or_default().contains("export scope"));
+        assert!(
+            entry
+                .detail
+                .clone()
+                .unwrap_or_default()
+                .contains("export scope")
+        );
     }
 
     /// A SWC file exported without its interface definitions still compares by

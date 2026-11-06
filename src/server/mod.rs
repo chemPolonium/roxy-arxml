@@ -72,6 +72,14 @@ impl AppState {
         (!history.past.is_empty(), !history.future.is_empty())
     }
 
+    /// Opening another project replaces the whole model, so the old undo/redo
+    /// history no longer describes anything the workbench can go back to.
+    async fn clear_history(&self) {
+        let mut history = self.history.lock().await;
+        history.past.clear();
+        history.future.clear();
+    }
+
     async fn snapshot(&self, project: &Project) -> Snapshot {
         let (can_undo, can_redo) = self.history_flags().await;
         let mut snapshot = Snapshot::of(project);
@@ -92,6 +100,9 @@ pub fn router(state: AppState) -> Router {
         .route("/state", get(handlers::state))
         .route("/undo", post(handlers::undo))
         .route("/redo", post(handlers::redo))
+        .route("/project/save", post(handlers::save_project))
+        .route("/project/open", post(handlers::open_project))
+        .route("/schema", post(handlers::set_schema))
         .route("/sample", post(handlers::sample))
         .route("/import", post(handlers::import_matrix))
         .route("/import/add", post(handlers::append_matrix))

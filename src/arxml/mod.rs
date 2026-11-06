@@ -32,9 +32,9 @@ use crate::model::{
 };
 
 pub mod interface_diff;
-pub mod swc_diff;
 mod reader;
 mod signals;
+pub mod swc_diff;
 mod xml;
 
 pub(crate) use xml::declared_base;
