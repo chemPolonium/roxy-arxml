@@ -10,12 +10,12 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use super::{
     AppState, CatalogId, CompuMethodEdit, CreateRequest, CreateResponse, DataTypeEdit, DbcRequest,
-    DescriptionEdit, EcuDbcRequest, EcuScopeRequest, ElementEdit, ExportEcusRequest, FileResponse,
-    IdRequest, ImportRequest, InspectRequest, InspectResponse, InterfaceDiffRequest, InterfaceEdit,
-    MergeRequest, ObjectRequest, PlanResponse, ProjectFileResponse, ProjectOpenRequest,
-    RenameRequest, RoutingGroupName, RoutingGroupRename, RuleOptionsResponse, RuleSection,
-    RulesRequest, SchemaRequest, ScopeRequest, Snapshot, SwcDiffRequest, TypeIdsRequest,
-    TypeNameRequest, UnitEdit, UpdateRequest,
+    DescriptionEdit, EcuDbcRequest, EcuScopeRequest, ElementEdit, ExportEcusRequest, FibexRequest,
+    FileResponse, IdRequest, ImportRequest, InspectRequest, InspectResponse, InterfaceDiffRequest,
+    InterfaceEdit, MergeRequest, ObjectRequest, PlanResponse, ProjectFileResponse,
+    ProjectOpenRequest, RenameRequest, RoutingGroupName, RoutingGroupRename, RuleOptionsResponse,
+    RuleSection, RulesRequest, SchemaRequest, ScopeRequest, Snapshot, SwcDiffRequest,
+    TypeIdsRequest, TypeNameRequest, UnitEdit, UpdateRequest,
 };
 use crate::model::{
     CompuMethod, CompuMethodId, Diagnostic, EcuId, Phase, Project, Severity, SourceDocument, Stage,
@@ -658,6 +658,25 @@ pub async fn export_dbc(
     };
     Json(FileResponse {
         filename: crate::dbc_export::default_name(&project.name, network),
+        content,
+        report,
+    })
+}
+
+pub async fn export_fibex(
+    State(state): State<AppState>,
+    Json(request): Json<FibexRequest>,
+) -> Json<FileResponse<crate::fibex_export::FibexReport>> {
+    let project = state.project.read().await;
+    let (content, report) =
+        crate::fibex_export::fibex(&project, request.network.map(crate::model::NetworkId));
+    let network = if report.network.is_empty() {
+        "FlexRay"
+    } else {
+        report.network.as_str()
+    };
+    Json(FileResponse {
+        filename: crate::fibex_export::default_name(&project.name, network),
         content,
         report,
     })

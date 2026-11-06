@@ -574,6 +574,28 @@ export function App() {
     }
   };
 
+  const exportFibex = async (network: number) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const file = await api.exportFibex(network);
+      if (!file.content) {
+        const blocked = file.report.lines.find((line) => line.kind === "Blocked");
+        setError(
+          blocked
+            ? `${blocked.code} ${blocked.reason}`
+            : file.report.lines[0]?.reason ?? "FIBEX 导出未生成文件。",
+        );
+        return;
+      }
+      download(file.filename, file.content, "application/xml;charset=utf-8");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const exportEcuExtract = async (ecu: number) => {
     setBusy(true);
     setError(null);
@@ -1463,6 +1485,7 @@ export function App() {
                 onExportScopedArxml={(networks) => void exportScopedMatrix(networks)}
                 onExportEcuExtract={(ecu) => void exportEcuExtract(ecu)}
                 onExportEcuDbc={(ecu, network) => void exportEcuDbc(ecu, network)}
+                onExportFibex={(network) => void exportFibex(network)}
               />
             ) : page === "communication" ? (
               <CommunicationMatrix
@@ -1719,6 +1742,7 @@ function Overview({
   onExportScopedArxml,
   onExportEcuExtract,
   onExportEcuDbc,
+  onExportFibex,
 }: {
   snapshot: Snapshot;
   busy: boolean;
@@ -1728,6 +1752,7 @@ function Overview({
   onExportScopedArxml: (networks: number[]) => void;
   onExportEcuExtract: (ecu: number) => void;
   onExportEcuDbc: (ecu: number, network: number) => void;
+  onExportFibex: (network: number) => void;
 }) {
   const warnings = snapshot.diagnostics.filter((item) => item.severity === "Warning").length;
   const errors = snapshot.diagnostics.filter((item) => item.severity === "Error").length;
@@ -1755,6 +1780,15 @@ function Overview({
   const selectedDbc = canNetworks.some((network) => network.id === dbcNetwork)
     ? dbcNetwork
     : canNetworks[0]?.id ?? null;
+  const flexrayNetworks = snapshot.comm.networks.filter(
+    (network) => network.medium.toUpperCase() === "FLEXRAY",
+  );
+  const [fibexNetwork, setFibexNetwork] = useState<number | null>(null);
+  const selectedFibex = flexrayNetworks.some(
+    (network) => network.id === fibexNetwork,
+  )
+    ? fibexNetwork
+    : flexrayNetworks[0]?.id ?? null;
   const selectedEcus =
     snapshot.export_ecus.length === 0 ? new Set(allEcus) : new Set(snapshot.export_ecus);
   const cards = [
@@ -1935,6 +1969,49 @@ function Overview({
               ContainerIPdu 会阻止 DBC 导出，因为 DBC 没有容器层。
               SecOC 结构不会被表示；ARXML 仍是权威来源。
             </p>
+          </>
+        )}
+      </section>
+      <section className="panel">
+        <h3>FlexRay / FIBEX 导出</h3>
+        {flexrayNetworks.length === 0 ? (
+          <p className="hint">
+            未加载 FlexRay 网络，因此没有可写出的 FIBEX。
+          </p>
+        ) : (
+          <>
+            <p className="hint">
+              将一个 FlexRay 网络写为 ASAM FIBEX 3.1.1，供 CANoe 或测试台读取 FlexRay
+              信号。当前写出静态段、cycle multiplexing、PDU、信号和编码；动态段帧只在
+              报告中说明。
+            </p>
+            <div className="dbc-actions">
+              <label>
+                网络
+                <select
+                  value={selectedFibex ?? ""}
+                  onChange={(event) =>
+                    setFibexNetwork(Number(event.currentTarget.value))
+                  }
+                >
+                  {flexrayNetworks.map((network) => (
+                    <option value={network.id} key={network.id}>
+                      {network.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="primary"
+                type="button"
+                disabled={busy || selectedFibex == null}
+                onClick={() => {
+                  if (selectedFibex != null) onExportFibex(selectedFibex);
+                }}
+              >
+                导出 FIBEX
+              </button>
+            </div>
           </>
         )}
       </section>

@@ -1123,3 +1123,13 @@ export interface ProjectFileResponse {
   filename: string;
   content: string;
 }
+
+export interface FibexReport {
+  stamp: string;
+  path: string | null;
+  network: string;
+  frames: number;
+  pdus: number;
+  signals: number;
+  lines: ReportLine[];
+}

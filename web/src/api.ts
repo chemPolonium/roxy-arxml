@@ -7,6 +7,7 @@ import type {
   ElementEdit,
   FileResponse,
   ExportReport,
+  FibexReport,
   InspectResponse,
   InterfaceDiff,
   InterfaceEdit,
@@ -99,6 +100,8 @@ export const api = {
   exportArxml: () => post<FileResponse<ExportReport>>("/api/export"),
   exportDbc: (network: number) =>
     post<FileResponse<DbcReport>>("/api/export-dbc", { network }),
+  exportFibex: (network: number) =>
+    post<FileResponse<FibexReport>>("/api/export-fibex", { network }),
   exportDbcEcu: (ecu: number, network: number) =>
     post<FileResponse<DbcReport>>("/api/export-dbc-ecu", { ecu, network }),
   saveMatrix: () => post<FileResponse<MatrixReport>>("/api/matrix/save"),

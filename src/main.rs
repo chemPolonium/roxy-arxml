@@ -18,6 +18,7 @@ mod dbc_import_tests;
 mod export;
 #[cfg(test)]
 mod export_tests;
+mod fibex_export;
 mod import;
 #[cfg(test)]
 mod import_tests;

@@ -213,6 +213,11 @@ pub struct DbcRequest {
 }
 
 #[derive(Deserialize)]
+pub struct FibexRequest {
+    pub network: Option<u32>,
+}
+
+#[derive(Deserialize)]
 pub struct EcuDbcRequest {
     pub ecu: u32,
     #[serde(default)]

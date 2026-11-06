@@ -2379,6 +2379,28 @@ async fn a_flexray_matrix_is_written_as_arxml() {
     assert!(content.contains("<FLEXRAY-CLUSTER>"), "{content}");
     assert!(content.contains("<FLEXRAY-FRAME>"), "{content}");
     assert!(content.contains("<SLOT-ID>10</SLOT-ID>"), "{content}");
+
+    let (status, fibex) = call(
+        &app,
+        Method::POST,
+        "/api/export-fibex",
+        json!({"network": network_id}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{fibex}");
+    let fibex = fibex["content"].as_str().expect("FIBEX");
+    assert!(fibex.contains("<fx:FIBEX VERSION=\"3.1.1\""), "{fibex}");
+    assert!(fibex.contains("<fx:CLUSTER"), "{fibex}");
+    assert!(
+        fibex.contains("<ho:SHORT-NAME>FlexFrame</ho:SHORT-NAME>"),
+        "{fibex}"
+    );
+    assert!(fibex.contains("<fx:PDU ID=\"PDU_FlexPdu\">"), "{fibex}");
+    assert!(
+        fibex.contains("<ho:SIGNAL ID=\"SIGNAL_FlexSignal\">"),
+        "{fibex}"
+    );
+    roxmltree::Document::parse(fibex).expect("FIBEX must be well-formed XML");
 }
 
 #[tokio::test]

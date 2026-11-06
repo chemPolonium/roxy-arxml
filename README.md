@@ -3,7 +3,7 @@
 AUTOSAR Classic 的整车通信矩阵与接口绑定工作台：以工具内矩阵为主数据，编制和编辑 CAN、
 CAN FD、FlexRay 与车载以太网通信，供应商 ARXML/DBC 可导入或追加为输入；按规则生成 MATLAB
 System Composer 可导入的 Sender-Receiver / Client-Server 接口、数据元素和数据类型，检查问题，
-再输出 DBC 或新的 matrix ARXML。
+再输出 DBC、FIBEX 或新的 matrix ARXML。
 
 软件只负责到“制定 DBC / 通信矩阵”和“导出 Interface ARXML”为止；SWC、组件、端口和端口绑定
 由 System Composer 完成，Simulink 导出的 ARXML + C 代码交给 DaVinci Configurator 生成 ECU
@@ -118,7 +118,7 @@ Info 级事实留在对应的日志里。
 
 | 页面 | 用来做什么 |
 |---|---|
-| Overview | 载入示例、查看汇总、按 ECU 或 Network 导出、导出单 ECU 的 ECU Extract、查看供应商文件记录和最近导出报告。 |
+| Overview | 载入示例、查看汇总、按 ECU 或 Network 导出、导出单 ECU 的 ECU Extract、导出 CAN DBC / FlexRay FIBEX、查看供应商文件记录和最近导出报告。 |
 | Communication Matrix | 按 ECU 行/列查看消息方向和数量；选中格子列出 Frame/SoAd bundle；页尾列出缺少发送方/接收方的消息和网关路由。 |
 | Network Traffic | 按 Network 查看 Frame、周期、负载和发送方，用于检查总线压力。 |
 | Networks | 新建/修改/删除 Network；设置 CAN/CAN FD 速率、FlexRay 簇参数、Ethernet VLAN 列表和 PHY。 |
@@ -683,10 +683,14 @@ Frame 编辑器在 FlexRay 网络上改为填写 `Slot ID`、`基础周期`、`�
 - 文件头按 Export Preview 的 Schema 选择写 `AUTOSAR_00050.xsd` 或 `AUTOSAR_00052.xsd`；
 - 同一份 FlexRay 矩阵已用 MATLAB R2025b 的 `arxml.importer` 通过 XSD 校验。
 
+`Overview → FlexRay / FIBEX 导出`（或 `POST /api/export-fibex`）把一个 FlexRay 网络写成
+ASAM FIBEX 3.1.1：簇、通道、静态 slot、cycle-multiplexed frame triggering、PDU、signal、
+coding 和控制器。动态段帧目前只在报告中说明（`RXA-3411`），尚未写入 FIBEX 动态段。
+
 当前限制：
 
 - 每个 FlexRay 帧只编辑一个 PDU；多 PDU/帧的模型和 UI 仍在补齐；
-- 尚未导出 FIBEX；CANoe 的 FlexRay 数据库通常使用 FIBEX，需要后续验收；
+- FIBEX 只写静态段；动态段帧的调度字段未写出；
 - ECU 的 FlexRay communication controller/connector 尚未单独写出（CAN/Ethernet 不受影响）；
 - 不支持导入 FlexRay ARXML/FIBEX；
 - FlexRay 不用 DBC，`CAN / DBC export` 不适用于 FlexRay 网络。
@@ -739,6 +743,7 @@ Frame 编辑器在 FlexRay 网络上改为填写 `Slot ID`、`基础周期`、`�
 | POST | `/api/swc/compare` | 把外部 SWC ARXML 的组件/端口与当前 ECU port map 做只读对比 |
 | POST | `/api/export` | 生成并返回 ARXML |
 | POST | `/api/export-dbc` | 把一个 CAN/CAN FD 网络写成 DBC |
+| POST | `/api/export-fibex` | 把一个 FlexRay 网络写成 ASAM FIBEX 3.1.1 |
 | POST | `/api/matrix/save` | 生成并返回新的通信矩阵 ARXML |
 | POST | `/api/matrix/save-scope` | 按 Network 范围生成通信矩阵 ARXML |
 | POST | `/api/matrix/save-ecu` | 按单个 ECU 生成通信子集（ECU Extract） |
@@ -917,6 +922,8 @@ Frame 编辑器在 FlexRay 网络上改为填写 `Slot ID`、`基础周期`、`�
 | RXA-3406 | I-Signal 的发送者覆盖无法写入 DBC，使用帧 transmitter |
 | RXA-3407 | 无 header 的 ContainerIPdu 按显式 offset 展平进 DBC，容器边界不保留 |
 | RXA-3408 | 帧没有 PDU 或信号没有 PDU 映射，写成空消息或跳过 |
+| RXA-3410 | FIBEX 写出汇总；没有 FlexRay 网络时阻断，网络没有帧时只写簇 |
+| RXA-3411 | FlexRay 动态段帧的调度没有写入 FIBEX；其 PDU/信号仍写出 |
 
 ## 源码结构
 
@@ -932,6 +939,7 @@ src/
   arxml/interface_diff.rs  外部 Interface ARXML 与当前模型的 drift 对比
   dbc_import.rs        Vector DBC 读取
   dbc_export.rs        Vector DBC 写出
+  fibex_export.rs      FlexRay FIBEX 3.1.1 写出
   import.rs            ARXML/DBC 分派
   append.rs            追加 ARXML 并合并到当前工程
   project.rs           `.roxyproj` 工程文件读写

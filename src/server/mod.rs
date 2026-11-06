@@ -123,6 +123,7 @@ pub fn router(state: AppState) -> Router {
         .route("/swc/compare", post(handlers::compare_swc))
         .route("/export", post(handlers::export))
         .route("/export-dbc", post(handlers::export_dbc))
+        .route("/export-fibex", post(handlers::export_fibex))
         .route("/matrix/save", post(handlers::save_matrix))
         .route("/matrix/save-scope", post(handlers::save_matrix_scope))
         .route("/matrix/save-ecu", post(handlers::save_matrix_ecu))
