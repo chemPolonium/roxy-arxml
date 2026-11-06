@@ -691,6 +691,7 @@ ASAM FIBEX 3.1.0：簇、通道、静态 slot、cycle-multiplexed frame triggeri
 frame triggering、PDU、signal 和 coding；ECU 会写出 FlexRay controller/connector，
 帧的 sender/receiver 会写成 connector 的 output/input port。动态段帧写成带 slot ID 的
 frame triggering；簇上同时写出 `NUMBER-OF-MINISLOTS` 和 `MINISLOT-DURATION`。
+FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`。
 
 当前限制：
 

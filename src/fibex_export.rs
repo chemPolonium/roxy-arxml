@@ -44,7 +44,7 @@ impl FibexReport {
 }
 
 pub fn default_name(project: &str, network: &str) -> String {
-    format!("{}_{}.fibex", identifier(project), identifier(network))
+    format!("{}_{}.xml", identifier(project), identifier(network))
 }
 
 fn id(prefix: &str, name: &str) -> String {

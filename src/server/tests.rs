@@ -2500,6 +2500,12 @@ async fn a_flexray_matrix_is_written_as_arxml() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{fibex}");
+    assert!(
+        fibex["filename"]
+            .as_str()
+            .is_some_and(|name| name.ends_with(".xml")),
+        "{fibex}"
+    );
     let fibex = fibex["content"].as_str().expect("FIBEX");
     assert!(fibex.contains("<fx:FIBEX VERSION=\"3.1.0\""), "{fibex}");
     assert!(fibex.contains("<fx:CLUSTER"), "{fibex}");
