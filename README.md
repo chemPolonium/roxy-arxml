@@ -682,20 +682,21 @@ PDU 有自己的起始位和字节序；静态帧的 payload 长度必须等于�
   repetition 的 `FLEXRAY-FRAME-TRIGGERING`，以及 `PDU-TO-FRAME-MAPPINGS`；
 - 文件头按 Export Preview 的 Schema 选择写 `AUTOSAR_00050.xsd` 或 `AUTOSAR_00052.xsd`；
 - 同一份 FlexRay 矩阵已用 MATLAB R2025b 的 `arxml.importer` 通过 XSD 校验；
-- FIBEX 已用 Vector FIBEX Explorer 的 `FbxConsistencyChecker` 检查：**0 errors / 8 warnings**
-  （警告来自尚未写出的 ECU startup 节点和 frame sender/receiver）。
+- FIBEX 已用 Vector FIBEX Explorer 的 `FbxConsistencyChecker` 检查：在含 2 个 ECU、
+  controller、connector 和 frame input/output port 的矩阵上为 **0 errors / 0 warnings**；
+  如果矩阵没有 ECU 或帧没有 sender/receiver，则只剩 startup/sender/receiver 警告。
 
 `Overview → FlexRay / FIBEX 导出`（或 `POST /api/export-fibex`）把一个 FlexRay 网络写成
 ASAM FIBEX 3.1.0：簇、通道、静态 slot、cycle-multiplexed frame triggering、动态段
-frame triggering、PDU、signal 和 coding。动态段帧写成带 slot ID 的 frame triggering；
-簇上同时写出 `NUMBER-OF-MINISLOTS` 和 `MINISLOT-DURATION`。
+frame triggering、PDU、signal 和 coding；ECU 会写出 FlexRay controller/connector，
+帧的 sender/receiver 会写成 connector 的 output/input port。动态段帧写成带 slot ID 的
+frame triggering；簇上同时写出 `NUMBER-OF-MINISLOTS` 和 `MINISLOT-DURATION`。
 
 当前限制：
 
-- CANoe 12 的 COM `Databases.Add` 对生成的 FIBEX 返回 `E_FAIL`；CANoe GUI 的数据库导入
-  尚未完成验收，当前验证以 Vector FIBEX Explorer 检查器为准；
-- FIBEX 尚未写 ECU/controller/connector/port，因此启动节点和 sender/receiver 检查是警告；
-  matrix ARXML 仍会写 FlexRay ECU controller/connector；
+- CANoe 12 的 COM `Databases.Add` 对生成的 3.1 FIBEX 返回 `E_FAIL`；CANoe GUI 的数据库
+  导入尚未完成验收，当前验证以 Vector FIBEX Explorer 检查器为准；
+- FIBEX 的 controller 参数目前使用一组簇级默认值，尚未按每个 ECU 的实际配置展开；
 - ARXML 的 FlexRay controller 时序属性仍是空默认值，尚未按簇参数展开；
 - 不支持导入 FlexRay ARXML/FIBEX；
 - FlexRay 不用 DBC，`CAN / DBC export` 不适用于 FlexRay 网络。

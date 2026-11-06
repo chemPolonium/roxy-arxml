@@ -2293,8 +2293,8 @@ async fn a_flexray_matrix_is_written_as_arxml() {
                     "cycle_length_us": 5000,
                     "static_slot_count": 32,
                     "static_slot_length_us": 105,
-                    "mini_slot_count": 150,
-                    "mini_slot_length_us": 10,
+                    "mini_slot_count": 100,
+                    "mini_slot_length_us": 15,
                     "symbol_window_us": 40,
                     "nit_us": 100,
                     "payload_length_static": 32,
@@ -2319,6 +2319,7 @@ async fn a_flexray_matrix_is_written_as_arxml() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{ecu}");
+    let ecu_id = ecu["id"].as_u64().expect("ecu id");
 
     let (status, frame) = call(
         &app,
@@ -2330,6 +2331,7 @@ async fn a_flexray_matrix_is_written_as_arxml() {
                 "name": "FlexFrame",
                 "network": network_id,
                 "length": 64,
+                "senders": [ecu_id],
                 "flexray_frame": {
                     "slot_id": 10,
                     "base_cycle": 0,
@@ -2349,7 +2351,9 @@ async fn a_flexray_matrix_is_written_as_arxml() {
         &app,
         Method::POST,
         "/api/matrix/create",
-        json!({"kind": "Pdu", "edit": {"name": "FlexPdu", "length": 16}}),
+        json!({"kind": "Pdu", "edit": {
+            "name": "FlexPdu", "length": 16, "sender": ecu_id
+        }}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{pdu}");
@@ -2358,7 +2362,9 @@ async fn a_flexray_matrix_is_written_as_arxml() {
         &app,
         Method::POST,
         "/api/matrix/create",
-        json!({"kind": "Pdu", "edit": {"name": "FlexPdu2", "length": 16}}),
+        json!({"kind": "Pdu", "edit": {
+            "name": "FlexPdu2", "length": 16, "sender": ecu_id
+        }}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{pdu2}");
@@ -2409,7 +2415,9 @@ async fn a_flexray_matrix_is_written_as_arxml() {
         &app,
         Method::POST,
         "/api/matrix/create",
-        json!({"kind": "Pdu", "edit": {"name": "FlexPduDyn", "length": 32}}),
+        json!({"kind": "Pdu", "edit": {
+            "name": "FlexPduDyn", "length": 32, "sender": ecu_id
+        }}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{pdu3}");
@@ -2424,6 +2432,7 @@ async fn a_flexray_matrix_is_written_as_arxml() {
                 "name": "FlexFrameDyn",
                 "network": network_id,
                 "length": 32,
+                "senders": [ecu_id],
                 "flexray_frame": {
                     "slot_id": 100,
                     "base_cycle": 0,
@@ -2494,6 +2503,9 @@ async fn a_flexray_matrix_is_written_as_arxml() {
     let fibex = fibex["content"].as_str().expect("FIBEX");
     assert!(fibex.contains("<fx:FIBEX VERSION=\"3.1.0\""), "{fibex}");
     assert!(fibex.contains("<fx:CLUSTER"), "{fibex}");
+    assert!(fibex.contains("<fx:ECUS>"), "{fibex}");
+    assert!(fibex.contains("<fx:CONTROLLER"), "{fibex}");
+    assert!(fibex.contains("<fx:OUTPUT-PORT"), "{fibex}");
     assert!(
         fibex.contains("<ho:SHORT-NAME>FlexFrame</ho:SHORT-NAME>"),
         "{fibex}"

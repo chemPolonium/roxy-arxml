@@ -91,6 +91,17 @@ fn pdu_signals(comm: &Comm, pdu: PduId) -> Vec<crate::model::IsignalId> {
     comm.pdu_direct_signal_ids(pdu)
 }
 
+fn triggering_id(frame: &Frame, channel_name: &str) -> String {
+    id("Triggering", &format!("{}_{channel_name}", frame.name))
+}
+
+fn controller_block(ecu_name: &str, micro_per_cycle: u32, key_slot: u16) -> String {
+    format!(
+        "        <fx:CONTROLLERS>\n          <fx:CONTROLLER ID=\"{}\" xsi:type=\"flexray:CONTROLLER-TYPE\">\n            <ho:SHORT-NAME>{ecu_name}_Controller</ho:SHORT-NAME>\n            <flexray:KEY-SLOT-USAGE><flexray:STARTUP-SYNC>{key_slot}</flexray:STARTUP-SYNC></flexray:KEY-SLOT-USAGE>\n            <flexray:MAX-DYNAMIC-PAYLOAD-LENGTH>127</flexray:MAX-DYNAMIC-PAYLOAD-LENGTH>\n            <flexray:CLUSTER-DRIFT-DAMPING>2</flexray:CLUSTER-DRIFT-DAMPING>\n            <flexray:DECODING-CORRECTION>48</flexray:DECODING-CORRECTION>\n            <flexray:LISTEN-TIMEOUT>401604</flexray:LISTEN-TIMEOUT>\n            <flexray:MAX-DRIFT>602</flexray:MAX-DRIFT>\n            <flexray:EXTERN-OFFSET-CORRECTION>0</flexray:EXTERN-OFFSET-CORRECTION>\n            <flexray:EXTERN-RATE-CORRECTION>0</flexray:EXTERN-RATE-CORRECTION>\n            <flexray:LATEST-TX>70</flexray:LATEST-TX>\n            <flexray:MICRO-PER-CYCLE>{micro_per_cycle}</flexray:MICRO-PER-CYCLE>\n            <flexray:OFFSET-CORRECTION-OUT>127</flexray:OFFSET-CORRECTION-OUT>\n            <flexray:RATE-CORRECTION-OUT>602</flexray:RATE-CORRECTION-OUT>\n            <flexray:SAMPLES-PER-MICROTICK>2</flexray:SAMPLES-PER-MICROTICK>\n            <flexray:DELAY-COMPENSATION-A>1</flexray:DELAY-COMPENSATION-A>\n            <flexray:DELAY-COMPENSATION-B>1</flexray:DELAY-COMPENSATION-B>\n            <flexray:WAKE-UP-PATTERN>33</flexray:WAKE-UP-PATTERN>\n            <flexray:ALLOW-HALT-DUE-TO-CLOCK>true</flexray:ALLOW-HALT-DUE-TO-CLOCK>\n            <flexray:ALLOW-PASSIVE-TO-ACTIVE>0</flexray:ALLOW-PASSIVE-TO-ACTIVE>\n            <flexray:ACCEPTED-STARTUP-RANGE>212</flexray:ACCEPTED-STARTUP-RANGE>\n            <flexray:MACRO-INITIAL-OFFSET-A>4</flexray:MACRO-INITIAL-OFFSET-A>\n            <flexray:MACRO-INITIAL-OFFSET-B>4</flexray:MACRO-INITIAL-OFFSET-B>\n            <flexray:MICRO-INITIAL-OFFSET-A>151</flexray:MICRO-INITIAL-OFFSET-A>\n            <flexray:MICRO-INITIAL-OFFSET-B>151</flexray:MICRO-INITIAL-OFFSET-B>\n            <flexray:SINGLE-SLOT-ENABLED>false</flexray:SINGLE-SLOT-ENABLED>\n            <flexray:MICROTICK>0.025</flexray:MICROTICK>\n          </fx:CONTROLLER>\n        </fx:CONTROLLERS>\n",
+        escape(&id("Controller", ecu_name))
+    )
+}
+
 pub fn fibex(project: &Project, requested: Option<NetworkId>) -> (String, FibexReport) {
     let comm = &project.comm;
     let network = requested
@@ -199,6 +210,7 @@ pub fn fibex(project: &Project, requested: Option<NetworkId>) -> (String, FibexR
         + 1;
     let cycle_us = macro_per_cycle * 5;
     let bit_us = 1_000_000.0 / f64::from(cluster.bit_rate.max(1));
+    let micro_per_cycle = (f64::from(cycle_us) / 0.025).round() as u32;
 
     let mut out = String::new();
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -241,7 +253,7 @@ pub fn fibex(project: &Project, requested: Option<NetworkId>) -> (String, FibexR
         cluster.coldstart_attempts.clamp(2, 31)
     );
     out.push_str("        <flexray:ACTION-POINT-OFFSET>3</flexray:ACTION-POINT-OFFSET>\n");
-    out.push_str("        <flexray:DYNAMIC-SLOT-IDLE-PHASE>0</flexray:DYNAMIC-SLOT-IDLE-PHASE>\n");
+    out.push_str("        <flexray:DYNAMIC-SLOT-IDLE-PHASE>1</flexray:DYNAMIC-SLOT-IDLE-PHASE>\n");
     let _ = writeln!(
         out,
         "        <flexray:MINISLOT>{minislot_mt}</flexray:MINISLOT>"
@@ -296,7 +308,9 @@ pub fn fibex(project: &Project, requested: Option<NetworkId>) -> (String, FibexR
         "        <flexray:NUMBER-OF-STATIC-SLOTS>{}</flexray:NUMBER-OF-STATIC-SLOTS>",
         cluster.static_slot_count
     );
-    out.push_str("        <flexray:OFFSET-CORRECTION-START>9</flexray:OFFSET-CORRECTION-START>\n");
+    out.push_str(
+        "        <flexray:OFFSET-CORRECTION-START>997</flexray:OFFSET-CORRECTION-START>\n",
+    );
     let _ = writeln!(
         out,
         "        <flexray:PAYLOAD-LENGTH-STATIC>{}</flexray:PAYLOAD-LENGTH-STATIC>",
@@ -326,7 +340,7 @@ pub fn fibex(project: &Project, requested: Option<NetworkId>) -> (String, FibexR
             };
             out.push_str(&format!(
                 "          <fx:FRAME-TRIGGERING ID=\"{}\">\n            <fx:TIMINGS>\n              <fx:ABSOLUTELY-SCHEDULED-TIMING>\n                <fx:SLOT-ID>{}</fx:SLOT-ID>\n                <fx:BASE-CYCLE>{}</fx:BASE-CYCLE>\n                <fx:CYCLE-REPETITION>{}</fx:CYCLE-REPETITION>\n              </fx:ABSOLUTELY-SCHEDULED-TIMING>\n            </fx:TIMINGS>\n            <fx:FRAME-REF ID-REF=\"{}\"/>\n          </fx:FRAME-TRIGGERING>\n",
-                escape(&id("Triggering", &format!("{}_{channel_name}", frame.name))),
+                escape(&triggering_id(frame, channel_name)),
                 schedule.slot_id,
                 schedule.base_cycle,
                 schedule.cycle_repetition,
@@ -341,6 +355,85 @@ pub fn fibex(project: &Project, requested: Option<NetworkId>) -> (String, FibexR
         out.push_str("      </fx:CHANNEL>\n");
     }
     out.push_str("    </fx:CHANNELS>\n");
+
+    // ECUS
+    out.push_str("    <fx:ECUS>\n");
+    for (ecu_index, ecu_id) in comm.ecus_of_network(network_id).into_iter().enumerate() {
+        let Some(ecu) = comm.ecu(ecu_id) else {
+            continue;
+        };
+        let ecu_name = &ecu.name;
+        let key_slot = 15u16.saturating_add(ecu_index as u16) % cluster.static_slot_count.max(2);
+        out.push_str(&format!(
+            "      <fx:ECU ID=\"{}\">\n        <ho:SHORT-NAME>{}</ho:SHORT-NAME>\n",
+            escape(&id("ECU", ecu_name)),
+            escape(ecu_name)
+        ));
+        out.push_str(&controller_block(ecu_name, micro_per_cycle, key_slot));
+        out.push_str("        <fx:CONNECTORS>\n");
+        for (channel, channel_name) in &channel_ids {
+            let channel_id = id("Channel", &format!("{}_{channel_name}", network.name));
+            let connector_id = id("Connector", &format!("{ecu_name}_{channel_name}"));
+            let mut inputs = String::new();
+            let mut outputs = String::new();
+            for frame in &frames {
+                if !frame_channel(frame, *channel) {
+                    continue;
+                }
+                let senders = comm.frame_senders(frame.id);
+                let receivers = comm.frame_receivers(frame.id);
+                let trigger = triggering_id(frame, channel_name);
+                if senders.contains(&ecu.id) {
+                    let _ = writeln!(
+                        outputs,
+                        "              <fx:OUTPUT-PORT ID=\"{}\"><fx:FRAME-TRIGGERING-REF ID-REF=\"{}\"/><fx:COMPLETE-FRAME/></fx:OUTPUT-PORT>",
+                        escape(&id(
+                            "Port",
+                            &format!("{ecu_name}_{channel_name}_{}", frame.name)
+                        )),
+                        escape(&trigger)
+                    );
+                } else if receivers.contains(&ecu.id) {
+                    let _ = writeln!(
+                        inputs,
+                        "              <fx:INPUT-PORT ID=\"{}\"><fx:FRAME-TRIGGERING-REF ID-REF=\"{}\"/><fx:COMPLETE-FRAME/></fx:INPUT-PORT>",
+                        escape(&id(
+                            "Port",
+                            &format!("{ecu_name}_{channel_name}_{}", frame.name)
+                        )),
+                        escape(&trigger)
+                    );
+                }
+            }
+            out.push_str(&format!(
+                "          <fx:CONNECTOR ID=\"{}\" xsi:type=\"flexray:CONNECTOR-TYPE\">\n            <fx:CHANNEL-REF ID-REF=\"{}\"/>\n            <fx:CONTROLLER-REF ID-REF=\"{}\"/>\n",
+                escape(&connector_id),
+                escape(&channel_id),
+                escape(&id("Controller", ecu_name))
+            ));
+            if !inputs.is_empty() {
+                let _ = write!(
+                    out,
+                    "            <fx:INPUTS>\n{}            </fx:INPUTS>\n",
+                    inputs
+                );
+            }
+            if !outputs.is_empty() {
+                let _ = write!(
+                    out,
+                    "            <fx:OUTPUTS>\n{}            </fx:OUTPUTS>\n",
+                    outputs
+                );
+            }
+            let wake_up = *channel == FlexRayChannels::A || cluster.channels == FlexRayChannels::B;
+            let _ = writeln!(
+                out,
+                "            <flexray:WAKE-UP-CHANNEL>{wake_up}</flexray:WAKE-UP-CHANNEL>\n          </fx:CONNECTOR>"
+            );
+        }
+        out.push_str("        </fx:CONNECTORS>\n      </fx:ECU>\n");
+    }
+    out.push_str("    </fx:ECUS>\n");
 
     // PDUS
     out.push_str("    <fx:PDUS>\n");

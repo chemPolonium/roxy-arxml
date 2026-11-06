@@ -288,7 +288,7 @@ impl Default for FlexRayCluster {
             cycle_length_us: flexray_cycle_us(),
             static_slot_count: flexray_static_slots(),
             static_slot_length_us: flexray_static_slot_us(),
-            mini_slot_count: 150,
+            mini_slot_count: 100,
             mini_slot_length_us: flexray_mini_slot_us(),
             symbol_window_us: flexray_symbol_window_us(),
             nit_us: flexray_nit_us(),
@@ -313,7 +313,7 @@ fn flexray_static_slot_us() -> u32 {
     105
 }
 fn flexray_mini_slot_us() -> u32 {
-    10
+    15
 }
 fn flexray_symbol_window_us() -> u32 {
     40

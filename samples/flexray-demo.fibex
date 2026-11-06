@@ -21,8 +21,8 @@
         <fx:MAX-FRAME-LENGTH>254</fx:MAX-FRAME-LENGTH>
         <flexray:COLD-START-ATTEMPTS>2</flexray:COLD-START-ATTEMPTS>
         <flexray:ACTION-POINT-OFFSET>3</flexray:ACTION-POINT-OFFSET>
-        <flexray:DYNAMIC-SLOT-IDLE-PHASE>0</flexray:DYNAMIC-SLOT-IDLE-PHASE>
-        <flexray:MINISLOT>2</flexray:MINISLOT>
+        <flexray:DYNAMIC-SLOT-IDLE-PHASE>1</flexray:DYNAMIC-SLOT-IDLE-PHASE>
+        <flexray:MINISLOT>3</flexray:MINISLOT>
         <flexray:MINISLOT-ACTION-POINT-OFFSET>2</flexray:MINISLOT-ACTION-POINT-OFFSET>
         <flexray:N-I-T>20</flexray:N-I-T>
         <flexray:SAMPLE-CLOCK-PERIOD>0.0125</flexray:SAMPLE-CLOCK-PERIOD>
@@ -43,9 +43,9 @@
         <flexray:MAX-WITHOUT-CLOCK-CORRECTION-FATAL>2</flexray:MAX-WITHOUT-CLOCK-CORRECTION-FATAL>
         <flexray:MAX-WITHOUT-CLOCK-CORRECTION-PASSIVE>2</flexray:MAX-WITHOUT-CLOCK-CORRECTION-PASSIVE>
         <flexray:NETWORK-MANAGEMENT-VECTOR-LENGTH>0</flexray:NETWORK-MANAGEMENT-VECTOR-LENGTH>
-        <flexray:NUMBER-OF-MINISLOTS>150</flexray:NUMBER-OF-MINISLOTS>
+        <flexray:NUMBER-OF-MINISLOTS>100</flexray:NUMBER-OF-MINISLOTS>
         <flexray:NUMBER-OF-STATIC-SLOTS>32</flexray:NUMBER-OF-STATIC-SLOTS>
-        <flexray:OFFSET-CORRECTION-START>9</flexray:OFFSET-CORRECTION-START>
+        <flexray:OFFSET-CORRECTION-START>997</flexray:OFFSET-CORRECTION-START>
         <flexray:PAYLOAD-LENGTH-STATIC>32</flexray:PAYLOAD-LENGTH-STATIC>
         <flexray:SYNC-NODE-MAX>15</flexray:SYNC-NODE-MAX>
         <flexray:CAS-RX-LOW-MAX>87</flexray:CAS-RX-LOW-MAX>
@@ -68,16 +68,6 @@
             </fx:TIMINGS>
             <fx:FRAME-REF ID-REF="Frame_FlexFrame"/>
           </fx:FRAME-TRIGGERING>
-          <fx:FRAME-TRIGGERING ID="Triggering_FlexFrameDynA">
-            <fx:TIMINGS>
-              <fx:ABSOLUTELY-SCHEDULED-TIMING>
-                <fx:SLOT-ID>100</fx:SLOT-ID>
-                <fx:BASE-CYCLE>0</fx:BASE-CYCLE>
-                <fx:CYCLE-REPETITION>1</fx:CYCLE-REPETITION>
-              </fx:ABSOLUTELY-SCHEDULED-TIMING>
-            </fx:TIMINGS>
-            <fx:FRAME-REF ID-REF="Frame_FlexFrameDyn"/>
-          </fx:FRAME-TRIGGERING>
         </fx:FRAME-TRIGGERINGS>
         <flexray:FLEXRAY-CHANNEL-NAME>A</flexray:FLEXRAY-CHANNEL-NAME>
       </fx:CHANNEL>
@@ -98,6 +88,110 @@
         <flexray:FLEXRAY-CHANNEL-NAME>B</flexray:FLEXRAY-CHANNEL-NAME>
       </fx:CHANNEL>
     </fx:CHANNELS>
+    <fx:ECUS>
+      <fx:ECU ID="ECU_FlexSender">
+        <ho:SHORT-NAME>FlexSender</ho:SHORT-NAME>
+        <fx:CONTROLLERS>
+          <fx:CONTROLLER ID="Controller_FlexSender" xsi:type="flexray:CONTROLLER-TYPE">
+            <ho:SHORT-NAME>FlexSender_Controller</ho:SHORT-NAME>
+            <flexray:KEY-SLOT-USAGE><flexray:STARTUP-SYNC>15</flexray:STARTUP-SYNC></flexray:KEY-SLOT-USAGE>
+            <flexray:MAX-DYNAMIC-PAYLOAD-LENGTH>127</flexray:MAX-DYNAMIC-PAYLOAD-LENGTH>
+            <flexray:CLUSTER-DRIFT-DAMPING>2</flexray:CLUSTER-DRIFT-DAMPING>
+            <flexray:DECODING-CORRECTION>48</flexray:DECODING-CORRECTION>
+            <flexray:LISTEN-TIMEOUT>401604</flexray:LISTEN-TIMEOUT>
+            <flexray:MAX-DRIFT>602</flexray:MAX-DRIFT>
+            <flexray:EXTERN-OFFSET-CORRECTION>0</flexray:EXTERN-OFFSET-CORRECTION>
+            <flexray:EXTERN-RATE-CORRECTION>0</flexray:EXTERN-RATE-CORRECTION>
+            <flexray:LATEST-TX>70</flexray:LATEST-TX>
+            <flexray:MICRO-PER-CYCLE>200200</flexray:MICRO-PER-CYCLE>
+            <flexray:OFFSET-CORRECTION-OUT>127</flexray:OFFSET-CORRECTION-OUT>
+            <flexray:RATE-CORRECTION-OUT>602</flexray:RATE-CORRECTION-OUT>
+            <flexray:SAMPLES-PER-MICROTICK>2</flexray:SAMPLES-PER-MICROTICK>
+            <flexray:DELAY-COMPENSATION-A>1</flexray:DELAY-COMPENSATION-A>
+            <flexray:DELAY-COMPENSATION-B>1</flexray:DELAY-COMPENSATION-B>
+            <flexray:WAKE-UP-PATTERN>33</flexray:WAKE-UP-PATTERN>
+            <flexray:ALLOW-HALT-DUE-TO-CLOCK>true</flexray:ALLOW-HALT-DUE-TO-CLOCK>
+            <flexray:ALLOW-PASSIVE-TO-ACTIVE>0</flexray:ALLOW-PASSIVE-TO-ACTIVE>
+            <flexray:ACCEPTED-STARTUP-RANGE>212</flexray:ACCEPTED-STARTUP-RANGE>
+            <flexray:MACRO-INITIAL-OFFSET-A>4</flexray:MACRO-INITIAL-OFFSET-A>
+            <flexray:MACRO-INITIAL-OFFSET-B>4</flexray:MACRO-INITIAL-OFFSET-B>
+            <flexray:MICRO-INITIAL-OFFSET-A>151</flexray:MICRO-INITIAL-OFFSET-A>
+            <flexray:MICRO-INITIAL-OFFSET-B>151</flexray:MICRO-INITIAL-OFFSET-B>
+            <flexray:SINGLE-SLOT-ENABLED>false</flexray:SINGLE-SLOT-ENABLED>
+            <flexray:MICROTICK>0.025</flexray:MICROTICK>
+          </fx:CONTROLLER>
+        </fx:CONTROLLERS>
+        <fx:CONNECTORS>
+          <fx:CONNECTOR ID="Connector_FlexSenderA" xsi:type="flexray:CONNECTOR-TYPE">
+            <fx:CHANNEL-REF ID-REF="Channel_FlexBusA"/>
+            <fx:CONTROLLER-REF ID-REF="Controller_FlexSender"/>
+            <fx:OUTPUTS>
+              <fx:OUTPUT-PORT ID="Port_FlexSenderAFlexFrame"><fx:FRAME-TRIGGERING-REF ID-REF="Triggering_FlexFrameA"/><fx:COMPLETE-FRAME/></fx:OUTPUT-PORT>
+            </fx:OUTPUTS>
+            <flexray:WAKE-UP-CHANNEL>true</flexray:WAKE-UP-CHANNEL>
+          </fx:CONNECTOR>
+          <fx:CONNECTOR ID="Connector_FlexSenderB" xsi:type="flexray:CONNECTOR-TYPE">
+            <fx:CHANNEL-REF ID-REF="Channel_FlexBusB"/>
+            <fx:CONTROLLER-REF ID-REF="Controller_FlexSender"/>
+            <fx:OUTPUTS>
+              <fx:OUTPUT-PORT ID="Port_FlexSenderBFlexFrame"><fx:FRAME-TRIGGERING-REF ID-REF="Triggering_FlexFrameB"/><fx:COMPLETE-FRAME/></fx:OUTPUT-PORT>
+            </fx:OUTPUTS>
+            <flexray:WAKE-UP-CHANNEL>false</flexray:WAKE-UP-CHANNEL>
+          </fx:CONNECTOR>
+        </fx:CONNECTORS>
+      </fx:ECU>
+      <fx:ECU ID="ECU_FlexReceiver">
+        <ho:SHORT-NAME>FlexReceiver</ho:SHORT-NAME>
+        <fx:CONTROLLERS>
+          <fx:CONTROLLER ID="Controller_FlexReceiver" xsi:type="flexray:CONTROLLER-TYPE">
+            <ho:SHORT-NAME>FlexReceiver_Controller</ho:SHORT-NAME>
+            <flexray:KEY-SLOT-USAGE><flexray:STARTUP-SYNC>16</flexray:STARTUP-SYNC></flexray:KEY-SLOT-USAGE>
+            <flexray:MAX-DYNAMIC-PAYLOAD-LENGTH>127</flexray:MAX-DYNAMIC-PAYLOAD-LENGTH>
+            <flexray:CLUSTER-DRIFT-DAMPING>2</flexray:CLUSTER-DRIFT-DAMPING>
+            <flexray:DECODING-CORRECTION>48</flexray:DECODING-CORRECTION>
+            <flexray:LISTEN-TIMEOUT>401604</flexray:LISTEN-TIMEOUT>
+            <flexray:MAX-DRIFT>602</flexray:MAX-DRIFT>
+            <flexray:EXTERN-OFFSET-CORRECTION>0</flexray:EXTERN-OFFSET-CORRECTION>
+            <flexray:EXTERN-RATE-CORRECTION>0</flexray:EXTERN-RATE-CORRECTION>
+            <flexray:LATEST-TX>70</flexray:LATEST-TX>
+            <flexray:MICRO-PER-CYCLE>200200</flexray:MICRO-PER-CYCLE>
+            <flexray:OFFSET-CORRECTION-OUT>127</flexray:OFFSET-CORRECTION-OUT>
+            <flexray:RATE-CORRECTION-OUT>602</flexray:RATE-CORRECTION-OUT>
+            <flexray:SAMPLES-PER-MICROTICK>2</flexray:SAMPLES-PER-MICROTICK>
+            <flexray:DELAY-COMPENSATION-A>1</flexray:DELAY-COMPENSATION-A>
+            <flexray:DELAY-COMPENSATION-B>1</flexray:DELAY-COMPENSATION-B>
+            <flexray:WAKE-UP-PATTERN>33</flexray:WAKE-UP-PATTERN>
+            <flexray:ALLOW-HALT-DUE-TO-CLOCK>true</flexray:ALLOW-HALT-DUE-TO-CLOCK>
+            <flexray:ALLOW-PASSIVE-TO-ACTIVE>0</flexray:ALLOW-PASSIVE-TO-ACTIVE>
+            <flexray:ACCEPTED-STARTUP-RANGE>212</flexray:ACCEPTED-STARTUP-RANGE>
+            <flexray:MACRO-INITIAL-OFFSET-A>4</flexray:MACRO-INITIAL-OFFSET-A>
+            <flexray:MACRO-INITIAL-OFFSET-B>4</flexray:MACRO-INITIAL-OFFSET-B>
+            <flexray:MICRO-INITIAL-OFFSET-A>151</flexray:MICRO-INITIAL-OFFSET-A>
+            <flexray:MICRO-INITIAL-OFFSET-B>151</flexray:MICRO-INITIAL-OFFSET-B>
+            <flexray:SINGLE-SLOT-ENABLED>false</flexray:SINGLE-SLOT-ENABLED>
+            <flexray:MICROTICK>0.025</flexray:MICROTICK>
+          </fx:CONTROLLER>
+        </fx:CONTROLLERS>
+        <fx:CONNECTORS>
+          <fx:CONNECTOR ID="Connector_FlexReceiverA" xsi:type="flexray:CONNECTOR-TYPE">
+            <fx:CHANNEL-REF ID-REF="Channel_FlexBusA"/>
+            <fx:CONTROLLER-REF ID-REF="Controller_FlexReceiver"/>
+            <fx:INPUTS>
+              <fx:INPUT-PORT ID="Port_FlexReceiverAFlexFrame"><fx:FRAME-TRIGGERING-REF ID-REF="Triggering_FlexFrameA"/><fx:COMPLETE-FRAME/></fx:INPUT-PORT>
+            </fx:INPUTS>
+            <flexray:WAKE-UP-CHANNEL>true</flexray:WAKE-UP-CHANNEL>
+          </fx:CONNECTOR>
+          <fx:CONNECTOR ID="Connector_FlexReceiverB" xsi:type="flexray:CONNECTOR-TYPE">
+            <fx:CHANNEL-REF ID-REF="Channel_FlexBusB"/>
+            <fx:CONTROLLER-REF ID-REF="Controller_FlexReceiver"/>
+            <fx:INPUTS>
+              <fx:INPUT-PORT ID="Port_FlexReceiverBFlexFrame"><fx:FRAME-TRIGGERING-REF ID-REF="Triggering_FlexFrameB"/><fx:COMPLETE-FRAME/></fx:INPUT-PORT>
+            </fx:INPUTS>
+            <flexray:WAKE-UP-CHANNEL>false</flexray:WAKE-UP-CHANNEL>
+          </fx:CONNECTOR>
+        </fx:CONNECTORS>
+      </fx:ECU>
+    </fx:ECUS>
     <fx:PDUS>
       <fx:PDU ID="Pdu_FlexPdu">
         <ho:SHORT-NAME>FlexPdu</ho:SHORT-NAME>
@@ -108,30 +202,6 @@
             <fx:BIT-POSITION>0</fx:BIT-POSITION>
             <fx:IS-HIGH-LOW-BYTE-ORDER>true</fx:IS-HIGH-LOW-BYTE-ORDER>
             <fx:SIGNAL-REF ID-REF="Signal_FlexSignal"/>
-          </fx:SIGNAL-INSTANCE>
-        </fx:SIGNAL-INSTANCES>
-      </fx:PDU>
-      <fx:PDU ID="Pdu_FlexPdu2">
-        <ho:SHORT-NAME>FlexPdu2</ho:SHORT-NAME>
-        <fx:BYTE-LENGTH>16</fx:BYTE-LENGTH>
-        <fx:PDU-TYPE>APPLICATION</fx:PDU-TYPE>
-        <fx:SIGNAL-INSTANCES>
-          <fx:SIGNAL-INSTANCE ID="SignalInstance_FlexPdu20">
-            <fx:BIT-POSITION>0</fx:BIT-POSITION>
-            <fx:IS-HIGH-LOW-BYTE-ORDER>true</fx:IS-HIGH-LOW-BYTE-ORDER>
-            <fx:SIGNAL-REF ID-REF="Signal_FlexSignal2"/>
-          </fx:SIGNAL-INSTANCE>
-        </fx:SIGNAL-INSTANCES>
-      </fx:PDU>
-      <fx:PDU ID="Pdu_FlexPduDyn">
-        <ho:SHORT-NAME>FlexPduDyn</ho:SHORT-NAME>
-        <fx:BYTE-LENGTH>32</fx:BYTE-LENGTH>
-        <fx:PDU-TYPE>APPLICATION</fx:PDU-TYPE>
-        <fx:SIGNAL-INSTANCES>
-          <fx:SIGNAL-INSTANCE ID="SignalInstance_FlexPduDyn0">
-            <fx:BIT-POSITION>0</fx:BIT-POSITION>
-            <fx:IS-HIGH-LOW-BYTE-ORDER>true</fx:IS-HIGH-LOW-BYTE-ORDER>
-            <fx:SIGNAL-REF ID-REF="Signal_FlexSignalDyn"/>
           </fx:SIGNAL-INSTANCE>
         </fx:SIGNAL-INSTANCES>
       </fx:PDU>
@@ -147,23 +217,6 @@
             <fx:BIT-POSITION>0</fx:BIT-POSITION>
             <fx:IS-HIGH-LOW-BYTE-ORDER>false</fx:IS-HIGH-LOW-BYTE-ORDER>
           </fx:PDU-INSTANCE>
-          <fx:PDU-INSTANCE ID="PduInstance_FlexFrame1">
-            <fx:PDU-REF ID-REF="Pdu_FlexPdu2"/>
-            <fx:BIT-POSITION>128</fx:BIT-POSITION>
-            <fx:IS-HIGH-LOW-BYTE-ORDER>false</fx:IS-HIGH-LOW-BYTE-ORDER>
-          </fx:PDU-INSTANCE>
-        </fx:PDU-INSTANCES>
-      </fx:FRAME>
-      <fx:FRAME ID="Frame_FlexFrameDyn">
-        <ho:SHORT-NAME>FlexFrameDyn</ho:SHORT-NAME>
-        <fx:BYTE-LENGTH>32</fx:BYTE-LENGTH>
-        <fx:FRAME-TYPE>APPLICATION</fx:FRAME-TYPE>
-        <fx:PDU-INSTANCES>
-          <fx:PDU-INSTANCE ID="PduInstance_FlexFrameDyn0">
-            <fx:PDU-REF ID-REF="Pdu_FlexPduDyn"/>
-            <fx:BIT-POSITION>0</fx:BIT-POSITION>
-            <fx:IS-HIGH-LOW-BYTE-ORDER>false</fx:IS-HIGH-LOW-BYTE-ORDER>
-          </fx:PDU-INSTANCE>
         </fx:PDU-INSTANCES>
       </fx:FRAME>
     </fx:FRAMES>
@@ -171,14 +224,6 @@
       <fx:SIGNAL ID="Signal_FlexSignal">
         <ho:SHORT-NAME>FlexSignal</ho:SHORT-NAME>
         <fx:CODING-REF ID-REF="Coding_FlexPduFlexSignal"/>
-      </fx:SIGNAL>
-      <fx:SIGNAL ID="Signal_FlexSignal2">
-        <ho:SHORT-NAME>FlexSignal2</ho:SHORT-NAME>
-        <fx:CODING-REF ID-REF="Coding_FlexPdu2FlexSignal2"/>
-      </fx:SIGNAL>
-      <fx:SIGNAL ID="Signal_FlexSignalDyn">
-        <ho:SHORT-NAME>FlexSignalDyn</ho:SHORT-NAME>
-        <fx:CODING-REF ID-REF="Coding_FlexPduDynFlexSignalDyn"/>
       </fx:SIGNAL>
     </fx:SIGNALS>
   </fx:ELEMENTS>
@@ -192,60 +237,6 @@
         <ho:COMPU-METHODS>
           <ho:COMPU-METHOD>
             <ho:SHORT-NAME>Coding_FlexPduFlexSignal_Linear</ho:SHORT-NAME>
-            <ho:CATEGORY>LINEAR</ho:CATEGORY>
-            <ho:COMPU-INTERNAL-TO-PHYS>
-              <ho:COMPU-SCALES>
-                <ho:COMPU-SCALE>
-                  <ho:COMPU-RATIONAL-COEFFS>
-                    <ho:COMPU-NUMERATOR>
-                      <ho:V>0</ho:V>
-                      <ho:V>1</ho:V>
-                    </ho:COMPU-NUMERATOR>
-                    <ho:COMPU-DENOMINATOR>
-                      <ho:V>1</ho:V>
-                    </ho:COMPU-DENOMINATOR>
-                  </ho:COMPU-RATIONAL-COEFFS>
-                </ho:COMPU-SCALE>
-              </ho:COMPU-SCALES>
-            </ho:COMPU-INTERNAL-TO-PHYS>
-          </ho:COMPU-METHOD>
-        </ho:COMPU-METHODS>
-      </fx:CODING>
-      <fx:CODING ID="Coding_FlexPdu2FlexSignal2">
-        <ho:SHORT-NAME>FlexSignal2_Coding</ho:SHORT-NAME>
-        <ho:CODED-TYPE ho:BASE-DATA-TYPE="A_UINT16" CATEGORY="STANDARD-LENGTH-TYPE">
-          <ho:BIT-LENGTH>16</ho:BIT-LENGTH>
-        </ho:CODED-TYPE>
-        <ho:COMPU-METHODS>
-          <ho:COMPU-METHOD>
-            <ho:SHORT-NAME>Coding_FlexPdu2FlexSignal2_Linear</ho:SHORT-NAME>
-            <ho:CATEGORY>LINEAR</ho:CATEGORY>
-            <ho:COMPU-INTERNAL-TO-PHYS>
-              <ho:COMPU-SCALES>
-                <ho:COMPU-SCALE>
-                  <ho:COMPU-RATIONAL-COEFFS>
-                    <ho:COMPU-NUMERATOR>
-                      <ho:V>0</ho:V>
-                      <ho:V>1</ho:V>
-                    </ho:COMPU-NUMERATOR>
-                    <ho:COMPU-DENOMINATOR>
-                      <ho:V>1</ho:V>
-                    </ho:COMPU-DENOMINATOR>
-                  </ho:COMPU-RATIONAL-COEFFS>
-                </ho:COMPU-SCALE>
-              </ho:COMPU-SCALES>
-            </ho:COMPU-INTERNAL-TO-PHYS>
-          </ho:COMPU-METHOD>
-        </ho:COMPU-METHODS>
-      </fx:CODING>
-      <fx:CODING ID="Coding_FlexPduDynFlexSignalDyn">
-        <ho:SHORT-NAME>FlexSignalDyn_Coding</ho:SHORT-NAME>
-        <ho:CODED-TYPE ho:BASE-DATA-TYPE="A_UINT16" CATEGORY="STANDARD-LENGTH-TYPE">
-          <ho:BIT-LENGTH>16</ho:BIT-LENGTH>
-        </ho:CODED-TYPE>
-        <ho:COMPU-METHODS>
-          <ho:COMPU-METHOD>
-            <ho:SHORT-NAME>Coding_FlexPduDynFlexSignalDyn_Linear</ho:SHORT-NAME>
             <ho:CATEGORY>LINEAR</ho:CATEGORY>
             <ho:COMPU-INTERNAL-TO-PHYS>
               <ho:COMPU-SCALES>

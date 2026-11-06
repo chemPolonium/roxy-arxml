@@ -6,10 +6,13 @@
       <SHORT-NAME>ECU</SHORT-NAME>
       <ELEMENTS>
         <ECU-INSTANCE>
-          <SHORT-NAME>FlexEcu</SHORT-NAME>
+          <SHORT-NAME>FlexSender</SHORT-NAME>
+          <ASSOCIATED-COM-I-PDU-GROUP-REFS>
+            <ASSOCIATED-COM-I-PDU-GROUP-REF DEST="I-SIGNAL-I-PDU-GROUP">/Matrix/PduGroups/FlexSenderTx</ASSOCIATED-COM-I-PDU-GROUP-REF>
+          </ASSOCIATED-COM-I-PDU-GROUP-REFS>
           <COMM-CONTROLLERS>
             <FLEXRAY-COMMUNICATION-CONTROLLER>
-              <SHORT-NAME>FlexEcuFlexRayController</SHORT-NAME>
+              <SHORT-NAME>FlexSenderFlexRayController</SHORT-NAME>
               <FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>
                 <FLEXRAY-COMMUNICATION-CONTROLLER-CONDITIONAL/>
               </FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>
@@ -17,8 +20,28 @@
           </COMM-CONTROLLERS>
           <CONNECTORS>
             <FLEXRAY-COMMUNICATION-CONNECTOR>
-              <SHORT-NAME>FlexEcuFlexRayConnector</SHORT-NAME>
-              <COMM-CONTROLLER-REF DEST="FLEXRAY-COMMUNICATION-CONTROLLER">/ECU/FlexEcu/FlexEcuFlexRayController</COMM-CONTROLLER-REF>
+              <SHORT-NAME>FlexSenderFlexRayConnector</SHORT-NAME>
+              <COMM-CONTROLLER-REF DEST="FLEXRAY-COMMUNICATION-CONTROLLER">/ECU/FlexSender/FlexSenderFlexRayController</COMM-CONTROLLER-REF>
+            </FLEXRAY-COMMUNICATION-CONNECTOR>
+          </CONNECTORS>
+        </ECU-INSTANCE>
+        <ECU-INSTANCE>
+          <SHORT-NAME>FlexReceiver</SHORT-NAME>
+          <ASSOCIATED-COM-I-PDU-GROUP-REFS>
+            <ASSOCIATED-COM-I-PDU-GROUP-REF DEST="I-SIGNAL-I-PDU-GROUP">/Matrix/PduGroups/FlexReceiverRx</ASSOCIATED-COM-I-PDU-GROUP-REF>
+          </ASSOCIATED-COM-I-PDU-GROUP-REFS>
+          <COMM-CONTROLLERS>
+            <FLEXRAY-COMMUNICATION-CONTROLLER>
+              <SHORT-NAME>FlexReceiverFlexRayController</SHORT-NAME>
+              <FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>
+                <FLEXRAY-COMMUNICATION-CONTROLLER-CONDITIONAL/>
+              </FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>
+            </FLEXRAY-COMMUNICATION-CONTROLLER>
+          </COMM-CONTROLLERS>
+          <CONNECTORS>
+            <FLEXRAY-COMMUNICATION-CONNECTOR>
+              <SHORT-NAME>FlexReceiverFlexRayConnector</SHORT-NAME>
+              <COMM-CONTROLLER-REF DEST="FLEXRAY-COMMUNICATION-CONTROLLER">/ECU/FlexReceiver/FlexReceiverFlexRayController</COMM-CONTROLLER-REF>
             </FLEXRAY-COMMUNICATION-CONNECTOR>
           </CONNECTORS>
         </ECU-INSTANCE>
@@ -54,7 +77,10 @@
                       <CHANNEL-NAME>A</CHANNEL-NAME>
                       <COMM-CONNECTORS>
                         <COMMUNICATION-CONNECTOR-REF-CONDITIONAL>
-                          <COMMUNICATION-CONNECTOR-REF DEST="FLEXRAY-COMMUNICATION-CONNECTOR">/ECU/FlexEcu/FlexEcuFlexRayConnector</COMMUNICATION-CONNECTOR-REF>
+                          <COMMUNICATION-CONNECTOR-REF DEST="FLEXRAY-COMMUNICATION-CONNECTOR">/ECU/FlexSender/FlexSenderFlexRayConnector</COMMUNICATION-CONNECTOR-REF>
+                        </COMMUNICATION-CONNECTOR-REF-CONDITIONAL>
+                        <COMMUNICATION-CONNECTOR-REF-CONDITIONAL>
+                          <COMMUNICATION-CONNECTOR-REF DEST="FLEXRAY-COMMUNICATION-CONNECTOR">/ECU/FlexReceiver/FlexReceiverFlexRayConnector</COMMUNICATION-CONNECTOR-REF>
                         </COMMUNICATION-CONNECTOR-REF-CONDITIONAL>
                       </COMM-CONNECTORS>
                       <FRAME-TRIGGERINGS>
@@ -74,23 +100,6 @@
                           </ABSOLUTELY-SCHEDULED-TIMINGS>
                           <PAYLOAD-PREAMBLE-INDICATOR>false</PAYLOAD-PREAMBLE-INDICATOR>
                         </FLEXRAY-FRAME-TRIGGERING>
-                        <FLEXRAY-FRAME-TRIGGERING>
-                          <SHORT-NAME>FlexFrameDynTriggering</SHORT-NAME>
-                          <FRAME-REF DEST="FLEXRAY-FRAME">/Matrix/Frames/FlexFrameDyn</FRAME-REF>
-                          <ABSOLUTELY-SCHEDULED-TIMINGS>
-                            <FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>
-                              <COMMUNICATION-CYCLE>
-                                <CYCLE-REPETITION>
-                                  <BASE-CYCLE>0</BASE-CYCLE>
-                                  <CYCLE-REPETITION>1</CYCLE-REPETITION>
-                                </CYCLE-REPETITION>
-                              </COMMUNICATION-CYCLE>
-                              <SLOT-ID>100</SLOT-ID>
-                            </FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>
-                          </ABSOLUTELY-SCHEDULED-TIMINGS>
-                          <MESSAGE-ID>7</MESSAGE-ID>
-                          <PAYLOAD-PREAMBLE-INDICATOR>false</PAYLOAD-PREAMBLE-INDICATOR>
-                        </FLEXRAY-FRAME-TRIGGERING>
                       </FRAME-TRIGGERINGS>
                     </FLEXRAY-PHYSICAL-CHANNEL>
                     <FLEXRAY-PHYSICAL-CHANNEL>
@@ -98,7 +107,10 @@
                       <CHANNEL-NAME>B</CHANNEL-NAME>
                       <COMM-CONNECTORS>
                         <COMMUNICATION-CONNECTOR-REF-CONDITIONAL>
-                          <COMMUNICATION-CONNECTOR-REF DEST="FLEXRAY-COMMUNICATION-CONNECTOR">/ECU/FlexEcu/FlexEcuFlexRayConnector</COMMUNICATION-CONNECTOR-REF>
+                          <COMMUNICATION-CONNECTOR-REF DEST="FLEXRAY-COMMUNICATION-CONNECTOR">/ECU/FlexSender/FlexSenderFlexRayConnector</COMMUNICATION-CONNECTOR-REF>
+                        </COMMUNICATION-CONNECTOR-REF-CONDITIONAL>
+                        <COMMUNICATION-CONNECTOR-REF-CONDITIONAL>
+                          <COMMUNICATION-CONNECTOR-REF DEST="FLEXRAY-COMMUNICATION-CONNECTOR">/ECU/FlexReceiver/FlexReceiverFlexRayConnector</COMMUNICATION-CONNECTOR-REF>
                         </COMMUNICATION-CONNECTOR-REF-CONDITIONAL>
                       </COMM-CONNECTORS>
                       <FRAME-TRIGGERINGS>
@@ -124,9 +136,9 @@
                   <COLD-START-ATTEMPTS>2</COLD-START-ATTEMPTS>
                   <CYCLE>0.005</CYCLE>
                   <CYCLE-COUNT-MAX>63</CYCLE-COUNT-MAX>
-                  <MINISLOT-DURATION>0.00001</MINISLOT-DURATION>
+                  <MINISLOT-DURATION>0.000015</MINISLOT-DURATION>
                   <NETWORK-IDLE-TIME>0.0001</NETWORK-IDLE-TIME>
-                  <NUMBER-OF-MINISLOTS>150</NUMBER-OF-MINISLOTS>
+                  <NUMBER-OF-MINISLOTS>100</NUMBER-OF-MINISLOTS>
                   <NUMBER-OF-STATIC-SLOTS>32</NUMBER-OF-STATIC-SLOTS>
                   <PAYLOAD-LENGTH-STATIC>32</PAYLOAD-LENGTH-STATIC>
                   <STATIC-SLOT-DURATION>0.000105</STATIC-SLOT-DURATION>
@@ -149,26 +161,31 @@
                   <PDU-REF DEST="I-SIGNAL-I-PDU">/Matrix/Pdus/FlexPdu</PDU-REF>
                   <START-POSITION>0</START-POSITION>
                 </PDU-TO-FRAME-MAPPING>
-                <PDU-TO-FRAME-MAPPING>
-                  <SHORT-NAME>FlexPdu2</SHORT-NAME>
-                  <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
-                  <PDU-REF DEST="I-SIGNAL-I-PDU">/Matrix/Pdus/FlexPdu2</PDU-REF>
-                  <START-POSITION>128</START-POSITION>
-                </PDU-TO-FRAME-MAPPING>
               </PDU-TO-FRAME-MAPPINGS>
             </FLEXRAY-FRAME>
-            <FLEXRAY-FRAME>
-              <SHORT-NAME>FlexFrameDyn</SHORT-NAME>
-              <FRAME-LENGTH>32</FRAME-LENGTH>
-              <PDU-TO-FRAME-MAPPINGS>
-                <PDU-TO-FRAME-MAPPING>
-                  <SHORT-NAME>FlexPduDyn</SHORT-NAME>
-                  <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
-                  <PDU-REF DEST="I-SIGNAL-I-PDU">/Matrix/Pdus/FlexPduDyn</PDU-REF>
-                  <START-POSITION>0</START-POSITION>
-                </PDU-TO-FRAME-MAPPING>
-              </PDU-TO-FRAME-MAPPINGS>
-            </FLEXRAY-FRAME>
+          </ELEMENTS>
+        </AR-PACKAGE>
+        <AR-PACKAGE>
+          <SHORT-NAME>PduGroups</SHORT-NAME>
+          <ELEMENTS>
+            <I-SIGNAL-I-PDU-GROUP>
+              <SHORT-NAME>FlexSenderTx</SHORT-NAME>
+              <COMMUNICATION-DIRECTION>OUT</COMMUNICATION-DIRECTION>
+              <I-SIGNAL-I-PDUS>
+                <I-SIGNAL-I-PDU-REF-CONDITIONAL>
+                  <I-SIGNAL-I-PDU-REF DEST="I-SIGNAL-I-PDU">/Matrix/Pdus/FlexPdu</I-SIGNAL-I-PDU-REF>
+                </I-SIGNAL-I-PDU-REF-CONDITIONAL>
+              </I-SIGNAL-I-PDUS>
+            </I-SIGNAL-I-PDU-GROUP>
+            <I-SIGNAL-I-PDU-GROUP>
+              <SHORT-NAME>FlexReceiverRx</SHORT-NAME>
+              <COMMUNICATION-DIRECTION>IN</COMMUNICATION-DIRECTION>
+              <I-SIGNAL-I-PDUS>
+                <I-SIGNAL-I-PDU-REF-CONDITIONAL>
+                  <I-SIGNAL-I-PDU-REF DEST="I-SIGNAL-I-PDU">/Matrix/Pdus/FlexPdu</I-SIGNAL-I-PDU-REF>
+                </I-SIGNAL-I-PDU-REF-CONDITIONAL>
+              </I-SIGNAL-I-PDUS>
+            </I-SIGNAL-I-PDU-GROUP>
           </ELEMENTS>
         </AR-PACKAGE>
         <AR-PACKAGE>
@@ -181,30 +198,6 @@
                 <I-SIGNAL-TO-I-PDU-MAPPING>
                   <SHORT-NAME>FlexSignal</SHORT-NAME>
                   <I-SIGNAL-REF DEST="I-SIGNAL">/Matrix/Signals/FlexPdu/FlexSignal</I-SIGNAL-REF>
-                  <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-FIRST</PACKING-BYTE-ORDER>
-                  <START-POSITION>0</START-POSITION>
-                </I-SIGNAL-TO-I-PDU-MAPPING>
-              </I-SIGNAL-TO-PDU-MAPPINGS>
-            </I-SIGNAL-I-PDU>
-            <I-SIGNAL-I-PDU>
-              <SHORT-NAME>FlexPdu2</SHORT-NAME>
-              <LENGTH>16</LENGTH>
-              <I-SIGNAL-TO-PDU-MAPPINGS>
-                <I-SIGNAL-TO-I-PDU-MAPPING>
-                  <SHORT-NAME>FlexSignal2</SHORT-NAME>
-                  <I-SIGNAL-REF DEST="I-SIGNAL">/Matrix/Signals/FlexPdu2/FlexSignal2</I-SIGNAL-REF>
-                  <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-FIRST</PACKING-BYTE-ORDER>
-                  <START-POSITION>0</START-POSITION>
-                </I-SIGNAL-TO-I-PDU-MAPPING>
-              </I-SIGNAL-TO-PDU-MAPPINGS>
-            </I-SIGNAL-I-PDU>
-            <I-SIGNAL-I-PDU>
-              <SHORT-NAME>FlexPduDyn</SHORT-NAME>
-              <LENGTH>32</LENGTH>
-              <I-SIGNAL-TO-PDU-MAPPINGS>
-                <I-SIGNAL-TO-I-PDU-MAPPING>
-                  <SHORT-NAME>FlexSignalDyn</SHORT-NAME>
-                  <I-SIGNAL-REF DEST="I-SIGNAL">/Matrix/Signals/FlexPduDyn/FlexSignalDyn</I-SIGNAL-REF>
                   <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-FIRST</PACKING-BYTE-ORDER>
                   <START-POSITION>0</START-POSITION>
                 </I-SIGNAL-TO-I-PDU-MAPPING>
@@ -233,42 +226,6 @@
                 </I-SIGNAL>
               </ELEMENTS>
             </AR-PACKAGE>
-            <AR-PACKAGE>
-              <SHORT-NAME>FlexPdu2</SHORT-NAME>
-              <ELEMENTS>
-                <I-SIGNAL>
-                  <SHORT-NAME>FlexSignal2</SHORT-NAME>
-                  <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>
-                  <LENGTH>16</LENGTH>
-                  <NETWORK-REPRESENTATION-PROPS>
-                    <SW-DATA-DEF-PROPS-VARIANTS>
-                      <SW-DATA-DEF-PROPS-CONDITIONAL>
-                        <BASE-TYPE-REF DEST="SW-BASE-TYPE">/Matrix/BaseTypes/uint16</BASE-TYPE-REF>
-                      </SW-DATA-DEF-PROPS-CONDITIONAL>
-                    </SW-DATA-DEF-PROPS-VARIANTS>
-                  </NETWORK-REPRESENTATION-PROPS>
-                  <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Matrix/SystemSignals/FlexPdu2/FlexSignal2</SYSTEM-SIGNAL-REF>
-                </I-SIGNAL>
-              </ELEMENTS>
-            </AR-PACKAGE>
-            <AR-PACKAGE>
-              <SHORT-NAME>FlexPduDyn</SHORT-NAME>
-              <ELEMENTS>
-                <I-SIGNAL>
-                  <SHORT-NAME>FlexSignalDyn</SHORT-NAME>
-                  <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>
-                  <LENGTH>16</LENGTH>
-                  <NETWORK-REPRESENTATION-PROPS>
-                    <SW-DATA-DEF-PROPS-VARIANTS>
-                      <SW-DATA-DEF-PROPS-CONDITIONAL>
-                        <BASE-TYPE-REF DEST="SW-BASE-TYPE">/Matrix/BaseTypes/uint16</BASE-TYPE-REF>
-                      </SW-DATA-DEF-PROPS-CONDITIONAL>
-                    </SW-DATA-DEF-PROPS-VARIANTS>
-                  </NETWORK-REPRESENTATION-PROPS>
-                  <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Matrix/SystemSignals/FlexPduDyn/FlexSignalDyn</SYSTEM-SIGNAL-REF>
-                </I-SIGNAL>
-              </ELEMENTS>
-            </AR-PACKAGE>
           </AR-PACKAGES>
         </AR-PACKAGE>
         <AR-PACKAGE>
@@ -279,22 +236,6 @@
               <ELEMENTS>
                 <SYSTEM-SIGNAL>
                   <SHORT-NAME>FlexSignal</SHORT-NAME>
-                </SYSTEM-SIGNAL>
-              </ELEMENTS>
-            </AR-PACKAGE>
-            <AR-PACKAGE>
-              <SHORT-NAME>FlexPdu2</SHORT-NAME>
-              <ELEMENTS>
-                <SYSTEM-SIGNAL>
-                  <SHORT-NAME>FlexSignal2</SHORT-NAME>
-                </SYSTEM-SIGNAL>
-              </ELEMENTS>
-            </AR-PACKAGE>
-            <AR-PACKAGE>
-              <SHORT-NAME>FlexPduDyn</SHORT-NAME>
-              <ELEMENTS>
-                <SYSTEM-SIGNAL>
-                  <SHORT-NAME>FlexSignalDyn</SHORT-NAME>
                 </SYSTEM-SIGNAL>
               </ELEMENTS>
             </AR-PACKAGE>
@@ -309,15 +250,13 @@
           <SHORT-NAME>System</SHORT-NAME>
           <FIBEX-ELEMENTS>
             <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="CAN-CLUSTER">/Cluster/FlexBus</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
-            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="ECU-INSTANCE">/ECU/FlexEcu</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
+            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="ECU-INSTANCE">/ECU/FlexSender</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
+            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="ECU-INSTANCE">/ECU/FlexReceiver</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
             <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="CAN-FRAME">/Matrix/Frames/FlexFrame</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
-            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="CAN-FRAME">/Matrix/Frames/FlexFrameDyn</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
             <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="I-SIGNAL-I-PDU">/Matrix/Pdus/FlexPdu</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
-            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="I-SIGNAL-I-PDU">/Matrix/Pdus/FlexPdu2</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
-            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="I-SIGNAL-I-PDU">/Matrix/Pdus/FlexPduDyn</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
             <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Matrix/Signals/FlexPdu/FlexSignal</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
-            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Matrix/Signals/FlexPdu2/FlexSignal2</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
-            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Matrix/Signals/FlexPduDyn/FlexSignalDyn</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
+            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="I-SIGNAL-I-PDU-GROUP">/Matrix/PduGroups/FlexSenderTx</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
+            <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST="I-SIGNAL-I-PDU-GROUP">/Matrix/PduGroups/FlexReceiverRx</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>
           </FIBEX-ELEMENTS>
         </SYSTEM>
       </ELEMENTS>
