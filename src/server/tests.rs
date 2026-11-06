@@ -2627,6 +2627,26 @@ async fn the_schema_release_can_be_switched_for_matrix_and_interface_exports() {
         &app,
         Method::POST,
         "/api/schema",
+        json!({ "schema": "r4-3-1" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    assert_eq!(state["schema"], "r4-3-1");
+    let (status, matrix) = call(&app, Method::POST, "/api/matrix/save", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{matrix}");
+    assert!(
+        matrix["content"]
+            .as_str()
+            .expect("matrix ARXML")
+            .contains("AUTOSAR_00044.xsd"),
+        "{}",
+        matrix["content"]
+    );
+
+    let (status, state) = call(
+        &app,
+        Method::POST,
+        "/api/schema",
         json!({ "schema": "r21-11" }),
     )
     .await;

@@ -17,7 +17,7 @@ export type Severity = "Error" | "Warning" | "Info";
 export type GenStatus = "Generated" | "Modified" | "Conflict" | "Orphaned";
 export type Issue = "Ok" | "Warning" | "Error";
 export type Stage = "Empty" | "Imported" | "Generated" | "Validated" | "Exported";
-export type SchemaVersion = "r21-11" | "r23-11";
+export type SchemaVersion = "r21-11" | "r23-11" | "r4-3-1";
 export type ByteOrder = "MostSignificantFirst" | "LeastSignificantFirst";
 export type TypeCategory = "Implementation" | "Application" | "Candidate";
 

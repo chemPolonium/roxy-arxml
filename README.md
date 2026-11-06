@@ -103,7 +103,7 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
    `Needs Review`，可一次性 `Confirm N data types`。
 6. `Validate`，在 Problems 面板处理 Error/Warning。
 7. `Export Preview` 检查将写出的对象、排除原因、每个 ECU 的端口映射和相对基线的变化；可选择
-   导出 schema（R21-11 / R23-11），也可上传 System Composer 使用的 interface ARXML 做 drift
+   导出 schema（R21-11 / R23-11 / AUTOSAR 4.3.1），也可上传 System Composer 使用的 interface ARXML 做 drift
    对比，然后 `Export ARXML` 下载文件。
 8. `Overview → CAN / DBC export` 或 `Save Matrix`：前者把一个 CAN/CAN FD 网络写成 DBC，
    后者把当前通信矩阵写成新的 ARXML；都不会覆盖源文件。
@@ -609,9 +609,10 @@ sender/receiver 名称，但 Communication Matrix 和 Edit Frame 的 ECU 列表�
 `COMM-CONNECTORS` 解析；缺少它时表里能看到名字，ECU 下拉框和矩阵却是空的。Frame triggering
 还会写 `PDU-TRIGGERINGS/PDU-TRIGGERING-REF` 指向通道内的 PDU 触发；Vector 的
 PDU-Frame-Mapping 表按这个引用列出帧内 PDU，只有 `CAN-FRAME/PDU-TO-FRAME-MAPPINGS` 时该表
-仍为空。文件头默认声明 `AUTOSAR_00050.xsd`（AUTOSAR R21-11），这是旧版 Vector 明确支持的
-常用版本；Export Preview 的 `Schema` 可切换到 `AUTOSAR_00052.xsd`（R23-11）。同一份内容在
-两个 schema 下都通过 MATLAB R2025b 的 XSD 校验。
+仍为空。文件头默认声明 `AUTOSAR_00050.xsd`（AUTOSAR R21-11）；Export Preview 的 `Schema`
+还可切换 `AUTOSAR_00052.xsd`（R23-11）和 `AUTOSAR_00044.xsd`（AUTOSAR 4.3.1）。
+`00050/00052` 已通过 MATLAB R2025b XSD；`00044` 目前用于对齐 CANoe 12，FlexRay cluster
+按 AUTOSAR Explorer 模板写出，但完整文件在 CANoe 的导入验证仍未通过。
 顶层还写 `SYSTEM/FIBEX-ELEMENTS`，列出本文件写出的 cluster、ECU、frame、PDU、
 I-SIGNAL、I-SIGNAL-GROUP 和 PDU 组，旧 Vector 用它作为可编辑对象集合；I-SIGNAL 写
 `DATA-TYPE-POLICY>OVERRIDE`，声明基类型和计算方法来自本地的
@@ -680,7 +681,8 @@ PDU 有自己的起始位和字节序；静态帧的 payload 长度必须等于�
 
 - `FLEXRAY-CLUSTER`、`FLEXRAY-PHYSICAL-CHANNEL`（A/B）、`FLEXRAY-FRAME`、带 slot/base cycle/
   repetition 的 `FLEXRAY-FRAME-TRIGGERING`，以及 `PDU-TO-FRAME-MAPPINGS`；
-- 文件头按 Export Preview 的 Schema 选择写 `AUTOSAR_00050.xsd` 或 `AUTOSAR_00052.xsd`；
+- 文件头按 Export Preview 的 Schema 选择写 `AUTOSAR_00050.xsd`、`AUTOSAR_00052.xsd` 或
+  `AUTOSAR_00044.xsd`（4.3.1）；
 - 同一份 FlexRay 矩阵已用 MATLAB R2025b 的 `arxml.importer` 通过 XSD 校验；
 - FIBEX 已用 Vector FIBEX Explorer 的 `FbxConsistencyChecker` 检查：在含 2 个 ECU、
   controller、connector 和 frame input/output port 的矩阵上为 **0 errors / 0 warnings**；
@@ -702,7 +704,7 @@ FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`�
   的 Frames 列表为空；CANoe/AUTOSAR Explorer 读 ARXML 信号尚未通过；
 - 已用 AUTOSAR Explorer 新建并验证了一个 **AUTOSAR 4.3.1 / `AUTOSAR_00044.xsd`**
   的 FlexRay ARXML（`samples/autosar-explorer-template.arxml`）；CANoe 可以导入它。
-  当前工具只输出 `AUTOSAR_00050/00052`，需要增加 4.3.1 输出模式才能对齐 CANoe；
+  工具已增加 4.3.1 选项和 FlexRay cluster 分支，但完整 matrix ARXML 在 CANoe 中仍未通过；
 - FIBEX 的 controller 参数目前使用一组簇级默认值，尚未按每个 ECU 的实际配置展开；
 - ARXML 的 FlexRay controller 时序属性仍是空默认值，尚未按簇参数展开；
 - 不支持导入 FlexRay ARXML/FIBEX；
@@ -735,7 +737,7 @@ FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`�
 | POST | `/api/redo` | 重做被撤销的编辑 |
 | POST | `/api/project/save` | 把当前工程序列化为 `.roxyproj` 下载内容 |
 | POST | `/api/project/open` | 用上传的 `.roxyproj` 替换当前工程并清空撤销历史 |
-| POST | `/api/schema` | 切换 matrix/interface ARXML 的 AUTOSAR schema（`r21-11` / `r23-11`） |
+| POST | `/api/schema` | 切换 matrix/interface ARXML 的 AUTOSAR schema（`r21-11` / `r23-11` / `r4-3-1`） |
 | POST | `/api/sample` | 载入内置示例矩阵 |
 | POST | `/api/import` | 上传文件（JSON 中为 Base64 字节） |
 | POST | `/api/import/add` | 追加 ARXML 文件并合并进当前矩阵 |

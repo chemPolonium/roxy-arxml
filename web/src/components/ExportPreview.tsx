@@ -75,6 +75,7 @@ export function ExportPreview({
             >
               <option value="r21-11">R21-11 (00050)</option>
               <option value="r23-11">R23-11 (00052)</option>
+              <option value="r4-3-1">AUTOSAR 4.3.1 (00044)</option>
             </select>
           </label>
           <button

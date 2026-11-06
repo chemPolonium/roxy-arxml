@@ -76,6 +76,9 @@ pub enum SchemaVersion {
     /// `AUTOSAR_00052.xsd`, R23-11.
     #[serde(rename = "r23-11")]
     R23_11,
+    /// `AUTOSAR_00044.xsd`, AUTOSAR 4.3.1. Accepted by Vector CANoe 12.
+    #[serde(rename = "r4-3-1")]
+    R4_3_1,
 }
 
 impl SchemaVersion {
@@ -83,6 +86,7 @@ impl SchemaVersion {
         match self {
             Self::R21_11 => "AUTOSAR_00050.xsd",
             Self::R23_11 => "AUTOSAR_00052.xsd",
+            Self::R4_3_1 => "AUTOSAR_00044.xsd",
         }
     }
 
@@ -90,6 +94,7 @@ impl SchemaVersion {
         match self {
             Self::R21_11 => "R21-11",
             Self::R23_11 => "R23-11",
+            Self::R4_3_1 => "R4.3.1",
         }
     }
 }

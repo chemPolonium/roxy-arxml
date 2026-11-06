@@ -72,8 +72,10 @@ SafetyController=4、CameraSensor=5；网络 id：CanPt=0、CanBd=1、CanFd=2、
 ## 5. 预期诊断与已知限制
 
 - matrix ARXML 文件头默认声明 `AUTOSAR_00050.xsd`（AUTOSAR R21-11）；Export Preview 的
-  `Schema` 可切换到 `AUTOSAR_00052.xsd`（R23-11）。两者都通过 MATLAB R2025b 的 XSD 校验；
-  DaVinci 若要求其他模式版本，再扩展 G4 的 schema 选项。
+  `Schema` 还可切换 `AUTOSAR_00052.xsd`（R23-11）和 `AUTOSAR_00044.xsd`（AUTOSAR 4.3.1）。
+  前两者通过 MATLAB R2025b 的 XSD 校验；4.3.1 的 FlexRay cluster 已按 AUTOSAR Explorer
+  模板写出，但完整 ARXML 在 CANoe 的导入仍未通过。DaVinci 若要求其他模式版本，再扩展
+  G4 的 schema 选项。
 - SOME/IP 服务实例部署与网关路由不写入 matrix ARXML（`RXA-3320`/`RXA-3319`），
   导入 DaVinci 时这两类按预期缺失。
 - 非信号根 PDU 的周期不写入 ARXML（`RXA-3321`）；`I-SIGNAL-I-PDU-GROUP` 只列

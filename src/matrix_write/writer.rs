@@ -1931,6 +1931,33 @@ impl<'a> MatrixWriter<'a> {
             channel_xml.push_str("        </FLEXRAY-PHYSICAL-CHANNEL>\n");
             channels_xml.push_str(&channel_xml);
         }
+        if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
+            let static_slot_mt =
+                ((f64::from(cluster.static_slot_length_us) / 5.0).round() as u32).max(1);
+            let minislot_mt =
+                ((f64::from(cluster.mini_slot_length_us) / 5.0).round() as u32).max(1);
+            let symbol_mt = ((f64::from(cluster.symbol_window_us) / 5.0).round() as u32).max(1);
+            let nit_mt = ((f64::from(cluster.nit_us) / 5.0).round() as u32).max(1);
+            let macro_per_cycle = u32::from(cluster.static_slot_count) * static_slot_mt
+                + u32::from(cluster.mini_slot_count) * minislot_mt
+                + symbol_mt
+                + nit_mt
+                + 1;
+            let xml = format!(
+                "<FLEXRAY-CLUSTER>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <FLEXRAY-CLUSTER-VARIANTS>\n    <FLEXRAY-CLUSTER-CONDITIONAL>\n      <BAUDRATE>{}</BAUDRATE>\n      <PHYSICAL-CHANNELS>\n{channels_xml}      </PHYSICAL-CHANNELS>\n      <PROTOCOL-NAME>Flexray</PROTOCOL-NAME>\n      <SPEED>{}</SPEED>\n      <ACTION-POINT-OFFSET>9</ACTION-POINT-OFFSET>\n      <BIT>{}</BIT>\n      <CAS-RX-LOW-MAX>79</CAS-RX-LOW-MAX>\n      <COLD-START-ATTEMPTS>{}</COLD-START-ATTEMPTS>\n      <CYCLE>{}</CYCLE>\n      <CYCLE-COUNT-MAX>{}</CYCLE-COUNT-MAX>\n      <DETECT-NIT-ERROR>true</DETECT-NIT-ERROR>\n      <DYNAMIC-SLOT-IDLE-PHASE>1</DYNAMIC-SLOT-IDLE-PHASE>\n      <IGNORE-AFTER-TX>7</IGNORE-AFTER-TX>\n      <LISTEN-NOISE>2</LISTEN-NOISE>\n      <MACRO-PER-CYCLE>{macro_per_cycle}</MACRO-PER-CYCLE>\n      <MACROTICK-DURATION>5E-06</MACROTICK-DURATION>\n      <MAX-WITHOUT-CLOCK-CORRECTION-FATAL>14</MAX-WITHOUT-CLOCK-CORRECTION-FATAL>\n      <MAX-WITHOUT-CLOCK-CORRECTION-PASSIVE>10</MAX-WITHOUT-CLOCK-CORRECTION-PASSIVE>\n      <MINISLOT-ACTION-POINT-OFFSET>2</MINISLOT-ACTION-POINT-OFFSET>\n      <MINISLOT-DURATION>{minislot_mt}</MINISLOT-DURATION>\n      <NETWORK-IDLE-TIME>{nit_mt}</NETWORK-IDLE-TIME>\n      <NETWORK-MANAGEMENT-VECTOR-LENGTH>0</NETWORK-MANAGEMENT-VECTOR-LENGTH>\n      <NUMBER-OF-MINISLOTS>{}</NUMBER-OF-MINISLOTS>\n      <NUMBER-OF-STATIC-SLOTS>{}</NUMBER-OF-STATIC-SLOTS>\n      <OFFSET-CORRECTION-START>{}</OFFSET-CORRECTION-START>\n      <PAYLOAD-LENGTH-STATIC>{}</PAYLOAD-LENGTH-STATIC>\n      <SAFETY-MARGIN>1</SAFETY-MARGIN>\n      <SAMPLE-CLOCK-PERIOD>1.25E-08</SAMPLE-CLOCK-PERIOD>\n      <STATIC-SLOT-DURATION>{static_slot_mt}</STATIC-SLOT-DURATION>\n      <SYMBOL-WINDOW>{symbol_mt}</SYMBOL-WINDOW>\n      <SYMBOL-WINDOW-ACTION-POINT-OFFSET>0</SYMBOL-WINDOW-ACTION-POINT-OFFSET>\n      <SYNC-FRAME-ID-COUNT-MAX>8</SYNC-FRAME-ID-COUNT-MAX>\n      <TRANCEIVER-STANDBY-DELAY>0</TRANCEIVER-STANDBY-DELAY>\n      <TRANSMISSION-START-SEQUENCE-DURATION>9</TRANSMISSION-START-SEQUENCE-DURATION>\n      <WAKEUP-RX-IDLE>59</WAKEUP-RX-IDLE>\n      <WAKEUP-RX-LOW>55</WAKEUP-RX-LOW>\n      <WAKEUP-RX-WINDOW>301</WAKEUP-RX-WINDOW>\n      <WAKEUP-TX-ACTIVE>60</WAKEUP-TX-ACTIVE>\n      <WAKEUP-TX-IDLE>180</WAKEUP-TX-IDLE>\n    </FLEXRAY-CLUSTER-CONDITIONAL>\n  </FLEXRAY-CLUSTER-VARIANTS>\n</FLEXRAY-CLUSTER>",
+                cluster.bit_rate,
+                cluster.bit_rate / 1000,
+                1.0 / f64::from(cluster.bit_rate.max(1)),
+                cluster.coldstart_attempts,
+                f64::from(cluster.cycle_length_us) / 1_000_000.0,
+                cluster.cycle_count_max,
+                cluster.mini_slot_count,
+                cluster.static_slot_count,
+                macro_per_cycle.saturating_sub(4),
+                cluster.payload_length_static
+            );
+            return xml;
+        }
         let mut xml = format!(
             "<FLEXRAY-CLUSTER>\n  <SHORT-NAME>{short}</SHORT-NAME>\n{description}  <FLEXRAY-CLUSTER-VARIANTS>\n    <FLEXRAY-CLUSTER-CONDITIONAL>\n      <BAUDRATE>{}</BAUDRATE>\n      <PHYSICAL-CHANNELS>\n{channels_xml}      </PHYSICAL-CHANNELS>\n      <PROTOCOL-NAME>FlexRay</PROTOCOL-NAME>\n      <PROTOCOL-VERSION>2.1</PROTOCOL-VERSION>\n",
             cluster.bit_rate

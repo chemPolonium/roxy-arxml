@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--Written by Roxy ARXML from the project's in-memory matrix; a new file, not a patch of the source. -->
-<AUTOSAR xmlns="http://autosar.org/schema/r4.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://autosar.org/schema/r4.0 AUTOSAR_00050.xsd">
+<AUTOSAR xmlns="http://autosar.org/schema/r4.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://autosar.org/schema/r4.0 AUTOSAR_00044.xsd">
   <AR-PACKAGES>
     <AR-PACKAGE>
       <SHORT-NAME>ECU</SHORT-NAME>
@@ -171,18 +171,43 @@
                       <CHANNEL-NAME>B</CHANNEL-NAME>
                     </FLEXRAY-PHYSICAL-CHANNEL>
                   </PHYSICAL-CHANNELS>
-                  <PROTOCOL-NAME>FlexRay</PROTOCOL-NAME>
-                  <PROTOCOL-VERSION>2.1</PROTOCOL-VERSION>
+                  <PROTOCOL-NAME>Flexray</PROTOCOL-NAME>
+                  <SPEED>10000</SPEED>
+                  <ACTION-POINT-OFFSET>9</ACTION-POINT-OFFSET>
+                  <BIT>0.0000001</BIT>
+                  <CAS-RX-LOW-MAX>79</CAS-RX-LOW-MAX>
                   <COLD-START-ATTEMPTS>2</COLD-START-ATTEMPTS>
                   <CYCLE>0.005</CYCLE>
                   <CYCLE-COUNT-MAX>63</CYCLE-COUNT-MAX>
-                  <MINISLOT-DURATION>0.000015</MINISLOT-DURATION>
-                  <NETWORK-IDLE-TIME>0.0001</NETWORK-IDLE-TIME>
+                  <DETECT-NIT-ERROR>true</DETECT-NIT-ERROR>
+                  <DYNAMIC-SLOT-IDLE-PHASE>1</DYNAMIC-SLOT-IDLE-PHASE>
+                  <IGNORE-AFTER-TX>7</IGNORE-AFTER-TX>
+                  <LISTEN-NOISE>2</LISTEN-NOISE>
+                  <MACRO-PER-CYCLE>1001</MACRO-PER-CYCLE>
+                  <MACROTICK-DURATION>5E-06</MACROTICK-DURATION>
+                  <MAX-WITHOUT-CLOCK-CORRECTION-FATAL>14</MAX-WITHOUT-CLOCK-CORRECTION-FATAL>
+                  <MAX-WITHOUT-CLOCK-CORRECTION-PASSIVE>10</MAX-WITHOUT-CLOCK-CORRECTION-PASSIVE>
+                  <MINISLOT-ACTION-POINT-OFFSET>2</MINISLOT-ACTION-POINT-OFFSET>
+                  <MINISLOT-DURATION>3</MINISLOT-DURATION>
+                  <NETWORK-IDLE-TIME>20</NETWORK-IDLE-TIME>
+                  <NETWORK-MANAGEMENT-VECTOR-LENGTH>0</NETWORK-MANAGEMENT-VECTOR-LENGTH>
                   <NUMBER-OF-MINISLOTS>100</NUMBER-OF-MINISLOTS>
                   <NUMBER-OF-STATIC-SLOTS>32</NUMBER-OF-STATIC-SLOTS>
+                  <OFFSET-CORRECTION-START>997</OFFSET-CORRECTION-START>
                   <PAYLOAD-LENGTH-STATIC>32</PAYLOAD-LENGTH-STATIC>
-                  <STATIC-SLOT-DURATION>0.000105</STATIC-SLOT-DURATION>
-                  <SYMBOL-WINDOW>0.00004</SYMBOL-WINDOW>
+                  <SAFETY-MARGIN>1</SAFETY-MARGIN>
+                  <SAMPLE-CLOCK-PERIOD>1.25E-08</SAMPLE-CLOCK-PERIOD>
+                  <STATIC-SLOT-DURATION>21</STATIC-SLOT-DURATION>
+                  <SYMBOL-WINDOW>8</SYMBOL-WINDOW>
+                  <SYMBOL-WINDOW-ACTION-POINT-OFFSET>0</SYMBOL-WINDOW-ACTION-POINT-OFFSET>
+                  <SYNC-FRAME-ID-COUNT-MAX>8</SYNC-FRAME-ID-COUNT-MAX>
+                  <TRANCEIVER-STANDBY-DELAY>0</TRANCEIVER-STANDBY-DELAY>
+                  <TRANSMISSION-START-SEQUENCE-DURATION>9</TRANSMISSION-START-SEQUENCE-DURATION>
+                  <WAKEUP-RX-IDLE>59</WAKEUP-RX-IDLE>
+                  <WAKEUP-RX-LOW>55</WAKEUP-RX-LOW>
+                  <WAKEUP-RX-WINDOW>301</WAKEUP-RX-WINDOW>
+                  <WAKEUP-TX-ACTIVE>60</WAKEUP-TX-ACTIVE>
+                  <WAKEUP-TX-IDLE>180</WAKEUP-TX-IDLE>
                 </FLEXRAY-CLUSTER-CONDITIONAL>
               </FLEXRAY-CLUSTER-VARIANTS>
             </FLEXRAY-CLUSTER>

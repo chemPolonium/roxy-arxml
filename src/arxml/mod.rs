@@ -75,7 +75,8 @@ pub struct Import {
 const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
 /// The schema versions this reader has actually been run against.
-const TESTED_SCHEMAS: [&str; 3] = [
+const TESTED_SCHEMAS: [&str; 4] = [
+    "AUTOSAR_00044.xsd",
     "AUTOSAR_4-2-1.xsd",
     "AUTOSAR_00050.xsd",
     "AUTOSAR_00052.xsd",
