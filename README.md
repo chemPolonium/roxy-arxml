@@ -682,18 +682,21 @@ PDU 有自己的起始位和字节序；静态帧的 payload 长度必须等于�
   repetition 的 `FLEXRAY-FRAME-TRIGGERING`，以及 `PDU-TO-FRAME-MAPPINGS`；
 - 文件头按 Export Preview 的 Schema 选择写 `AUTOSAR_00050.xsd` 或 `AUTOSAR_00052.xsd`；
 - 同一份 FlexRay 矩阵已用 MATLAB R2025b 的 `arxml.importer` 通过 XSD 校验；
-  ARXML 和 FIBEX 都已用独立的 FlexRay DB 解析器加载通过（含动态段 frame triggering）。
+- FIBEX 已用 Vector FIBEX Explorer 的 `FbxConsistencyChecker` 检查：**0 errors / 8 warnings**
+  （警告来自尚未写出的 ECU startup 节点和 frame sender/receiver）。
 
 `Overview → FlexRay / FIBEX 导出`（或 `POST /api/export-fibex`）把一个 FlexRay 网络写成
-ASAM FIBEX 3.1.1：簇、通道、静态 slot、cycle-multiplexed frame triggering、PDU、signal、
-coding 和控制器。动态段帧写成带 slot ID 的 frame triggering；簇上同时写出
-`NUMBER-OF-MINISLOTS` 和 `MINISLOT-DURATION`。
+ASAM FIBEX 3.1.0：簇、通道、静态 slot、cycle-multiplexed frame triggering、动态段
+frame triggering、PDU、signal 和 coding。动态段帧写成带 slot ID 的 frame triggering；
+簇上同时写出 `NUMBER-OF-MINISLOTS` 和 `MINISLOT-DURATION`。
 
 当前限制：
 
-- CANoe 实机导入验收尚未在本机执行；目前用 MATLAB XSD 和独立 FlexRay DB 解析器验证；
-- ECU 的 FlexRay communication controller/connector 已写出，但 controller 的时序属性仍是空默认值，
-  尚未按簇参数展开（CAN/Ethernet 不受影响）；
+- CANoe 12 的 COM `Databases.Add` 对生成的 FIBEX 返回 `E_FAIL`；CANoe GUI 的数据库导入
+  尚未完成验收，当前验证以 Vector FIBEX Explorer 检查器为准；
+- FIBEX 尚未写 ECU/controller/connector/port，因此启动节点和 sender/receiver 检查是警告；
+  matrix ARXML 仍会写 FlexRay ECU controller/connector；
+- ARXML 的 FlexRay controller 时序属性仍是空默认值，尚未按簇参数展开；
 - 不支持导入 FlexRay ARXML/FIBEX；
 - FlexRay 不用 DBC，`CAN / DBC export` 不适用于 FlexRay 网络。
 
@@ -745,7 +748,7 @@ coding 和控制器。动态段帧写成带 slot ID 的 frame triggering；簇�
 | POST | `/api/swc/compare` | 把外部 SWC ARXML 的组件/端口与当前 ECU port map 做只读对比 |
 | POST | `/api/export` | 生成并返回 ARXML |
 | POST | `/api/export-dbc` | 把一个 CAN/CAN FD 网络写成 DBC |
-| POST | `/api/export-fibex` | 把一个 FlexRay 网络写成 ASAM FIBEX 3.1.1 |
+| POST | `/api/export-fibex` | 把一个 FlexRay 网络写成 ASAM FIBEX 3.1.0 |
 | POST | `/api/matrix/save` | 生成并返回新的通信矩阵 ARXML |
 | POST | `/api/matrix/save-scope` | 按 Network 范围生成通信矩阵 ARXML |
 | POST | `/api/matrix/save-ecu` | 按单个 ECU 生成通信子集（ECU Extract） |
@@ -940,7 +943,7 @@ src/
   arxml/interface_diff.rs  外部 Interface ARXML 与当前模型的 drift 对比
   dbc_import.rs        Vector DBC 读取
   dbc_export.rs        Vector DBC 写出
-  fibex_export.rs      FlexRay FIBEX 3.1.1 写出
+  fibex_export.rs      FlexRay FIBEX 3.1.0 写出
   import.rs            ARXML/DBC 分派
   append.rs            追加 ARXML 并合并到当前工程
   project.rs           `.roxyproj` 工程文件读写

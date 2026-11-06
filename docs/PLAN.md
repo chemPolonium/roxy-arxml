@@ -87,12 +87,12 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 | **G5** | 矩阵完整性补齐 | **部分完成** | 信号级网关（转发改名/缩放）已完成；E2E Profile/NM-PNC 声明、gateway/PduR、SOME/IP SD 部署写回、SecOC/E2E/NM 的标准表达、AUTOSAR schema/版本校验待做。 | 按 DaVinci/ECU 代码生成的实际需要排序；先确认 E2E/NM 和 SD 是否必需。 |
 | **G6** | 供应商与变更 | **部分完成** | 供应商版本/指纹、对象级对比、选择性合并、冲突预检已完成；字段级合并、三方合并、大矩阵性能、按网络/供应商导出与来源/基线待补。 | 用真实 Vector/CANoe 语料回归；字段级/三方合并和大矩阵放到 G6/G7。 |
 | **G7** | 工程化与质量 | **部分完成** | 工程文件保存/打开已完成（`.roxyproj` 下载/上传，打开后清空撤销历史）；自动保存、CLI/CI、真实语料、大矩阵性能/确定性/恢复、UI 回归、文档同步待补。 | 打开工程可恢复矩阵、规则、接口模型、基线和供应商记录；UI 双视口/明暗回归待做，自动保存/崩溃恢复仍未实现。 |
-| **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 导出、FIBEX 3.1.1（静态段 + 动态段 frame triggering）和 ECU FlexRay controller/connector 已落地（簇/帧/slot/cycle/channel，ARXML 通过 R2025b XSD）；CANoe 实机验收、controller 时序展开和导入待补。LIN/LDF、以太网高级能力、SOME/IP 完整部署仍待确认。 | 先做 CANoe 验收并补 controller 时序；LIN/以太网高级能力需项目确认后再启动。 |
+| **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 导出和 FIBEX 3.1.0（静态段 + 动态段 frame triggering）已落地；ARXML 通过 R2025b XSD，FIBEX 通过 Vector FIBEX Explorer 检查器（0 errors / 8 warnings）。FIBEX ECU/端口、CANoe GUI 导入和 controller 时序展开待补。LIN/LDF、以太网高级能力、SOME/IP 完整部署仍待确认。 | 先补 FIBEX ECU/端口并完成 CANoe GUI 导入；LIN/以太网高级能力需项目确认后再启动。 |
 
 ## 5. 当前状态
 
 - **版本**：基线 `v0.2.0`（2026-11-03，ae19b39）；之后已提交工程保存/打开、schema 选项、
-  信号级网关和 FlexRay 手工建模/ARXML/FIBEX（静态段 + 动态 frame triggering）导出。
+  信号级网关和 FlexRay 手工建模/ARXML/FIBEX 3.1.0（静态段 + 动态 frame triggering）导出。
   Cargo 和 web 版本均为 `0.2.0`。
 - **验证**：本次复跑 `cargo test --all-targets` **314 passed / 0 failed**；`npx tsc --noEmit`
   通过；`vite build` 通过。
@@ -100,7 +100,7 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 - **已完成**：G1、G2；G7 的工程保存/打开部分。
 - **部分完成**：G3（实验完成，导出未开放）、G4（本机部分）、G5（信号级网关完成）、
   G6（对象级对比/合并）、G7、G8（FlexRay 手工建模/多 PDU/ARXML/FIBEX 静态+动态
-  triggering/ECU controller 完成，CANoe 验收和 controller 时序待补）。
+  triggering 完成，FIBEX ECU/端口、CANoe GUI 导入和 controller 时序待补）。
 - **进行中**：G4 DaVinci 外部验收；G7 UI 回归和自动保存；G8 FlexRay 收尾。
 - **待确认**：LIN/LDF、以太网高级能力和 SOME/IP 完整部署。
 
@@ -152,8 +152,8 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
    DaVinci 需求确认。本机无 DaVinci 时先不实现，避免臆造 BSW 配置。
 4. **工程化收口**（G7）：自动保存/崩溃恢复、CLI 工程入口、UI 双视口/明暗回归。
 5. **质量收口**（G6/G7）：真实语料、大矩阵性能、字段级/三方合并。
-6. **FlexRay 收尾**（G8）：在 CANoe 上做导入/读信号验收并补 controller 时序展开；
-   LIN/LDF、以太网高级能力等先确认项目需求。
+6. **FlexRay 收尾**（G8）：补 FIBEX ECU/controller/connector/port，完成 CANoe GUI
+   导入/读信号验收并补 controller 时序展开；LIN/LDF、以太网高级能力等先确认项目需求。
 
 ## 8. 风险与文档-实现差异
 

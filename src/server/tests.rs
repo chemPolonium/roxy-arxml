@@ -2291,11 +2291,11 @@ async fn a_flexray_matrix_is_written_as_arxml() {
                 "flexray_cluster": {
                     "bit_rate": 10000000,
                     "cycle_length_us": 5000,
-                    "static_slot_count": 60,
-                    "static_slot_length_us": 50,
-                    "mini_slot_count": 0,
+                    "static_slot_count": 32,
+                    "static_slot_length_us": 105,
+                    "mini_slot_count": 150,
                     "mini_slot_length_us": 10,
-                    "symbol_window_us": 10,
+                    "symbol_window_us": 40,
                     "nit_us": 100,
                     "payload_length_static": 32,
                     "channels": "Ab",
@@ -2492,20 +2492,20 @@ async fn a_flexray_matrix_is_written_as_arxml() {
     .await;
     assert_eq!(status, StatusCode::OK, "{fibex}");
     let fibex = fibex["content"].as_str().expect("FIBEX");
-    assert!(fibex.contains("<fx:FIBEX VERSION=\"3.1.1\""), "{fibex}");
+    assert!(fibex.contains("<fx:FIBEX VERSION=\"3.1.0\""), "{fibex}");
     assert!(fibex.contains("<fx:CLUSTER"), "{fibex}");
     assert!(
         fibex.contains("<ho:SHORT-NAME>FlexFrame</ho:SHORT-NAME>"),
         "{fibex}"
     );
-    assert!(fibex.contains("<fx:PDU ID=\"PDU_FlexPdu\">"), "{fibex}");
-    assert!(fibex.contains("<fx:PDU ID=\"PDU_FlexPdu2\">"), "{fibex}");
+    assert!(fibex.contains("<fx:PDU ID=\"Pdu_FlexPdu\">"), "{fibex}");
+    assert!(fibex.contains("<fx:PDU ID=\"Pdu_FlexPdu2\">"), "{fibex}");
     assert!(
-        fibex.contains("<ho:SIGNAL ID=\"SIGNAL_FlexSignal\">"),
+        fibex.contains("<fx:SIGNAL ID=\"Signal_FlexSignal\">"),
         "{fibex}"
     );
     assert!(
-        fibex.contains("<ho:SIGNAL ID=\"SIGNAL_FlexSignal2\">"),
+        fibex.contains("<fx:SIGNAL ID=\"Signal_FlexSignal2\">"),
         "{fibex}"
     );
     assert!(fibex.contains("FlexFrameDyn"), "{fibex}");
@@ -2514,10 +2514,6 @@ async fn a_flexray_matrix_is_written_as_arxml() {
         "{fibex}"
     );
     assert!(fibex.contains("<fx:SLOT-ID>100</fx:SLOT-ID>"), "{fibex}");
-    assert!(
-        fibex.contains("<ho:CONTROLLER ID=\"ECU_FlexEcu\">"),
-        "{fibex}"
-    );
     roxmltree::Document::parse(fibex).expect("FIBEX must be well-formed XML");
 }
 

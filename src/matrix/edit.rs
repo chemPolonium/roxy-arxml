@@ -1528,11 +1528,11 @@ fn validate_flexray_cluster(cluster: &FlexRayCluster) -> Result<(), String> {
         .saturating_add(dynamic_time)
         .saturating_add(u64::from(cluster.symbol_window_us))
         .saturating_add(u64::from(cluster.nit_us));
-    if total > u64::from(cluster.cycle_length_us) {
-        return Err(
-            "Static slots, minislots, symbol window and NIT exceed the FlexRay cycle length."
-                .into(),
-        );
+    if total != u64::from(cluster.cycle_length_us) {
+        return Err(format!(
+            "Static slots, minislots, symbol window and NIT must add up to the FlexRay cycle length (currently {total} µs, cycle is {} µs).",
+            cluster.cycle_length_us
+        ));
     }
     Ok(())
 }
