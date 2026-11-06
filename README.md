@@ -700,6 +700,9 @@ FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`�
 - 生成的 matrix ARXML 能通过 MATLAB R2025b XSD，也能被 Vector AUTOSAR Explorer 打开并
   识别 FlexRay cluster，但 CANoe 的 `Databases.Add` 仍返回 `E_FAIL`，AUTOSAR Explorer
   的 Frames 列表为空；CANoe/AUTOSAR Explorer 读 ARXML 信号尚未通过；
+- 已用 AUTOSAR Explorer 新建并验证了一个 **AUTOSAR 4.3.1 / `AUTOSAR_00044.xsd`**
+  的 FlexRay ARXML（`samples/autosar-explorer-template.arxml`）；CANoe 可以导入它。
+  当前工具只输出 `AUTOSAR_00050/00052`，需要增加 4.3.1 输出模式才能对齐 CANoe；
 - FIBEX 的 controller 参数目前使用一组簇级默认值，尚未按每个 ECU 的实际配置展开；
 - ARXML 的 FlexRay controller 时序属性仍是空默认值，尚未按簇参数展开；
 - 不支持导入 FlexRay ARXML/FIBEX；
