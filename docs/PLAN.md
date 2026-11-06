@@ -91,12 +91,11 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 
 ## 5. 当前状态
 
-- **版本**：基线 `v0.2.0`（2026-11-03，ae19b39）；之后有未发布的提交/工作（工程保存/打开等）。
-  Cargo 和 web 版本均为 `0.2.0`。
+- **版本**：基线 `v0.2.0`（2026-11-03，ae19b39）；之后已提交工程保存/打开、schema 选项和
+  信号级网关。Cargo 和 web 版本均为 `0.2.0`。
 - **验证**：本次复跑 `cargo test --all-targets` **313 passed / 0 failed**；`npx tsc --noEmit`
   通过；`vite build` 通过。
-- **工作区**：`v0.2.0` 之后的工作包括工程保存/打开、schema 选项、信号级网关、SWC 对比、
-  ECU Extract/ECU DBC 和文档整合。提交前需一并纳入未跟踪的新文件。
+- **工作区**：干净。G4 DaVinci 验收、G5 剩余项和 G3 端口绑定验证依赖仓库外条件。
 - **已完成**：G1、G2；G7 的工程保存/打开部分。
 - **部分完成**：G3（实验完成，导出未开放）、G4（本机部分）、G5（信号级网关完成）、
   G6（对象级对比/合并）、G7。
@@ -143,16 +142,15 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 
 下一步顺序：
 
-1. **提交当前工作**：v0.2.0 之后的未提交改动、未跟踪的 `swc_diff.rs`/`glossary.ts`/新文档和
-   `web/dist` 新资源一起提交；清理 `slprj/` 并加入 `.gitignore`。
-2. **补自动保存**（G7，可选）：显式保存/打开已可用；自动保存、崩溃恢复和 CLI 工程入口仍未做。
-3. **执行 DaVinci 验收**（G4）：按 [ACCEPTANCE.md](ACCEPTANCE.md) 在装有 DaVinci 的环境
+1. **执行 DaVinci 验收**（G4）：按 [ACCEPTANCE.md](ACCEPTANCE.md) 在装有 DaVinci 的环境
    导入 ECU Extract/ECU DBC，回填结果。
-4. **数组/record 导出决策**（G3）：R2025b 实验已完成；下一步在 System Composer 验证端口
+2. **数组/record 导出决策**（G3）：R2025b 实验已完成；下一步在 System Composer 验证端口
    绑定，通过后再决定是否开放导出。
-5. **G5 剩余项**：信号级网关已完成；E2E/NM、SOME/IP SD 写回和 gateway/PduR 需要
+3. **G5 剩余项**：信号级网关已完成；E2E/NM、SOME/IP SD 写回和 gateway/PduR 需要
    DaVinci 需求确认。本机无 DaVinci 时先不实现，避免臆造 BSW 配置。
-6. **质量收口**（G6/G7）：真实语料、大矩阵性能、UI 双视口/明暗回归、字段级/三方合并。
+4. **工程化收口**（G7）：自动保存/崩溃恢复、CLI 工程入口、UI 双视口/明暗回归。
+5. **质量收口**（G6/G7）：真实语料、大矩阵性能、字段级/三方合并。
+6. **条件能力**（G8）：LIN/LDF、以太网高级能力等，先确认项目需求。
 
 ## 8. 风险与文档-实现差异
 
@@ -164,9 +162,7 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 - **数组/record 导出未开放**：R2025b 已能把固定数组导入为 `ValueType`、把 record 导入为
   `StructType`，但尚未验证 System Composer 端口绑定；当前导出仍是 primitive 标量，C/S 参数
   也只支持 primitive。
-- **DaVinci 是外部依赖**：本机没有 DaVinci，G4 无法在仓库内闭环。
-- **未提交工作风险**：`src/arxml/swc_diff.rs`、`web/src/glossary.ts`、`web/dist` 新资源和
-  新文档如果漏提交，干净检出会编译/构建失败。
+- **DaVinci 是外部依赖**：本机没有 DaVinci，G4 无法在仓库内闭环；G5 剩余项也依赖其需求。
 - **UI 与大矩阵**：双视口/明暗回归未做；大矩阵性能尚未建立基准。
 
 ## 9. 非目标
