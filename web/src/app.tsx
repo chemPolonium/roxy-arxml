@@ -88,6 +88,7 @@ function loadLayout(): PanelLayout {
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [page, setPage] = useState<PageId>("overview");
+  const [visualFrameId, setVisualFrameId] = useState<number | null>(null);
   const [selected, setSelected] = useState<Key | null>(null);
   const [inspect, setInspect] = useState<Awaited<ReturnType<typeof api.inspect>> | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
@@ -935,6 +936,15 @@ export function App() {
           ? null
           : snapshot.comm.pdus.find((item) => item.id === frame.pdu) ?? null;
       if (pdu) open("Pdu", pdu.id, "打开 PDU", pdu.name);
+      navigation.push({
+        label: "在信号布局中打开",
+        hint: frame?.name,
+        action: () => {
+          setVisualFrameId(frame?.id ?? null);
+          setPage("visualization");
+          setSelected(key);
+        },
+      });
       if (page !== "communication") {
         navigation.push({
           label: "在通信矩阵中打开",
@@ -1496,7 +1506,11 @@ export function App() {
                 onOpenEthernet={() => setPage("ethernet")}
               />
             ) : page === "visualization" ? (
-              <Visualization snapshot={snapshot} onSelect={focusObject} />
+              <Visualization
+                snapshot={snapshot}
+                onSelect={focusObject}
+                initialFrameId={visualFrameId}
+              />
             ) : page === "traffic" ? (
               <NetworkTraffic report={traffic} onSelect={focusObject} />
             ) : page === "gateways" ? (

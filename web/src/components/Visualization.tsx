@@ -27,14 +27,16 @@ type BitCell = {
 export function Visualization({
   snapshot,
   onSelect,
+  initialFrameId = null,
 }: {
   snapshot: Snapshot;
   onSelect: (key: Key) => void;
+  initialFrameId?: number | null;
 }) {
   const [mode, setMode] = useState<"bits" | "schedule">("bits");
   const frames = snapshot.comm.frames;
   const [frameId, setFrameId] = useState<number | null>(
-    frames[0]?.id ?? null,
+    initialFrameId ?? frames[0]?.id ?? null,
   );
   const frame = frames.find((item) => item.id === frameId) ?? frames[0] ?? null;
 
