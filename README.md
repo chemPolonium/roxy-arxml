@@ -120,6 +120,7 @@ Info 级事实留在对应的日志里。
 |---|---|
 | Overview | 载入示例、查看汇总、按 ECU 或 Network 导出、导出单 ECU 的 ECU Extract、导出 CAN DBC / FlexRay FIBEX、查看供应商文件记录和最近导出报告。 |
 | Communication Matrix | 按 ECU 行/列查看消息方向和数量；选中格子列出 Frame/SoAd bundle；页尾列出缺少发送方/接收方的消息和网关路由。 |
+| 信号 / 槽位布局 | 按 Frame 查看 PDU/Signal 的位级布局和 Signal 起始位；FlexRay 按 slot × cycle 查看静态段调度和动态段帧。 |
 | Network Traffic | 按 Network 查看 Frame、周期、负载和发送方，用于检查总线压力。 |
 | Networks | 新建/修改/删除 Network；设置 CAN/CAN FD 速率、FlexRay 簇参数、Ethernet VLAN 列表和 PHY。 |
 | Ethernet | 查看和编辑 SocketAddress、IPv4/掩码/网关、UDP/TCP 端口、SoAd Connection Bundle、PDU 路由和 routing group；校验问题进入 Problems。 |
@@ -709,6 +710,20 @@ FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`�
 - ARXML 的 FlexRay controller 时序属性仍是空默认值，尚未按簇参数展开；
 - 不支持导入 FlexRay ARXML/FIBEX；
 - FlexRay 不用 DBC，`CAN / DBC export` 不适用于 FlexRay 网络。
+
+## 信号与槽位可视化
+
+侧边栏的 `信号 / 槽位布局` 提供两个视图：
+
+- **信号位布局**：选择 Frame，按字节显示 8 个 bit；每个 Signal 的起始位、长度和比特顺序
+  以颜色标出，并在下方列出 PDU、起始位、长度、factor/offset、范围和单位。
+- **FlexRay 槽位**：选择 FlexRay 网络、通道和周期范围，按 `slot × cycle` 显示静态段
+  Frame；cycle multiplexing 按 base cycle + repetition 计算，动态段 Frame 单独列出。
+  点击格子或动态段行可跳到对应 Frame。
+
+![信号位布局](docs/images/signal-bit-layout.png)
+
+![FlexRay 槽位调度](docs/images/flexray-schedule.png)
 
 ## AUTOSAR 命名
 

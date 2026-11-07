@@ -13,6 +13,7 @@ import type {
 export type PageId =
   | "overview"
   | "communication"
+  | "visualization"
   | "traffic"
   | "ecus"
   | "networks"
@@ -36,6 +37,7 @@ export type PageId =
 export const PAGES: { id: PageId; label: string; kind?: Kind }[] = [
   { id: "overview", label: "概览" },
   { id: "communication", label: "通信矩阵" },
+  { id: "visualization", label: "信号 / 槽位布局" },
   { id: "traffic", label: "网络流量" },
   { id: "networks", label: "网络", kind: "Network" },
   { id: "ethernet", label: "以太网" },

@@ -14,6 +14,7 @@ import { GeneratedEditor, type GeneratedEdit } from "./components/GeneratedEdito
 import { Reports, reportHeadline, type BottomTab } from "./components/Reports";
 import { CommunicationMatrix } from "./components/CommunicationMatrix";
 import { NetworkTraffic } from "./components/NetworkTraffic";
+import { Visualization } from "./components/Visualization";
 import { EthernetPage } from "./components/EthernetPage";
 import { GatewayPage } from "./components/GatewayPage";
 import { GatewayEditor } from "./components/GatewayEditor";
@@ -1494,6 +1495,8 @@ export function App() {
                 onContextMenu={openContextMenu}
                 onOpenEthernet={() => setPage("ethernet")}
               />
+            ) : page === "visualization" ? (
+              <Visualization snapshot={snapshot} onSelect={focusObject} />
             ) : page === "traffic" ? (
               <NetworkTraffic report={traffic} onSelect={focusObject} />
             ) : page === "gateways" ? (
