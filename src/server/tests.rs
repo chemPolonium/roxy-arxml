@@ -2533,6 +2533,27 @@ async fn a_flexray_matrix_is_written_as_arxml() {
     );
     assert!(fibex.contains("<fx:SLOT-ID>100</fx:SLOT-ID>"), "{fibex}");
     roxmltree::Document::parse(fibex).expect("FIBEX must be well-formed XML");
+
+    let (status, state) = call(
+        &app,
+        Method::POST,
+        "/api/schema",
+        json!({"schema": "r4-3-1"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    let (status, arxml) = call(&app, Method::POST, "/api/matrix/save", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{arxml}");
+    let content = arxml["content"].as_str().expect("AUTOSAR 4.3.1 matrix");
+    assert!(content.contains("AUTOSAR_00044.xsd"), "{content}");
+    assert!(
+        content.contains("<CHANNEL-NAME>CHANNEL-A</CHANNEL-NAME>"),
+        "{content}"
+    );
+    assert!(
+        content.contains("<CHANNEL-NAME>CHANNEL-B</CHANNEL-NAME>"),
+        "{content}"
+    );
 }
 
 #[tokio::test]

@@ -611,8 +611,9 @@ sender/receiver 名称，但 Communication Matrix 和 Edit Frame 的 ECU 列表�
 PDU-Frame-Mapping 表按这个引用列出帧内 PDU，只有 `CAN-FRAME/PDU-TO-FRAME-MAPPINGS` 时该表
 仍为空。文件头默认声明 `AUTOSAR_00050.xsd`（AUTOSAR R21-11）；Export Preview 的 `Schema`
 还可切换 `AUTOSAR_00052.xsd`（R23-11）和 `AUTOSAR_00044.xsd`（AUTOSAR 4.3.1）。
-`00050/00052` 已通过 MATLAB R2025b XSD；`00044` 目前用于对齐 CANoe 12，FlexRay cluster
-按 AUTOSAR Explorer 模板写出，但完整文件在 CANoe 的导入验证仍未通过。
+`00050/00052` 已通过 MATLAB R2025b XSD；`00044` 也通过了 AUTOSAR 4.3.1 XSD 校验，
+并已用 CANoe 12 验证：`Databases.Add` 成功，AUTOSAR Explorer 能读出 Frames、Schedule
+Table、PDUs、Signals 和 sender/receiver 关系。
 顶层还写 `SYSTEM/FIBEX-ELEMENTS`，列出本文件写出的 cluster、ECU、frame、PDU、
 I-SIGNAL、I-SIGNAL-GROUP 和 PDU 组，旧 Vector 用它作为可编辑对象集合；I-SIGNAL 写
 `DATA-TYPE-POLICY>OVERRIDE`，声明基类型和计算方法来自本地的
@@ -699,12 +700,11 @@ FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`�
 
 - CANoe 12 的 COM `Databases.Add` 对生成的 3.1 FIBEX 返回 `E_FAIL`；CANoe GUI 的数据库
   导入尚未完成验收，当前验证以 Vector FIBEX Explorer 检查器为准；
-- 生成的 matrix ARXML 能通过 MATLAB R2025b XSD，也能被 Vector AUTOSAR Explorer 打开并
-  识别 FlexRay cluster，但 CANoe 的 `Databases.Add` 仍返回 `E_FAIL`，AUTOSAR Explorer
-  的 Frames 列表为空；CANoe/AUTOSAR Explorer 读 ARXML 信号尚未通过；
-- 已用 AUTOSAR Explorer 新建并验证了一个 **AUTOSAR 4.3.1 / `AUTOSAR_00044.xsd`**
-  的 FlexRay ARXML（`samples/autosar-explorer-template.arxml`）；CANoe 可以导入它。
-  工具已增加 4.3.1 选项和 FlexRay cluster 分支，但完整 matrix ARXML 在 CANoe 中仍未通过；
+- **AUTOSAR 4.3.1 ARXML 已通过**：`AUTOSAR_00044.xsd` XSD 校验 0 errors，
+  CANoe 12 `Databases.Add` 成功，AUTOSAR Explorer 能读出 frame、schedule、PDU、signal
+  和 sender/receiver；
+- FlexRay physical channel 的 `CHANNEL-NAME` 必须是 `CHANNEL-A` / `CHANNEL-B`，不能写成
+  `A` / `B`；写成 `A/B` 时 AUTOSAR Explorer 可能直接抛 `Index was out of range`；
 - FIBEX 的 controller 参数目前使用一组簇级默认值，尚未按每个 ECU 的实际配置展开；
 - ARXML 的 FlexRay controller 时序属性仍是空默认值，尚未按簇参数展开；
 - 不支持导入 FlexRay ARXML/FIBEX；

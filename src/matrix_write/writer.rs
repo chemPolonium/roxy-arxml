@@ -1834,15 +1834,26 @@ impl<'a> MatrixWriter<'a> {
                     let Some(ecu_short) = self.ecu_short.get(&ecu.id) else {
                         continue;
                     };
+                    let connector = if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
+                        format!("{ecu_short}FlexRayConnector{channel}")
+                    } else {
+                        format!("{ecu_short}FlexRayConnector")
+                    };
                     let _ = writeln!(
                         channel_xml,
-                        "            <COMMUNICATION-CONNECTOR-REF-CONDITIONAL>\n              <COMMUNICATION-CONNECTOR-REF DEST=\"FLEXRAY-COMMUNICATION-CONNECTOR\">/ECU/{ecu_short}/{ecu_short}FlexRayConnector</COMMUNICATION-CONNECTOR-REF>\n            </COMMUNICATION-CONNECTOR-REF-CONDITIONAL>"
+                        "            <COMMUNICATION-CONNECTOR-REF-CONDITIONAL>\n              <COMMUNICATION-CONNECTOR-REF DEST=\"FLEXRAY-COMMUNICATION-CONNECTOR\">/ECU/{ecu_short}/{connector}</COMMUNICATION-CONNECTOR-REF>\n            </COMMUNICATION-CONNECTOR-REF-CONDITIONAL>"
                     );
                 }
                 channel_xml.push_str("          </COMM-CONNECTORS>\n");
             }
             let channel_short = format!("{short}Channel{channel}");
+            let cluster_path = if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
+                "/Matrix/Clusters"
+            } else {
+                "/Cluster"
+            };
             let mut channel_pdus = BTreeSet::new();
+            let mut channel_signals = BTreeSet::new();
             for frame in self
                 .comm
                 .frames
@@ -1868,7 +1879,60 @@ impl<'a> MatrixWriter<'a> {
                     .filter(|mapping| mapping.frame == frame.id)
                 {
                     channel_pdus.insert(mapping.pdu);
+                    channel_signals.extend(self.comm.pdu_direct_signal_ids(mapping.pdu));
                 }
+            }
+            let mut signal_triggerings = String::new();
+            for signal_id in &channel_signals {
+                let Some(signal_short) = self.signal_short.get(signal_id) else {
+                    continue;
+                };
+                let Some(signal_path) = self.signal_paths.get(signal_id) else {
+                    continue;
+                };
+                let trigger = format!("{signal_short}SignalTriggering");
+                let path = format!(
+                    "{cluster_path}/{}/{channel_short}/{}",
+                    escape(short),
+                    escape(&trigger)
+                );
+                self.signal_trigger_paths.insert(*signal_id, path.clone());
+                let mut port_refs = String::new();
+                for (ecu_id, ports) in &self.signal_ports {
+                    for (id, port, _, on_ethernet) in ports {
+                        if *id != *signal_id || *on_ethernet {
+                            continue;
+                        }
+                        let Some(ecu_short) = self.ecu_short.get(ecu_id) else {
+                            continue;
+                        };
+                        let connector =
+                            if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
+                                format!("{ecu_short}FlexRayConnector{channel}")
+                            } else {
+                                format!("{ecu_short}FlexRayConnector")
+                            };
+                        let _ = writeln!(
+                            port_refs,
+                            "            <I-SIGNAL-PORT-REF DEST=\"I-SIGNAL-PORT\">/ECU/{ecu_short}/{connector}/{port}</I-SIGNAL-PORT-REF>"
+                        );
+                    }
+                }
+                let _ = write!(
+                    signal_triggerings,
+                    "            <I-SIGNAL-TRIGGERING>\n              <SHORT-NAME>{}</SHORT-NAME>\n",
+                    escape(&trigger)
+                );
+                if !port_refs.is_empty() {
+                    signal_triggerings.push_str("              <I-SIGNAL-PORT-REFS>\n");
+                    signal_triggerings.push_str(&port_refs);
+                    signal_triggerings.push_str("              </I-SIGNAL-PORT-REFS>\n");
+                }
+                let _ = write!(
+                    signal_triggerings,
+                    "              <I-SIGNAL-REF DEST=\"I-SIGNAL\">{}</I-SIGNAL-REF>\n            </I-SIGNAL-TRIGGERING>\n",
+                    escape(signal_path)
+                );
             }
             let mut pdu_triggerings = String::new();
             if !channel_pdus.is_empty() {
@@ -1882,18 +1946,68 @@ impl<'a> MatrixWriter<'a> {
                     };
                     let trigger = format!("{pdu_short}PduTriggering");
                     let path = format!(
-                        "/Cluster/{}/{channel_short}/{}",
+                        "{cluster_path}/{}/{channel_short}/{}",
                         escape(short),
                         escape(&trigger)
                     );
                     self.pdu_trigger_paths.insert(pdu_id, path.clone());
                     let _ = write!(
                         pdu_triggerings,
-                        "            <PDU-TRIGGERING>\n              <SHORT-NAME>{}</SHORT-NAME>\n              <I-PDU-REF DEST=\"{}\">{}</I-PDU-REF>\n            </PDU-TRIGGERING>\n",
-                        escape(&trigger),
+                        "            <PDU-TRIGGERING>\n              <SHORT-NAME>{}</SHORT-NAME>\n",
+                        escape(&trigger)
+                    );
+                    let mut pdu_port_refs = String::new();
+                    for (ecu_id, ports) in &self.pdu_ports {
+                        for (id, port, _, on_ethernet) in ports {
+                            if *id != pdu_id || *on_ethernet {
+                                continue;
+                            }
+                            let Some(ecu_short) = self.ecu_short.get(ecu_id) else {
+                                continue;
+                            };
+                            let connector =
+                                if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
+                                    format!("{ecu_short}FlexRayConnector{channel}")
+                                } else {
+                                    format!("{ecu_short}FlexRayConnector")
+                                };
+                            let _ = writeln!(
+                                pdu_port_refs,
+                                "              <I-PDU-PORT-REF DEST=\"I-PDU-PORT\">/ECU/{ecu_short}/{connector}/{port}</I-PDU-PORT-REF>"
+                            );
+                        }
+                    }
+                    if !pdu_port_refs.is_empty() {
+                        pdu_triggerings.push_str("              <I-PDU-PORT-REFS>\n");
+                        pdu_triggerings.push_str(&pdu_port_refs);
+                        pdu_triggerings.push_str("              </I-PDU-PORT-REFS>\n");
+                    }
+                    let _ = write!(
+                        pdu_triggerings,
+                        "              <I-PDU-REF DEST=\"{}\">{}</I-PDU-REF>\n",
                         pdu_tag(pdu),
                         escape(&self.pdu_paths[&pdu_id])
                     );
+                    let signal_refs: Vec<String> = self
+                        .comm
+                        .pdu_direct_signal_ids(pdu_id)
+                        .into_iter()
+                        .filter_map(|signal| self.signal_trigger_paths.get(&signal).cloned())
+                        .map(|path| {
+                            format!(
+                                "              <I-SIGNAL-TRIGGERING-REF-CONDITIONAL><I-SIGNAL-TRIGGERING-REF DEST=\"I-SIGNAL-TRIGGERING\">{}</I-SIGNAL-TRIGGERING-REF></I-SIGNAL-TRIGGERING-REF-CONDITIONAL>\n",
+                                escape(&path)
+                            )
+                        })
+                        .collect();
+                    if !signal_refs.is_empty() {
+                        pdu_triggerings.push_str("              <I-SIGNAL-TRIGGERINGS>\n");
+                        for reference in signal_refs {
+                            pdu_triggerings.push_str(&reference);
+                        }
+                        pdu_triggerings.push_str("              </I-SIGNAL-TRIGGERINGS>\n");
+                    }
+                    pdu_triggerings.push_str("            </PDU-TRIGGERING>\n");
                 }
                 pdu_triggerings.push_str("          </PDU-TRIGGERINGS>\n");
             }
@@ -1923,10 +2037,15 @@ impl<'a> MatrixWriter<'a> {
                 ));
             }
             channel_xml.push_str("          </FRAME-TRIGGERINGS>\n");
+            if !signal_triggerings.is_empty() {
+                channel_xml.push_str("          <I-SIGNAL-TRIGGERINGS>\n");
+                channel_xml.push_str(&signal_triggerings);
+                channel_xml.push_str("          </I-SIGNAL-TRIGGERINGS>\n");
+            }
             channel_xml.push_str(&pdu_triggerings);
             let _ = writeln!(
                 channel_xml,
-                "          <CHANNEL-NAME>{channel}</CHANNEL-NAME>"
+                "          <CHANNEL-NAME>CHANNEL-{channel}</CHANNEL-NAME>"
             );
             channel_xml.push_str("        </FLEXRAY-PHYSICAL-CHANNEL>\n");
             channels_xml.push_str(&channel_xml);
@@ -2751,9 +2870,14 @@ impl<'a> MatrixWriter<'a> {
             } else {
                 "CAN-CLUSTER"
             };
+            let cluster_pkg = if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
+                "/Matrix/Clusters"
+            } else {
+                "/Cluster"
+            };
             let _ = write!(
                 refs,
-                "    <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST=\"{dest}\">/Cluster/{}</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>\n",
+                "    <FIBEX-ELEMENT-REF-CONDITIONAL><FIBEX-ELEMENT-REF DEST=\"{dest}\">{cluster_pkg}/{}</FIBEX-ELEMENT-REF></FIBEX-ELEMENT-REF-CONDITIONAL>\n",
                 escape(short)
             );
         }
@@ -2893,11 +3017,15 @@ impl<'a> MatrixWriter<'a> {
             {
                 let ecu_short = &self.ecu_short[&ecu.id];
                 let connector = if ethernet {
-                    "EthernetConnector"
+                    "EthernetConnector".to_string()
                 } else if flexray {
-                    "FlexRayConnector"
+                    if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
+                        format!("FlexRayConnector{}", channel.unwrap_or("A"))
+                    } else {
+                        "FlexRayConnector".to_string()
+                    }
                 } else {
-                    "Connector"
+                    "Connector".to_string()
                 };
                 ports.push(format!(
                     "  <FRAME-PORT-REF DEST=\"FRAME-PORT\">/ECU/{ecu_short}/{ecu_short}{connector}/{port}</FRAME-PORT-REF>"
@@ -2946,10 +3074,15 @@ impl<'a> MatrixWriter<'a> {
         };
         if flexray {
             let flexray_frame = frame.flexray.clone().unwrap_or_default();
+            let repetition = if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
+                format!("CYCLE-REPETITION-{}", flexray_frame.cycle_repetition)
+            } else {
+                flexray_frame.cycle_repetition.to_string()
+            };
             let _ = write!(
                 xml,
-                "  <FRAME-REF DEST=\"FLEXRAY-FRAME\">{frame_path}</FRAME-REF>\n{pdu_trigger_refs}  <ABSOLUTELY-SCHEDULED-TIMINGS>\n    <FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>\n      <COMMUNICATION-CYCLE>\n        <CYCLE-REPETITION>\n          <BASE-CYCLE>{}</BASE-CYCLE>\n          <CYCLE-REPETITION>{}</CYCLE-REPETITION>\n        </CYCLE-REPETITION>\n      </COMMUNICATION-CYCLE>\n      <SLOT-ID>{}</SLOT-ID>\n    </FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>\n  </ABSOLUTELY-SCHEDULED-TIMINGS>\n",
-                flexray_frame.base_cycle, flexray_frame.cycle_repetition, flexray_frame.slot_id,
+                "  <FRAME-REF DEST=\"FLEXRAY-FRAME\">{frame_path}</FRAME-REF>\n{pdu_trigger_refs}  <ABSOLUTELY-SCHEDULED-TIMINGS>\n    <FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>\n      <COMMUNICATION-CYCLE>\n        <CYCLE-REPETITION>\n          <BASE-CYCLE>{}</BASE-CYCLE>\n          <CYCLE-REPETITION>{repetition}</CYCLE-REPETITION>\n        </CYCLE-REPETITION>\n      </COMMUNICATION-CYCLE>\n      <SLOT-ID>{}</SLOT-ID>\n    </FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>\n  </ABSOLUTELY-SCHEDULED-TIMINGS>\n",
+                flexray_frame.base_cycle, flexray_frame.slot_id,
             );
             if let Some(message_id) = flexray_frame.message_id {
                 let _ = writeln!(xml, "  <MESSAGE-ID>{message_id}</MESSAGE-ID>");
@@ -3719,10 +3852,17 @@ impl<'a> MatrixWriter<'a> {
                 xml.push_str("        </ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL>\n      </ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS>\n    </ETHERNET-COMMUNICATION-CONTROLLER>\n");
             }
             if has_flexray {
-                let _ = write!(
-                    xml,
-                    "    <FLEXRAY-COMMUNICATION-CONTROLLER>\n      <SHORT-NAME>{short}FlexRayController</SHORT-NAME>\n      <FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>\n        <FLEXRAY-COMMUNICATION-CONTROLLER-CONDITIONAL/>\n      </FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>\n    </FLEXRAY-COMMUNICATION-CONTROLLER>\n"
-                );
+                if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
+                    let _ = write!(
+                        xml,
+                        "    <FLEXRAY-COMMUNICATION-CONTROLLER>\n      <SHORT-NAME>{short}FlexRayController</SHORT-NAME>\n      <FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>\n        <FLEXRAY-COMMUNICATION-CONTROLLER-CONDITIONAL>\n          <ACCEPTED-STARTUP-RANGE>212</ACCEPTED-STARTUP-RANGE>\n          <ALLOW-HALT-DUE-TO-CLOCK>true</ALLOW-HALT-DUE-TO-CLOCK>\n          <ALLOW-PASSIVE-TO-ACTIVE>0</ALLOW-PASSIVE-TO-ACTIVE>\n          <CLUSTER-DRIFT-DAMPING>2</CLUSTER-DRIFT-DAMPING>\n          <DECODING-CORRECTION>48</DECODING-CORRECTION>\n          <DELAY-COMPENSATION-A>1</DELAY-COMPENSATION-A>\n          <DELAY-COMPENSATION-B>1</DELAY-COMPENSATION-B>\n          <EXTERN-OFFSET-CORRECTION>0</EXTERN-OFFSET-CORRECTION>\n          <EXTERN-RATE-CORRECTION>0</EXTERN-RATE-CORRECTION>\n          <KEY-SLOT-ID>1</KEY-SLOT-ID>\n          <KEY-SLOT-ONLY-ENABLED>true</KEY-SLOT-ONLY-ENABLED>\n          <KEY-SLOT-USED-FOR-START-UP>false</KEY-SLOT-USED-FOR-START-UP>\n          <KEY-SLOT-USED-FOR-SYNC>false</KEY-SLOT-USED-FOR-SYNC>\n          <LATEST-TX>124</LATEST-TX>\n          <LISTEN-TIMEOUT>401202</LISTEN-TIMEOUT>\n          <MACRO-INITIAL-OFFSET-A>11</MACRO-INITIAL-OFFSET-A>\n          <MACRO-INITIAL-OFFSET-B>11</MACRO-INITIAL-OFFSET-B>\n          <MAXIMUM-DYNAMIC-PAYLOAD-LENGTH>16</MAXIMUM-DYNAMIC-PAYLOAD-LENGTH>\n          <MICRO-INITIAL-OFFSET-A>31</MICRO-INITIAL-OFFSET-A>\n          <MICRO-INITIAL-OFFSET-B>31</MICRO-INITIAL-OFFSET-B>\n          <MICRO-PER-CYCLE>200000</MICRO-PER-CYCLE>\n          <MICROTICK-DURATION>2.5E-08</MICROTICK-DURATION>\n          <OFFSET-CORRECTION-OUT>361</OFFSET-CORRECTION-OUT>\n          <RATE-CORRECTION-OUT>601</RATE-CORRECTION-OUT>\n          <SAMPLES-PER-MICROTICK>2</SAMPLES-PER-MICROTICK>\n          <WAKE-UP-PATTERN>33</WAKE-UP-PATTERN>\n        </FLEXRAY-COMMUNICATION-CONTROLLER-CONDITIONAL>\n      </FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>\n    </FLEXRAY-COMMUNICATION-CONTROLLER>\n"
+                    );
+                } else {
+                    let _ = write!(
+                        xml,
+                        "    <FLEXRAY-COMMUNICATION-CONTROLLER>\n      <SHORT-NAME>{short}FlexRayController</SHORT-NAME>\n      <FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>\n        <FLEXRAY-COMMUNICATION-CONTROLLER-CONDITIONAL/>\n      </FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS>\n    </FLEXRAY-COMMUNICATION-CONTROLLER>\n"
+                    );
+                }
             }
             xml.push_str("  </COMM-CONTROLLERS>\n  <CONNECTORS>\n");
             if has_can {
@@ -3742,15 +3882,122 @@ impl<'a> MatrixWriter<'a> {
                 xml.push_str("    </ETHERNET-COMMUNICATION-CONNECTOR>\n");
             }
             if has_flexray {
-                let _ = write!(
-                    xml,
-                    "    <FLEXRAY-COMMUNICATION-CONNECTOR>\n      <SHORT-NAME>{short}FlexRayConnector</SHORT-NAME>\n      <COMM-CONTROLLER-REF DEST=\"FLEXRAY-COMMUNICATION-CONTROLLER\">/ECU/{short}/{short}FlexRayController</COMM-CONTROLLER-REF>\n"
-                );
-                self.write_frame_ports(&mut xml, &flexray_ports, &ecu);
-                xml.push_str("    </FLEXRAY-COMMUNICATION-CONNECTOR>\n");
+                if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
+                    if let Some(network) = ecu_networks.iter().find_map(|id| {
+                        self.comm
+                            .network(*id)
+                            .filter(|network| network.medium.eq_ignore_ascii_case("FlexRay"))
+                    }) {
+                        self.write_flexray_431_connectors(&mut xml, &ecu, network);
+                    }
+                } else {
+                    let _ = write!(
+                        xml,
+                        "    <FLEXRAY-COMMUNICATION-CONNECTOR>\n      <SHORT-NAME>{short}FlexRayConnector</SHORT-NAME>\n      <COMM-CONTROLLER-REF DEST=\"FLEXRAY-COMMUNICATION-CONTROLLER\">/ECU/{short}/{short}FlexRayController</COMM-CONTROLLER-REF>\n"
+                    );
+                    self.write_frame_ports(&mut xml, &flexray_ports, &ecu);
+                    xml.push_str("    </FLEXRAY-COMMUNICATION-CONNECTOR>\n");
+                }
             }
             xml.push_str("  </CONNECTORS>\n</ECU-INSTANCE>");
             self.tree.push(&["ECU"], xml);
+        }
+    }
+
+    fn write_flexray_431_connectors(
+        &self,
+        xml: &mut String,
+        ecu: &crate::model::Ecu,
+        network: &Network,
+    ) {
+        let short = &self.ecu_short[&ecu.id];
+        let Some(cluster) = &network.flexray else {
+            return;
+        };
+        let channels = match cluster.channels {
+            crate::model::FlexRayChannels::Ab => vec!["A", "B"],
+            crate::model::FlexRayChannels::A => vec!["A"],
+            crate::model::FlexRayChannels::B => vec!["B"],
+        };
+        for channel in channels {
+            let connector = format!("{short}FlexRayConnector{channel}");
+            let _ = write!(
+                xml,
+                "    <FLEXRAY-COMMUNICATION-CONNECTOR>\n      <SHORT-NAME>{connector}</SHORT-NAME>\n      <COMM-CONTROLLER-REF DEST=\"FLEXRAY-COMMUNICATION-CONTROLLER\">/ECU/{short}/{short}FlexRayController</COMM-CONTROLLER-REF>\n      <ECU-COMM-PORT-INSTANCES>\n"
+            );
+            let mut written = BTreeSet::new();
+            for frame in self
+                .comm
+                .frames
+                .iter()
+                .filter(|frame| frame.network == network.id)
+            {
+                let on_channel =
+                    frame
+                        .flexray
+                        .as_ref()
+                        .is_some_and(|schedule| match schedule.channel {
+                            crate::model::FlexRayChannels::Ab => true,
+                            crate::model::FlexRayChannels::A => channel == "A",
+                            crate::model::FlexRayChannels::B => channel == "B",
+                        });
+                if !on_channel {
+                    continue;
+                }
+                let sender = self.comm.frame_senders(frame.id).contains(&ecu.id);
+                let receiver = self.comm.frame_receivers(frame.id).contains(&ecu.id);
+                if !sender && !receiver {
+                    continue;
+                }
+                if let Some((_, port)) = self
+                    .ecu_ports
+                    .get(&ecu.id)
+                    .and_then(|list| list.iter().find(|(id, _)| *id == frame.id))
+                    && written.insert(port.clone())
+                {
+                    let _ = write!(
+                        xml,
+                        "        <FRAME-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n        </FRAME-PORT>\n",
+                        if sender { "OUT" } else { "IN" }
+                    );
+                }
+                for mapping in self
+                    .comm
+                    .frame_pdu_mappings
+                    .iter()
+                    .filter(|mapping| mapping.frame == frame.id)
+                {
+                    if let Some((_, port, pdu_sender, _)) = self
+                        .pdu_ports
+                        .get(&ecu.id)
+                        .and_then(|list| list.iter().find(|(id, _, _, _)| *id == mapping.pdu))
+                        && written.insert(port.clone())
+                    {
+                        let _ = write!(
+                            xml,
+                            "        <I-PDU-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n        </I-PDU-PORT>\n",
+                            if *pdu_sender { "OUT" } else { "IN" }
+                        );
+                    }
+                    for signal in self.comm.pdu_direct_signal_ids(mapping.pdu) {
+                        if let Some((_, port, signal_sender, _)) = self
+                            .signal_ports
+                            .get(&ecu.id)
+                            .and_then(|list| list.iter().find(|(id, _, _, _)| *id == signal))
+                            && written.insert(port.clone())
+                        {
+                            let _ = write!(
+                                xml,
+                                "        <I-SIGNAL-PORT>\n          <SHORT-NAME>{port}</SHORT-NAME>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n        </I-SIGNAL-PORT>\n",
+                                if *signal_sender { "OUT" } else { "IN" }
+                            );
+                        }
+                    }
+                }
+            }
+            xml.push_str(
+                "      </ECU-COMM-PORT-INSTANCES>\n    </FLEXRAY-COMMUNICATION-CONNECTOR>\n",
+            );
         }
     }
 
