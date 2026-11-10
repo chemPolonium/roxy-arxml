@@ -15,6 +15,7 @@ import { Reports, reportHeadline, type BottomTab } from "./components/Reports";
 import { CommunicationMatrix } from "./components/CommunicationMatrix";
 import { NetworkTraffic } from "./components/NetworkTraffic";
 import { Visualization } from "./components/Visualization";
+import { CommandPalette } from "./components/CommandPalette";
 import { EthernetPage } from "./components/EthernetPage";
 import { GatewayPage } from "./components/GatewayPage";
 import { GatewayEditor } from "./components/GatewayEditor";
@@ -125,7 +126,20 @@ export function App() {
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
     () => new Set(),
   );
+  const [commandOpen, setCommandOpen] = useState(false);
   const [selected, setSelected] = useState<Key | null>(null);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (snapshot) setCommandOpen(true);
+      } else if (event.key === "Escape") {
+        setCommandOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [snapshot]);
   const [inspect, setInspect] = useState<Awaited<ReturnType<typeof api.inspect>> | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
   const [options, setOptions] = useState<RuleOptionsResponse | null>(null);
@@ -1217,6 +1231,77 @@ export function App() {
       : snapshot.counts.signals === 0
         ? "请先导入矩阵。"
         : "向当前矩阵追加更多 ARXML 文件。";
+  const inspectorQuickActions: { label: string; onClick: () => void }[] = [];
+  if (selected?.kind === "Frame") {
+    const frame = snapshot.comm.frames.find((item) => item.id === selected.id);
+    if (frame) {
+      inspectorQuickActions.push({
+        label: "信号布局",
+        onClick: () => {
+          setVisualFrameId(frame.id);
+          setVisualMode("bits");
+          setPage("visualization");
+        },
+      });
+      if (frame.flexray) {
+        inspectorQuickActions.push({
+          label: "FlexRay 槽位",
+          onClick: () => {
+            setVisualFrameId(frame.id);
+            setVisualMode("schedule");
+            setPage("visualization");
+          },
+        });
+      }
+      if (frame.pdu !== 0xffffffff) {
+        const pdu = snapshot.comm.pdus.find((item) => item.id === frame.pdu);
+        if (pdu) {
+          inspectorQuickActions.push({
+            label: "打开 PDU",
+            onClick: () => focusObject({ kind: "Pdu", id: pdu.id }),
+          });
+        }
+      }
+    }
+  } else if (selected?.kind === "Pdu") {
+    const pdu = snapshot.comm.pdus.find((item) => item.id === selected.id);
+    const frame = pdu?.frame == null
+      ? null
+      : snapshot.comm.frames.find((item) => item.id === pdu.frame);
+    if (frame) {
+      inspectorQuickActions.push({
+        label: "在布局中查看",
+        onClick: () => {
+          setVisualFrameId(frame.id);
+          setVisualMode("bits");
+          setPage("visualization");
+        },
+      });
+    }
+  } else if (selected?.kind === "Signal") {
+    const signal = snapshot.comm.signals.find((item) => item.id === selected.id);
+    const pdu = signal
+      ? snapshot.comm.pdus.find((item) => item.id === signal.pdu)
+      : null;
+    if (pdu) {
+      inspectorQuickActions.push({
+        label: "打开所属 PDU",
+        onClick: () => focusObject({ kind: "Pdu", id: pdu.id }),
+      });
+    }
+  } else if (selected?.kind === "Network") {
+    const network = snapshot.comm.networks.find((item) => item.id === selected.id);
+    if (network?.flexray) {
+      inspectorQuickActions.push({
+        label: "FlexRay 槽位",
+        onClick: () => {
+          setVisualFrameId(null);
+          setVisualMode("schedule");
+          setPage("visualization");
+        },
+      });
+    }
+  }
 
   return (
     <div className="app">
@@ -1232,7 +1317,15 @@ export function App() {
             </div>
           </div>
         </div>
+        {busy && <span className="busy-pill">处理中…</span>}
         <div className="actions">
+          <button
+            className="command-trigger"
+            title="搜索任何 Frame、PDU、Signal、ECU 或 Network（Ctrl+K）"
+            onClick={() => setCommandOpen(true)}
+          >
+            搜索 <kbd>Ctrl K</kbd>
+          </button>
           <button
             disabled={busy || !snapshot.can_undo}
             title="撤销（Ctrl+Z）"
@@ -1380,6 +1473,21 @@ export function App() {
         </div>
       </header>
 
+      {snapshot && (
+        <CommandPalette
+          open={commandOpen}
+          snapshot={snapshot}
+          onClose={() => setCommandOpen(false)}
+          onSelect={focusObject}
+          onFrameLayout={(frame, mode) => {
+            setVisualFrameId(frame);
+            setVisualMode(mode);
+            setPage("visualization");
+            setSelected({ kind: "Frame", id: frame });
+          }}
+        />
+      )}
+
       {error && (
         <div className="error-bar">
           <span>{error}</span>
@@ -1467,6 +1575,7 @@ export function App() {
                 onInput={(event) => setFilter((event.currentTarget as HTMLInputElement).value)}
               />
             )}
+            <div className="page-actions">
             {page === "types" && reviewCount > 0 && (
               <button className="primary" disabled={busy} onClick={() => void confirmTypes()}>
                 确认 {reviewCount} 个数据类型
@@ -1526,6 +1635,7 @@ export function App() {
                 新建 {kindLabel(catalogKind)}
               </button>
             )}
+            </div>
           </div>
 
           {showScope && (
@@ -1719,6 +1829,7 @@ export function App() {
           onEdit={(key) => setEditor({ kind: key.kind, editKey: key })}
           onRename={renameSelected}
           onDelete={deleteSelected}
+          quickActions={inspectorQuickActions}
         />
       </div>
 

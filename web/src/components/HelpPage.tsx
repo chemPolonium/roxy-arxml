@@ -14,6 +14,12 @@ export function HelpPage() {
         帧、PDU、信号组和信号共用表格上方的“范围”栏。选择网络和 ECU，再把方向收窄为发送、
         接收或两者。切换这些页面时范围保持生效；点击“清除”会去掉范围，计数显示剩余行数。
       </p>
+      <h3>全局搜索</h3>
+      <p>
+        按 <code>Ctrl+K</code> 打开全局对象搜索，可按名称搜索 Frame、PDU、Signal、ECU、
+        Network、Interface、DataElement 和 DataType。上下键选择，Enter 打开，Esc 关闭。
+        Frame 结果右侧还可以直接进入 <code>信号布局</code> 或 <code>FlexRay 槽位</code>。
+      </p>
       <h3>追加 ARXML 文件</h3>
       <p>
         导入 ARXML 矩阵后，<strong>追加 ARXML</strong> 会把更多抽取内容追加到工程，而不是替换

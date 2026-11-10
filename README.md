@@ -711,6 +711,18 @@ FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`�
 - 不支持导入 FlexRay ARXML/FIBEX；
 - FlexRay 不用 DBC，`CAN / DBC export` 不适用于 FlexRay 网络。
 
+## 全局搜索与属性快捷动作
+
+按 `Ctrl+K` 打开全局对象搜索，可直接查找 Frame、PDU、Signal、ECU、Network、Interface、
+DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` 或 `FlexRay 槽位`。
+
+![全局搜索](docs/images/command-palette.png)
+
+选中对象后，右侧属性面板在 `编辑` / `重命名` / `删除` 之外增加对象相关快捷动作。
+例如 Frame 可以直接打开信号布局、FlexRay 槽位或所属 PDU；Signal 可以打开所属 PDU。
+
+![属性面板快捷动作](docs/images/inspector-actions.png)
+
 ## 信号与槽位可视化
 
 侧边栏的 `信号 / 槽位布局` 提供两个视图；在 `帧` 页面选中任意 Frame 后可用页头的

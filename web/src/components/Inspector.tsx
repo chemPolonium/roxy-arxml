@@ -14,6 +14,7 @@ interface Props {
   onEdit: (key: Key) => void;
   onRename: (key: Key) => void;
   onDelete: (key: Key) => void;
+  quickActions?: { label: string; onClick: () => void }[];
 }
 
 export function Inspector({
@@ -28,6 +29,7 @@ export function Inspector({
   onEdit,
   onRename,
   onDelete,
+  quickActions = [],
 }: Props) {
   if (selected == null) {
     return (
@@ -65,6 +67,15 @@ export function Inspector({
                 删除
               </button>
             )}
+          </span>
+        )}
+        {quickActions.length > 0 && (
+          <span className="inspector-quick-actions">
+            {quickActions.map((action) => (
+              <button key={action.label} onClick={action.onClick}>
+                {action.label}
+              </button>
+            ))}
           </span>
         )}
       </div>
