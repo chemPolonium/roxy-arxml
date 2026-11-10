@@ -85,18 +85,19 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 | **G3** | 结构化类型与枚举保真 | **部分完成** | 固定长度数组、record/Bus、枚举/值表、C/S 参数数组/record/多参数、async operation、field notifier。 | R2025b 实验已完成：固定数组导入为 `ValueType`（DataType、Dimensions），record 导入为 `StructType`；可变数组被拒绝。当前导出仍是 primitive 标量，数组/record 导出待 System Composer 端口绑定验证后再决定。 |
 | **G4** | DaVinci 交付验收 | **部分完成** | matrix ARXML 的 XSD/DaVinci 导入、ECU Extract、ECU DBC；导出 schema 选项已完成（R21-11 / R23-11 / AUTOSAR 4.3.1，写到 matrix 和 interface ARXML）。4.3.1 FlexRay ARXML 通过 AUTOSAR 4.3.1 XSD，CANoe 12 `Databases.Add` 成功，AUTOSAR Explorer 可读 frame/schedule/PDU/signal。 | 本机无 DaVinci；MATLAB XSD 已通过，AUTOSAR 4.3.1/CANoe 已回填。按 [ACCEPTANCE.md](ACCEPTANCE.md) 在 DaVinci 目标环境继续。 |
 | **G5** | 矩阵完整性补齐 | **部分完成** | 信号级网关（转发改名/缩放）已完成；E2E Profile/NM-PNC 声明、gateway/PduR、SOME/IP SD 部署写回、SecOC/E2E/NM 的标准表达、AUTOSAR schema/版本校验待做。 | 按 DaVinci/ECU 代码生成的实际需要排序；先确认 E2E/NM 和 SD 是否必需。 |
-| **G6** | 供应商与变更 | **部分完成** | 供应商版本/指纹、对象级对比、选择性合并、冲突预检、**字段级合并**（Changed 对象可只取部分字段）已完成；三方合并、大矩阵性能、按网络/供应商导出与来源/基线待补。 | Vector 样例已用于 FlexRay 往返验证；三方合并与大矩阵性能见 7.3。 |
+| **G6** | 供应商与变更 | **部分完成** | 供应商版本/指纹、对象级对比、选择性合并、冲突预检、**字段级合并**（Changed 对象可只取部分字段）、矩阵 ARXML 往返保留计算方法名称已完成；三方合并、大矩阵性能、按网络/供应商导出与来源/基线待补。 | Vector 样例已用于 FlexRay 往返验证；三方合并与大矩阵性能见 7.3。 |
 | **G7** | 工程化与质量 | **部分完成** | 工程文件保存/打开已完成（`.roxyproj` 下载/上传，打开后清空撤销历史）；自动保存、CLI/CI、真实语料、大矩阵性能/确定性/恢复、UI 回归、文档同步待补。 | 打开工程可恢复矩阵、规则、接口模型、基线和供应商记录；UI 双视口/明暗回归待做，自动保存/崩溃恢复仍未实现。 |
 | **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 4.3.1 写出与**读回**、FIBEX 3.1.0（静态段 + 动态段 frame triggering + ECU/controller/connector/frame port）已落地。ARXML 通过 AUTOSAR 4.3.1 XSD；CANoe 12 `Databases.Add` 成功；AUTOSAR Explorer 读出 frame、schedule、PDU、signal。FlexRay 导入支持簇参数（含 macrotick→µs 换算）、slot/base cycle/cycle repetition、A/B 通道合并和 COMM-CONNECTORS 归属，Save→Import 往返有测试覆盖；调度冲突校验会阻断有歧义的矩阵/FIBEX 写出；CANoe 12 GUI 在 FlexRay Simulated Bus 上读出 A/B 通道、cycle multiplexing 和信号值。FIBEX 通过 Vector FIBEX Explorer 检查器（0 errors / 0 warnings）；CANoe GUI 可导入 FIBEX 并启动模拟测量，但 COM `Databases.Add` 仍 `E_FAIL`。LIN/LDF、以太网高级能力、SOME/IP 完整部署仍待确认。 | 剩余项见 7.1；LIN/以太网高级能力见 7.4。 |
 
 ## 5. 当前状态
 
 - **版本**：基线 `v0.2.0`（2026-11-03，ae19b39）；Cargo 和 web 版本均为 `0.2.0`。
-- **最新提交**：`5935008` 供应商字段级合并；此前 `cb4e415` FlexRay 调度校验、`2c5adff`
+- **最新提交**：`e3fb404` 矩阵往返保留 COMPU-METHOD 名称；此前 `5935008` 供应商字段级合并、
+  `cb4e415` FlexRay 调度校验、`2c5adff`
   工具栏菜单与中文化、`7fa8543` 文档合并、`7f64e34` FlexRay 导入支持、`db6775c` 全局搜索、
   `5d3b2eb`/`c40564b` 可视化与 UI 精修、`8de7103` FlexRay `CHANNEL-NAME` 修复、
   `2b49bb9` AUTOSAR 4.3.1 输出模式。
-- **验证**：`cargo test --all-targets` **325 passed / 0 failed**；`npx tsc --noEmit` 通过；
+- **验证**：`cargo test --all-targets` **326 passed / 0 failed**；`npx tsc --noEmit` 通过；
   `vite build` 通过。
 - **已完成**：G1、G2；G6 的字段级合并；G7 的工程保存/打开；7.0 的工具栏菜单与中文化；
   7.1 的 FlexRay 调度校验、CANoe GUI 读信号和 FIBEX GUI 导入。
