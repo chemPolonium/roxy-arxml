@@ -16,13 +16,13 @@ export function HelpPage() {
       </p>
       <h3>全局搜索</h3>
       <p>
-        按 <code>Ctrl+K</code> 打开全局对象搜索，可按名称搜索 Frame、PDU、Signal、ECU、
-        Network、Interface、DataElement 和 DataType。上下键选择，Enter 打开，Esc 关闭。
-        Frame 结果右侧还可以直接进入 <code>信号布局</code> 或 <code>FlexRay 槽位</code>。
+        按 <code>Ctrl+K</code> 打开全局对象搜索，可按名称搜索帧、PDU、信号、ECU、网络、
+        接口、数据元素和数据类型。上下键选择，Enter 打开，Esc 关闭。帧结果右侧还可以直接
+        进入 <code>信号布局</code> 或 <code>FlexRay 槽位</code>。
       </p>
       <h3>追加 ARXML 文件</h3>
       <p>
-        导入 ARXML 矩阵后，<strong>追加 ARXML</strong> 会把更多抽取内容追加到工程，而不是替换
+        导入矩阵后，<strong>导入 → 追加 ARXML</strong> 会把更多抽取内容追加到工程，而不是替换
         现有内容。已有对象、手工修改、删除和关系优先；新对象按 ARXML 路径匹配，已存在的路径
         会被忽略。只添加未匹配的对象及其带来的关系。规则和对生成对象的手工修改会保留，但工程
         回到“已导入”状态；在重新运行“生成接口”纳入新信号之前，“校验”和“导出”保持禁用。
@@ -44,12 +44,12 @@ export function HelpPage() {
           <tr>
             <td>通信</td>
             <td>帧、PDU、I-Signal、基础类型、计算方法</td>
-            <td>网络…信号页面；保存矩阵时写出</td>
+            <td>网络…信号页面；导出矩阵 ARXML 时写出</td>
           </tr>
           <tr>
             <td>系统映射</td>
             <td>系统信号、数据类型映射集</td>
-            <td>保存矩阵写系统信号；导出写映射集</td>
+            <td>导出矩阵 ARXML 写系统信号；导出接口 ARXML 写映射集</td>
           </tr>
           <tr>
             <td>软件应用</td>

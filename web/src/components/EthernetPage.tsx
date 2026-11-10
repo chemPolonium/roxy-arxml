@@ -76,7 +76,7 @@ export function EthernetPage({
         <h3>以太网 SoAd / 套接字地址</h3>
         <p className="hint">
           SocketAddress、IPv4 地址、UDP/TCP 端口、SOME/IP 服务与 SoAd PDU
-          路由。点击行即可编辑；保存矩阵时会把支持的部分写入所属的 Ethernet
+          路由。点击行即可编辑；导出矩阵 ARXML 时会把支持的部分写入所属的 Ethernet
           物理通道。SOME/IP 服务实例与服务发现时序不会写入。
         </p>
         <div className="traffic-metrics">
@@ -161,7 +161,7 @@ export function EthernetPage({
 
           <section className="panel">
             <div className="panel-head">
-              <h3>SoAd 连接</h3>
+              <h3>SoAd 连接束</h3>
               <button className="link" onClick={() => onEditBundle(null)}>
                 + 新建连接束
               </button>

@@ -92,7 +92,7 @@ export function ExportPreview({
             title={title}
             onClick={onExport}
           >
-            导出 ARXML
+            导出接口 ARXML
           </button>
         </div>
       </div>
@@ -295,7 +295,7 @@ function BaselineChanges({
         </div>
       </div>
       <p className="hint">
-        导出 ARXML 时会自动记录基线，也可使用上方按钮手动设置。对比当前接口、服务操作、数据元素、类型引用和 ECU 端口与那次交付的差异。
+        导出接口 ARXML 时会自动记录基线，也可使用上方按钮手动设置。对比当前接口、服务操作、数据元素、类型引用和 ECU 端口与那次交付的差异。
       </p>
       {!baseline ? (
         <p className="hint">尚无基线。请在下次修改前设置基线。</p>

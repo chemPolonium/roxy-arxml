@@ -25,6 +25,7 @@ import { SoadEditor, type SoadKind } from "./components/SoadEditor";
 import { SupplierDiffDialog } from "./components/SupplierDiffDialog";
 import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { RenameDialog } from "./components/RenameDialog";
+import { ToolbarMenu } from "./components/ToolbarMenu";
 import {
   EMPTY_SCOPE,
   PAGES,
@@ -94,9 +95,19 @@ interface PanelLayout {
   left: number;
   right: number;
   bottom: number;
+  rightCollapsed: boolean;
+  bottomCollapsed: boolean;
 }
 
-const DEFAULT_LAYOUT: PanelLayout = { left: 196, right: 320, bottom: 210 };
+const DEFAULT_LAYOUT: PanelLayout = {
+  left: 196,
+  right: 320,
+  bottom: 210,
+  rightCollapsed: false,
+  // The report panel starts as a tab strip; imports, generation and validation
+  // expand it when they have something to say.
+  bottomCollapsed: true,
+};
 const LAYOUT_KEY = "roxy-arxml.layout";
 
 function clamp(value: number, min: number, max: number): number {
@@ -112,6 +123,8 @@ function loadLayout(): PanelLayout {
       left: clamp(Number(saved.left) || DEFAULT_LAYOUT.left, 150, 420),
       right: clamp(Number(saved.right) || DEFAULT_LAYOUT.right, 240, 620),
       bottom: clamp(Number(saved.bottom) || DEFAULT_LAYOUT.bottom, 120, 520),
+      rightCollapsed: saved.rightCollapsed === true,
+      bottomCollapsed: saved.bottomCollapsed !== false,
     };
   } catch {
     return DEFAULT_LAYOUT;
@@ -192,6 +205,37 @@ export function App() {
     }
   }, [layout]);
 
+  // At laptop widths the table needs the inspector's 320 px more than the
+  // inspector needs to stay open; crossing the breakpoint collapses or
+  // restores it without touching the saved manual width.
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 1299px)");
+    // On first load only the narrow side is enforced: a manual collapse made
+    // on a wide screen must survive a reload.
+    if (query.matches) {
+      setLayout((current) =>
+        current.rightCollapsed ? current : { ...current, rightCollapsed: true },
+      );
+    }
+    const onChange = (event: MediaQueryListEvent) =>
+      setLayout((current) =>
+        current.rightCollapsed === event.matches
+          ? current
+          : { ...current, rightCollapsed: event.matches },
+      );
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+
+  // An Error is never hidden behind a collapsed report panel.
+  useEffect(() => {
+    if (snapshot?.diagnostics.some((item) => item.severity === "Error")) {
+      setLayout((current) =>
+        current.bottomCollapsed ? { ...current, bottomCollapsed: false } : current,
+      );
+    }
+  }, [snapshot?.diagnostics]);
+
   useEffect(() => {
     setScopeNetwork("");
     setScopeEcu("");
@@ -202,6 +246,16 @@ export function App() {
   useEffect(() => {
     setContextMenu(null);
   }, [page, editor, busy, matrixIdentity]);
+
+  // A selection belongs to the page that shows that object kind. Carrying a
+  // signal into the data-type page leaves the inspector describing something
+  // the table no longer shows.
+  useEffect(() => {
+    const kind = PAGES.find((item) => item.id === page)?.kind;
+    if (kind != null && selected != null && selected.kind !== kind) {
+      setSelected(null);
+    }
+  }, [page, selected]);
 
   useEffect(() => {
     if (!snapshot) return;
@@ -268,6 +322,20 @@ export function App() {
   const resetLayout = () => {
     stopResize();
     setLayout(DEFAULT_LAYOUT);
+  };
+
+  const toggleRight = () =>
+    setLayout((current) => ({ ...current, rightCollapsed: !current.rightCollapsed }));
+
+  const toggleBottom = () =>
+    setLayout((current) => ({ ...current, bottomCollapsed: !current.bottomCollapsed }));
+
+  // Programmatic report changes must not land in a collapsed panel.
+  const showBottom = (tab: BottomTab) => {
+    setBottom(tab);
+    setLayout((current) =>
+      current.bottomCollapsed ? { ...current, bottomCollapsed: false } : current,
+    );
   };
 
   useEffect(() => {
@@ -383,7 +451,7 @@ export function App() {
           line.kind === "Blocked"),
     );
     if (ask?.object) setSelected(ask.object);
-    setBottom("generation");
+    showBottom("generation");
   };
 
   const loadSample = () =>
@@ -391,7 +459,7 @@ export function App() {
       const next = await api.sample();
       setPage("signals");
       setSelected(null);
-      setBottom("import");
+      showBottom("import");
       return next;
     });
 
@@ -423,7 +491,7 @@ export function App() {
       setInspect(null);
       setEditor(null);
       setSupplierDiff(null);
-      setBottom("import");
+      showBottom("import");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -446,7 +514,7 @@ export function App() {
       setSnapshot(next);
       setPage("signals");
       setSelected(null);
-      setBottom("import");
+      showBottom("import");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -472,7 +540,7 @@ export function App() {
       setSnapshot(next);
       setPage("signals");
       setSelected(null);
-      setBottom("import");
+      showBottom("import");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -501,12 +569,12 @@ export function App() {
   };
 
   const validate = () =>
-    run(api.validate, () => setBottom("problems"));
+    run(api.validate, () => showBottom("problems"));
 
   const confirmTypes = () =>
     run(api.confirmTypes, (next) => {
       generate(next);
-      setBottom("generation");
+      showBottom("generation");
     });
 
   const exportArxml = async () => {
@@ -517,7 +585,7 @@ export function App() {
       if (file.content) download(file.filename, file.content);
       const next = await api.state();
       setSnapshot(next);
-      setBottom("export");
+      showBottom("export");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -533,7 +601,7 @@ export function App() {
       if (file.content) download(file.filename, file.content);
       const next = await api.state();
       setSnapshot(next);
-      setBottom("matrix");
+      showBottom("matrix");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -810,7 +878,7 @@ export function App() {
         setSnapshot(next);
         setSelected(editor.editKey);
       }
-      setBottom("problems");
+      showBottom("problems");
       return null;
     } catch (reason) {
       return reason instanceof Error ? reason.message : String(reason);
@@ -867,9 +935,11 @@ export function App() {
     setScopeDirection("either");
   };
   const pageInfo = PAGES.find((item) => item.id === page);
+  const objectPage = pageInfo?.kind != null;
   const tablePage = ![
     "overview",
     "communication",
+    "visualization",
     "traffic",
     "ethernet",
     "someip",
@@ -1321,24 +1391,35 @@ export function App() {
         <div className="actions">
           <button
             className="command-trigger"
-            title="搜索任何 Frame、PDU、Signal、ECU 或 Network（Ctrl+K）"
+            title="搜索任何帧、PDU、信号、ECU 或网络（Ctrl+K）"
             onClick={() => setCommandOpen(true)}
           >
             搜索 <kbd>Ctrl K</kbd>
           </button>
+          <span className="action-divider" aria-hidden="true" />
           <button
-            disabled={busy || !snapshot.can_undo}
+            className="icon-button"
+            aria-label="撤销"
             title="撤销（Ctrl+Z）"
+            disabled={busy || !snapshot.can_undo}
             onClick={() => void undo()}
           >
-            撤销
+            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M6.5 3.5 3 6.5l3.5 3" />
+              <path d="M3.5 6.5h5.2a3.8 3.8 0 0 1 0 7.6H6" />
+            </svg>
           </button>
           <button
-            disabled={busy || !snapshot.can_redo}
+            className="icon-button"
+            aria-label="重做"
             title="重做（Ctrl+Shift+Z / Ctrl+Y）"
+            disabled={busy || !snapshot.can_redo}
             onClick={() => void redo()}
           >
-            重做
+            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M9.5 3.5 13 6.5l-3.5 3" />
+              <path d="M12.5 6.5H7.3a3.8 3.8 0 0 0 0 7.6H10" />
+            </svg>
           </button>
           <input
             ref={projectFileInput}
@@ -1350,25 +1431,6 @@ export function App() {
               (event.currentTarget as HTMLInputElement).value = "";
             }}
           />
-          <button
-            className="group-start"
-            disabled={busy}
-            title="打开已保存的 .roxyproj 工程"
-            onClick={() => projectFileInput.current?.click()}
-          >
-            打开工程
-          </button>
-          <button
-            disabled={busy || snapshot.counts.signals === 0}
-            title={
-              snapshot.counts.signals === 0
-                ? "请先导入矩阵"
-                : "把矩阵、规则、接口模型、基线和供应商记录下载为 .roxyproj"
-            }
-            onClick={() => void saveProject()}
-          >
-            保存工程
-          </button>
           <input
             ref={fileInput}
             type="file"
@@ -1380,9 +1442,6 @@ export function App() {
               (event.currentTarget as HTMLInputElement).value = "";
             }}
           />
-          <button disabled={busy} onClick={() => fileInput.current?.click()}>
-            导入矩阵
-          </button>
           <input
             ref={addFileInput}
             type="file"
@@ -1394,13 +1453,6 @@ export function App() {
               (event.currentTarget as HTMLInputElement).value = "";
             }}
           />
-          <button
-            disabled={busy || !canAppend}
-            title={appendTitle}
-            onClick={() => addFileInput.current?.click()}
-          >
-            追加 ARXML
-          </button>
           <input
             ref={compareFileInput}
             type="file"
@@ -1412,28 +1464,89 @@ export function App() {
               (event.currentTarget as HTMLInputElement).value = "";
             }}
           />
-          <button
-            disabled={busy || snapshot.counts.signals === 0}
-            title={
-              snapshot.counts.signals === 0
-                ? "请先导入主矩阵"
-                : "将供应商 ARXML 或 DBC 与主矩阵对比，不修改主矩阵"
-            }
-            onClick={() => compareFileInput.current?.click()}
-          >
-            对比文件
-          </button>
-          <button disabled={busy} onClick={() => void loadSample()}>
-            加载示例
-          </button>
-          <button
-            className="primary group-start"
-            disabled={busy || snapshot.counts.signals === 0}
-            title={snapshot.counts.signals === 0 ? "请先导入矩阵" : undefined}
-            onClick={() => void generateNow()}
-          >
-            生成接口
-          </button>
+          <ToolbarMenu
+            label="工程"
+            items={[
+              {
+                label: "打开工程…",
+                title: "打开已保存的 .roxyproj 工程",
+                disabled: busy,
+                onClick: () => projectFileInput.current?.click(),
+              },
+              {
+                label: "保存工程",
+                title:
+                  snapshot.counts.signals === 0
+                    ? "请先导入矩阵"
+                    : "把矩阵、规则、接口模型、基线和供应商记录下载为 .roxyproj",
+                disabled: busy || snapshot.counts.signals === 0,
+                onClick: () => void saveProject(),
+              },
+            ]}
+          />
+          <ToolbarMenu
+            label="导入"
+            items={[
+              {
+                label: "导入矩阵…",
+                title: "从 ARXML 或 DBC 建立通信矩阵",
+                disabled: busy,
+                onClick: () => fileInput.current?.click(),
+              },
+              {
+                label: "追加 ARXML…",
+                title: appendTitle,
+                disabled: busy || !canAppend,
+                onClick: () => addFileInput.current?.click(),
+              },
+              {
+                label: "对比文件…",
+                title:
+                  snapshot.counts.signals === 0
+                    ? "请先导入主矩阵"
+                    : "将供应商 ARXML 或 DBC 与主矩阵对比，不修改主矩阵",
+                disabled: busy || snapshot.counts.signals === 0,
+                onClick: () => compareFileInput.current?.click(),
+              },
+              {
+                label: "加载示例",
+                disabled: busy,
+                onClick: () => void loadSample(),
+              },
+            ]}
+          />
+          <ToolbarMenu
+            label="导出"
+            items={[
+              {
+                label: "导出接口 ARXML",
+                title:
+                  needsGeneration
+                    ? "请重新生成接口以纳入已追加的矩阵"
+                    : snapshot.counts.elements === 0
+                      ? "请先生成接口"
+                      : "写出 System Composer 使用的接口 ARXML",
+                disabled: busy || snapshot.counts.elements === 0 || needsGeneration,
+                onClick: () => void exportArxml(),
+              },
+              {
+                label: "导出矩阵 ARXML",
+                title: "把当前通信矩阵写成一个新的 ARXML 文件",
+                disabled: busy || snapshot.counts.signals === 0,
+                onClick: () => void saveMatrix(),
+              },
+              {
+                label: "导出预览",
+                disabled: busy,
+                onClick: () => setPage("export"),
+              },
+            ]}
+          />
+          {snapshot.counts.signals === 0 && (
+            <button disabled={busy} onClick={() => void loadSample()}>
+              加载示例
+            </button>
+          )}
           <button
             disabled={busy || snapshot.counts.elements === 0 || needsGeneration}
             title={
@@ -1447,28 +1560,13 @@ export function App() {
           >
             校验
           </button>
-          <button className="group-start" disabled={busy} onClick={() => setPage("rules")}>
-            映射规则
-          </button>
           <button
-            disabled={busy || snapshot.counts.elements === 0 || needsGeneration}
-            title={
-              needsGeneration
-                ? "请重新生成接口以纳入已追加的矩阵"
-                : snapshot.counts.elements === 0
-                  ? "请先生成接口"
-                  : undefined
-            }
-            onClick={() => void exportArxml()}
-          >
-            导出 ARXML
-          </button>
-          <button
+            className="primary"
             disabled={busy || snapshot.counts.signals === 0}
             title={snapshot.counts.signals === 0 ? "请先导入矩阵" : undefined}
-            onClick={() => void saveMatrix()}
+            onClick={() => void generateNow()}
           >
-            保存矩阵
+            生成接口
           </button>
         </div>
       </header>
@@ -1500,7 +1598,11 @@ export function App() {
       <div
         className="workspace"
         style={{
-          gridTemplateColumns: `${layout.left}px 5px minmax(0, 1fr) 5px ${layout.right}px`,
+          gridTemplateColumns: !objectPage
+            ? `${layout.left}px 5px minmax(0, 1fr) 0px 0px`
+            : layout.rightCollapsed
+              ? `${layout.left}px 5px minmax(0, 1fr) 0px 30px`
+              : `${layout.left}px 5px minmax(0, 1fr) 5px ${layout.right}px`,
         }}
       >
         <nav className="sidebar">
@@ -1554,6 +1656,7 @@ export function App() {
 
         <div
           className="resize-handle vertical"
+          style={{ gridColumn: 2 }}
           role="separator"
           aria-orientation="vertical"
           title="拖动可调整页面列表宽度，双击恢复默认"
@@ -1808,35 +1911,44 @@ export function App() {
           </div>
         </main>
 
-        <div
-          className="resize-handle vertical"
-          role="separator"
-          aria-orientation="vertical"
-          title="拖动可调整属性面板宽度，双击恢复默认"
-          onPointerDown={(event) => startResize("right", event)}
-          onDblClick={resetLayout}
-        />
+        {objectPage && !layout.rightCollapsed && (
+          <div
+            className="resize-handle vertical"
+            style={{ gridColumn: 4 }}
+            role="separator"
+            aria-orientation="vertical"
+            title="拖动可调整属性面板宽度，双击恢复默认"
+            onPointerDown={(event) => startResize("right", event)}
+            onDblClick={resetLayout}
+          />
+        )}
 
-        <Inspector
-          inspect={inspect}
-          selected={selected}
-          loading={inspectLoading}
-          types={snapshot.model.types.map((type) => ({ id: type.id, name: type.name }))}
-          busy={busy}
-          onElementEdit={saveElement}
-          onDescriptionEdit={saveDescription}
-          onSelect={focusObject}
-          onEdit={(key) => setEditor({ kind: key.kind, editKey: key })}
-          onRename={renameSelected}
-          onDelete={deleteSelected}
-          quickActions={inspectorQuickActions}
-        />
+        {objectPage && (
+          <Inspector
+            inspect={inspect}
+            selected={selected}
+            loading={inspectLoading}
+            types={snapshot.model.types.map((type) => ({ id: type.id, name: type.name }))}
+            busy={busy}
+            collapsed={layout.rightCollapsed}
+            onToggle={toggleRight}
+            onElementEdit={saveElement}
+            onDescriptionEdit={saveDescription}
+            onSelect={focusObject}
+            onEdit={(key) => setEditor({ kind: key.kind, editKey: key })}
+            onRename={renameSelected}
+            onDelete={deleteSelected}
+            quickActions={inspectorQuickActions}
+          />
+        )}
       </div>
 
       <Reports
         snapshot={snapshot}
         tab={bottom}
         height={layout.bottom}
+        collapsed={layout.bottomCollapsed}
+        onToggle={toggleBottom}
         onResizeStart={(event) => startResize("bottom", event)}
         onResetLayout={resetLayout}
         onTab={setBottom}
@@ -1864,7 +1976,7 @@ export function App() {
                 missing: supplierDiff?.missing ?? 0,
               });
               setSnapshot(next);
-              setBottom("problems");
+              showBottom("problems");
               return null;
             } catch (reason) {
               return reason instanceof Error ? reason.message : String(reason);
@@ -1879,7 +1991,7 @@ export function App() {
                 missing: supplierDiff?.missing ?? 0,
               });
               setSnapshot(next);
-              setBottom("import");
+              showBottom("import");
               return null;
             } catch (reason) {
               return reason instanceof Error ? reason.message : String(reason);
@@ -1943,7 +2055,7 @@ export function App() {
           onClose={() => setServiceEditor(undefined)}
           onSaved={(next) => {
             setSnapshot(next);
-            setBottom("problems");
+            showBottom("problems");
           }}
         />
       )}
@@ -1955,7 +2067,7 @@ export function App() {
           onClose={() => setGatewayEditor(undefined)}
           onSaved={(next) => {
             setSnapshot(next);
-            setBottom("problems");
+            showBottom("problems");
           }}
         />
       )}
@@ -1968,7 +2080,7 @@ export function App() {
           onClose={() => setSoadEditor(null)}
           onSaved={(next) => {
             setSnapshot(next);
-            setBottom("problems");
+            showBottom("problems");
           }}
         />
       )}
@@ -2359,7 +2471,7 @@ function Overview({
         <section className="panel">
           <h3>工作流</h3>
           <ol>
-            <li>导入 ARXML 或 DBC 矩阵，或加载示例。</li>
+            <li>导入矩阵（ARXML 或 DBC），或加载示例。</li>
             <li>查看各页面和问题面板。</li>
             <li>调整映射规则，然后生成接口。</li>
             <li>校验后导出供 System Composer 使用的 ARXML。</li>

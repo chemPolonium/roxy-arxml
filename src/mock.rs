@@ -1286,6 +1286,6 @@ pub fn import_note(file: Option<&str>) -> Diagnostic {
         format!("{file} 作为内置示例模型载入，不是解析的 ARXML。"),
         Phase::Import,
     );
-    note.suggested_action = Some("请使用“导入 ARXML”处理真实矩阵。".into());
+    note.suggested_action = Some("请使用「导入矩阵」处理真实矩阵。".into());
     note
 }

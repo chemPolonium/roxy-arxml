@@ -116,7 +116,7 @@ export function CommandPalette({
           <input
             ref={input}
             value={query}
-            placeholder="搜索 Frame、PDU、Signal、ECU、Network…"
+            placeholder="搜索帧、PDU、信号、ECU、网络…"
             onInput={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
@@ -158,7 +158,7 @@ export function CommandPalette({
                         onClose();
                       }}
                     >
-                      布局
+                      查看布局
                     </button>
                     {item.hasSchedule && (
                       <button

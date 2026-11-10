@@ -173,30 +173,26 @@ impl TypeMapping {
 
 pub fn describe_grouping(value: Grouping) -> String {
     match value {
-        Grouping::PerFrame => "One interface per frame".into(),
-        Grouping::PerSendingEcu => "One interface per sending ECU".into(),
-        Grouping::PerNetwork => "One interface per network".into(),
-        Grouping::PerSignalGroup => "One interface per signal group".into(),
-        Grouping::SingleInterface => "One common interface".into(),
+        Grouping::PerFrame => "每帧一个接口".into(),
+        Grouping::PerSendingEcu => "每个发送 ECU 一个接口".into(),
+        Grouping::PerNetwork => "每个网络一个接口".into(),
+        Grouping::PerSignalGroup => "每个信号组一个接口".into(),
+        Grouping::SingleInterface => "所有信号共用一个接口".into(),
     }
 }
 
 pub fn describe_naming(value: Naming) -> String {
     match value {
-        Naming::KeepSignalName => "Keep the signal name".into(),
-        Naming::UpperCamel => "Upper camel case".into(),
-        Naming::PrefixEcu => "Prefix with sending ECU".into(),
+        Naming::KeepSignalName => "沿用信号名称".into(),
+        Naming::UpperCamel => "大驼峰命名".into(),
+        Naming::PrefixEcu => "添加发送 ECU 前缀".into(),
     }
 }
 
 pub fn describe_type_mapping(value: TypeMapping) -> String {
     match value {
-        TypeMapping::Conservative => {
-            "Guess the type from the bit length and flag it for review".into()
-        }
-        TypeMapping::WithApplicationTypes => {
-            "Guess the type from the bit length and accept it".into()
-        }
+        TypeMapping::Conservative => "按位宽推断类型并标记为需复核".into(),
+        TypeMapping::WithApplicationTypes => "按位宽推断类型并直接采用".into(),
     }
 }
 

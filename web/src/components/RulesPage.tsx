@@ -37,19 +37,6 @@ const RULE_TITLE: Record<string, string> = {
   "Data type mapping": "数据类型映射",
 };
 
-const RULE_NAME: Record<string, string> = {
-  "One interface per frame": "每帧一个接口",
-  "One interface per sending ECU": "每个发送 ECU 一个接口",
-  "One interface per network": "每个网络一个接口",
-  "One interface per signal group": "每个信号组一个接口",
-  "One common interface": "所有信号共用一个接口",
-  "Keep the signal name": "沿用信号名称",
-  "Upper camel case": "大驼峰命名",
-  "Prefix with sending ECU": "添加发送 ECU 前缀",
-  "Guess the type from the bit length and flag it for review": "按位宽推断类型并标记为需复核",
-  "Guess the type from the bit length and accept it": "按位宽推断类型并直接采用",
-};
-
 interface Props {
   snapshot: Snapshot;
   options: RuleOptionsResponse | null;
@@ -156,7 +143,7 @@ export function RulesPage({ snapshot, options, busy, onSave }: Props) {
               ? "未选择 PDU"
               : selected.length === options.length
                 ? `全部 ${options.length} 个 PDU`
-                : `${selected.length} of ${options.length} PDUs`
+                : `${selected.length} / ${options.length} 个 PDU`
           }
         />
         <h3 className="rules-subtitle">信号处理</h3>
@@ -228,7 +215,7 @@ export function RulesPage({ snapshot, options, busy, onSave }: Props) {
                 className={`rule-option ${option.current ? "current" : ""}`}
                 onClick={() => chooseOption(sectionIndex, index)}
               >
-                <span className="rule-name">{RULE_NAME[option.name] ?? option.name}</span>
+                <span className="rule-name">{option.name}</span>
                 <span className="rule-result">{ruleText(option.result)}</span>
                 {option.current && <span className="current-tag">当前</span>}
               </button>

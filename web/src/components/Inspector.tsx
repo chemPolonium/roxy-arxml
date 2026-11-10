@@ -1,5 +1,6 @@
 import type { ElementEdit, InspectResponse, Key, Row, Value } from "../types";
 import { isCatalogKind, isGeneratedKind, isMatrixKind } from "../pages";
+import { groupLabel, rowLabel } from "../labels";
 import { SearchSelect } from "./SearchSelect";
 
 interface Props {
@@ -8,6 +9,8 @@ interface Props {
   loading: boolean;
   types: { id: number; name: string }[];
   busy: boolean;
+  collapsed: boolean;
+  onToggle: () => void;
   onElementEdit: (id: number, edit: ElementEdit) => void;
   onDescriptionEdit: (key: Key, text: string) => void;
   onSelect: (key: Key) => void;
@@ -17,12 +20,31 @@ interface Props {
   quickActions?: { label: string; onClick: () => void }[];
 }
 
+function InspectorHead({ onToggle }: { onToggle: () => void }) {
+  return (
+    <div className="inspector-head">
+      <h2>属性</h2>
+      <button
+        type="button"
+        className="inspector-toggle"
+        title="收起属性面板"
+        aria-label="收起属性面板"
+        onClick={onToggle}
+      >
+        ›
+      </button>
+    </div>
+  );
+}
+
 export function Inspector({
   inspect,
   selected,
   loading,
   types,
   busy,
+  collapsed,
+  onToggle,
   onElementEdit,
   onDescriptionEdit,
   onSelect,
@@ -31,10 +53,26 @@ export function Inspector({
   onDelete,
   quickActions = [],
 }: Props) {
+  if (collapsed) {
+    return (
+      <aside className="inspector inspector-collapsed">
+        <button
+          type="button"
+          className="inspector-toggle"
+          title="展开属性面板"
+          aria-label="展开属性面板"
+          onClick={onToggle}
+        >
+          ‹
+        </button>
+        <span className="inspector-collapsed-title">属性</span>
+      </aside>
+    );
+  }
   if (selected == null) {
     return (
       <aside className="inspector">
-        <h2>属性</h2>
+        <InspectorHead onToggle={onToggle} />
         <p className="empty">选择一行以查看属性。</p>
       </aside>
     );
@@ -42,7 +80,7 @@ export function Inspector({
   if (loading || inspect == null) {
     return (
       <aside className="inspector">
-        <h2>属性</h2>
+        <InspectorHead onToggle={onToggle} />
         <p className="empty">加载中…</p>
       </aside>
     );
@@ -55,7 +93,7 @@ export function Inspector({
 
   return (
     <aside className="inspector">
-      <h2>属性</h2>
+      <InspectorHead onToggle={onToggle} />
       <div className="inspector-path">
         <span>{inspect.description || selected.kind}</span>
         {editable && (
@@ -81,10 +119,10 @@ export function Inspector({
       </div>
       {inspect.groups.map((group) => (
         <section className="inspector-group" key={group.title}>
-          <h3>{group.title}</h3>
+          <h3>{groupLabel(group.title)}</h3>
           {group.rows.map((row, index) => (
             <div className="inspector-row" key={`${group.title}-${index}`}>
-              <div className="inspector-label">{row.label}</div>
+              <div className="inspector-label">{rowLabel(row.label)}</div>
               <div className="inspector-value">
                 <FieldValue
                   row={row}

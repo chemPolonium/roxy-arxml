@@ -184,7 +184,9 @@ export function countFor(snapshot: Snapshot, page: PageId): number {
     case "compumethods":
       return snapshot.comm.compu_methods.length;
     case "overview":
-      return counts.signals + counts.pdus + counts.frames + counts.ecus;
+      // A sum of unrelated object types reads like a count of one thing.
+      // Overview is a dashboard, not an object list, so it has no badge.
+      return 0;
     case "communication":
       return snapshot.communication_matrix.links.length;
     case "traffic":
@@ -232,7 +234,7 @@ export function tableFor(
     if (labels.length === 0) return { text: "—", tone: "muted" };
     if (labels.length === 1) return { text: labels[0] };
     return {
-      text: `${labels[0]} +${labels.length - 1}`,
+      text: `${labels[0]} 等 ${labels.length} 个`,
       title: labels.join(", "),
     };
   };
@@ -564,7 +566,7 @@ export function tableFor(
               },
               carriedBy
                 ? {
-                    text: `in ${carriedBy.name}`,
+                    text: `属于 ${carriedBy.name}`,
                     ref: { kind: "Pdu", id: carriedBy.id },
                     tone: "muted",
                   }
@@ -583,10 +585,10 @@ export function tableFor(
           { label: "名称" },
           { label: "数据元素" },
           { label: "PDU" },
-          { label: "起始位置", width: 80, right: true },
-          { label: "长度", width: 60, right: true },
-          { label: "编码" },
-          { label: "系数/偏移" },
+          { label: "起始 (bit)", width: 78, right: true },
+          { label: "长度 (bit)", width: 70, right: true },
+          { label: "符号 · 字节序" },
+          { label: "系数 / 偏移" },
           { label: "单位" },
           { label: "存储" },
         ],
@@ -622,10 +624,13 @@ export function tableFor(
               { text: `${signal.start_bit}`, right: true },
               { text: `${signal.length}`, right: true },
               {
-                text: `${signal.signed ? "signed" : "unsigned"} · ${signal.byte_order === "MostSignificantFirst" ? "Motorola" : "Intel"}`,
+                text: `${signal.signed ? "有符号" : "无符号"} · ${signal.byte_order === "MostSignificantFirst" ? "Motorola" : "Intel"}`,
                 tone: "muted",
               },
-              { text: `${fmt(signal.factor)} / ${fmt(signal.offset)}` },
+              {
+                text: `${fmt(signal.factor)} / ${fmt(signal.offset)}`,
+                title: `系数 ${fmt(signal.factor)} · 偏移 ${fmt(signal.offset)}`,
+              },
               { text: signal.unit ?? "—" },
               { text: signal.base_type ?? "—" },
             ],
@@ -657,7 +662,7 @@ export function tableFor(
           { label: "名称" },
           { label: "包" },
           { label: "元素", width: 90, right: true },
-          { label: "校验" },
+          { label: "状态" },
           { label: "来源" },
         ],
         rows: model.interfaces.map((item) => {
@@ -726,8 +731,8 @@ export function tableFor(
           { label: "大小", width: 72, right: true },
           { label: "缩放" },
           { label: "单位" },
-          { label: "校验" },
-          { label: "被引用", width: 100 },
+          { label: "状态" },
+          { label: "被引用次数", width: 110 },
         ],
         rows: model.types.map((type) => {
           const used = model.elements.filter((element) => element.data_type === type.id).length;
@@ -756,7 +761,7 @@ export function tableFor(
           { label: "位宽", right: true },
           { label: "编码" },
           { label: "平台类型" },
-          { label: "被引用" },
+          { label: "被引用次数" },
         ],
         rows: comm.base_types.map((base) => {
           const width = [8, 16, 32, 64].find((size) => size >= base.size) ?? 64;
@@ -795,7 +800,7 @@ export function tableFor(
           { label: "长名" },
           { label: "SI 系数", right: true },
           { label: "SI 偏移", right: true },
-          { label: "被引用" },
+          { label: "被引用次数" },
         ],
         rows: comm.units.map((unit) => {
           const used = comm.compu_methods.filter((method) => method.unit === unit.id).length;
@@ -821,7 +826,7 @@ export function tableFor(
           { label: "系数", right: true },
           { label: "偏移", right: true },
           { label: "值" },
-          { label: "被引用" },
+          { label: "被引用次数" },
         ],
         rows: comm.compu_methods.map((method) => {
           const unit = comm.units.find((item) => item.id === method.unit);

@@ -290,7 +290,7 @@ fn a_grouping_the_matrix_cannot_satisfy_says_so_once() {
     let marked = rule_options(&project)
         .into_iter()
         .flat_map(|(_, options)| options)
-        .find(|option| option.name.contains("signal group"))
+        .find(|option| option.name.contains("信号组"))
         .expect("the signal-group option");
     assert!(
         marked.result.contains("cannot satisfy"),
@@ -300,7 +300,7 @@ fn a_grouping_the_matrix_cannot_satisfy_says_so_once() {
     let satisfied = rule_options(&declared)
         .into_iter()
         .flat_map(|(_, options)| options)
-        .find(|option| option.name.contains("signal group"))
+        .find(|option| option.name.contains("信号组"))
         .expect("the signal-group option");
     assert!(
         !satisfied.result.contains("cannot satisfy"),

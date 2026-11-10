@@ -6,6 +6,8 @@ interface Props {
   snapshot: Snapshot;
   tab: BottomTab;
   height: number;
+  collapsed: boolean;
+  onToggle: () => void;
   onTab: (tab: BottomTab) => void;
   onSelect: (key: Key) => void;
   onResizeStart: (event: PointerEvent) => void;
@@ -69,6 +71,8 @@ export function Reports({
   snapshot,
   tab,
   height,
+  collapsed,
+  onToggle,
   onTab,
   onSelect,
   onResizeStart,
@@ -79,15 +83,20 @@ export function Reports({
   const problems = snapshot.diagnostics.filter((item) => item.severity !== "Info");
   const imports = snapshot.diagnostics.filter((item) => item.phase === "Import");
   return (
-    <section className="bottom" style={{ height: `${height}px` }}>
-      <div
-        className="resize-handle horizontal"
-        role="separator"
-        aria-orientation="horizontal"
-        title="拖动可调整底部面板高度，双击恢复默认"
-        onPointerDown={onResizeStart}
-        onDblClick={onResetLayout}
-      />
+    <section
+      className={`bottom${collapsed ? " collapsed" : ""}`}
+      style={{ height: collapsed ? "auto" : `${height}px` }}
+    >
+      {!collapsed && (
+        <div
+          className="resize-handle horizontal"
+          role="separator"
+          aria-orientation="horizontal"
+          title="拖动可调整底部面板高度，双击恢复默认"
+          onPointerDown={onResizeStart}
+          onDblClick={onResetLayout}
+        />
+      )}
       <div className="tabs">
         {TABS.map((item) => {
           const count =
@@ -100,15 +109,27 @@ export function Reports({
             <button
               key={item.id}
               className={tab === item.id ? "tab active" : "tab"}
-              onClick={() => onTab(item.id)}
+              onClick={() => {
+                onTab(item.id);
+                if (collapsed) onToggle();
+              }}
             >
               {item.label}
               {count > 0 ? ` (${count})` : ""}
             </button>
           );
         })}
+        <button
+          type="button"
+          className="bottom-toggle"
+          title={collapsed ? "展开报告面板" : "收起报告面板"}
+          aria-label={collapsed ? "展开报告面板" : "收起报告面板"}
+          onClick={onToggle}
+        >
+          {collapsed ? "展开 ▲" : "收起 ▼"}
+        </button>
       </div>
-      <div className="bottom-body">
+      {!collapsed && <div className="bottom-body">
         {tab === "problems" && (
           <Problems
             diagnostics={problems}
@@ -156,7 +177,7 @@ export function Reports({
             onSelect={onSelect}
           />
         )}
-      </div>
+      </div>}
     </section>
   );
 }

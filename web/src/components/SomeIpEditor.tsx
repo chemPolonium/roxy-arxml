@@ -850,7 +850,7 @@ export function SomeIpEditor({ id, snapshot, onClose, onSaved }: Props) {
             </div>
             <p className="hint">
               服务发现时序与多播只保留在项目和 CSV 中；单播端点和端口仍由套接字承载。R23-11
-              SystemTemplate 没有可移植的服务实例元素，因此保存矩阵不会写入该部署。
+              SystemTemplate 没有可移植的服务实例元素，因此导出矩阵 ARXML 不会写入该部署。
             </p>
           </div>
         </div>

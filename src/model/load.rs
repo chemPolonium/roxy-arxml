@@ -93,9 +93,9 @@ pub fn plan_traffic(project: &Project) -> TrafficReport {
             (
                 phy.or(nominal_rate),
                 if phy.is_some() {
-                    "PHY rate, PDU payload"
+                    "PHY 速率，PDU 载荷"
                 } else {
-                    "cluster rate, PDU payload"
+                    "簇速率，PDU 载荷"
                 }
                 .to_string(),
             )
@@ -103,13 +103,13 @@ pub fn plan_traffic(project: &Project) -> TrafficReport {
             (
                 network.data_rate.or(nominal_rate),
                 if network.data_rate.is_some() {
-                    "data phase, payload".to_string()
+                    "数据段速率，载荷".to_string()
                 } else {
-                    "nominal rate, data phase not stated".to_string()
+                    "标称速率，未给出数据段速率".to_string()
                 },
             )
         } else {
-            (nominal_rate, "nominal rate, payload".to_string())
+            (nominal_rate, "标称速率，载荷".to_string())
         };
         let capacity = rate.map(|rate| rate as f64 / 8.0);
         let ethernet = network.medium.eq_ignore_ascii_case("Ethernet");
@@ -121,11 +121,11 @@ pub fn plan_traffic(project: &Project) -> TrafficReport {
             nominal_rate
         };
         let load_basis = if ethernet {
-            "bus load, PDU payload + 38 B Ethernet overhead"
+            "总线负载，PDU 载荷 + 38 B 以太网开销"
         } else if network.can_fd {
-            "payload only; CAN FD data-phase bus timing not modeled"
+            "仅载荷；未建模 CAN FD 数据段总线时序"
         } else {
-            "bus load, frame bits without stuffing"
+            "总线负载，按帧位数且不含位填充"
         };
         let mut frames = vec![];
         let mut payload = 0.0;
@@ -223,29 +223,23 @@ pub fn plan_traffic(project: &Project) -> TrafficReport {
         };
         let mut notes = vec![];
         if capacity.is_none() {
-            notes.push(
-                "No usable link rate is available, so utilization cannot be estimated.".into(),
-            );
+            notes.push("没有可用的链路速率，无法估算利用率。".into());
         }
         if cyclic == 0 {
-            notes.push(
-                "No frame states a positive cycle time; event traffic is not part of this periodic estimate."
-                    .into(),
-            );
+            notes.push("没有帧给出正的周期；事件型流量不计入本次周期估算。".into());
         }
         if ethernet {
             notes.push(
-                "Ethernet bus load adds 38 B per frame (preamble/SFD, header, FCS, IFG) to the PDU length."
-                    .into(),
+                "以太网总线负载在 PDU 长度上每帧另加 38 B（前导码/SFD、帧头、FCS、IFG）。".into(),
             );
         } else if network.can_fd {
             notes.push(
-                "CAN FD payload uses the data-phase rate; bus load is not modeled because it needs arbitration/data bit timing and BRS placement."
+                "CAN FD 载荷按数据段速率计算；总线负载需要仲裁段/数据段时序与 BRS 位置，当前未建模。"
                     .into(),
             );
         } else {
             notes.push(
-                "CAN bus load uses 47/67 + 8N bits (standard/extended) including IFS; bit stuffing and retries are not included, so the real load can be higher."
+                "CAN 总线负载按 47/67 + 8N bit（标准/扩展帧，含 IFS）计算；未计入位填充和重试，实际负载可能更高。"
                     .into(),
             );
         }
@@ -318,9 +312,9 @@ pub fn plan_traffic(project: &Project) -> TrafficReport {
         gateways,
         total_frames,
         notes: vec![
-            "This is a first-order traffic estimate, not a certified bus-load measurement.".into(),
-            "Classic CAN uses frame bits without stuffing; Ethernet adds 38 B per frame; CAN FD is payload-only because its data-phase timing is not modeled.".into(),
-            "Gateway forwarding, retries and bit stuffing are not included. Use CANoe/CANalyzer or a timing model for a release decision.".into(),
+            "这是基于帧长与周期的初步流量估算，不是经过认证的总线负载测量。".into(),
+            "经典 CAN 按不含位填充的帧位数计算；以太网每帧另加 38 B；CAN FD 只计算载荷，因为其数据段时序尚未建模。".into(),
+            "未计入网关转发、重试和位填充。发布决策请使用 CANoe/CANalyzer 或时序模型复核。".into(),
         ],
     }
 }
@@ -496,7 +490,7 @@ mod tests {
             .find(|network| network.name == "EthBackbone")
             .expect("EthBackbone");
         assert_eq!(ethernet.capacity_bytes_per_second, Some(12_500_000.0));
-        assert!(ethernet.capacity_basis.contains("cluster rate"));
+        assert!(ethernet.capacity_basis.contains("簇速率"));
     }
 
     #[test]
