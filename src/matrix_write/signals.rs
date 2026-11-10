@@ -138,7 +138,7 @@ impl<'a> MatrixWriter<'a> {
         });
         let name = self.compu_names.unique(
             &catalog_name.unwrap_or_else(|| format!("{pdu_short}{short}")),
-            &signal.id.to_string(),
+            &signal.id.get().to_string(),
         );
         let unit = signal
             .unit
