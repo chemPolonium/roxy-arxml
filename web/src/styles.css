@@ -847,3 +847,10 @@ tr.highlighted { background: var(--accent-soft); }
 .page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 
 .busy-pill { margin-left: auto; margin-right: 8px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; white-space: nowrap; }
+
+/* Supplier diff: the per-field rows under a changed object. */
+.supplier-field-table { width: calc(100% - 28px); border-collapse: collapse; margin: 4px 0 8px 28px; font-size: 11px; }
+.supplier-field-table th { text-align: left; color: var(--muted); font-weight: 500; padding: 3px 8px; border-bottom: 1px solid var(--line); }
+.supplier-field-table td { padding: 3px 8px; border-bottom: 1px solid var(--line); }
+.supplier-field-table tr:last-child td { border-bottom: 0; }
+.supplier-field-table input { margin: 0; }

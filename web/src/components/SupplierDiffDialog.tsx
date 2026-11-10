@@ -1,7 +1,8 @@
+import { Fragment } from "preact";
 import { useState } from "preact/hooks";
 import { download } from "../api";
 import { toCsv } from "../csv";
-import type { MergeSelection, SupplierDiff } from "../types";
+import type { MergeSelection, SupplierDiff, SupplierDiffRow } from "../types";
 
 export function SupplierDiffDialog({
   report,
@@ -15,6 +16,8 @@ export function SupplierDiffDialog({
   onAddAll: () => Promise<string | null>;
 }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [fields, setFields] = useState<Record<string, Set<string>>>({});
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [applying, setApplying] = useState(false);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,23 +25,80 @@ export function SupplierDiffDialog({
     (row) => row.status === "Changed" || row.status === "Added",
   );
   const key = (kind: string, name: string) => `${kind}\u0000${name}`;
-  const toggle = (kind: string, name: string) => {
+  const mergeable = (row: SupplierDiffRow) =>
+    (row.fields ?? []).filter((field) => field.mergeable).map((field) => field.label);
+
+  const toggleRow = (row: SupplierDiffRow) => {
+    const item = key(row.kind, row.name);
     setSelected((current) => {
       const next = new Set(current);
-      const item = key(kind, name);
+      if (next.has(item)) next.delete(item);
+      else next.add(item);
+      return next;
+    });
+    setFields((current) => {
+      const next = { ...current };
+      if (next[item]) delete next[item];
+      else if (row.status === "Changed") next[item] = new Set(mergeable(row));
+      return next;
+    });
+  };
+
+  const toggleField = (row: SupplierDiffRow, label: string) => {
+    const item = key(row.kind, row.name);
+    setFields((current) => {
+      const next = { ...current };
+      const choice = new Set(next[item] ?? []);
+      if (choice.has(label)) choice.delete(label);
+      else choice.add(label);
+      next[item] = choice;
+      return next;
+    });
+  };
+
+  const toggleExpanded = (row: SupplierDiffRow) => {
+    const item = key(row.kind, row.name);
+    setExpanded((current) => {
+      const next = new Set(current);
       if (next.has(item)) next.delete(item);
       else next.add(item);
       return next;
     });
   };
+
   const selectAll = () => {
-    setSelected(new Set(applicable.map((row) => key(row.kind, row.name))));
+    const rows = new Set(applicable.map((row) => key(row.kind, row.name)));
+    const choices: Record<string, Set<string>> = {};
+    for (const row of applicable) {
+      if (row.status === "Changed") {
+        choices[key(row.kind, row.name)] = new Set(mergeable(row));
+      }
+    }
+    setSelected(rows);
+    setFields(choices);
   };
 
   const apply = async () => {
-    const rows: MergeSelection[] = applicable
-      .filter((row) => selected.has(key(row.kind, row.name)))
-      .map((row) => ({ kind: row.kind, name: row.name }));
+    const rows: MergeSelection[] = [];
+    for (const row of applicable) {
+      const item = key(row.kind, row.name);
+      if (!selected.has(item)) continue;
+      const mergeableFields = mergeable(row);
+      if (row.status === "Changed" && mergeableFields.length > 0) {
+        const chosen = mergeableFields.filter((label) =>
+          fields[item]?.has(label),
+        );
+        if (chosen.length === 0) {
+          setError(
+            `${row.kind} ${row.name}：请至少选择一个字段，或取消选择该对象。`,
+          );
+          return;
+        }
+        rows.push({ kind: row.kind, name: row.name, fields: chosen });
+      } else {
+        rows.push({ kind: row.kind, name: row.name });
+      }
+    }
     if (rows.length === 0) {
       setError("请至少选择一个新增或已更改的对象。");
       return;
@@ -92,7 +152,7 @@ export function SupplierDiffDialog({
         </div>
         <p className="hint">
           已将 <strong>{report.file}</strong> 与当前主矩阵进行比较。<em>缺失</em> 表示该对象存在于主矩阵但不在供应商文件中，对于部分抽取可能是正常的。只有
-          <em>新增</em> 和 <em>已更改</em> 行可以逐条应用，所选新对象的依赖会一并添加。冲突和缺失行保持只读。
+          <em>新增</em> 和 <em>已更改</em> 行可以应用；已更改的对象可以展开后只取部分字段，未勾选的字段保留主矩阵的值。所选新对象的依赖会一并添加。冲突和缺失行保持只读。
         </p>
         <div className="comm-stats">
           <span>{report.added} 个新增</span>
@@ -120,37 +180,91 @@ export function SupplierDiffDialog({
             <tbody>
               {report.rows.map((row) => {
                 const item = key(row.kind, row.name);
+                const changedFields = row.fields ?? [];
                 return (
-                  <tr key={`${row.kind}-${row.name}-${row.status}`}>
-                    <td>
-                      {(row.status === "Changed" || row.status === "Added") && (
-                        <input
-                          type="checkbox"
-                          checked={selected.has(item)}
-                          aria-label={`应用 ${row.kind} ${row.name}`}
-                          onChange={() => toggle(row.kind, row.name)}
-                        />
-                      )}
-                    </td>
-                    <td>{row.kind}</td>
-                    <td>{row.name}</td>
-                    <td
-                      className={
-                        row.status === "Added"
-                          ? "tone-success"
-                          : row.status === "Missing"
-                            ? "tone-danger"
-                            : row.status === "Conflict"
-                              ? "tone-warning"
-                              : undefined
-                      }
-                    >
-                      {statusLabel(row.status)}
-                    </td>
-                    <td style={{ whiteSpace: "normal" }}>
-                      {row.changes.length > 0 ? row.changes.join("; ") : "—"}
-                    </td>
-                  </tr>
+                  <Fragment key={`${row.kind}-${row.name}`}>
+                    <tr>
+                      <td>
+                        {(row.status === "Changed" || row.status === "Added") && (
+                          <input
+                            type="checkbox"
+                            checked={selected.has(item)}
+                            aria-label={`应用 ${row.kind} ${row.name}`}
+                            onChange={() => toggleRow(row)}
+                          />
+                        )}
+                      </td>
+                      <td>{row.kind}</td>
+                      <td>{row.name}</td>
+                      <td
+                        className={
+                          row.status === "Added"
+                            ? "tone-success"
+                            : row.status === "Missing"
+                              ? "tone-danger"
+                              : row.status === "Conflict"
+                                ? "tone-warning"
+                                : undefined
+                        }
+                      >
+                        {statusLabel(row.status)}
+                      </td>
+                      <td style={{ whiteSpace: "normal" }}>
+                        {changedFields.length > 0 ? (
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={() => toggleExpanded(row)}
+                          >
+                            {expanded.has(item) ? "收起字段" : `字段 (${changedFields.length})`}
+                          </button>
+                        ) : null}{" "}
+                        {row.changes.length > 0 ? row.changes.join("; ") : "—"}
+                      </td>
+                    </tr>
+                    {expanded.has(item) && changedFields.length > 0 && (
+                      <tr>
+                        <td colSpan={5}>
+                          <table className="supplier-field-table">
+                            <thead>
+                              <tr>
+                                <th />
+                                <th>字段</th>
+                                <th>主矩阵</th>
+                                <th>供应商</th>
+                                <th />
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {changedFields.map((field) => (
+                                <tr key={field.label}>
+                                  <td>
+                                    <input
+                                      type="checkbox"
+                                      disabled={!field.mergeable || !selected.has(item)}
+                                      checked={
+                                        field.mergeable &&
+                                        selected.has(item) &&
+                                        (fields[item]?.has(field.label) ?? false)
+                                      }
+                                      aria-label={`合并字段 ${field.label}`}
+                                      onChange={() => toggleField(row, field.label)}
+                                    />
+                                  </td>
+                                  <td>{field.label}</td>
+                                  <td>{field.before}</td>
+                                  <td>{field.after}</td>
+                                  <td className="muted">
+                                    {field.mergeable ? null : "只能整对象合并"}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
               {report.rows.length === 0 && (

@@ -160,11 +160,12 @@ ARXML 文本会随工程文件保存（仅在没有可重读的源路径时）�
 Conflict / Missing 及字段变化，并可 `Download CSV`。无法自动合并的变化（PDU 类型或
 Container/Multiplexed/Secured 结构、主数据中不存在的 CompuMethod/PDU/ECU/网络引用）标为
 **Conflict**，不能勾选应用。对比后可以勾选 **Changed** 对象执行
-`Apply selected`：Changed 对象按对象整体合并，全部成功或全部回滚，引用按名称映射到主数据；
+`Apply selected`：Changed 行可以展开后逐个字段勾选，只取需要的字段，其余字段保留主数据；
+不展开时按对象整体合并。全部成功或全部回滚，引用按名称映射到主数据；
 Added 对象可逐项选择，选中对象所需的依赖会自动一起加入。也可用 `Add all new objects`
 一次追加全部新增对象；`Missing` 只提示不删除。
 PDU 类型或 Container/Multiplexed/Secured 结构变化、无法自动映射的 CompuMethod 会拒绝自动合并，
-需要人工复核。每次成功合并会记录供应商文件名、指纹、时间、对比计数、应用内容和文件涉及的 Network，并在
+需要人工复核；SoAd SocketAddress/Bundle 仍按整对象合并。每次成功合并会记录供应商文件名、指纹、时间、对比计数、应用内容和文件涉及的 Network，并在
 `概览` 的供应商文件记录中保留，随工程文件保存；记录中的 CAN/CAN FD 网络可直接链接到
 DBC 导出，`ARXML` 链接会按记录涉及的 Network 生成范围化的 matrix ARXML（只含这些网络、
 其 Frame/PDU/Signal/ECU/SoAd 及依赖）。
@@ -796,7 +797,7 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 | POST | `/api/import` | 上传文件（JSON 中为 Base64 字节） |
 | POST | `/api/import/add` | 追加 ARXML 文件并合并进当前矩阵 |
 | POST | `/api/import/compare` | 只读对比供应商 ARXML/DBC 与当前主数据 |
-| POST | `/api/import/merge` | 把选中的 Changed 对象合并进当前主数据 |
+| POST | `/api/import/merge` | 把选中的 Changed 对象合并进当前主数据；`rows[].fields` 给出要取的字段，缺省表示整对象 |
 | POST | `/api/generate` | 生成接口模型 |
 | POST | `/api/validate` | 校验模型 |
 | POST | `/api/types/confirm` | 确认猜测的数据类型并重新生成 |

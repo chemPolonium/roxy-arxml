@@ -18,6 +18,18 @@ pub struct SupplierDiffRow {
     pub name: String,
     pub status: SupplierDiffStatus,
     pub changes: Vec<String>,
+    /// One row per changed field, so the operator can merge a subset. `mergeable`
+    /// is false for fields the merge does not know how to apply (structure,
+    /// resolved references, or whole-object-only kinds such as SoAd).
+    pub fields: Vec<SupplierField>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct SupplierField {
+    pub label: String,
+    pub before: String,
+    pub after: String,
+    pub mergeable: bool,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -120,66 +132,12 @@ pub fn compare(project: &Project, next: &Comm, file: &str) -> SupplierDiff {
         entries(
             &current.frames,
             |frame| frame.name.clone(),
-            |frame| {
-                vec![
-                    ("Network".into(), network_name(current, Some(frame.network))),
-                    ("Length".into(), frame.length.to_string()),
-                    ("CAN ID".into(), format!("0x{:X}", frame.can_id)),
-                    ("Extended".into(), flag(frame.extended)),
-                    ("CAN FD".into(), flag(frame.can_fd)),
-                    ("Cycle".into(), value(frame.cycle_ms)),
-                    ("VLAN".into(), value(frame.vlan_id)),
-                    (
-                        "Senders".into(),
-                        list(
-                            current
-                                .frame_senders(frame.id)
-                                .into_iter()
-                                .map(|ecu| ecu_name(current, Some(ecu))),
-                        ),
-                    ),
-                    (
-                        "Receivers".into(),
-                        list(
-                            current
-                                .frame_receivers(frame.id)
-                                .into_iter()
-                                .map(|ecu| ecu_name(current, Some(ecu))),
-                        ),
-                    ),
-                ]
-            },
+            |frame| frame_fields(current, frame),
         ),
         entries(
             &next.frames,
             |frame| frame.name.clone(),
-            |frame| {
-                vec![
-                    ("Network".into(), network_name(next, Some(frame.network))),
-                    ("Length".into(), frame.length.to_string()),
-                    ("CAN ID".into(), format!("0x{:X}", frame.can_id)),
-                    ("Extended".into(), flag(frame.extended)),
-                    ("CAN FD".into(), flag(frame.can_fd)),
-                    ("Cycle".into(), value(frame.cycle_ms)),
-                    ("VLAN".into(), value(frame.vlan_id)),
-                    (
-                        "Senders".into(),
-                        list(
-                            next.frame_senders(frame.id)
-                                .into_iter()
-                                .map(|ecu| ecu_name(next, Some(ecu))),
-                        ),
-                    ),
-                    (
-                        "Receivers".into(),
-                        list(
-                            next.frame_receivers(frame.id)
-                                .into_iter()
-                                .map(|ecu| ecu_name(next, Some(ecu))),
-                        ),
-                    ),
-                ]
-            },
+            |frame| frame_fields(next, frame),
         ),
         &mut report,
     );
@@ -457,6 +415,51 @@ fn conflict_reason(project: &Comm, incoming: &Comm, kind: &str, name: &str) -> O
     }
 }
 
+fn frame_fields(comm: &Comm, frame: &crate::model::Frame) -> Vec<(String, String)> {
+    let mut fields = vec![
+        ("Network".into(), network_name(comm, Some(frame.network))),
+        ("Length".into(), frame.length.to_string()),
+        ("CAN ID".into(), format!("0x{:X}", frame.can_id)),
+        ("Extended".into(), flag(frame.extended)),
+        ("CAN FD".into(), flag(frame.can_fd)),
+        ("Cycle".into(), value(frame.cycle_ms)),
+        ("VLAN".into(), value(frame.vlan_id)),
+        (
+            "Senders".into(),
+            list(
+                comm.frame_senders(frame.id)
+                    .into_iter()
+                    .map(|ecu| ecu_name(comm, Some(ecu))),
+            ),
+        ),
+        (
+            "Receivers".into(),
+            list(
+                comm.frame_receivers(frame.id)
+                    .into_iter()
+                    .map(|ecu| ecu_name(comm, Some(ecu))),
+            ),
+        ),
+    ];
+    if let Some(flexray) = &frame.flexray {
+        fields.extend([
+            ("FlexRay slot".into(), flexray.slot_id.to_string()),
+            ("Base cycle".into(), flexray.base_cycle.to_string()),
+            (
+                "Cycle repetition".into(),
+                flexray.cycle_repetition.to_string(),
+            ),
+            (
+                "FlexRay channel".into(),
+                flexray.channel.label().to_string(),
+            ),
+            ("Payload preamble".into(), flag(flexray.payload_preamble)),
+            ("Message ID".into(), value(flexray.message_id)),
+        ]);
+    }
+    fields
+}
+
 fn pdu_fields(comm: &Comm, pdu: &crate::model::Pdu) -> Vec<(String, String)> {
     vec![
         ("Length".into(), pdu.length.to_string()),
@@ -555,6 +558,21 @@ fn signal_fields(comm: &Comm, signal: &crate::model::Signal) -> Vec<(String, Str
                 .map(|method| method.name.clone())
                 .unwrap_or_else(|| "—".into()),
         ),
+        (
+            "Update bit".into(),
+            mapping
+                .and_then(|mapping| mapping.update_bit)
+                .map(|bit| bit.to_string())
+                .unwrap_or_else(|| "—".into()),
+        ),
+        (
+            "System signal".into(),
+            signal
+                .system_signal
+                .and_then(|id| comm.system_signal(id))
+                .map(|system| system.name.clone())
+                .unwrap_or_else(|| "—".into()),
+        ),
     ]
 }
 
@@ -636,6 +654,7 @@ fn compare_entries(
                     name: name.clone(),
                     status: SupplierDiffStatus::Added,
                     changes: vec![],
+                    fields: vec![],
                 });
             }
             (Some(_), None) => {
@@ -645,6 +664,7 @@ fn compare_entries(
                     name: name.clone(),
                     status: SupplierDiffStatus::Missing,
                     changes: vec![],
+                    fields: vec![],
                 });
             }
             (Some(left), Some(right)) => {
@@ -656,17 +676,22 @@ fn compare_entries(
                     .iter()
                     .map(|(field, value)| (field.as_str(), value.as_str()))
                     .collect();
-                let changes: Vec<String> = left
-                    .keys()
-                    .chain(right.keys())
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .filter_map(|field| {
-                        let before = left.get(field).copied().unwrap_or("—");
-                        let after = right.get(field).copied().unwrap_or("—");
-                        (before != after).then(|| format!("{field}: {before} → {after}"))
-                    })
-                    .collect();
+                let mut changes = vec![];
+                let mut fields = vec![];
+                for field in left.keys().chain(right.keys()).collect::<BTreeSet<_>>() {
+                    let before = left.get(field).copied().unwrap_or("—");
+                    let after = right.get(field).copied().unwrap_or("—");
+                    if before == after {
+                        continue;
+                    }
+                    changes.push(format!("{field}: {before} → {after}"));
+                    fields.push(SupplierField {
+                        label: (*field).to_string(),
+                        before: before.to_string(),
+                        after: after.to_string(),
+                        mergeable: field_is_mergeable(kind, field),
+                    });
+                }
                 if changes.is_empty() {
                     report.unchanged += 1;
                 } else {
@@ -676,11 +701,66 @@ fn compare_entries(
                         name: name.clone(),
                         status: SupplierDiffStatus::Changed,
                         changes,
+                        fields,
                     });
                 }
             }
             (None, None) => {}
         }
+    }
+}
+
+/// Fields the merge can apply on their own. Structure, cross-object lists and
+/// whole-object kinds stay whole-object: selecting them would promise a partial
+/// edit the matrix editor cannot validate.
+fn field_is_mergeable(kind: &str, field: &str) -> bool {
+    match kind {
+        "ECU" => matches!(field, "MAC"),
+        "Network" => matches!(
+            field,
+            "Medium" | "Cluster" | "CAN FD" | "Data rate" | "VLANs" | "PHY"
+        ),
+        "Frame" => matches!(
+            field,
+            "Network"
+                | "Length"
+                | "CAN ID"
+                | "Extended"
+                | "CAN FD"
+                | "Cycle"
+                | "VLAN"
+                | "FlexRay slot"
+                | "Base cycle"
+                | "Cycle repetition"
+                | "FlexRay channel"
+                | "Payload preamble"
+                | "Message ID"
+        ),
+        "PDU" => matches!(field, "Length" | "Senders" | "Receivers"),
+        "Signal" => matches!(
+            field,
+            "PDU"
+                | "Start bit"
+                | "Length"
+                | "Signed"
+                | "Byte order"
+                | "Factor"
+                | "Offset"
+                | "Min"
+                | "Max"
+                | "Open min/max"
+                | "Unit"
+                | "Init value"
+                | "Value labels"
+                | "Base type"
+                | "Compu method"
+                | "Update bit"
+                | "System signal"
+        ),
+        "SignalGroup" => matches!(field, "Members"),
+        // SoAd objects are applied through their own editors, not MatrixEdit;
+        // their rows stay whole-object.
+        _ => false,
     }
 }
 
@@ -721,7 +801,10 @@ fn number(value: f64) -> String {
 }
 
 fn list(values: impl IntoIterator<Item = String>) -> String {
-    let values: Vec<String> = values.into_iter().collect();
+    // Sender/receiver/service lists are sets: the master and a re-imported file
+    // can order the same members differently, which must not look like a change.
+    let mut values: Vec<String> = values.into_iter().collect();
+    values.sort();
     if values.is_empty() {
         "—".into()
     } else {
@@ -808,6 +891,21 @@ mod tests {
                 .iter()
                 .any(|change| change.contains("02:00:00:00:00:0A")),
             "{changed:?}"
+        );
+        let mac = changed
+            .fields
+            .iter()
+            .find(|field| field.label == "MAC")
+            .expect("the changed MAC is a field row");
+        assert!(mac.mergeable, "the MAC can be merged on its own");
+        assert_eq!(mac.before, "02:00:00:00:00:01");
+        assert_eq!(mac.after, "02:00:00:00:00:0A");
+        assert!(
+            report
+                .rows
+                .iter()
+                .all(|row| row.fields.is_empty() || row.status == SupplierDiffStatus::Changed),
+            "only changed rows carry mergeable field rows"
         );
         assert!(
             report.unchanged >= 2,

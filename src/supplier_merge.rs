@@ -3,43 +3,81 @@
 use crate::matrix::{self, MatrixEdit, SoAdBundleEdit, SoAdRouteEdit, SoAdSocketEdit};
 use crate::model::{Comm, EcuId, Key, Kind, PduId, Project};
 
-/// Apply selected `(kind, name)` rows. The merge is all-or-nothing; references
-/// are resolved by object name, and structural PDU changes are refused because
-/// they need a manual review.
+/// One row the operator selected in the supplier diff. `fields` names the
+/// subset of changed fields to take; `None` takes the object as a whole.
+#[derive(Clone, Debug)]
+pub struct MergeTarget {
+    pub kind: String,
+    pub name: String,
+    pub fields: Option<Vec<String>>,
+}
+
+/// Apply selected objects (or selected fields of them). The merge is
+/// all-or-nothing; references are resolved by object name, and structural PDU
+/// changes are refused because they need a manual review.
 pub fn apply_changes(
     project: &mut Project,
     incoming: &Comm,
-    selections: &[(String, String)],
+    targets: &[MergeTarget],
 ) -> Result<usize, String> {
-    if selections.is_empty() {
+    if targets.is_empty() {
         return Err("Select at least one changed object.".into());
     }
     let mut trial = project.clone();
-    for (kind, name) in selections {
-        apply_one(&mut trial, incoming, kind, name)
-            .map_err(|reason| format!("{kind} {name}: {reason}"))?;
+    for target in targets {
+        apply_one(&mut trial, incoming, target)
+            .map_err(|reason| format!("{} {}: {reason}", target.kind, target.name))?;
     }
     *project = trial;
     project.matrix_edited = true;
     project.touch();
-    Ok(selections.len())
+    Ok(targets.len())
 }
 
-fn apply_one(project: &mut Project, incoming: &Comm, kind: &str, name: &str) -> Result<(), String> {
-    match kind {
-        "ECU" => apply_ecu(project, incoming, name),
-        "Network" => apply_network(project, incoming, name),
-        "Frame" => apply_frame(project, incoming, name),
-        "PDU" => apply_pdu(project, incoming, name),
-        "Signal" => apply_signal(project, incoming, name),
-        "SignalGroup" => apply_group(project, incoming, name),
-        "SocketAddress" => apply_socket(project, incoming, name),
-        "SoAdBundle" => apply_bundle(project, incoming, name),
+/// Whether a field was selected. `None` means the whole object, so every field
+/// is applied except the ones the merge refuses by construction.
+fn picked(fields: Option<&[String]>, label: &str) -> bool {
+    fields.is_none_or(|list| list.iter().any(|field| field == label))
+}
+
+/// Reject a field request the merge cannot carry out, before touching the
+/// matrix. Keeping this check next to the edit makes an API caller and the
+/// dialog fail the same way.
+fn ensure_known(fields: Option<&[String]>, known: &[&str]) -> Result<(), String> {
+    let Some(list) = fields else {
+        return Ok(());
+    };
+    if list.is_empty() {
+        return Err("Select at least one field.".into());
+    }
+    if let Some(field) = list.iter().find(|field| !known.contains(&field.as_str())) {
+        return Err(format!("Field {field} cannot be merged on its own."));
+    }
+    Ok(())
+}
+
+fn apply_one(project: &mut Project, incoming: &Comm, target: &MergeTarget) -> Result<(), String> {
+    let fields = target.fields.as_deref();
+    match target.kind.as_str() {
+        "ECU" => apply_ecu(project, incoming, &target.name, fields),
+        "Network" => apply_network(project, incoming, &target.name, fields),
+        "Frame" => apply_frame(project, incoming, &target.name, fields),
+        "PDU" => apply_pdu(project, incoming, &target.name, fields),
+        "Signal" => apply_signal(project, incoming, &target.name, fields),
+        "SignalGroup" => apply_group(project, incoming, &target.name, fields),
+        "SocketAddress" => apply_socket(project, incoming, &target.name, fields),
+        "SoAdBundle" => apply_bundle(project, incoming, &target.name, fields),
         other => Err(format!("{other} cannot be merged automatically.")),
     }
 }
 
-fn apply_ecu(project: &mut Project, incoming: &Comm, name: &str) -> Result<(), String> {
+fn apply_ecu(
+    project: &mut Project,
+    incoming: &Comm,
+    name: &str,
+    fields: Option<&[String]>,
+) -> Result<(), String> {
+    ensure_known(fields, &["MAC"])?;
     let current = project
         .comm
         .ecus
@@ -57,13 +95,22 @@ fn apply_ecu(project: &mut Project, incoming: &Comm, name: &str) -> Result<(), S
         Key::new(Kind::Ecu, current.id.get()),
         &MatrixEdit {
             name: Some(current.name.clone()),
-            ethernet_mac: Some(next.ethernet_mac.clone()),
+            ethernet_mac: picked(fields, "MAC").then(|| next.ethernet_mac.clone()),
             ..Default::default()
         },
     )
 }
 
-fn apply_network(project: &mut Project, incoming: &Comm, name: &str) -> Result<(), String> {
+fn apply_network(
+    project: &mut Project,
+    incoming: &Comm,
+    name: &str,
+    fields: Option<&[String]>,
+) -> Result<(), String> {
+    ensure_known(
+        fields,
+        &["Medium", "Cluster", "CAN FD", "Data rate", "VLANs", "PHY"],
+    )?;
     let current = project
         .comm
         .networks
@@ -81,18 +128,41 @@ fn apply_network(project: &mut Project, incoming: &Comm, name: &str) -> Result<(
         Key::new(Kind::Network, current.id.get()),
         &MatrixEdit {
             name: Some(current.name.clone()),
-            medium: Some(next.medium.clone()),
-            cluster: Some(next.cluster.clone()),
-            can_fd: Some(next.can_fd),
-            data_rate: Some(next.data_rate),
-            vlans: Some(next.vlans.clone()),
-            physical_layer: Some(next.physical_layer),
+            medium: picked(fields, "Medium").then(|| next.medium.clone()),
+            cluster: picked(fields, "Cluster").then(|| next.cluster.clone()),
+            can_fd: picked(fields, "CAN FD").then_some(next.can_fd),
+            data_rate: picked(fields, "Data rate").then_some(next.data_rate),
+            vlans: picked(fields, "VLANs").then(|| next.vlans.clone()),
+            physical_layer: picked(fields, "PHY").then_some(next.physical_layer),
             ..Default::default()
         },
     )
 }
 
-fn apply_frame(project: &mut Project, incoming: &Comm, name: &str) -> Result<(), String> {
+fn apply_frame(
+    project: &mut Project,
+    incoming: &Comm,
+    name: &str,
+    fields: Option<&[String]>,
+) -> Result<(), String> {
+    ensure_known(
+        fields,
+        &[
+            "Network",
+            "Length",
+            "CAN ID",
+            "Extended",
+            "CAN FD",
+            "Cycle",
+            "VLAN",
+            "FlexRay slot",
+            "Base cycle",
+            "Cycle repetition",
+            "FlexRay channel",
+            "Payload preamble",
+            "Message ID",
+        ],
+    )?;
     let current = project
         .comm
         .frames
@@ -105,34 +175,88 @@ fn apply_frame(project: &mut Project, incoming: &Comm, name: &str) -> Result<(),
         .iter()
         .find(|frame| frame.name == name)
         .ok_or_else(|| "not in the supplier file".to_string())?;
-    let network_name = incoming
-        .network(next.network)
-        .map(|network| network.name.clone())
-        .ok_or_else(|| "supplier frame network is missing".to_string())?;
-    let network = project
-        .comm
-        .networks
-        .iter()
-        .find(|network| network.name == network_name)
-        .ok_or_else(|| format!("network {network_name} is not in the master matrix"))?;
+    let network = if picked(fields, "Network") {
+        let network_name = incoming
+            .network(next.network)
+            .map(|network| network.name.clone())
+            .ok_or_else(|| "supplier frame network is missing".to_string())?;
+        let network = project
+            .comm
+            .networks
+            .iter()
+            .find(|network| network.name == network_name)
+            .ok_or_else(|| format!("network {network_name} is not in the master matrix"))?;
+        Some(network.id.get())
+    } else {
+        None
+    };
+    let flexray_labels = [
+        "FlexRay slot",
+        "Base cycle",
+        "Cycle repetition",
+        "FlexRay channel",
+        "Payload preamble",
+        "Message ID",
+    ];
+    let flexray_picked =
+        fields.is_none() || flexray_labels.iter().any(|label| picked(fields, label));
+    let flexray_frame = if flexray_picked {
+        match &next.flexray {
+            Some(next_flexray) => {
+                let mut value = current.flexray.clone().unwrap_or_default();
+                if picked(fields, "FlexRay slot") {
+                    value.slot_id = next_flexray.slot_id;
+                }
+                if picked(fields, "Base cycle") {
+                    value.base_cycle = next_flexray.base_cycle;
+                }
+                if picked(fields, "Cycle repetition") {
+                    value.cycle_repetition = next_flexray.cycle_repetition;
+                }
+                if picked(fields, "FlexRay channel") {
+                    value.channel = next_flexray.channel;
+                }
+                if picked(fields, "Payload preamble") {
+                    value.payload_preamble = next_flexray.payload_preamble;
+                }
+                if picked(fields, "Message ID") {
+                    value.message_id = next_flexray.message_id;
+                }
+                Some(value)
+            }
+            None if current.flexray.is_none() => None,
+            None => {
+                return Err("the supplier frame has no FlexRay schedule to merge.".into());
+            }
+        }
+    } else {
+        None
+    };
     matrix::apply_edit(
         project,
         Key::new(Kind::Frame, current.id.get()),
         &MatrixEdit {
             name: Some(current.name.clone()),
-            network: Some(network.id.get()),
-            length: Some(next.length),
-            can_id: Some(next.can_id),
-            extended: Some(next.extended),
-            can_fd: Some(next.can_fd),
-            cycle_ms: Some(next.cycle_ms),
-            frame_vlan: Some(next.vlan_id),
+            network,
+            length: picked(fields, "Length").then_some(next.length),
+            can_id: picked(fields, "CAN ID").then_some(next.can_id),
+            extended: picked(fields, "Extended").then_some(next.extended),
+            can_fd: picked(fields, "CAN FD").then_some(next.can_fd),
+            cycle_ms: picked(fields, "Cycle").then_some(next.cycle_ms),
+            frame_vlan: picked(fields, "VLAN").then_some(next.vlan_id),
+            flexray_frame,
             ..Default::default()
         },
     )
 }
 
-fn apply_pdu(project: &mut Project, incoming: &Comm, name: &str) -> Result<(), String> {
+fn apply_pdu(
+    project: &mut Project,
+    incoming: &Comm,
+    name: &str,
+    fields: Option<&[String]>,
+) -> Result<(), String> {
+    ensure_known(fields, &["Length", "Senders", "Receivers"])?;
     let current = project
         .comm
         .pdus
@@ -145,31 +269,63 @@ fn apply_pdu(project: &mut Project, incoming: &Comm, name: &str) -> Result<(), S
         .iter()
         .find(|pdu| pdu.name == name)
         .ok_or_else(|| "not in the supplier file".to_string())?;
-    if current.kind != next.kind {
-        return Err("changing PDU kind requires manual review".into());
+    if fields.is_none() {
+        if current.kind != next.kind {
+            return Err("changing PDU kind requires manual review".into());
+        }
+        if !same_pdu_structure(&project.comm, incoming, current.id, next.id) {
+            return Err(
+                "changing container/multiplexed/secured structure requires manual review".into(),
+            );
+        }
     }
-    if !same_pdu_structure(&project.comm, incoming, current.id, next.id) {
-        return Err(
-            "changing container/multiplexed/secured structure requires manual review".into(),
-        );
-    }
-    let senders = map_ecus(project, incoming, incoming.pdu_senders(next.id))?;
-    let receivers = map_ecus(project, incoming, incoming.pdu_relation_receivers(next.id))?;
+    let senders = picked(fields, "Senders")
+        .then(|| map_ecus(project, incoming, incoming.pdu_senders(next.id)))
+        .transpose()?;
+    let receivers = picked(fields, "Receivers")
+        .then(|| map_ecus(project, incoming, incoming.pdu_relation_receivers(next.id)))
+        .transpose()?;
     matrix::apply_edit(
         project,
         Key::new(Kind::Pdu, current.id.get()),
         &MatrixEdit {
             name: Some(current.name.clone()),
-            length: Some(next.length),
-            pdu_kind: Some(next.kind),
-            senders: Some(senders),
-            receivers: Some(receivers),
+            length: picked(fields, "Length").then_some(next.length),
+            senders,
+            receivers,
             ..Default::default()
         },
     )
 }
 
-fn apply_signal(project: &mut Project, incoming: &Comm, name: &str) -> Result<(), String> {
+fn apply_signal(
+    project: &mut Project,
+    incoming: &Comm,
+    name: &str,
+    fields: Option<&[String]>,
+) -> Result<(), String> {
+    ensure_known(
+        fields,
+        &[
+            "PDU",
+            "Start bit",
+            "Length",
+            "Signed",
+            "Byte order",
+            "Factor",
+            "Offset",
+            "Min",
+            "Max",
+            "Open min/max",
+            "Unit",
+            "Init value",
+            "Value labels",
+            "Base type",
+            "Compu method",
+            "Update bit",
+            "System signal",
+        ],
+    )?;
     let current = project
         .comm
         .signals
@@ -185,78 +341,101 @@ fn apply_signal(project: &mut Project, incoming: &Comm, name: &str) -> Result<()
     let mapping = incoming
         .isignal_pdu_mapping(next.id)
         .ok_or_else(|| "has no PDU mapping in the supplier file".to_string())?;
-    let pdu = incoming
-        .pdu(mapping.pdu)
-        .ok_or_else(|| "supplier PDU is missing".to_string())?;
-    let current_pdu = project
-        .comm
-        .pdus
-        .iter()
-        .find(|item| item.name == pdu.name)
-        .map(|item| item.id.get())
-        .ok_or_else(|| format!("PDU {} is not in the master matrix", pdu.name))?;
-    let base_type = match next.base_type.and_then(|id| incoming.base_type(id)) {
-        Some(base) => Some(
+    let current_pdu = if picked(fields, "PDU") {
+        let pdu = incoming
+            .pdu(mapping.pdu)
+            .ok_or_else(|| "supplier PDU is missing".to_string())?;
+        Some(
             project
                 .comm
-                .base_types
+                .pdus
                 .iter()
-                .find(|item| item.name == base.name)
+                .find(|item| item.name == pdu.name)
                 .map(|item| item.id.get())
-                .ok_or_else(|| format!("base type {} is not in the master matrix", base.name))?,
-        ),
-        None => None,
+                .ok_or_else(|| format!("PDU {} is not in the master matrix", pdu.name))?,
+        )
+    } else {
+        None
     };
-    let compu_method = match next
-        .compu_method
-        .and_then(|id| incoming.compu_methods.iter().find(|method| method.id == id))
-    {
-        Some(method) => Some(
-            project
-                .comm
-                .compu_methods
-                .iter()
-                .find(|item| item.name == method.name)
-                .map(|item| item.id.get())
-                .ok_or_else(|| {
-                    format!("CompuMethod {} is not in the master matrix", method.name)
-                })?,
-        ),
-        None => None,
+    let base_type = if picked(fields, "Base type") {
+        match next.base_type.and_then(|id| incoming.base_type(id)) {
+            Some(base) => Some(
+                project
+                    .comm
+                    .base_types
+                    .iter()
+                    .find(|item| item.name == base.name)
+                    .map(|item| item.id.get())
+                    .ok_or_else(|| {
+                        format!("base type {} is not in the master matrix", base.name)
+                    })?,
+            ),
+            None => None,
+        }
+    } else {
+        None
     };
-    let system_signal = next
-        .system_signal
-        .and_then(|id| incoming.system_signal(id))
-        .map(|system| system.name.clone());
+    let compu_method = if picked(fields, "Compu method") {
+        match next
+            .compu_method
+            .and_then(|id| incoming.compu_methods.iter().find(|method| method.id == id))
+        {
+            Some(method) => Some(
+                project
+                    .comm
+                    .compu_methods
+                    .iter()
+                    .find(|item| item.name == method.name)
+                    .map(|item| item.id.get())
+                    .ok_or_else(|| {
+                        format!("CompuMethod {} is not in the master matrix", method.name)
+                    })?,
+            ),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let system_signal = picked(fields, "System signal").then(|| {
+        next.system_signal
+            .and_then(|id| incoming.system_signal(id))
+            .map(|system| system.name.clone())
+    });
     matrix::apply_edit(
         project,
         Key::new(Kind::Signal, current.id.get()),
         &MatrixEdit {
             name: Some(current.name.clone()),
-            pdu: Some(current_pdu),
-            start_bit: Some(mapping.start_bit),
-            length: Some(next.length),
-            signed: Some(next.signed),
-            byte_order: Some(mapping.byte_order),
-            factor: Some(next.factor),
-            offset: Some(next.offset),
-            min: Some(next.min),
-            max: Some(next.max),
-            min_open: Some(next.min_open),
-            max_open: Some(next.max_open),
-            values: Some(next.values.clone()),
+            pdu: current_pdu,
+            start_bit: picked(fields, "Start bit").then_some(mapping.start_bit),
+            length: picked(fields, "Length").then_some(next.length),
+            signed: picked(fields, "Signed").then_some(next.signed),
+            byte_order: picked(fields, "Byte order").then_some(mapping.byte_order),
+            factor: picked(fields, "Factor").then_some(next.factor),
+            offset: picked(fields, "Offset").then_some(next.offset),
+            min: picked(fields, "Min").then_some(next.min),
+            max: picked(fields, "Max").then_some(next.max),
+            min_open: picked(fields, "Open min/max").then_some(next.min_open),
+            max_open: picked(fields, "Open min/max").then_some(next.max_open),
+            values: picked(fields, "Value labels").then(|| next.values.clone()),
             compu_method,
-            base_type: Some(base_type),
-            unit: Some(next.unit.clone()),
-            init_value: Some(next.init_value),
-            update_bit: Some(mapping.update_bit),
-            system_signal: Some(system_signal),
+            base_type: picked(fields, "Base type").then_some(base_type),
+            unit: picked(fields, "Unit").then(|| next.unit.clone()),
+            init_value: picked(fields, "Init value").then_some(next.init_value),
+            update_bit: picked(fields, "Update bit").then_some(mapping.update_bit),
+            system_signal,
             ..Default::default()
         },
     )
 }
 
-fn apply_group(project: &mut Project, incoming: &Comm, name: &str) -> Result<(), String> {
+fn apply_group(
+    project: &mut Project,
+    incoming: &Comm,
+    name: &str,
+    fields: Option<&[String]>,
+) -> Result<(), String> {
+    ensure_known(fields, &["Members"])?;
     let current = project
         .comm
         .groups
@@ -269,36 +448,63 @@ fn apply_group(project: &mut Project, incoming: &Comm, name: &str) -> Result<(),
         .iter()
         .find(|group| group.name == name)
         .ok_or_else(|| "not in the supplier file".to_string())?;
-    let members = incoming
-        .group_members(next.id)
-        .into_iter()
-        .map(|signal| {
-            let signal = incoming
-                .signal(signal)
-                .ok_or_else(|| "supplier group member is missing".to_string())?;
-            project
-                .comm
-                .signals
-                .iter()
-                .find(|item| item.name == signal.name)
-                .map(|item| item.id.get())
-                .ok_or_else(|| format!("signal {} is not in the master matrix", signal.name))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let senders = map_ecus(project, incoming, incoming.group_relation_senders(next.id))?;
+    let members = if picked(fields, "Members") {
+        Some(
+            incoming
+                .group_members(next.id)
+                .into_iter()
+                .map(|signal| {
+                    let signal = incoming
+                        .signal(signal)
+                        .ok_or_else(|| "supplier group member is missing".to_string())?;
+                    project
+                        .comm
+                        .signals
+                        .iter()
+                        .find(|item| item.name == signal.name)
+                        .map(|item| item.id.get())
+                        .ok_or_else(|| {
+                            format!("signal {} is not in the master matrix", signal.name)
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        )
+    } else {
+        None
+    };
+    let senders = if fields.is_none() {
+        Some(map_ecus(
+            project,
+            incoming,
+            incoming.group_relation_senders(next.id),
+        )?)
+    } else {
+        None
+    };
     matrix::apply_edit(
         project,
         Key::new(Kind::SignalGroup, current.id.get()),
         &MatrixEdit {
             name: Some(current.name.clone()),
-            signals: Some(members),
-            senders: Some(senders),
+            signals: members,
+            senders,
             ..Default::default()
         },
     )
 }
 
-fn apply_socket(project: &mut Project, incoming: &Comm, name: &str) -> Result<(), String> {
+fn apply_socket(
+    project: &mut Project,
+    incoming: &Comm,
+    name: &str,
+    fields: Option<&[String]>,
+) -> Result<(), String> {
+    if fields.is_some() {
+        return Err(
+            "this object is merged as a whole; field-level merge is not supported for SoAd objects."
+                .into(),
+        );
+    }
     let current = project
         .comm
         .socket_addresses
@@ -357,7 +563,18 @@ fn apply_socket(project: &mut Project, incoming: &Comm, name: &str) -> Result<()
     .map(|_| ())
 }
 
-fn apply_bundle(project: &mut Project, incoming: &Comm, name: &str) -> Result<(), String> {
+fn apply_bundle(
+    project: &mut Project,
+    incoming: &Comm,
+    name: &str,
+    fields: Option<&[String]>,
+) -> Result<(), String> {
+    if fields.is_some() {
+        return Err(
+            "this object is merged as a whole; field-level merge is not supported for SoAd objects."
+                .into(),
+        );
+    }
     let current = project
         .comm
         .soad_bundles
@@ -530,6 +747,59 @@ mod tests {
     }
 
     #[test]
+    fn only_the_selected_signal_fields_are_merged() {
+        let mut project = crate::mock::sample(None);
+        let signal = project
+            .comm
+            .signals
+            .iter()
+            .find(|signal| signal.base_type.is_some())
+            .expect("a signal with an encoding");
+        let id = signal.id;
+        let name = signal.name.clone();
+        let factor = signal.factor;
+        let offset = signal.offset;
+        let mut incoming = project.comm.clone();
+        {
+            let next = incoming.signal_mut(id).expect("the incoming signal");
+            next.factor = factor + 0.5;
+            next.offset = offset + 2.0;
+        }
+
+        let applied = apply_changes(
+            &mut project,
+            &incoming,
+            &[MergeTarget {
+                kind: "Signal".into(),
+                name: name.clone(),
+                fields: Some(vec!["Factor".into()]),
+            }],
+        )
+        .expect("merge one field");
+        assert_eq!(applied, 1);
+        let merged = project.comm.signal(id).expect("the merged signal");
+        assert_eq!(merged.factor, factor + 0.5);
+        assert_eq!(merged.offset, offset, "offset was not selected");
+
+        let refused = apply_changes(
+            &mut project,
+            &incoming,
+            &[MergeTarget {
+                kind: "Signal".into(),
+                name,
+                fields: Some(vec!["Kind".into()]),
+            }],
+        );
+        assert!(
+            refused
+                .as_ref()
+                .err()
+                .is_some_and(|reason| reason.contains("cannot be merged on its own")),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
     fn a_selected_ecu_change_is_applied_and_rolls_back_as_a_whole() {
         let mut project = crate::mock::sample(None);
         let (ecu, name) = ethernet_ecu(&project);
@@ -547,8 +817,16 @@ mod tests {
             &mut project,
             &incoming,
             &[
-                ("ECU".into(), name.clone()),
-                ("ECU".into(), "Missing".into()),
+                MergeTarget {
+                    kind: "ECU".into(),
+                    name: name.clone(),
+                    fields: None,
+                },
+                MergeTarget {
+                    kind: "ECU".into(),
+                    name: "Missing".into(),
+                    fields: None,
+                },
             ],
         );
         assert!(failed.is_err());
@@ -561,7 +839,15 @@ mod tests {
             "a failed merge must not leave a partial edit"
         );
 
-        let applied = apply_changes(&mut project, &incoming, &[("ECU".into(), name)]);
+        let applied = apply_changes(
+            &mut project,
+            &incoming,
+            &[MergeTarget {
+                kind: "ECU".into(),
+                name,
+                fields: None,
+            }],
+        );
         assert_eq!(applied, Ok(1));
         assert_eq!(
             project

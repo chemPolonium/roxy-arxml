@@ -212,10 +212,14 @@ pub async fn merge_import(
             .map(|(_, text)| text.as_str())
             .collect::<String>(),
     );
-    let selections: Vec<(String, String)> = request
+    let selections: Vec<crate::supplier_merge::MergeTarget> = request
         .rows
         .into_iter()
-        .map(|row| (row.kind, row.name))
+        .map(|row| crate::supplier_merge::MergeTarget {
+            kind: row.kind,
+            name: row.name,
+            fields: row.fields,
+        })
         .collect();
     let supplier_networks: Vec<String> = imported
         .comm
@@ -244,28 +248,52 @@ pub async fn merge_import(
             .filter(|row| row.status == crate::supplier_diff::SupplierDiffStatus::Added)
             .map(|row| (row.kind.clone(), row.name.clone()))
             .collect();
-        for (kind, name) in &selections {
+        for target in &selections {
             let Some(row) = report
                 .rows
                 .iter()
-                .find(|row| row.kind == *kind && row.name == *name)
+                .find(|row| row.kind == target.kind && row.name == target.name)
             else {
                 return Err(ApiError::bad(format!(
-                    "{kind} {name} is not a difference in this file."
+                    "{} {} is not a difference in this file.",
+                    target.kind, target.name
                 )));
             };
             match row.status {
                 crate::supplier_diff::SupplierDiffStatus::Added => {
-                    added.push((kind.clone(), name.clone()));
+                    added.push((target.kind.clone(), target.name.clone()));
                 }
                 crate::supplier_diff::SupplierDiffStatus::Changed => {
-                    changed.push((kind.clone(), name.clone()));
+                    if let Some(fields) = &target.fields {
+                        if fields.is_empty() {
+                            return Err(ApiError::bad(format!(
+                                "{} {}: select at least one field.",
+                                target.kind, target.name
+                            )));
+                        }
+                        for field in fields {
+                            let Some(change) = row.fields.iter().find(|item| item.label == *field)
+                            else {
+                                return Err(ApiError::bad(format!(
+                                    "{} {} has no changed field {field}.",
+                                    target.kind, target.name
+                                )));
+                            };
+                            if !change.mergeable {
+                                return Err(ApiError::bad(format!(
+                                    "{} {}: field {field} cannot be merged on its own.",
+                                    target.kind, target.name
+                                )));
+                            }
+                        }
+                    }
+                    changed.push(target.clone());
                 }
                 crate::supplier_diff::SupplierDiffStatus::Conflict
                 | crate::supplier_diff::SupplierDiffStatus::Missing => {
                     return Err(ApiError::bad(format!(
-                        "{kind} {name} is {:?} and cannot be applied automatically.",
-                        row.status
+                        "{} {} is {:?} and cannot be applied automatically.",
+                        target.kind, target.name, row.status
                     )));
                 }
             }

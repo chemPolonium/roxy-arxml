@@ -2721,6 +2721,76 @@ async fn a_gateway_signal_mapping_can_be_saved_through_the_api() {
 }
 
 #[tokio::test]
+async fn a_supplier_change_can_be_merged_field_by_field_through_the_api() {
+    let app = app();
+    let (status, _) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, matrix) = call(&app, Method::POST, "/api/matrix/save", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{matrix}");
+    let content = matrix["content"].as_str().expect("matrix ARXML");
+    let old = "02:00:00:00:00:03";
+    let new = "02:00:00:00:00:0C";
+    assert!(
+        content.contains(old),
+        "the sample writes its MACs: {content}"
+    );
+    let supplier = content.replace(old, new);
+    let files = json!([{ "name": "supplier.arxml", "data": BASE64.encode(&supplier) }]);
+
+    let (status, diff) = call(
+        &app,
+        Method::POST,
+        "/api/import/compare",
+        json!({ "files": files }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{diff}");
+    let row = diff["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| {
+            row["kind"] == "ECU"
+                && row["fields"].as_array().is_some_and(|fields| {
+                    fields
+                        .iter()
+                        .any(|field| field["label"] == "MAC" && field["after"] == new)
+                })
+        })
+        .expect("the changed ECU is a field diff")
+        .clone();
+    assert_eq!(row["status"], "Changed", "{row}");
+    let name = row["name"].as_str().expect("ECU name").to_string();
+    let mac = row["fields"]
+        .as_array()
+        .expect("fields")
+        .iter()
+        .find(|field| field["label"] == "MAC")
+        .expect("the MAC field");
+    assert_eq!(mac["before"], old, "{mac}");
+    assert_eq!(mac["mergeable"], true, "{mac}");
+
+    let (status, state) = call(
+        &app,
+        Method::POST,
+        "/api/import/merge",
+        json!({
+            "files": files,
+            "rows": [{ "kind": "ECU", "name": name, "fields": ["MAC"] }]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    let ecu = state["comm"]["ecus"]
+        .as_array()
+        .expect("ecus")
+        .iter()
+        .find(|ecu| ecu["name"] == name)
+        .expect("the merged ECU");
+    assert_eq!(ecu["ethernet_mac"], new, "{ecu}");
+}
+
+#[tokio::test]
 async fn the_schema_release_can_be_switched_for_matrix_and_interface_exports() {
     let app = app();
     let (status, _) = call(&app, Method::POST, "/api/sample", Value::Null).await;

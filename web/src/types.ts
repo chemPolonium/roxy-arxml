@@ -389,11 +389,19 @@ export interface SomeIpServiceEdit {
 
 export type SupplierDiffStatus = "Added" | "Changed" | "Missing" | "Conflict";
 
+export interface SupplierField {
+  label: string;
+  before: string;
+  after: string;
+  mergeable: boolean;
+}
+
 export interface SupplierDiffRow {
   kind: string;
   name: string;
   status: SupplierDiffStatus;
   changes: string[];
+  fields: SupplierField[];
 }
 
 export interface SupplierDiff {
@@ -409,6 +417,8 @@ export interface SupplierDiff {
 export interface MergeSelection {
   kind: string;
   name: string;
+  /** Omit for a whole-object merge; otherwise the changed field labels to take. */
+  fields?: string[];
 }
 
 export interface SupplierFileRecord {

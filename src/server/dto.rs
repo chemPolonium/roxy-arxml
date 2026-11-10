@@ -73,6 +73,9 @@ pub struct EcuScopeRequest {
 pub struct MergeRow {
     pub kind: String,
     pub name: String,
+    /// Field labels to take; omitted or null applies the whole object.
+    #[serde(default)]
+    pub fields: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
