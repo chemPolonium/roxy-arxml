@@ -156,7 +156,7 @@ ARXML 文本会随工程文件保存（仅在没有可重读的源路径时）�
 `追加 ARXML` 混合追加。
 
 当前 `追加 ARXML` 以主数据优先：新对象追加，供应商文件对已有对象的内部修改不会覆盖当前值。
-`对比文件` 先把供应商 ARXML/DBC 与主数据做对象级只读对比，列出 Added / Changed /
+`对比文件` 先把供应商 ARXML/DBC 与主数据做对象级和字段级只读对比，列出 Added / Changed /
 Conflict / Missing 及字段变化，并可 `Download CSV`。无法自动合并的变化（PDU 类型或
 Container/Multiplexed/Secured 结构、主数据中不存在的 CompuMethod/PDU/ECU/网络引用）标为
 **Conflict**，不能勾选应用。对比后可以勾选 **Changed** 对象执行

@@ -43,7 +43,7 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 - **通信矩阵**：CAN/CAN FD/FlexRay/Ethernet、Network/ECU、Frame/PDU/Signal、Signal Group、
   ContainerIPdu、Multiplexed I-PDU、Secured I-PDU、VLAN/PHY/MAC、SoAd/SocketAddress/
   IPv4/Connection Bundle/PDU 路由、SOME/IP 服务实例、PDU 级网关路由。
-- **供应商输入与变更**：ARXML/DBC 导入与追加、按对象名/路径合并、对象级对比、选择性合并、
+- **供应商输入与变更**：ARXML/DBC 导入与追加、按对象名/路径合并、对象级/字段级对比、选择性合并、
   供应商来源与指纹、基线差异。
 - **接口材料**：Sender-Receiver Interface、Client-Server Interface（SOME/IP method 和
   field getter/setter）、Data Element、ADT/IDT、DATA-TYPE-MAP、基础类型、单位、
@@ -92,9 +92,10 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 ## 5. 当前状态
 
 - **版本**：基线 `v0.2.0`（2026-11-03，ae19b39）；Cargo 和 web 版本均为 `0.2.0`。
-- **最新提交**：`cb4e415` FlexRay 调度校验；此前 `2c5adff` 工具栏菜单、中文化与可折叠面板、
-  `7fa8543` 文档合并、`7f64e34` FlexRay 导入支持、`db6775c` 全局搜索、`5d3b2eb`/`c40564b`
-  可视化与 UI 精修、`8de7103` FlexRay `CHANNEL-NAME` 修复、`2b49bb9` AUTOSAR 4.3.1 输出模式。
+- **最新提交**：`5935008` 供应商字段级合并；此前 `cb4e415` FlexRay 调度校验、`2c5adff`
+  工具栏菜单与中文化、`7fa8543` 文档合并、`7f64e34` FlexRay 导入支持、`db6775c` 全局搜索、
+  `5d3b2eb`/`c40564b` 可视化与 UI 精修、`8de7103` FlexRay `CHANNEL-NAME` 修复、
+  `2b49bb9` AUTOSAR 4.3.1 输出模式。
 - **验证**：`cargo test --all-targets` **325 passed / 0 failed**；`npx tsc --noEmit` 通过；
   `vite build` 通过。
 - **已完成**：G1、G2；G6 的字段级合并；G7 的工程保存/打开；7.0 的工具栏菜单与中文化；
@@ -126,7 +127,7 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 | 工具栏菜单与中文化 | 已完成 | 顶栏改为 `工程 / 导入 / 导出` 菜单，撤销/重做改为图标按钮；页面、表格和属性面板统一中文标签；属性面板与报告面板可折叠，窄窗口自动收起属性面板，Error 自动展开报告；文档截图同步重拍 |
 
 下一步的起点是 7.1 的 **FlexRay controller 参数展开**；7.1 完成后转向 7.3 的工程化项
-（自动保存、CLI/CI、字段级合并、性能基准等）。
+（三方合并、CLI/CI、性能基准等）。
 
 ### 7.1 FlexRay 收尾（G8）
 
