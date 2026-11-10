@@ -214,6 +214,7 @@ pub fn parse_all(entries: &[(String, String)]) -> Result<Import, String> {
         secure_authentication_ids: HashMap::new(),
         secure_freshness_ids: HashMap::new(),
         system_signal_ids: HashMap::new(),
+        synthetic_systems: HashSet::new(),
         provenance: BTreeMap::new(),
     };
     if !clashes.is_empty() {
@@ -311,6 +312,9 @@ struct Reader<'a> {
     /// The id each SYSTEM-SIGNAL path got, so I-SIGNAL instances can share one
     /// logical signal (fan-out).
     system_signal_ids: HashMap<String, SystemSignalId>,
+    /// SYSTEM-SIGNALs the writer added only to carry physical properties; a
+    /// reference to one does not make the I-SIGNAL a fan-out instance.
+    synthetic_systems: HashSet<String>,
     provenance: BTreeMap<Key, (String, String)>,
 }
 

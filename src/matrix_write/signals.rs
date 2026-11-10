@@ -67,6 +67,14 @@ impl<'a> MatrixWriter<'a> {
                 .unwrap_or_else(|| short.clone());
             let mut system =
                 format!("<SYSTEM-SIGNAL>\n  <SHORT-NAME>{system_short}</SHORT-NAME>\n");
+            if signal.system_signal.is_none() {
+                // Carry the physical properties without pretending the matrix
+                // has a logical system signal of its own.
+                system.push_str(&description_xml(
+                    crate::model::SYNTHETIC_SYSTEM_SIGNAL_MARKER,
+                    "  ",
+                ));
+            }
             if let Some(path) = compu {
                 let _ = write!(
                     system,

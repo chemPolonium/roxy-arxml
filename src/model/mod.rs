@@ -23,6 +23,12 @@ pub mod ids;
 pub mod query;
 pub use ids::*;
 
+/// The system signal the writer adds only to carry an I-SIGNAL's physical
+/// properties. Import reads the reference but does not invent a fan-out entry,
+/// so a matrix that had no system signal still has none after a round trip.
+pub const SYNTHETIC_SYSTEM_SIGNAL_MARKER: &str =
+    "Roxy synthetic SYSTEM-SIGNAL: the matrix has no system signal for this I-SIGNAL.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Kind {
     Ecu,

@@ -196,6 +196,11 @@ impl<'a> Reader<'a> {
                 id,
                 name: short_name(node),
             });
+            if desc(node)
+                .is_some_and(|text| text.contains(crate::model::SYNTHETIC_SYSTEM_SIGNAL_MARKER))
+            {
+                self.synthetic_systems.insert(path.clone());
+            }
             self.system_signal_ids.insert(path, id);
         }
         let containers = self.nodes("CONTAINER-I-PDU");

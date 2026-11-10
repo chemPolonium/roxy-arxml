@@ -86,6 +86,41 @@ fn sorted_shapes(comm: &model::Comm) -> Vec<String> {
 }
 
 #[test]
+fn the_written_matrix_does_not_invent_system_signals() {
+    let project = sample();
+    let back = read_back(&project);
+    for signal in &project.comm.signals {
+        let pdu = project
+            .comm
+            .pdu_of(signal.id)
+            .and_then(|id| project.comm.pdu(id))
+            .map(|pdu| pdu.name.clone());
+        let start = project.comm.signal_start_bit(signal.id);
+        let restored_signal = back
+            .comm
+            .signals
+            .iter()
+            .find(|candidate| {
+                candidate.name == signal.name
+                    && back
+                        .comm
+                        .pdu_of(candidate.id)
+                        .and_then(|id| back.comm.pdu(id))
+                        .map(|pdu| pdu.name.clone())
+                        == pdu
+                    && back.comm.signal_start_bit(candidate.id) == start
+            })
+            .unwrap_or_else(|| panic!("signal {} was not read back", signal.name));
+        assert_eq!(
+            restored_signal.system_signal.is_some(),
+            signal.system_signal.is_some(),
+            "signal {} must keep whether it has a system signal",
+            signal.name
+        );
+    }
+}
+
+#[test]
 fn the_written_matrix_keeps_its_compu_method_names() {
     let project = sample();
     let back = read_back(&project);

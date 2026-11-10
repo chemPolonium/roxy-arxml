@@ -114,10 +114,17 @@ impl<'a> Reader<'a> {
                         .is_some_and(|base| base.starts_with("sint") || base.starts_with("sfloat"))
                 });
             let system_ref = reference(node, "SYSTEM-SIGNAL-REF");
-            let system_signal = system_ref
+            let synthetic_system = system_ref
                 .as_deref()
-                .and_then(|path| self.system_signal_ids.get(path).copied());
-            if system_ref.is_some() && system_signal.is_none() {
+                .is_some_and(|path| self.synthetic_systems.contains(path));
+            let system_signal = system_ref.as_deref().and_then(|path| {
+                if self.synthetic_systems.contains(path) {
+                    None
+                } else {
+                    self.system_signal_ids.get(path).copied()
+                }
+            });
+            if system_ref.is_some() && system_signal.is_none() && !synthetic_system {
                 self.report(
                     Severity::Warning,
                     "RXA-1123",

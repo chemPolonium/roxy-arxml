@@ -626,6 +626,7 @@ I-SIGNAL、I-SIGNAL-GROUP 和 PDU 组，旧 Vector 用它作为可编辑对象�
 `DATA-TYPE-POLICY>OVERRIDE`，声明基类型和计算方法来自本地的
 `NETWORK-REPRESENTATION-PROPS`，否则旧 Vector 会把它们视为来自缺失的 ComSpec 而只读。
 `COMPU-METHOD` 按目录名写出：同一编码只写一次并保留 `计算方法` 页里的名称；物理量程不同的信号即使共用同一编码，也会各写一个方法（名称加后缀），所以 `导出矩阵 ARXML` → `导入矩阵` 不会把计算方法改名，供应商对比也不会因此产生冲突。
+没有 SYSTEM-SIGNAL 的 I-SIGNAL 仍会写出一个包装用的 SYSTEM-SIGNAL（承载物理属性），但带 `Roxy synthetic SYSTEM-SIGNAL` 标记；导入时识别该标记并保持 `system_signal` 为空，因此往返不会凭空增加扇出，供应商对比也不会出现 `System signal: — → 名字` 这类假变更。
 每个 `PDU-TRIGGERING` 还通过 `I-SIGNAL-TRIGGERINGS` 反向引用其 PDU 的信号触发；缺少这层
 关联时，Signals 视图能列出信号，但 `Edit Signal` 对话框不会打开。旧 Vector 自己生成的信号
 不带 `I-SIGNAL-TYPE`、`TRANSFER-PROPERTY` 和 `SYSTEM-SIGNAL/DYNAMIC-LENGTH`，本项目也不再写
