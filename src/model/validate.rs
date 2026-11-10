@@ -184,7 +184,205 @@ pub fn validate(project: &mut Project) {
             .fix(Fix::ConfirmType(data_type.id.get())),
         );
     }
+
+    // FlexRay scheduling is cross-frame, so the frame editor cannot catch it.
+    // The same issues block the matrix ARXML and FIBEX writers.
+    for issue in flexray_schedule_issues(project) {
+        project.diagnostics.push(
+            Diagnostic::new(
+                Severity::Error,
+                issue.code,
+                format!("{}: {}", issue.subject, issue.reason),
+                Phase::Validation,
+            )
+            .object(issue.key)
+            .action(issue.action),
+        );
+    }
     project.touch();
+}
+
+/// A FlexRay schedule problem that keeps the network from being written.
+#[derive(Clone, Debug)]
+pub struct ScheduleIssue {
+    /// The network the frames are on; a scoped export only blocks its own.
+    pub network: NetworkId,
+    pub code: &'static str,
+    pub key: Key,
+    /// `Frame <name>`, the subject the report row shows.
+    pub subject: String,
+    /// The sentence that follows the subject; it does not repeat the name.
+    pub reason: String,
+    pub action: &'static str,
+}
+
+/// Cross-frame checks the per-frame editor cannot make: two frames claiming the
+/// same static slot in an overlapping cycle, a slot the cluster cannot
+/// schedule, a dynamic frame parked in the static segment, and a cycle
+/// multiplexing window that starts outside its repetition.
+pub fn flexray_schedule_issues(project: &Project) -> Vec<ScheduleIssue> {
+    let comm = &project.comm;
+    let mut issues = Vec::new();
+    for network in &comm.networks {
+        if !network.medium.eq_ignore_ascii_case("FlexRay") {
+            continue;
+        }
+        let Some(cluster) = &network.flexray else {
+            continue;
+        };
+        let frames: Vec<&Frame> = comm
+            .frames
+            .iter()
+            .filter(|frame| frame.network == network.id && frame.flexray.is_some())
+            .collect();
+
+        for frame in &frames {
+            let Some(schedule) = &frame.flexray else {
+                continue;
+            };
+            let network_id = network.id;
+            let key = Key::new(Kind::Frame, frame.id);
+            let subject = format!("Frame {}", frame.name);
+            if schedule.slot_id == 0 || schedule.slot_id > 2047 {
+                issues.push(ScheduleIssue {
+                    network: network_id,
+                    code: "RXA-2107",
+                    key,
+                    subject: subject.clone(),
+                    reason: format!(
+                        "Its slot {} is outside the FlexRay slot range 1 to 2047.",
+                        schedule.slot_id
+                    ),
+                    action: "Set a slot between 1 and 2047.",
+                });
+            } else if schedule.slot_id > cluster.static_slot_count {
+                let dynamic = u32::from(schedule.slot_id) - u32::from(cluster.static_slot_count);
+                if cluster.mini_slot_count == 0 {
+                    issues.push(ScheduleIssue {
+                        network: network_id,
+                        code: "RXA-2107",
+                        key,
+                        subject: subject.clone(),
+                        reason: format!(
+                            "Its slot {} is beyond the {} static slots, but the cluster has no dynamic segment (0 minislots).",
+                            schedule.slot_id, cluster.static_slot_count
+                        ),
+                        action: "Use a static slot, or give the cluster a dynamic segment.",
+                    });
+                } else if dynamic > u32::from(cluster.mini_slot_count) {
+                    issues.push(ScheduleIssue {
+                        network: network_id,
+                        code: "RXA-2107",
+                        key,
+                        subject: subject.clone(),
+                        reason: format!(
+                            "Its slot {} is past the {} static slots and {} minislots, so the cluster never schedules it.",
+                            schedule.slot_id, cluster.static_slot_count, cluster.mini_slot_count
+                        ),
+                        action: "Move the frame into the slots the cluster schedules.",
+                    });
+                }
+            }
+            if schedule.message_id.is_some() && schedule.slot_id <= cluster.static_slot_count {
+                issues.push(ScheduleIssue {
+                    network: network_id,
+                    code: "RXA-2108",
+                    key,
+                    subject: subject.clone(),
+                    reason: format!(
+                        "It sets Message ID {} (a dynamic-segment filter) but uses static slot {}.",
+                        schedule.message_id.unwrap_or_default(),
+                        schedule.slot_id
+                    ),
+                    action: "Clear Message ID, or move the frame past the static slots.",
+                });
+            }
+            if !matches!(schedule.cycle_repetition, 1 | 2 | 4 | 8 | 16 | 32 | 64) {
+                issues.push(ScheduleIssue {
+                    network: network_id,
+                    code: "RXA-2109",
+                    key,
+                    subject: subject.clone(),
+                    reason: format!(
+                        "Its cycle repetition {} is not one of 1, 2, 4, 8, 16, 32 or 64.",
+                        schedule.cycle_repetition
+                    ),
+                    action: "Pick a power-of-two cycle repetition.",
+                });
+            } else if schedule.base_cycle >= schedule.cycle_repetition {
+                issues.push(ScheduleIssue {
+                    network: network_id,
+                    code: "RXA-2109",
+                    key,
+                    subject: subject.clone(),
+                    reason: format!(
+                        "Its base cycle {} is not below the cycle repetition {}, so its multiplexing window starts outside the repetition.",
+                        schedule.base_cycle, schedule.cycle_repetition
+                    ),
+                    action: "Set the base cycle below the cycle repetition.",
+                });
+            } else if schedule.base_cycle > cluster.cycle_count_max {
+                issues.push(ScheduleIssue {
+                    network: network_id,
+                    code: "RXA-2109",
+                    key,
+                    subject: subject.clone(),
+                    reason: format!(
+                        "Its base cycle {} exceeds the cluster's cycle counter maximum {}.",
+                        schedule.base_cycle, cluster.cycle_count_max
+                    ),
+                    action: "Lower the base cycle, or raise the cluster's cycle counter maximum.",
+                });
+            }
+        }
+
+        // Two frames may share a slot only when cycle multiplexing keeps them
+        // apart or when they use different physical channels.
+        for (index, left) in frames.iter().enumerate() {
+            for right in &frames[index + 1..] {
+                let (Some(first), Some(second)) = (&left.flexray, &right.flexray) else {
+                    continue;
+                };
+                if first.slot_id != second.slot_id
+                    || !channels_overlap(first.channel, second.channel)
+                {
+                    continue;
+                }
+                let Some(cycle) = (0..=cluster.cycle_count_max)
+                    .find(|cycle| first.is_active_in(*cycle) && second.is_active_in(*cycle))
+                else {
+                    continue;
+                };
+                issues.push(ScheduleIssue {
+                    network: network.id,
+                    code: "RXA-2106",
+                    key: Key::new(Kind::Frame, right.id),
+                    subject: format!("Frame {}", right.name),
+                    reason: format!(
+                        "It shares slot {} with frame {} on channels {} and {} in cycle {cycle} of network {}; two frames cannot use the same slot in one cycle on one channel.",
+                        first.slot_id,
+                        left.name,
+                        first.channel.label(),
+                        second.channel.label(),
+                        network.name
+                    ),
+                    action: "Change one frame's slot, base cycle, cycle repetition or channel.",
+                });
+            }
+        }
+    }
+    issues
+}
+
+fn channels_overlap(left: FlexRayChannels, right: FlexRayChannels) -> bool {
+    match (left, right) {
+        (FlexRayChannels::Ab, _) | (_, FlexRayChannels::Ab) => true,
+        (FlexRayChannels::A, FlexRayChannels::A) => true,
+        (FlexRayChannels::B, FlexRayChannels::B) => true,
+        (FlexRayChannels::A, FlexRayChannels::B) | (FlexRayChannels::B, FlexRayChannels::A) => {
+            false
+        }
+    }
 }
 
 pub fn element_status(project: &Project, element: &DataElement) -> (GenStatus, Issue) {

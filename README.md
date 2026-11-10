@@ -716,6 +716,12 @@ frame triggering、PDU、signal 和 coding；ECU 会写出 FlexRay controller/co
 frame triggering；簇上同时写出 `NUMBER-OF-MINISLOTS` 和 `MINISLOT-DURATION`。
 FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`。
 
+`校验` 也会检查 FlexRay 调度，问题以 `RXA-2106`–`RXA-2109` 进入 `问题` 面板：同一 slot
+上周期和通道都重叠的两个帧、slot 越界（0、超过 2047、超出静态槽数与 minislot 数之和）、
+带 Message ID 的动态帧占用静态 slot、base cycle 不小于 cycle repetition（或 repetition 不是
+1/2/4/8/16/32/64）。这些检查跨越多个帧，帧编辑器无法完成；`导出矩阵 ARXML` 和
+`导出 → FIBEX` 会以同样的代码阻断，不写出有歧义的调度。
+
 当前限制（验收结果见 [ACCEPTANCE.md](docs/ACCEPTANCE.md)）：
 
 - FIBEX 3.1 在 CANoe 里只能导出、还不能导入，COM `Databases.Add` 返回 `E_FAIL`；GUI 导入
@@ -725,8 +731,6 @@ FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`�
 - FIBEX 的 controller 参数目前使用一组簇级默认值，尚未按每个 ECU 的实际配置展开；
 - ARXML 的 FlexRay controller 时序属性仍是空默认值，尚未按簇参数展开；
 - 导入支持 FlexRay 的 ARXML（簇、帧、调度、ECU 归属）；FIBEX 只能导出，不能导入；
-- 静态段调度冲突（同一 slot/cycle 的两个帧、slot 越界、cycle repetition 与 base cycle
-  不匹配）还没有进入 `问题` 面板，导出前不会阻断；
 - FlexRay 不用 DBC，`CAN / DBC export` 不适用于 FlexRay 网络。
 
 ## 全局搜索与属性快捷动作
@@ -936,6 +940,10 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 | RXA-2103 | 接口为空 |
 | RXA-2104 | 类型仅由位长推导 |
 | RXA-2105 | 同一 SystemSignal 的多个 I-Signal 实例在长度、符号或编码上不一致；扇出应表示同一逻辑信号 |
+| RXA-2106 | 两个 FlexRay 帧在同一 slot、同一周期、重叠通道上冲突；进入 `问题` 面板，并阻断矩阵 ARXML 与 FIBEX 写出 |
+| RXA-2107 | FlexRay 帧的 slot 越界：0、超过 2047、超出静态槽数与 minislot 数之和，或簇没有动态段却使用了动态 slot |
+| RXA-2108 | 带 Message ID（动态段过滤）的 FlexRay 帧占用了静态 slot |
+| RXA-2109 | FlexRay 的 cycle repetition 不是 1/2/4/8/16/32/64，或 base cycle 不小于 repetition、超过 cycle counter max |
 | RXA-3100 | 同名数据元素冲突，导出被阻断 |
 | RXA-3101 | 用到的类型还没确认 |
 | RXA-3102 | 数据元素没有类型 |

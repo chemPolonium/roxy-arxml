@@ -3,6 +3,7 @@
 use super::*;
 use crate::mock;
 
+mod flexray;
 mod generation;
 mod query;
 mod review;

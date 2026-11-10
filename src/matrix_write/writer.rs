@@ -655,6 +655,16 @@ impl<'a> MatrixWriter<'a> {
         self.validate_containers();
         self.validate_multiplexed();
         self.validate_secured();
+        self.validate_flexray_schedule();
+    }
+
+    /// Scheduling is cross-frame, so it lives beside the other structural
+    /// checks: a file whose FlexRay triggerings overlap cannot be imported
+    /// consistently, and the same rows appear in the `Problems` list.
+    fn validate_flexray_schedule(&mut self) {
+        for issue in crate::model::flexray_schedule_issues(self.project) {
+            self.block_with_code(issue.code, Some(issue.key), &issue.subject, issue.reason);
+        }
     }
 
     fn validate_multiplexed(&mut self) {

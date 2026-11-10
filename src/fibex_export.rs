@@ -139,6 +139,27 @@ pub fn fibex(project: &Project, requested: Option<NetworkId>) -> (String, FibexR
         .filter(|frame| frame.network == network_id)
         .cloned()
         .collect();
+    // Overlapping or unreachable slots make the triggering set ambiguous, so
+    // the file is not written; the matrix writer and `Problems` show the same
+    // rows under the same codes.
+    for issue in crate::model::flexray_schedule_issues(project) {
+        if issue.network != network_id {
+            continue;
+        }
+        report.lines.push(
+            ReportLine::new(
+                ReportKind::Blocked,
+                issue.code,
+                Some(issue.key),
+                issue.subject,
+                issue.reason,
+            )
+            .action(issue.action),
+        );
+    }
+    if report.blocked() {
+        return (String::new(), report);
+    }
     if frames.is_empty() {
         report.lines.push(ReportLine::new(
             ReportKind::Note,

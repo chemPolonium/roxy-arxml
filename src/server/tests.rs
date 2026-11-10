@@ -2603,6 +2603,71 @@ async fn a_flexray_matrix_is_written_as_arxml() {
         .find(|ecu| ecu["name"] == "FlexEcu")
         .expect("the FlexRay ECU");
     assert_eq!(ecu["networks"], json!([0]), "{ecu}");
+
+    // A second frame in static slot 10 overlaps FlexFrame in cycle 0 on channel
+    // A. The schedule check is cross-frame, so the editor accepts the frame but
+    // both writers must refuse the file and name the conflict.
+    let (status, clash) = call(
+        &app,
+        Method::POST,
+        "/api/matrix/create",
+        json!({
+            "kind": "Frame",
+            "edit": {
+                "name": "FlexFrameClash",
+                "network": 0,
+                "length": 64,
+                "flexray_frame": {
+                    "slot_id": 10,
+                    "base_cycle": 0,
+                    "cycle_repetition": 1,
+                    "channel": "A",
+                    "payload_preamble": false,
+                    "message_id": null
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{clash}");
+    let (status, validated) = call(&app, Method::POST, "/api/validate", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{validated}");
+    assert!(
+        validated["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .any(|row| row["code"] == "RXA-2106" && row["severity"] == "Error"),
+        "{validated}"
+    );
+    let (status, blocked) = call(&app, Method::POST, "/api/matrix/save", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{blocked}");
+    assert_eq!(blocked["content"], "", "{blocked}");
+    assert!(
+        blocked["report"]["lines"]
+            .as_array()
+            .expect("report lines")
+            .iter()
+            .any(|line| line["kind"] == "Blocked" && line["code"] == "RXA-2106"),
+        "{blocked}"
+    );
+    let (status, blocked) = call(
+        &app,
+        Method::POST,
+        "/api/export-fibex",
+        json!({"network": 0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{blocked}");
+    assert_eq!(blocked["content"], "", "{blocked}");
+    assert!(
+        blocked["report"]["lines"]
+            .as_array()
+            .expect("report lines")
+            .iter()
+            .any(|line| line["kind"] == "Blocked" && line["code"] == "RXA-2106"),
+        "{blocked}"
+    );
 }
 
 #[tokio::test]

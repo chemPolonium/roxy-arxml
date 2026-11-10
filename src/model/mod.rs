@@ -4247,6 +4247,8 @@ pub use rules::{
     describe_type_mapping, rule_errors, rule_options, rule_preview_example,
 };
 pub use traceability::{TraceRow, traceability};
-pub use validate::{element_status, interface_status, signal_map_status, validate};
+pub use validate::{
+    element_status, flexray_schedule_issues, interface_status, signal_map_status, validate,
+};
 
 pub(crate) use generation::{element_name, group_key};
