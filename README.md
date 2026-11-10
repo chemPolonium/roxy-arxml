@@ -120,7 +120,7 @@ Info 级事实留在对应的日志里。
 |---|---|
 | Overview | 载入示例、查看汇总、按 ECU 或 Network 导出、导出单 ECU 的 ECU Extract、导出 CAN DBC / FlexRay FIBEX、查看供应商文件记录和最近导出报告。 |
 | Communication Matrix | 按 ECU 行/列查看消息方向和数量；选中格子列出 Frame/SoAd bundle；页尾列出缺少发送方/接收方的消息和网关路由。 |
-| 信号 / 槽位布局 | 按 Frame 查看 PDU/Signal 的位级布局和 Signal 起始位；FlexRay 按 slot × cycle 查看静态段调度和动态段帧。 |
+| 信号 / 槽位布局 | 按 Frame 查看 PDU 色带、Signal 位范围和高亮；FlexRay 按 slot × cycle 查看静态段调度和动态段帧。 |
 | Network Traffic | 按 Network 查看 Frame、周期、负载和发送方，用于检查总线压力。 |
 | Networks | 新建/修改/删除 Network；设置 CAN/CAN FD 速率、FlexRay 簇参数、Ethernet VLAN 列表和 PHY。 |
 | Ethernet | 查看和编辑 SocketAddress、IPv4/掩码/网关、UDP/TCP 端口、SoAd Connection Bundle、PDU 路由和 routing group；校验问题进入 Problems。 |
@@ -713,14 +713,18 @@ FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`�
 
 ## 信号与槽位可视化
 
-侧边栏的 `信号 / 槽位布局` 提供两个视图；在 `帧` 页面右键任意 Frame，选择
-`在信号布局中打开` 可直接跳到该帧的位布局：
+侧边栏的 `信号 / 槽位布局` 提供两个视图；在 `帧` 页面选中任意 Frame 后可用页头的
+`信号布局` / `FlexRay 槽位` 按钮，或右键 `在信号布局中打开` / `查看 FlexRay 槽位`，
+双击 Frame 行也可直接打开信号布局：
 
-- **信号位布局**：选择 Frame，按字节显示 8 个 bit；每个 Signal 的起始位、长度和比特顺序
-  以颜色标出，并在下方列出 PDU、起始位、长度、factor/offset、范围和单位。
-- **FlexRay 槽位**：选择 FlexRay 网络、通道和周期范围，按 `slot × cycle` 显示静态段
+- **信号位布局**：选择 Frame 和缩放比例，按字节显示 8 个 bit；PDU 色带标出帧内范围，
+  每个 Signal 的起始位、长度和颜色可点击高亮，并在下方列出 PDU、位范围、长度、
+  factor/offset、范围和单位。
+- **FlexRay 槽位**：选择网络、通道、周期范围和缩放比例，按 `slot × cycle` 显示静态段
   Frame；cycle multiplexing 按 base cycle + repetition 计算，动态段 Frame 单独列出。
   点击格子或动态段行可跳到对应 Frame。
+
+![Frame 页的信号布局入口](docs/images/frame-layout-actions.png)
 
 ![信号位布局](docs/images/signal-bit-layout.png)
 

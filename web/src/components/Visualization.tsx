@@ -28,12 +28,14 @@ export function Visualization({
   snapshot,
   onSelect,
   initialFrameId = null,
+  initialMode = "bits",
 }: {
   snapshot: Snapshot;
   onSelect: (key: Key) => void;
   initialFrameId?: number | null;
+  initialMode?: "bits" | "schedule";
 }) {
-  const [mode, setMode] = useState<"bits" | "schedule">("bits");
+  const [mode, setMode] = useState<"bits" | "schedule">(initialMode);
   const frames = snapshot.comm.frames;
   const [frameId, setFrameId] = useState<number | null>(
     initialFrameId ?? frames[0]?.id ?? null,
@@ -74,7 +76,11 @@ export function Visualization({
           onSelect={onSelect}
         />
       ) : (
-        <FlexRaySchedule snapshot={snapshot} onSelect={onSelect} />
+        <FlexRaySchedule
+          snapshot={snapshot}
+          onSelect={onSelect}
+          initialFrameId={initialFrameId}
+        />
       )}
     </section>
   );
@@ -92,6 +98,8 @@ function BitLayout({
   onSelect: (key: Key) => void;
 }) {
   const comm = snapshot.comm;
+  const [zoom, setZoom] = useState(1);
+  const [highlight, setHighlight] = useState<number | null>(null);
   const mappings = useMemo<
     { pdu: number; start_position: number; byte_order: ByteOrder }[]
   >(() => {
@@ -167,6 +175,21 @@ function BitLayout({
   }
   if (!frame) return <div className="panel hint">请选择一个 Frame。</div>;
 
+  const pduBands = mappings
+    .map((mapping) => {
+      const pdu = comm.pdus.find((item) => item.id === mapping.pdu);
+      if (!pdu) return null;
+      const start = Math.max(0, mapping.start_position);
+      const end = Math.min(frame.length * 8, start + pdu.length * 8);
+      return {
+        pdu,
+        start,
+        end,
+        color: SIGNAL_COLORS[pdu.id % SIGNAL_COLORS.length],
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item != null);
+
   return (
     <>
       <div className="panel visualization-controls">
@@ -194,10 +217,51 @@ function BitLayout({
             </span>
           )}
         </div>
+        <label className="field">
+          <span>缩放</span>
+          <select
+            value={zoom}
+            onChange={(event) => setZoom(Number(event.currentTarget.value))}
+          >
+            <option value={0.75}>75%</option>
+            <option value={1}>100%</option>
+            <option value={1.25}>125%</option>
+            <option value={1.5}>150%</option>
+          </select>
+        </label>
       </div>
 
+      {pduBands.length > 0 && (
+        <div className="panel pdu-band-panel">
+          <div className="pdu-band">
+            {pduBands.map((band) => (
+              <div
+                className="pdu-band-segment"
+                key={band.pdu.id}
+                style={{
+                  width: `${((band.end - band.start) / (frame.length * 8)) * 100}%`,
+                  background: `${band.color}55`,
+                  borderColor: band.color,
+                }}
+                title={`${band.pdu.name} · ${band.pdu.length} B`}
+              >
+                {band.pdu.name}
+              </div>
+            ))}
+          </div>
+          <div className="pdu-band-caption">
+            字节 0 … {frame.length - 1}；PDU 色带按帧内位偏移显示
+          </div>
+        </div>
+      )}
+
       <div className="panel bit-layout-panel">
-        <div className="bit-grid" style={{ gridTemplateColumns: "52px repeat(8, 34px)" }}>
+        <div
+          className="bit-grid"
+          style={{
+            gridTemplateColumns: `52px repeat(8, ${Math.round(34 * zoom)}px)`,
+          }}
+        >
           <div className="bit-corner">Byte</div>
           {[7, 6, 5, 4, 3, 2, 1, 0].map((bit) => (
             <div className="bit-head" key={bit}>
@@ -208,6 +272,8 @@ function BitLayout({
             <ByteRow
               key={byte}
               byte={byte}
+              zoom={zoom}
+              highlight={highlight}
               cells={cells.slice(byte * 8, byte * 8 + 8).reverse()}
             />
           ))}
@@ -225,7 +291,7 @@ function BitLayout({
                 <tr>
                   <th>信号</th>
                   <th>PDU</th>
-                  <th>起始位</th>
+                  <th>位范围</th>
                   <th>长度</th>
                   <th>字节序</th>
                   <th>Factor / Offset</th>
@@ -234,29 +300,45 @@ function BitLayout({
                 </tr>
               </thead>
               <tbody>
-                {legend.map(({ pdu, signal, start, color }) => (
-                  <tr
-                    key={`${pdu.id}-${signal.id}`}
-                    className="clickable"
-                    onClick={() => onSelect({ kind: "Signal", id: signal.id })}
-                  >
-                    <td>
-                      <span className="color-dot" style={{ background: color }} />
-                      {signal.name}
-                    </td>
-                    <td>{pdu.name}</td>
-                    <td>{start}</td>
-                    <td>{signal.length}</td>
-                    <td>{signal.byte_order === "MostSignificantFirst" ? "Motorola" : "Intel"}</td>
-                    <td>
-                      {signal.factor} / {signal.offset}
-                    </td>
-                    <td>
-                      {signal.min ?? "—"} … {signal.max ?? "—"}
-                    </td>
-                    <td>{signal.unit ?? "—"}</td>
-                  </tr>
-                ))}
+                {legend.map(({ pdu, signal, start, color }) => {
+                  const end = start + Math.max(1, signal.length) - 1;
+                  const range = `B${Math.floor(start / 8)}.b${start % 8}–B${Math.floor(end / 8)}.b${end % 8}`;
+                  return (
+                    <tr
+                      key={`${pdu.id}-${signal.id}`}
+                      className={highlight === signal.id ? "clickable highlighted" : "clickable"}
+                      onClick={() =>
+                        setHighlight((current) =>
+                          current === signal.id ? null : signal.id,
+                        )
+                      }
+                    >
+                      <td>
+                        <span className="color-dot" style={{ background: color }} />
+                        <button
+                          className="link"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onSelect({ kind: "Signal", id: signal.id });
+                          }}
+                        >
+                          {signal.name}
+                        </button>
+                      </td>
+                      <td>{pdu.name}</td>
+                      <td title={`absolute bit ${start}…${end}`}>{range}</td>
+                      <td>{signal.length}</td>
+                      <td>{signal.byte_order === "MostSignificantFirst" ? "Motorola" : "Intel"}</td>
+                      <td>
+                        {signal.factor} / {signal.offset}
+                      </td>
+                      <td>
+                        {signal.min ?? "—"} … {signal.max ?? "—"}
+                      </td>
+                      <td>{signal.unit ?? "—"}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -266,13 +348,32 @@ function BitLayout({
   );
 }
 
-function ByteRow({ byte, cells }: { byte: number; cells: BitCell[] }) {
+function ByteRow({
+  byte,
+  cells,
+  zoom,
+  highlight,
+}: {
+  byte: number;
+  cells: BitCell[];
+  zoom: number;
+  highlight: number | null;
+}) {
   return (
     <>
       <div className="byte-label">B{byte}</div>
       {cells.map((cell) => (
         <div
-          className={cell.signal ? "bit-cell used" : "bit-cell"}
+          className={[
+            "bit-cell",
+            cell.signal ? "used" : "",
+            highlight != null && cell.signal?.id === highlight ? "active" : "",
+            highlight != null && cell.signal != null && cell.signal.id !== highlight
+              ? "dim"
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
           key={cell.bit}
           style={
             cell.signal
@@ -280,8 +381,13 @@ function ByteRow({ byte, cells }: { byte: number; cells: BitCell[] }) {
                   background: `${cell.color}22`,
                   borderColor: cell.color,
                   color: cell.color,
+                  minHeight: `${Math.round(24 * zoom)}px`,
+                  lineHeight: `${Math.round(22 * zoom)}px`,
+                  fontSize: `${Math.round(10 * zoom)}px`,
                 }
-              : undefined
+              : {
+                  minHeight: `${Math.round(24 * zoom)}px`,
+                }
           }
           title={
             cell.signal
@@ -301,18 +407,30 @@ function ByteRow({ byte, cells }: { byte: number; cells: BitCell[] }) {
 function FlexRaySchedule({
   snapshot,
   onSelect,
+  initialFrameId = null,
 }: {
   snapshot: Snapshot;
   onSelect: (key: Key) => void;
+  initialFrameId?: number | null;
 }) {
   const networks = snapshot.comm.networks.filter(
     (network) => network.flexray != null,
   );
+  const initialFrame =
+    initialFrameId == null
+      ? null
+      : snapshot.comm.frames.find((item) => item.id === initialFrameId) ?? null;
   const [networkId, setNetworkId] = useState<number | null>(
-    networks[0]?.id ?? null,
+    initialFrame && networks.some((item) => item.id === initialFrame.network)
+      ? initialFrame.network
+      : networks[0]?.id ?? null,
   );
-  const [channel, setChannel] = useState<"A" | "B">("A");
+  const [channel, setChannel] = useState<"A" | "B">(
+    initialFrame?.flexray?.channel === "B" ? "B" : "A",
+  );
   const [cycleLimit, setCycleLimit] = useState(16);
+  const [zoom, setZoom] = useState(1);
+  const [focusFrame, setFocusFrame] = useState<number | null>(initialFrameId);
   const network =
     networks.find((item) => item.id === networkId) ?? networks[0] ?? null;
 
@@ -397,6 +515,18 @@ function FlexRaySchedule({
             ))}
           </select>
         </label>
+        <label className="field">
+          <span>缩放</span>
+          <select
+            value={zoom}
+            onChange={(event) => setZoom(Number(event.currentTarget.value))}
+          >
+            <option value={0.75}>75%</option>
+            <option value={1}>100%</option>
+            <option value={1.25}>125%</option>
+            <option value={1.5}>150%</option>
+          </select>
+        </label>
         <div className="layout-meta">
           <span>{cluster.static_slot_count} 静态 slot</span>
           <span>{cluster.mini_slot_count} minislot</span>
@@ -407,29 +537,61 @@ function FlexRaySchedule({
 
       <div className="panel schedule-panel">
         <h3>FlexRay 静态段调度</h3>
+        <p className="hint">
+          Slot 列和周期表头固定；表格可横向滚动。点击 Frame 可跳转，悬停可查看完整名称。
+        </p>
         <div className="schedule-scroll">
-          <table className="schedule-table">
+          <table
+            className="schedule-table"
+            style={{ fontSize: `${Math.round(11 * zoom)}px` }}
+          >
             <thead>
               <tr>
-                <th className="sticky-col">Slot</th>
+                <th
+                  className="sticky-col"
+                  style={{ minWidth: `${Math.round(54 * zoom)}px` }}
+                >
+                  Slot
+                </th>
                 {cycles.map((cycle) => (
-                  <th key={cycle}>C{cycle}</th>
+                  <th
+                    key={cycle}
+                    style={{ minWidth: `${Math.round(54 * zoom)}px` }}
+                  >
+                    C{cycle}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {slots.map((slot) => (
                 <tr key={slot}>
-                  <th className="sticky-col">{slot}</th>
+                  <th
+                    className="sticky-col"
+                    style={{ minWidth: `${Math.round(54 * zoom)}px` }}
+                  >
+                    {slot}
+                  </th>
                   {cycles.map((cycle) => {
                     const frame = frameAt(slot, cycle);
                     return (
                       <td
-                        className={frame ? "schedule-cell used" : "schedule-cell"}
+                        className={[
+                          "schedule-cell",
+                          frame ? "used" : "",
+                          frame && focusFrame === frame.id ? "focus" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
                         key={cycle}
-                        onClick={() =>
-                          frame && onSelect({ kind: "Frame", id: frame.id })
-                        }
+                        style={{
+                          minWidth: `${Math.round(54 * zoom)}px`,
+                        }}
+                        onClick={() => {
+                          if (!frame) return;
+                          setFocusFrame(frame.id);
+                          onSelect({ kind: "Frame", id: frame.id });
+                        }}
                         title={frame?.name}
                       >
                         {frame ? frame.name : ""}

@@ -40,6 +40,38 @@ import {
   type TableScope,
 } from "./pages";
 
+const PAGE_GROUPS: { title: string; ids: PageId[] }[] = [
+  {
+    title: "通信",
+    ids: ["overview", "communication", "visualization", "traffic", "gateways"],
+  },
+  {
+    title: "建模对象",
+    ids: [
+      "networks",
+      "ethernet",
+      "someip",
+      "ecus",
+      "frames",
+      "pdus",
+      "groups",
+      "signals",
+    ],
+  },
+  {
+    title: "编码字典",
+    ids: ["compumethods", "basetypes", "units"],
+  },
+  {
+    title: "生成与导出",
+    ids: ["interfaces", "elements", "types", "export"],
+  },
+  {
+    title: "配置",
+    ids: ["rules", "help"],
+  },
+];
+
 const STAGE_LABEL: Record<Snapshot["stage"], string> = {
   Empty: "尚未导入",
   Imported: "已导入矩阵",
@@ -89,6 +121,10 @@ export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [page, setPage] = useState<PageId>("overview");
   const [visualFrameId, setVisualFrameId] = useState<number | null>(null);
+  const [visualMode, setVisualMode] = useState<"bits" | "schedule">("bits");
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [selected, setSelected] = useState<Key | null>(null);
   const [inspect, setInspect] = useState<Awaited<ReturnType<typeof api.inspect>> | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
@@ -941,10 +977,23 @@ export function App() {
         hint: frame?.name,
         action: () => {
           setVisualFrameId(frame?.id ?? null);
+          setVisualMode("bits");
           setPage("visualization");
           setSelected(key);
         },
       });
+      if (frame?.flexray) {
+        navigation.push({
+          label: "查看 FlexRay 槽位",
+          hint: `slot ${frame.flexray.slot_id}`,
+          action: () => {
+            setVisualFrameId(frame.id);
+            setVisualMode("schedule");
+            setPage("visualization");
+            setSelected(key);
+          },
+        });
+      }
       if (page !== "communication") {
         navigation.push({
           label: "在通信矩阵中打开",
@@ -1209,6 +1258,7 @@ export function App() {
             }}
           />
           <button
+            className="group-start"
             disabled={busy}
             title="打开已保存的 .roxyproj 工程"
             onClick={() => projectFileInput.current?.click()}
@@ -1284,7 +1334,7 @@ export function App() {
             加载示例
           </button>
           <button
-            className="primary"
+            className="primary group-start"
             disabled={busy || snapshot.counts.signals === 0}
             title={snapshot.counts.signals === 0 ? "请先导入矩阵" : undefined}
             onClick={() => void generateNow()}
@@ -1304,7 +1354,7 @@ export function App() {
           >
             校验
           </button>
-          <button disabled={busy} onClick={() => setPage("rules")}>
+          <button className="group-start" disabled={busy} onClick={() => setPage("rules")}>
             映射规则
           </button>
           <button
@@ -1347,18 +1397,45 @@ export function App() {
       >
         <nav className="sidebar">
           <div className="sidebar-title">页面</div>
-          {PAGES.map((item) => (
-            <button
-              key={item.id}
-              className={page === item.id ? "page-row active" : "page-row"}
-              onClick={() => setPage(item.id)}
-            >
-              <span>{item.label}</span>
-              {countFor(snapshot, item.id) > 0 && (
-                <span className="page-count">{countFor(snapshot, item.id)}</span>
-              )}
-            </button>
-          ))}
+          {PAGE_GROUPS.map((group) => {
+            const collapsed = collapsedGroups.has(group.title);
+            return (
+            <div className="page-group" key={group.title}>
+              <button
+                type="button"
+                className="page-group-title"
+                aria-expanded={!collapsed}
+                onClick={() =>
+                  setCollapsedGroups((current) => {
+                    const next = new Set(current);
+                    if (next.has(group.title)) next.delete(group.title);
+                    else next.add(group.title);
+                    return next;
+                  })
+                }
+              >
+                <span>{collapsed ? "▸" : "▾"}</span>
+                {group.title}
+              </button>
+              {!collapsed && group.ids.map((id) => {
+                const item = PAGES.find((entry) => entry.id === id);
+                if (!item) return null;
+                return (
+                  <button
+                    key={item.id}
+                    className={page === item.id ? "page-row active" : "page-row"}
+                    onClick={() => setPage(item.id)}
+                  >
+                    <span>{item.label}</span>
+                    {countFor(snapshot, item.id) > 0 && (
+                      <span className="page-count">{countFor(snapshot, item.id)}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            );
+          })}
           <div className="sidebar-summary">
             <div>{snapshot.counts.signals} 个信号</div>
             <div>{snapshot.counts.interfaces} 个接口</div>
@@ -1395,6 +1472,42 @@ export function App() {
                 确认 {reviewCount} 个数据类型
               </button>
             )}
+            {page === "frames" &&
+              selected?.kind === "Frame" &&
+              (() => {
+                const frame = snapshot.comm.frames.find(
+                  (item) => item.id === selected.id,
+                );
+                if (!frame) return null;
+                return (
+                  <>
+                    <button
+                      disabled={busy}
+                      title="在字节/bit 网格中查看该帧"
+                      onClick={() => {
+                        setVisualFrameId(frame.id);
+                        setVisualMode("bits");
+                        setPage("visualization");
+                      }}
+                    >
+                      信号布局
+                    </button>
+                    {frame.flexray && (
+                      <button
+                        disabled={busy}
+                        title="在 slot × cycle 调度表中查看该帧"
+                        onClick={() => {
+                          setVisualFrameId(frame.id);
+                          setVisualMode("schedule");
+                          setPage("visualization");
+                        }}
+                      >
+                        FlexRay 槽位
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
             {matrixKind && (
               <button
                 className="primary"
@@ -1510,6 +1623,7 @@ export function App() {
                 snapshot={snapshot}
                 onSelect={focusObject}
                 initialFrameId={visualFrameId}
+                initialMode={visualMode}
               />
             ) : page === "traffic" ? (
               <NetworkTraffic report={traffic} onSelect={focusObject} />
@@ -1568,6 +1682,16 @@ export function App() {
                 selected={selected}
                 filter={filter}
                 onSelect={focusObject}
+                onActivate={(key) => {
+                  if (key.kind === "Frame") {
+                    setVisualFrameId(key.id);
+                    setVisualMode("bits");
+                    setPage("visualization");
+                    setSelected(key);
+                  } else if (isMatrixKind(key.kind)) {
+                    setEditor({ kind: key.kind, editKey: key });
+                  }
+                }}
                 onContextMenu={openContextMenu}
               />
             )}
@@ -2134,3 +2258,4 @@ function Overview({
     </div>
   );
 }
+

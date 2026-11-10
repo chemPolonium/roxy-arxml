@@ -39,6 +39,25 @@ export const GLOSSARY: GlossaryGroup[] = [
     ],
   },
   {
+    title: "可视化与调度",
+    entries: [
+      { en: "Signal / Slot Layout", zh: "信号 / 槽位布局" },
+      { en: "Signal layout", zh: "信号位布局" },
+      { en: "PDU band", zh: "PDU 色带" },
+      { en: "Bit position", zh: "位位置" },
+      { en: "Byte order", zh: "字节序" },
+      { en: "Frame slot", zh: "帧槽位" },
+      { en: "Slot ID", zh: "槽位 ID" },
+      { en: "Static segment", zh: "静态段" },
+      { en: "Dynamic segment", zh: "动态段" },
+      { en: "Base cycle", zh: "基础周期" },
+      { en: "Cycle repetition", zh: "周期重复" },
+      { en: "Cycle multiplexing", zh: "周期复用" },
+      { en: "Minislot", zh: "最小槽（minislot）" },
+      { en: "Schedule table", zh: "调度表" },
+    ],
+  },
+  {
     title: "PDU 类型与安全",
     entries: [
       { en: "I-Signal-I-PDU", zh: "信号 I-PDU" },
