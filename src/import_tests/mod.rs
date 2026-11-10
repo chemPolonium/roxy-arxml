@@ -109,6 +109,7 @@ fn duplicate_ecu_instances_with_one_short_name_are_read_as_one_ecu() {
 pub(crate) mod append;
 mod container;
 mod ethernet;
+mod flexray;
 mod manual;
 mod multiplexed;
 mod parse;

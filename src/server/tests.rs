@@ -2554,6 +2554,55 @@ async fn a_flexray_matrix_is_written_as_arxml() {
         content.contains("<CHANNEL-NAME>CHANNEL-B</CHANNEL-NAME>"),
         "{content}"
     );
+
+    // The written matrix has to read back as the same FlexRay cluster, frame
+    // schedule and ECU membership; a one-way writer is not enough for a
+    // round trip through a supplier file.
+    let data = BASE64.encode(content);
+    let (status, read) = call(
+        &app,
+        Method::POST,
+        "/api/import",
+        json!({"files": [{"name": "roundtrip.arxml", "data": data}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(read["counts"]["networks"], 1, "{read}");
+    assert_eq!(read["counts"]["frames"], 2, "{read}");
+    let network = &read["comm"]["networks"][0];
+    assert_eq!(network["medium"], "FlexRay", "{network}");
+    assert_eq!(network["flexray"]["bit_rate"], 10000000, "{network}");
+    assert_eq!(network["flexray"]["cycle_length_us"], 5000, "{network}");
+    assert_eq!(network["flexray"]["static_slot_count"], 32, "{network}");
+    assert_eq!(
+        network["flexray"]["static_slot_length_us"], 105,
+        "{network}"
+    );
+    assert_eq!(network["flexray"]["mini_slot_count"], 100, "{network}");
+    assert_eq!(network["flexray"]["mini_slot_length_us"], 15, "{network}");
+    assert_eq!(network["flexray"]["symbol_window_us"], 40, "{network}");
+    assert_eq!(network["flexray"]["nit_us"], 100, "{network}");
+    assert_eq!(network["flexray"]["payload_length_static"], 32, "{network}");
+    assert_eq!(network["flexray"]["channels"], "Ab", "{network}");
+    let frame = read["comm"]["frames"]
+        .as_array()
+        .expect("frames")
+        .iter()
+        .find(|frame| frame["name"] == "FlexFrame")
+        .expect("the FlexRay frame");
+    assert_eq!(frame["length"], 64, "{frame}");
+    assert_eq!(frame["flexray"]["slot_id"], 10, "{frame}");
+    assert_eq!(frame["flexray"]["base_cycle"], 0, "{frame}");
+    assert_eq!(frame["flexray"]["cycle_repetition"], 2, "{frame}");
+    assert_eq!(frame["flexray"]["channel"], "Ab", "{frame}");
+    assert_eq!(frame["network"], 0, "{frame}");
+    let ecu = read["comm"]["ecus"]
+        .as_array()
+        .expect("ecus")
+        .iter()
+        .find(|ecu| ecu["name"] == "FlexEcu")
+        .expect("the FlexRay ECU");
+    assert_eq!(ecu["networks"], json!([0]), "{ecu}");
 }
 
 #[tokio::test]

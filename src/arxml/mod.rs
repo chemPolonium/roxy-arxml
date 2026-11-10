@@ -21,14 +21,15 @@ use roxmltree::{Document, Node};
 
 use crate::model::{
     BaseTypeId, ByteOrder, Comm, ContainedPduMapping, ContainedPduMappingId, ContainerHeaderType,
-    Diagnostic, Ecu, EcuId, EthernetFrame, Frame, FrameEcuRelation, FrameEcuRelationId, FrameId,
-    FramePduMapping, FramePduMappingId, IsignalId, IsignalPduMapping, IsignalPduMappingId, Key,
-    Kind, Network, NetworkId, Pdu, PduId, PduKind, Phase, RelationRole, SecureAuthenticationProps,
-    SecureAuthenticationPropsId, SecureFreshnessProps, SecureFreshnessPropsId, SecuredPdu,
-    SecuredPduHeader, SelectorField, Severity, Signal, SignalGroup, SignalGroupId, SoAdBundle,
-    SoAdBundleId, SoAdPduRoute, SocketAddress, SocketAddressId, SomeIpArgument,
-    SomeIpArgumentDirection, SomeIpConsumer, SomeIpEvent, SomeIpEventGroup, SomeIpField,
-    SomeIpMethod, SomeIpSdConfig, SomeIpService, SomeIpServiceId, SystemSignal, SystemSignalId,
+    Diagnostic, Ecu, EcuId, EthernetFrame, FlexRayChannels, FlexRayCluster, FlexRayFrame, Frame,
+    FrameEcuRelation, FrameEcuRelationId, FrameId, FramePduMapping, FramePduMappingId, IsignalId,
+    IsignalPduMapping, IsignalPduMappingId, Key, Kind, Network, NetworkId, Pdu, PduId, PduKind,
+    Phase, RelationRole, SecureAuthenticationProps, SecureAuthenticationPropsId,
+    SecureFreshnessProps, SecureFreshnessPropsId, SecuredPdu, SecuredPduHeader, SelectorField,
+    Severity, Signal, SignalGroup, SignalGroupId, SoAdBundle, SoAdBundleId, SoAdPduRoute,
+    SocketAddress, SocketAddressId, SomeIpArgument, SomeIpArgumentDirection, SomeIpConsumer,
+    SomeIpEvent, SomeIpEventGroup, SomeIpField, SomeIpMethod, SomeIpSdConfig, SomeIpService,
+    SomeIpServiceId, SystemSignal, SystemSignalId,
 };
 
 pub mod interface_diff;

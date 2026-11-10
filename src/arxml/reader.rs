@@ -132,12 +132,29 @@ impl<'a> Reader<'a> {
             let id = NetworkId(comm.networks.len() as u32 - 1);
             comm.set_description(Key::new(Kind::Network, id), desc(node).as_deref());
         }
+        for (path, node) in self.nodes("FLEXRAY-CLUSTER") {
+            let flexray = self.read_flexray_cluster(node, &path);
+            comm.networks.push(Network {
+                id: NetworkId(comm.networks.len() as u32),
+                name: short_name(node),
+                cluster: format!("FlexRay, {} bit/s", flexray.bit_rate),
+                medium: "FlexRay".into(),
+                can_fd: false,
+                data_rate: None,
+                vlans: vec![],
+                physical_layer: None,
+                flexray: Some(flexray),
+            });
+            let id = NetworkId(comm.networks.len() as u32 - 1);
+            comm.set_description(Key::new(Kind::Network, id), desc(node).as_deref());
+        }
         let mut frame_nodes = self.nodes("CAN-FRAME");
         frame_nodes.extend(self.nodes("ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("GENERIC-ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("USER-DEFINED-ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("IEEE-1722-TP-ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("IEEE1722-TP-ETHERNET-FRAME"));
+        frame_nodes.extend(self.nodes("FLEXRAY-FRAME"));
         for (_, node) in &frame_nodes {
             let is_ethernet = Self::is_ethernet_frame(*node);
             comm.frames.push(Frame {
@@ -1492,6 +1509,7 @@ impl<'a> Reader<'a> {
     ) {
         let mut triggerings = self.nodes("CAN-FRAME-TRIGGERING");
         triggerings.extend(self.nodes("ETHERNET-FRAME-TRIGGERING"));
+        triggerings.extend(self.nodes("FLEXRAY-FRAME-TRIGGERING"));
         let mut vlan_seen = HashSet::new();
         let fd_networks: Vec<bool> = comm.networks.iter().map(|network| network.can_fd).collect();
         triggerings.extend(
@@ -1504,8 +1522,14 @@ impl<'a> Reader<'a> {
                 .into_iter()
                 .map(|node| (String::new(), node)),
         );
+        triggerings.extend(
+            self.nested_nodes("FLEXRAY-FRAME-TRIGGERING")
+                .into_iter()
+                .map(|node| (String::new(), node)),
+        );
         for (path, node) in triggerings {
             let is_ethernet = node.has_tag_name("ETHERNET-FRAME-TRIGGERING");
+            let is_flexray = node.has_tag_name("FLEXRAY-FRAME-TRIGGERING");
             let Some(frame_path) = reference(node, "FRAME-REF") else {
                 continue;
             };
@@ -1534,7 +1558,7 @@ impl<'a> Reader<'a> {
             };
             let explicit_fd = child_text(node, "CAN-FD-FRAME-SUPPORT")
                 .map(|value| value.trim().eq_ignore_ascii_case("true"));
-            if !is_ethernet {
+            if !is_ethernet && !is_flexray {
                 frame.can_id = number(node, "IDENTIFIER").unwrap_or_default() as u32;
                 frame.extended = child_text(node, "CAN-ADDRESSING-MODE")
                     .is_some_and(|mode| mode.eq_ignore_ascii_case("EXTENDED"))
@@ -1561,6 +1585,56 @@ impl<'a> Reader<'a> {
                     ),
                     &path,
                 ),
+            }
+            if is_flexray {
+                let channel = Reader::flexray_channel(node);
+                let timing = below(node, "FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING");
+                let slot = timing
+                    .and_then(|timing| number(timing, "SLOT-ID"))
+                    .or_else(|| number(node, "SLOT-ID"))
+                    .map(|slot| slot as u16);
+                let base_cycle = timing
+                    .and_then(|timing| number(timing, "BASE-CYCLE"))
+                    .map(|cycle| cycle as u8)
+                    .unwrap_or_default();
+                // `CYCLE-REPETITION` is both the wrapper that holds BASE-CYCLE
+                // and the value element inside it; only the value carries text.
+                let repetition = timing
+                    .and_then(|timing| {
+                        timing
+                            .descendants()
+                            .filter(|child| child.has_tag_name("CYCLE-REPETITION"))
+                            .find_map(|node| node.text().filter(|text| !text.trim().is_empty()))
+                    })
+                    .map(|text| Reader::cycle_repetition(text.trim()))
+                    .unwrap_or(1);
+                match (&mut frame.flexray, slot) {
+                    // The same frame triggered on channel A and B: one FlexRay
+                    // frame carries both, so the channels merge to A/B.
+                    (Some(existing), _) => {
+                        if existing.channel != channel {
+                            existing.channel = FlexRayChannels::Ab;
+                        }
+                    }
+                    (None, Some(slot)) => {
+                        frame.flexray = Some(FlexRayFrame {
+                            slot_id: slot,
+                            base_cycle,
+                            cycle_repetition: repetition,
+                            channel,
+                            ..FlexRayFrame::default()
+                        });
+                    }
+                    (None, None) => self.report(
+                        Severity::Warning,
+                        "RXA-1161",
+                        format!(
+                            "FlexRay frame {} has no SLOT-ID in its triggering, so it is not scheduled.",
+                            frame.name
+                        ),
+                        &path,
+                    ),
+                }
             }
             if !is_ethernet {
                 let can_fd_network = network
@@ -2155,6 +2229,7 @@ impl<'a> Reader<'a> {
         frame_nodes.extend(self.nodes("USER-DEFINED-ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("IEEE-1722-TP-ETHERNET-FRAME"));
         frame_nodes.extend(self.nodes("IEEE1722-TP-ETHERNET-FRAME"));
+        frame_nodes.extend(self.nodes("FLEXRAY-FRAME"));
         for (path, frame) in frame_nodes {
             let mapping_node = below(frame, "PDU-TO-FRAME-MAPPING");
             let pdu_path = mapping_node
@@ -2376,6 +2451,147 @@ fn direct_cluster_number(node: Node<'_, '_>, tag: &str) -> Option<f64> {
 /// `/Vector/ECUs/ADAS/...` and `/ECU/E1/...` both name the ECU after the
 /// `ECU`/`ECUs` package segment.
 impl<'a> Reader<'a> {
+    /// The FlexRay cluster timing. AUTOSAR states the cycle in seconds and the
+    /// durations in microseconds; the model keeps microseconds throughout.
+    fn read_flexray_cluster(&mut self, node: Node<'a, 'a>, path: &str) -> FlexRayCluster {
+        let mut cluster = FlexRayCluster::default();
+        // BAUDRATE is bit/s; SPEED is the kbit/s spelling some tools write. A
+        // `SPEED` nested in a physical channel belongs to the link, not here.
+        let conditional = node
+            .children()
+            .find(|child| child.has_tag_name("FLEXRAY-CLUSTER-VARIANTS"))
+            .and_then(|variants| {
+                variants
+                    .children()
+                    .find(|child| child.has_tag_name("FLEXRAY-CLUSTER-CONDITIONAL"))
+            })
+            .unwrap_or(node);
+        let direct = |tag: &str| {
+            child_text(conditional, tag).and_then(|text| text.trim().parse::<f64>().ok())
+        };
+        if let Some(baud) = direct("BAUDRATE") {
+            cluster.bit_rate = baud as u32;
+        } else if let Some(speed) = direct("SPEED") {
+            cluster.bit_rate = (speed * 1000.0) as u32;
+        }
+        // `CYCLE` is gdCycle in seconds; MACRO-PER-CYCLE x MACROTICK-DURATION is
+        // the same value and is what older descriptions state.
+        if let Some(cycle) = direct("CYCLE") {
+            cluster.cycle_length_us = (cycle * 1_000_000.0).round() as u32;
+        } else if let (Some(macros), Some(macrotick)) =
+            (direct("MACRO-PER-CYCLE"), direct("MACROTICK-DURATION"))
+        {
+            cluster.cycle_length_us = (macros * macrotick * 1_000_000.0).round() as u32;
+        }
+        // AUTOSAR states every FlexRay duration in macroticks, not microseconds.
+        // MACROTICK-DURATION is the length of one macrotick in seconds.
+        let macrotick_us = direct("MACROTICK-DURATION")
+            .filter(|duration| *duration > 0.0)
+            .map(|duration| duration * 1_000_000.0)
+            .unwrap_or(1.0);
+        let micros = |macroticks: f64| (macroticks * macrotick_us).round() as u32;
+        if let Some(count) = direct("NUMBER-OF-STATIC-SLOTS") {
+            cluster.static_slot_count = count as u16;
+        }
+        if let Some(duration) = direct("STATIC-SLOT-DURATION") {
+            cluster.static_slot_length_us = micros(duration);
+        }
+        if let Some(count) = direct("NUMBER-OF-MINISLOTS") {
+            cluster.mini_slot_count = count as u16;
+        }
+        if let Some(duration) = direct("MINISLOT-DURATION") {
+            cluster.mini_slot_length_us = micros(duration);
+        }
+        if let Some(window) = direct("SYMBOL-WINDOW") {
+            cluster.symbol_window_us = micros(window);
+        }
+        if let Some(nit) = direct("NETWORK-IDLE-TIME") {
+            cluster.nit_us = micros(nit);
+        }
+        if let Some(payload) = direct("PAYLOAD-LENGTH-STATIC") {
+            cluster.payload_length_static = payload.round() as u8;
+        }
+        if let Some(attempts) = direct("COLD-START-ATTEMPTS") {
+            cluster.coldstart_attempts = attempts.round() as u8;
+        }
+        if let Some(max) = direct("CYCLE-COUNT-MAX") {
+            cluster.cycle_count_max = max.round() as u8;
+        }
+        let mut has_a = false;
+        let mut has_b = false;
+        for channel in node
+            .descendants()
+            .filter(|child| child.has_tag_name("FLEXRAY-PHYSICAL-CHANNEL"))
+        {
+            match child_text(channel, "CHANNEL-NAME").as_deref() {
+                Some(name) if name.ends_with("-B") => has_b = true,
+                Some(name) if name.ends_with("-A") => has_a = true,
+                _ => {
+                    // Vector names the channels `FlexrayChannelA`/`B`; fall back
+                    // to the short name so such descriptions are not lost.
+                    let short = short_name(channel);
+                    if short.to_ascii_lowercase().ends_with('b') {
+                        has_b = true;
+                    } else {
+                        has_a = true;
+                    }
+                }
+            }
+        }
+        cluster.channels = match (has_a, has_b) {
+            (true, true) => FlexRayChannels::Ab,
+            (false, true) => FlexRayChannels::B,
+            (true, false) => FlexRayChannels::A,
+            // No physical channel at all: keep the A/B default.
+            (false, false) => cluster.channels,
+        };
+        if cluster.cycle_length_us == 0 {
+            self.report(
+                Severity::Warning,
+                "RXA-1160",
+                format!(
+                    "FlexRay cluster {} states no cycle length (CYCLE).",
+                    short_name(node)
+                ),
+                path,
+            );
+            cluster.cycle_length_us = FlexRayCluster::default().cycle_length_us;
+        }
+        cluster
+    }
+
+    /// The channel a FlexRay frame triggering sits on, from the physical
+    /// channel that owns it. Descriptions without physical channels carry both.
+    fn flexray_channel(node: Node<'a, 'a>) -> FlexRayChannels {
+        let Some(channel) = node
+            .ancestors()
+            .find(|ancestor| ancestor.has_tag_name("FLEXRAY-PHYSICAL-CHANNEL"))
+        else {
+            return FlexRayChannels::Ab;
+        };
+        match child_text(channel, "CHANNEL-NAME").as_deref() {
+            Some(name) if name.ends_with("-B") => FlexRayChannels::B,
+            Some(name) if name.ends_with("-A") => FlexRayChannels::A,
+            _ => {
+                // Vector names the channels `FlexrayChannelA`/`B`.
+                if short_name(channel).to_ascii_lowercase().ends_with('b') {
+                    FlexRayChannels::B
+                } else {
+                    FlexRayChannels::A
+                }
+            }
+        }
+    }
+
+    /// `CYCLE-REPETITION-2` and `2` both mean a repetition of two cycles.
+    fn cycle_repetition(text: &str) -> u8 {
+        text.rsplit('-')
+            .next()
+            .and_then(|part| part.trim().parse::<u8>().ok())
+            .filter(|value| value.is_power_of_two() && *value <= 64)
+            .unwrap_or(1)
+    }
+
     /// ECUs explicitly attached to each network through a physical channel's
     /// `COMM-CONNECTORS`. A channel that lists connectors is authoritative:
     /// stale frame/signal port references to ECUs that are no longer attached
@@ -2386,7 +2602,7 @@ impl<'a> Reader<'a> {
         ecu_ids: &HashMap<String, u32>,
     ) -> HashMap<u32, HashSet<EcuId>> {
         let mut members: HashMap<u32, HashSet<EcuId>> = HashMap::new();
-        for tag in ["CAN-CLUSTER", "ETHERNET-CLUSTER"] {
+        for tag in ["CAN-CLUSTER", "ETHERNET-CLUSTER", "FLEXRAY-CLUSTER"] {
             for (_, cluster_node) in self.nodes(tag) {
                 let Some(&network) = network_ids.get(&short_name(cluster_node)) else {
                     continue;

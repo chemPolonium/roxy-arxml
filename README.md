@@ -47,9 +47,10 @@ target\release\roxy-arxml.exe
   只应在可信网络使用。前端与 API 同源提供，服务不再开启跨域访问。
 - 空工程从“导入矩阵”开始；“加载示例”载入内置示例矩阵。
 - 界面和帮助为简体中文；Help 页附 AUTOSAR 中英词汇对照表和译法来源，界面中的 ECU、PDU、
-  ARXML 等缩写保留英文。文档沿用英文功能名，对应界面按钮：Import Matrix=导入矩阵、
-  Add ARXML=追加 ARXML、Generate Interfaces=生成接口、Validate=校验、Mapping Rules=映射规则、
-  Export Preview=导出预览、Save Matrix=保存矩阵、Export ARXML=导出 ARXML、Load Sample=加载示例。
+  ARXML 等缩写保留英文。文档沿用英文功能名，对应界面入口：Import Matrix=导入 → 导入矩阵、
+  Add ARXML=导入 → 追加 ARXML、Generate Interfaces=生成接口、Validate=校验、Mapping Rules=映射规则、
+  Export Preview=导出 → 导出预览、Save Matrix=导出 → 导出矩阵 ARXML、
+  Export ARXML=导出 → 导出接口 ARXML、Load Sample=加载示例（空工程时顶栏也直接显示）。
 - `pnpm build` 生成 `web/dist`，`cargo build` 通过 `rust-embed` 把它编入可执行文件。
   改前端后需要重新执行 `pnpm build` 和 `cargo build`。
 
@@ -141,7 +142,7 @@ Info 级事实留在对应的日志里。
 
 表格行支持右键菜单（检查、编辑、重命名、删除、在关联页面打开）；选中对象后右侧
 `Properties` 面板可编辑字段或查看引用。所有编辑都在内存中完成，`Undo` / `Redo` 可回退；
-只有 `保存工程`、`Save Matrix`、`Export ARXML` 或 `Export DBC` 会把内容下载/写成文件。
+只有 `保存工程`、`导出矩阵 ARXML`、`导出接口 ARXML` 或 `导出 DBC` 会把内容下载/写成文件。
 
 `Add ARXML` 把新文件追加到当前矩阵，而不是替换工程。当前工程优先：已有对象的字段、手工改名、
 手工增删和已有关系都保留；按 ARXML 路径匹配已有对象，路径相同的新定义忽略并报告 `RXA-1114`，
@@ -690,6 +691,20 @@ PDU 有自己的起始位和字节序；静态帧的 payload 长度必须等于�
   controller、connector 和 frame input/output port 的矩阵上为 **0 errors / 0 warnings**；
   如果矩阵没有 ECU 或帧没有 sender/receiver，则只剩 startup/sender/receiver 警告。
 
+`Import Matrix` 也会读回 FlexRay：
+
+- `FLEXRAY-CLUSTER` 的 `BAUDRATE`/`CYCLE`/`NUMBER-OF-STATIC-SLOTS`/`STATIC-SLOT-DURATION`/
+  `NUMBER-OF-MINISLOTS`/`MINISLOT-DURATION`/`SYMBOL-WINDOW`/`NETWORK-IDLE-TIME`/
+  `PAYLOAD-LENGTH-STATIC`/`COLD-START-ATTEMPTS`/`CYCLE-COUNT-MAX`；
+- AUTOSAR 把 FlexRay 的时长写成 **macrotick**，读取时按 `MACROTICK-DURATION` 换算成 µs；
+  只写 `MACRO-PER-CYCLE` × `MACROTICK-DURATION` 的旧描述同样能算出 cycle；
+- 物理通道的 `CHANNEL-NAME`（`CHANNEL-A`/`CHANNEL-B`，或 Vector 的 `FlexrayChannelA`/`B`）
+  决定 `通道`；同一帧在 A、B 两个通道都有 triggering 时合并为一个 A/B 帧；
+- `FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING` 的 `SLOT-ID`、`BASE-CYCLE` 和
+  `CYCLE-REPETITION-4` 这类符号值读成 `slot_id`、`base_cycle`、`cycle_repetition`；
+- 通道 `COMM-CONNECTORS` 决定 ECU 的网络归属，PDU 组决定 sender/receiver；
+- `Save Matrix` → `Import Matrix` 的往返在测试里校验簇参数、帧调度和 ECU 归属完全一致。
+
 `Overview → FlexRay / FIBEX 导出`（或 `POST /api/export-fibex`）把一个 FlexRay 网络写成
 ASAM FIBEX 3.1.0：簇、通道、静态 slot、cycle-multiplexed frame triggering、动态段
 frame triggering、PDU、signal 和 coding；ECU 会写出 FlexRay controller/connector，
@@ -883,6 +898,8 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 | RXA-1157 | 通道 `COMM-CONNECTORS` 已明确列出 ECU 时，旧 frame/signal port 指向未列出的 ECU，相关关系和该网络归属被忽略 |
 | RXA-1158 | 检测到 Vector AUTOSAR Explorer 保存的对象；同名 ECU 合并为规范 `/ECU` 模型，网络归属以通道 `COMM-CONNECTORS` 为准 |
 | RXA-1149 | 信号 DATA-CONSTR/CompuMethod 范围无效：下限高于上限、开区间上下限相等、原始范围超出信号位宽或初始值越界；导入、保存和生成共用同一条检查 |
+| RXA-1160 | FlexRay 簇没有写出周期长度 `CYCLE`（也没有 `MACRO-PER-CYCLE` × `MACROTICK-DURATION`），读取时回退到默认 5000 µs |
+| RXA-1161 | FlexRay 帧的 triggering 没有 `SLOT-ID`，该帧不会被调度到任何槽位 |
 
 ### 生成报告
 

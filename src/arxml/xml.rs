@@ -53,6 +53,7 @@ pub(crate) fn index<'a>(
                     | "PDU-TRIGGERING"
                     | "CAN-FRAME-TRIGGERING"
                     | "ETHERNET-FRAME-TRIGGERING"
+                    | "FLEXRAY-FRAME-TRIGGERING"
                     | "NETWORK-ENDPOINT"
                     | "SOCKET-ADDRESS"
                     | "SOCKET-CONNECTION-BUNDLE"
@@ -178,7 +179,9 @@ pub(crate) fn ancestor_ecu(node: Node) -> Option<String> {
 pub(crate) fn ancestor_cluster(node: Node) -> Option<String> {
     node.ancestors()
         .find(|ancestor| {
-            ancestor.has_tag_name("CAN-CLUSTER") || ancestor.has_tag_name("ETHERNET-CLUSTER")
+            ancestor.has_tag_name("CAN-CLUSTER")
+                || ancestor.has_tag_name("ETHERNET-CLUSTER")
+                || ancestor.has_tag_name("FLEXRAY-CLUSTER")
         })
         .map(short_name)
 }

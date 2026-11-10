@@ -87,7 +87,7 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 | **G5** | 矩阵完整性补齐 | **部分完成** | 信号级网关（转发改名/缩放）已完成；E2E Profile/NM-PNC 声明、gateway/PduR、SOME/IP SD 部署写回、SecOC/E2E/NM 的标准表达、AUTOSAR schema/版本校验待做。 | 按 DaVinci/ECU 代码生成的实际需要排序；先确认 E2E/NM 和 SD 是否必需。 |
 | **G6** | 供应商与变更 | **部分完成** | 供应商版本/指纹、对象级对比、选择性合并、冲突预检已完成；字段级合并、三方合并、大矩阵性能、按网络/供应商导出与来源/基线待补。 | 用真实 Vector/CANoe 语料回归；字段级/三方合并和大矩阵放到 G6/G7。 |
 | **G7** | 工程化与质量 | **部分完成** | 工程文件保存/打开已完成（`.roxyproj` 下载/上传，打开后清空撤销历史）；自动保存、CLI/CI、真实语料、大矩阵性能/确定性/恢复、UI 回归、文档同步待补。 | 打开工程可恢复矩阵、规则、接口模型、基线和供应商记录；UI 双视口/明暗回归待做，自动保存/崩溃恢复仍未实现。 |
-| **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 4.3.1 导出和 FIBEX 3.1.0（静态段 + 动态段 frame triggering + ECU/controller/connector/frame port）已落地。ARXML 通过 AUTOSAR 4.3.1 XSD；CANoe 12 `Databases.Add` 成功；AUTOSAR Explorer 读出 frame、schedule、PDU、signal 和 sender/receiver。FIBEX 通过 Vector FIBEX Explorer 检查器（0 errors / 0 warnings），但 CANoe COM 对 3.1 FIBEX 仍 `E_FAIL`。LIN/LDF、以太网高级能力、SOME/IP 完整部署仍待确认。 | 继续做 CANoe GUI 读信号验收和 FIBEX 兼容；LIN/以太网高级能力需项目确认后再启动。 |
+| **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 4.3.1 写出与**读回**、FIBEX 3.1.0（静态段 + 动态段 frame triggering + ECU/controller/connector/frame port）已落地。ARXML 通过 AUTOSAR 4.3.1 XSD；CANoe 12 `Databases.Add` 成功；AUTOSAR Explorer 读出 frame、schedule、PDU、signal。FlexRay 导入支持簇参数（含 macrotick→µs 换算）、slot/base cycle/cycle repetition、A/B 通道合并和 COMM-CONNECTORS 归属，Save→Import 往返有测试覆盖。FIBEX 通过 Vector FIBEX Explorer 检查器（0 errors / 0 warnings），但 CANoe COM 对 3.1 FIBEX 仍 `E_FAIL`。LIN/LDF、以太网高级能力、SOME/IP 完整部署仍待确认。 | 继续做 CANoe GUI 读信号验收和 FIBEX 兼容；LIN/以太网高级能力需项目确认后再启动。 |
 
 ## 5. 当前状态
 
