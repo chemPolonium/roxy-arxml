@@ -92,11 +92,12 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 ## 5. 当前状态
 
 - **版本**：基线 `v0.2.0`（2026-11-03，ae19b39）；Cargo 和 web 版本均为 `0.2.0`。
-- **最新提交**：`7f64e34` FlexRay 导入支持；此前 `db6775c` 全局搜索、`5d3b2eb`/`c40564b`
-  可视化与 UI 精修、`8de7103` FlexRay `CHANNEL-NAME` 修复、`2b49bb9` AUTOSAR 4.3.1 输出模式。
+- **最新提交**：`2c5adff` 工具栏菜单、中文化与可折叠面板；此前 `7fa8543` 文档合并、
+  `7f64e34` FlexRay 导入支持、`db6775c` 全局搜索、`5d3b2eb`/`c40564b` 可视化与 UI 精修、
+  `8de7103` FlexRay `CHANNEL-NAME` 修复、`2b49bb9` AUTOSAR 4.3.1 输出模式。
 - **验证**：`cargo test --all-targets` **317 passed / 0 failed**；`npx tsc --noEmit` 通过；
   `vite build` 通过。
-- **已完成**：G1、G2；G7 的工程保存/打开。
+- **已完成**：G1、G2；G7 的工程保存/打开；7.0 的工具栏菜单与中文化。
 - **部分完成**：G3（实验完成，导出未开放）、G4（本机部分）、G5（信号级网关完成）、
   G6（对象级对比/合并）、G7、G8。
 - **外部依赖**：G4 DaVinci 验收、G5 剩余项和 G3 端口绑定验证依赖仓库外条件。
