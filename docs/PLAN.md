@@ -92,11 +92,11 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 ## 5. 当前状态
 
 - **版本**：基线 `v0.2.0`（2026-11-03，ae19b39）；Cargo 和 web 版本均为 `0.2.0`。
-- **最新提交**：`e3fb404` 矩阵往返保留 COMPU-METHOD 名称；此前 `5935008` 供应商字段级合并、
-  `cb4e415` FlexRay 调度校验、`2c5adff` 工具栏菜单与中文化、`7fa8543` 文档合并、
-  `7f64e34` FlexRay 导入支持、`db6775c` 全局搜索、`5d3b2eb`/`c40564b` 可视化与 UI 精修、
-  `8de7103` FlexRay `CHANNEL-NAME` 修复、`2b49bb9` AUTOSAR 4.3.1 输出模式。
-- **验证**：`cargo test --all-targets` **326 passed / 0 failed**；`npx tsc --noEmit` 通过；
+- **最新提交**：`b58f64d` SYSTEM-SIGNAL 往返保持缺失；此前 `e3fb404` 保留 COMPU-METHOD 名称、
+  `5935008` 供应商字段级合并、`cb4e415` FlexRay 调度校验、`2c5adff` 工具栏菜单与中文化、
+  `7fa8543` 文档合并、`7f64e34` FlexRay 导入支持、`db6775c` 全局搜索、`5d3b2eb`/`c40564b`
+  可视化与 UI 精修、`8de7103` FlexRay `CHANNEL-NAME` 修复、`2b49bb9` AUTOSAR 4.3.1 输出模式。
+- **验证**：`cargo test --all-targets` **327 passed / 0 failed**；`npx tsc --noEmit` 通过；
   `vite build` 通过。
 - **已完成**：G1、G2；G6 的字段级合并；G7 的工程保存/打开；7.0 的工具栏菜单与中文化；
   7.1 的 FlexRay 调度校验、CANoe GUI 读信号和 FIBEX GUI 导入。
