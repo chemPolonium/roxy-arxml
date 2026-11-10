@@ -87,7 +87,7 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 | **G5** | 矩阵完整性补齐 | **部分完成** | 信号级网关（转发改名/缩放）已完成；E2E Profile/NM-PNC 声明、gateway/PduR、SOME/IP SD 部署写回、SecOC/E2E/NM 的标准表达、AUTOSAR schema/版本校验待做。 | 按 DaVinci/ECU 代码生成的实际需要排序；先确认 E2E/NM 和 SD 是否必需。 |
 | **G6** | 供应商与变更 | **部分完成** | 供应商版本/指纹、对象级对比、选择性合并、冲突预检已完成；字段级合并、三方合并、大矩阵性能、按网络/供应商导出与来源/基线待补。 | Vector 样例已用于 FlexRay 往返验证；字段级/三方合并与大矩阵性能见 7.3。 |
 | **G7** | 工程化与质量 | **部分完成** | 工程文件保存/打开已完成（`.roxyproj` 下载/上传，打开后清空撤销历史）；自动保存、CLI/CI、真实语料、大矩阵性能/确定性/恢复、UI 回归、文档同步待补。 | 打开工程可恢复矩阵、规则、接口模型、基线和供应商记录；UI 双视口/明暗回归待做，自动保存/崩溃恢复仍未实现。 |
-| **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 4.3.1 写出与**读回**、FIBEX 3.1.0（静态段 + 动态段 frame triggering + ECU/controller/connector/frame port）已落地。ARXML 通过 AUTOSAR 4.3.1 XSD；CANoe 12 `Databases.Add` 成功；AUTOSAR Explorer 读出 frame、schedule、PDU、signal。FlexRay 导入支持簇参数（含 macrotick→µs 换算）、slot/base cycle/cycle repetition、A/B 通道合并和 COMM-CONNECTORS 归属，Save→Import 往返有测试覆盖；调度冲突校验会阻断有歧义的矩阵/FIBEX 写出。FIBEX 通过 Vector FIBEX Explorer 检查器（0 errors / 0 warnings），但 CANoe COM 对 3.1 FIBEX 仍 `E_FAIL`。LIN/LDF、以太网高级能力、SOME/IP 完整部署仍待确认。 | 剩余项见 7.1；LIN/以太网高级能力见 7.4。 |
+| **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 4.3.1 写出与**读回**、FIBEX 3.1.0（静态段 + 动态段 frame triggering + ECU/controller/connector/frame port）已落地。ARXML 通过 AUTOSAR 4.3.1 XSD；CANoe 12 `Databases.Add` 成功；AUTOSAR Explorer 读出 frame、schedule、PDU、signal。FlexRay 导入支持簇参数（含 macrotick→µs 换算）、slot/base cycle/cycle repetition、A/B 通道合并和 COMM-CONNECTORS 归属，Save→Import 往返有测试覆盖；调度冲突校验会阻断有歧义的矩阵/FIBEX 写出；CANoe 12 GUI 在 FlexRay Simulated Bus 上读出 A/B 通道、cycle multiplexing 和信号值。FIBEX 通过 Vector FIBEX Explorer 检查器（0 errors / 0 warnings），但 CANoe COM 对 3.1 FIBEX 仍 `E_FAIL`。LIN/LDF、以太网高级能力、SOME/IP 完整部署仍待确认。 | 剩余项见 7.1；LIN/以太网高级能力见 7.4。 |
 
 ## 5. 当前状态
 
@@ -111,7 +111,7 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 | MATLAB R2025b（System Composer） | 已通过 | Interface ARXML 导入 14 个 DataInterface + 2 个 ServiceInterface；matrix ARXML 无 XSD 错误、无工作区更改 |
 | Vector CANoe 12（ARXML） | 已通过 | AUTOSAR 4.3.1 matrix ARXML `Databases.Add` 成功；AUTOSAR Explorer 能展开 frame/schedule/PDU/signal |
 | Vector CANoe 12（FIBEX 3.1） | 未通过 | COM `Databases.Add` 返回 `E_FAIL`；GUI 导入未验收；Vector FIBEX Explorer 检查器 0 errors / 0 warnings |
-| CANoe GUI 读信号 | 未验收 | 数据库能导入，但还没有在 Trace/信号窗口实际读值 |
+| CANoe GUI 读信号 | 已通过 | FlexRay Simulated Bus 上读出 slot 10 的 cycle multiplexing（cycle 27/28 交替）、slot 12 的 A/B 通道分帧和动态段 slot 110；5 个信号在 Graphics 中递增 |
 | DaVinci Configurator | 未验收 | 本机无 DaVinci，夹具和步骤见 [ACCEPTANCE.md](ACCEPTANCE.md) |
 
 ## 7. 路线图与待办
@@ -124,7 +124,7 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 |---|---|---|
 | 工具栏菜单与中文化 | 已完成 | 顶栏改为 `工程 / 导入 / 导出` 菜单，撤销/重做改为图标按钮；页面、表格和属性面板统一中文标签；属性面板与报告面板可折叠，窄窗口自动收起属性面板，Error 自动展开报告；文档截图同步重拍 |
 
-下一步的起点是 7.1 的 **CANoe GUI 读信号验收**；若 FIBEX GUI 导入同样失败，再决定是否增加
+下一步的起点是 7.1 的 **FIBEX 3.1 的 CANoe 兼容性**：先用 GUI 导入确认；若同样失败，再增加
 FIBEX 2.0 输出模式。
 
 ### 7.1 FlexRay 收尾（G8）
@@ -137,7 +137,7 @@ FIBEX 2.0 输出模式。
 | FIBEX 3.1.0 导出 | 已完成 | Vector FIBEX Explorer 检查器 0 errors / 0 warnings |
 | 信号 / 槽位可视化 | 已完成 | 位布局 + PDU 色带 + 高亮；FlexRay slot × cycle 调度表 |
 | 静态段调度冲突校验 | 已完成 | 同 slot 周期/通道重叠、slot 越界或无动态段、带 Message ID 的帧占用静态 slot、base cycle 与 repetition 不匹配；`RXA-2106`–`RXA-2109` 进 `问题` 面板，并阻断矩阵 ARXML/FIBEX 写出，模型与 HTTP 测试覆盖 |
-| **CANoe GUI 读信号验收** | 未开始 | 在 Trace/信号窗口实际读值，确认 A/B 通道和 cycle multiplexing |
+| CANoe GUI 读信号验收 | 已完成 | FlexRay Simulated Bus 上确认 slot 10 的 cycle multiplexing、slot 12 的 A/B 通道和动态段 slot 110；信号在 Graphics 中递增；记录见 [ACCEPTANCE.md](ACCEPTANCE.md) |
 | **FIBEX 3.1 的 CANoe 兼容性** | 未开始 | 先试 GUI 导入；失败则增加 FIBEX 2.0 输出模式（`导出 → FIBEX` 可选版本） |
 | FlexRay controller 参数展开 | 未开始 | ARXML/FIBEX 的 controller 时序仍是簇级默认值 |
 

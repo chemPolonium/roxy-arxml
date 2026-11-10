@@ -53,7 +53,44 @@ Vector FIBEX Explorer 3.3。
 - **ARXML 4.3.1 已可用于 CANoe**，`CHANNEL-NAME` 必须写 `CHANNEL-A`/`CHANNEL-B`，写成 `A`/`B`
   时 AUTOSAR Explorer 会抛 `Index was out of range`；
 - **FIBEX 3.1 还不能进 CANoe**，需要通过 GUI 确认；若 GUI 同样失败，则增加 FIBEX 2.0 输出模式；
-- CANoe GUI 里实际读信号（Trace/信号窗口）仍未验收，见 [PLAN.md](PLAN.md) 7.1。
+- CANoe GUI 实际读信号已通过，见 1.3。
+
+### 1.3 CANoe GUI 读信号（2026-11-10，已通过）
+
+环境：CANoe 12.0.101（64 位），FlexRay **Simulated Bus**（无 VN 硬件），Windows 11。
+
+夹具由工具通过 HTTP API 现场生成并导出为 AUTOSAR 4.3.1（`PAYLOAD-LENGTH-STATIC = 8`，
+即 16 字节静态载荷）：
+
+| 帧 | slot | 通道 | base cycle / repetition | 信号 |
+|---|---|---|---|---|
+| `EvenFrame` | 10 | A | 0 / 2 | `EvenCounter` |
+| `OddFrame` | 10 | A | 1 / 2 | `OddCounter` |
+| `AOnlyFrame` | 12 | A | 0 / 1 | `OnlyOnA` |
+| `BOnlyFrame` | 12 | B | 0 / 1 | `OnlyOnB` |
+| `DynFrame` | 110 | A | 0 / 1（Message ID 7） | `DynCounter` |
+
+静态帧长必须与通道簇的 `PAYLOAD-LENGTH-STATIC` 一致：模拟通道沿用 CANoe 示例簇的 16 字节，
+用 32 字节帧时 CANoe 报 `Frame uses wrong payload length` 并拒绝注册。
+
+方法：复制 CANoe 自带 `FlexRay/InCycleMuxDemo` 配置，加入上述 ARXML；新建 `FlexSender`
+网络节点并写入 CAPL（`frFrame` 声明、`frSetSendFrame` 注册静态/动态帧、`frUpdateStatFrame`
+在 `on frStartCycle` 提交静态帧、`frOutputDynFrame` 发送动态帧），启动测量后在 Trace 与
+Graphics 读取。
+
+结果：
+
+- `EvenFrame_Ch_A` 出现在 cycle 28，`OddFrame_Ch_A` 出现在 cycle 27：同一 slot 10、同一 A
+  通道，按 base cycle/repetition 交替，**cycle multiplexing 正确**；
+- `AOnlyFrame_Ch_A` 与 `BOnlyFrame_Ch_B` 同处 slot 12，分别出现在 **FR A / FR B**；
+- `DynFrame_Ch_A` 出现在 slot 110（动态段）；
+- Graphics 中 EvenCounter / OddCounter / OnlyOnA / OnlyOnB / DynCounter 均为递增锯齿波，
+  信号值可被 CANoe 正确解码。
+
+![CANoe Trace 与 Graphics](images/canoe-flexray-trace.png)
+
+结论：ARXML 4.3.1 的 FlexRay 调度、A/B 通道和信号编码已能在 CANoe GUI 中实际读出；
+读信号验收通过。未覆盖：FIBEX 3.1 的 GUI 导入（见 1.2，仍待确认）。
 
 ## 2. DaVinci 验收夹具
 
