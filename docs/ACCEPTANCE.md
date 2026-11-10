@@ -46,13 +46,14 @@ Vector FIBEX Explorer 3.3。
 | `samples/autosar-explorer-template.arxml`（Explorer 新建的空簇） | CANoe COM `Databases.Add` | **通过**：作为 4.3.1 结构基线 |
 | `samples/ref-flexray-431.arxml`（Vector 生成的完整样例） | 本工具 `POST /api/import` | **通过**：1 network / 1 frame / 1 PDU / 1 signal / 2 ECU；簇参数、slot 10、base 0、repetition 2、A/B 通道全部读回 |
 | `samples/flexray-demo.xml`（FIBEX 3.1.0） | Vector FIBEX Explorer `FbxConsistencyChecker` | **通过**：0 errors / 0 warnings |
-| 同上 | CANoe COM `Databases.Add` | **失败**：`E_FAIL`；GUI 导入尚未验收 |
+| 同上 | CANoe COM `Databases.Add` | **失败**：`E_FAIL`；GUI 导入已通过，见 1.4 |
 
 结论：
 
 - **ARXML 4.3.1 已可用于 CANoe**，`CHANNEL-NAME` 必须写 `CHANNEL-A`/`CHANNEL-B`，写成 `A`/`B`
   时 AUTOSAR Explorer 会抛 `Index was out of range`；
-- **FIBEX 3.1 还不能进 CANoe**，需要通过 GUI 确认；若 GUI 同样失败，则增加 FIBEX 2.0 输出模式；
+- **FIBEX 3.1 可通过 CANoe GUI 导入**（`Database → Add`），不需要 FIBEX 2.0 输出模式；
+  COM `Databases.Add` 仍返回 `E_FAIL`，GUI 路径见 1.4；
 - CANoe GUI 实际读信号已通过，见 1.3。
 
 ### 1.3 CANoe GUI 读信号（2026-11-10，已通过）
@@ -90,7 +91,34 @@ Graphics 读取。
 ![CANoe Trace 与 Graphics](images/canoe-flexray-trace.png)
 
 结论：ARXML 4.3.1 的 FlexRay 调度、A/B 通道和信号编码已能在 CANoe GUI 中实际读出；
-读信号验收通过。未覆盖：FIBEX 3.1 的 GUI 导入（见 1.2，仍待确认）。
+读信号验收通过。FIBEX 的 GUI 导入见 1.4。
+
+### 1.4 FIBEX 3.1 GUI 导入（2026-11-10，已通过）
+
+环境：CANoe 12.0.101（64 位），FlexRay **Simulated Bus**。
+
+夹具：同一矩阵经 `导出 → FIBEX` 生成的 FIBEX 3.1.0（`PAYLOAD-LENGTH-STATIC = 8`，
+5 个帧）：`EvenFrame`/`OddFrame`（slot 10，A，base 0/1，rep 2）、`AOnlyFrame`（slot 12，A）、
+`BOnlyFrame`（slot 12，B）、`DynFrame`（slot 110，A，动态段）。
+
+方法：CANoe `File → New` 新建空配置，`Database → Add...` 选择该 `.xml`；双击数据库节点打开
+FIBEX Explorer；随后启动测量。
+
+结果：
+
+- 添加数据库时**没有报错或警告**；FIBEX Explorer 的 `Cluster's Frames (5)` 列出全部 5 帧，
+  slot、base cycle、repetition、A/B 通道、Transmitter/Receiver 与 16 字节长度均正确：
+  ![FIBEX Explorer 的 5 个帧](images/fibex-explorer-frames.png)
+- 静态调度网格里 `EvenFrame` 落在 cycle 0/2/4…、`OddFrame` 落在 cycle 1/3/5…，同一个 slot 10
+  的 cycle multiplexing 与 ARXML 一致：
+  ![FIBEX 调度中的 cycle multiplexing](images/fibex-explorer-schedule.png)
+- 空配置启动测量成功，Write 窗口只有 `01-0003 FlexRay 1 simulated bus with 10 MBPS` 和
+  周期事件，没有数据库加载错误：
+  ![CANoe 启动 FIBEX 数据库的模拟测量](images/canoe-fibex-measurement.png)
+- 配置里没有发送节点，所以总线上没有业务帧(Trace 只有 Cycle Start)，这是预期结果——本项
+  只验收导入与加载，不重复 1.3 的读信号。
+- 同一文件的 COM `Databases.Add` 仍返回 `E_FAIL`；GUI 导入成功，因此**不需要**增加
+  FIBEX 2.0 输出模式。
 
 ## 2. DaVinci 验收夹具
 
