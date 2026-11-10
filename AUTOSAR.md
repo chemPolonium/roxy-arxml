@@ -1,15 +1,12 @@
-# 理解AUTOSAR
+# AUTOSAR 通信模型数据字典
 
-为了确保这份文档可以直接作为**给 AI 生成代码的绝对规范**，我重新审查并整理了完整的 AUTOSAR 数据模型。
-
-本次整理不仅**补全了所有表、字段、外键和约束**，还修复了之前关于“信号扇出（Fan-out）”在数据库层面的关系表达，并增加了工程中必不可少的属性（如初始值、物理范围等）。
-
-以下是严格按照关系型数据库范式整理的完整 Markdown 表格：
+AUTOSAR Classic 通信模型的表、字段、外键和约束，按关系型结构整理。
+实现新的导入/导出逻辑、或判断某个 ARXML 元素属于哪一层时对照本文。
 
 ---
 
 
-# 📚 AUTOSAR 系统与通信模型完整数据库字典
+## 分层总览
 
 ## 🌐 第一层：拓扑与节点层 (Topology & Nodes)
 
@@ -234,7 +231,7 @@
 
 ---
 
-### 💡 架构设计的关键补充说明（供 AI 参考）：
+### 💡 建模时的关键约束：
 
 1. **扇出机制（Fan-out）的数据库表达**：
    一个 `SystemSignal` 可以被多个 `ISignal` 引用（1:N）。所以在 `ISignal` 表中有一个 `FK_SystemSignal` 外键。**这意味着当你需要将同一个逻辑信号发送到两个不同的 PDU 时，你需要插入两条 `ISignal` 记录，让它们的 `FK_SystemSignal` 指向同一个逻辑信号。**
@@ -243,83 +240,8 @@
 3. **网关路由（Gateway Routing）的表达**：
    通过 `Frame_ECU_Relation` 定义收发关系。如果一个 ECU 只做 PDU 路由，你可以只配置 `ECU_Network_Relation`（网络连接）和对应的 PDU 映射关系，但不为其分配解析该 PDU 内部具体 `ISignal` 的权限（不创建 `ISignalPort` 的概念）。
 
-# 🤖 角色与任务
-
-你是一个精通 Rust 和 AUTOSAR 架构的资深系统架构师。请使用 Rust 语言，为一个典型的车辆通信矩阵（包含几十条 Frame，几百条 Signal）构建一个内存数据模型和查询系统。
-
-**核心目标**：必须使用 **ID 扁平化结构（ID-based Flat Structures）**，绝对禁止使用 `Rc<RefCell<T>>` 或互相嵌套的引用，完美规避 Rust 的借用检查地狱，实现构建与查询的分离。
-
 ---
 
-
-# 🏗️ 1. 数据结构规范
-
-请严格按以下要求定义数据结构：
-
-1. **强类型 ID**：必须使用 Newtype 模式定义所有 ID（如 `pub struct FrameId(pub u32);`），绝对禁止直接使用 `u32` 或 `String` 作为 HashMap 的 Key 或外键。
-2. **实体结构体**：只存储自身属性和外键 ID。所有的 ARXML 可选元数据（如 `uuid`）保留为 `Option<String>`，不参与业务逻辑。
-3. **多对多关联**：必须使用独立的关联结构体（如 `EcuNetworkRelation`），不要在实体内部写 `Vec<Id>`。
-4. **反向索引**：在全局模型中必须定义反向索引，用于加速查询（如 `HashMap<NetworkId, Vec<FrameId>>`）。
-
----
-
-
-# 📚 2. 数据库/实体表清单（必须包含以下概念）
-
-请基于以下表定义你的 Rust Struct 和内存容器：
-
-- **拓扑与节点**：`Cluster` (集群), `Network` (总线通道, 含 Protocol/Baudrate), `ECU` (节点)。
-- **关联表**：`EcuNetworkRelation` (对应 CommunicationConnector, N:M)。
-- **通信层**：`Frame` (报文帧, 含 Length/FrameType), `PDU` (协议数据单元, 含 Length), `ISignal` (网络信号, 含 Length/InitValue/uuid)。
-- **映射表**：`FramePduMapping` (含 StartPosition/ByteOrder), `IsignalPduMapping` (含 StartPosition/UpdateBitPos), `FrameEcuRelation` (含 Role: Sender/Receiver)。
-- **逻辑与数据类型**：`SystemSignal` (系统逻辑信号), `CompuMethod` (含 Category/Factor/Offset), `BaseType` (含 Size/Encoding), `Unit` (含 DisplayName/Factor_SI/Offset_SI)。
-- **软件类型**：`ApplicationDataType` (ADT, 含 Category/Min_Phys/Max_Phys), `ImplementationDataType` (IDT, 含 Category)。
-- **核心桥接**：`DataTypeMap` (绑定 SystemSignal, ADT, IDT)。
-
----
-
-
-# ⚠️ 3. AUTOSAR 领域规则与约束（必须严格遵守）
-
-1. **CAN 协议特例**：对于 CAN/LIN 协议，`Frame` 与 `PDU` 必须是严格的 `1:1` 映射（插入数据时必须做此校验）。
-2. **信号归属唯一性**：一个 `ISignal` 只能映射到一个 `PDU` 中（`IsignalPduMapping` 中的 `ISignalId` 必须唯一）。
-3. **扇出机制 (Fan-out)**：一个 `SystemSignal` 可以被多个 `ISignal` 引用（通过 `ISignal` 中的 `SystemSignalId` 外键）。这代表同一个逻辑信号被放入不同的 PDU 发送给不同接收者。
-4. **双重 CompuMethod**：`ISignal` 拥有自己的 `CompuMethod`（负责总线原始值到逻辑值的解析）；`ApplicationDataType` 拥有自己的 `CompuMethod` 和 `Unit`（负责内部值到物理量纲的转换）。两者必须分离，不可混用。
-
----
-
-
-# 💻 4. Rust 代码实现要求
-
-请按以下三个模块输出代码：
-
-**模块一：models.rs (数据结构与 ID)**
-
-- 定义所有的 Newtype ID。
-- 定义实体 Struct、关联表 Struct、以及枚举（如 ProtocolEnum, RoleEnum）。
-
-**模块二：store.rs (内存容器与构建)**
-
-- 定义 `AutosarModel` 结构体，使用 `HashMap<Id, Entity>` 存储所有表。
-- 实现 `new()` 方法以及 `build_indices()` 方法。在数据加载完毕后，通过遍历关联表，一次性构建出所有的反向索引（如：构建出 `idx_ecu_to_frames`, `idx_pdu_to_isignals` 等）。
-
-**模块三：query.rs (查询引擎)**
-
-- 实现查询逻辑，**必须优先使用反向索引**，禁止每次查询都全表遍历。
-- 使用 `Iterator` 的 `.filter_map()` 优雅处理多表级联查询（模拟 SQL 的 JOIN）。
-- 必须包含以下两个复杂查询：
-  1. `get_signals_by_ecu(ecu_id: EcuId) -> Vec<&ISignal>`：查询某个 ECU 接收/发送的所有网络信号。
-  2. `get_physical_signals_by_network(net_id: NetworkId) -> Vec<SignalPhysicalInfo>`：给定一个网络，查出其下所有信号，并 JOIN 到 `ApplicationDataType` 和 `Unit`，返回一个包含信号名、ADT名、单位显示名（DisplayName）的结构体。
-
----
-
-
-# 🚫 5. 给 AI 的绝对禁令 (Anti-Patterns)
-
-1. **不要**在 Struct 内使用生命周期参数互相引用（如 `struct Frame<'a> { network: &'a Network }`）。
-2. **不要**使用 `Rc`, `RefCell`, `Arc`, `Mutex` 来构建此静态模型。
-3. **不要**把所有逻辑塞进一个函数，保持 Rust 模块化。
-4. **不要**遗漏 `serde` 的 derive 宏（`#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]`），以便后续序列化为 JSON/ARXML。
-
-请直接输出高质量、可编译的 Rust 代码，并在关键逻辑处添加中文注释。
+本文件只描述 AUTOSAR 通信模型的数据字典与表结构，作为实现和读 ARXML 时的参考。
+工具的目标、范围与进度见 [docs/PLAN.md](docs/PLAN.md)，功能、页面和诊断码见 [README.md](README.md)。
 

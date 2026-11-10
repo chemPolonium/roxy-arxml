@@ -1,8 +1,8 @@
-# MATLAB / DaVinci 验收
+# MATLAB / DaVinci / Vector 验收
 
-本文件记录工具输出（Interface ARXML、matrix ARXML、ECU Extract、DBC）在 MATLAB
-System Composer / DaVinci Configurator 的验收步骤与结果。目标、范围与进度见
-[PLAN.md](PLAN.md)。
+本文件记录工具输出（Interface ARXML、matrix ARXML、ECU Extract、DBC、FIBEX）在 MATLAB
+System Composer、DaVinci Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、FIBEX
+Explorer）的验收步骤与结果。目标、范围与进度见 [PLAN.md](PLAN.md)。
 
 ## 1. MATLAB R2025b 已完成的验证
 
@@ -19,6 +19,41 @@ System Composer / DaVinci Configurator 的验收步骤与结果。目标、范�
 - **R23-11 限制**：SystemTemplate 没有可移植的 SOME/IP service instance 部署和
   gateway-route 元素；二者不写入 matrix ARXML，保留在工程、CSV、interface 导出和诊断
   报告中（`RXA-3319`、`RXA-3320`）。
+
+### 1.1 G3 数组 / record 实验记录（MATLAB R2025b）
+
+手工夹具均带 `IMPLEMENTATION-DATA-TYPE` 和 `DATA-TYPE-MAP`（缺映射时 MATLAB 拒绝导入）：
+
+| 夹具 | 结构 | 结果 |
+|---|---|---|
+| V1 固定数组 | `APPLICATION-ARRAY-DATA-TYPE`，元素 `uint8`，`MAX-NUMBER-OF-ELEMENTS=4` | 导入为 `Simulink.dictionary.archdata.ValueType`，DataType `uint8`，Dimensions `4` |
+| V2 可变数组 | 带 `DYNAMIC-ARRAY-SIZE-PROFILE`、`ARRAY-SIZE-SEMANTICS=VARIABLE-SIZE` | 拒绝：`Variable-size arrays are not supported` |
+| V3 record | `APPLICATION-RECORD-DATA-TYPE`，两个 primitive 元素 | 导入为 `Simulink.dictionary.archdata.StructType`，含 Speed/Counter 两个 StructElement |
+
+结论：固定数组和 record 可以进入数据字典，但工具还没有数组/record 的建模和 UI，且尚未验证
+System Composer 端口绑定；因此 G3 暂不开放导出，先保持 primitive 标量。
+
+### 1.2 Vector 工具验收
+
+环境：Vector CANoe 12.0 SP2（64 位）、Vector AUTOSAR Explorer 2.1、
+Vector FIBEX Explorer 3.3。
+
+| 夹具 | 工具与入口 | 结果 |
+|---|---|---|
+| `samples/flexray-demo.arxml`（AUTOSAR 4.3.1） | CANoe COM `Databases.Add` | **通过**：数据库名 `FlexBus`，`dbs=1` |
+| 同上 | AUTOSAR Explorer | **通过**：System 树、Communication Matrix、Schedule Table（slot 10）、PDUs、Signals 均可展开 |
+| 同上 | AUTOSAR 4.3.1 XSD | **通过**：0 errors |
+| `samples/autosar-explorer-template.arxml`（Explorer 新建的空簇） | CANoe COM `Databases.Add` | **通过**：作为 4.3.1 结构基线 |
+| `samples/ref-flexray-431.arxml`（Vector 生成的完整样例） | 本工具 `POST /api/import` | **通过**：1 network / 1 frame / 1 PDU / 1 signal / 2 ECU；簇参数、slot 10、base 0、repetition 2、A/B 通道全部读回 |
+| `samples/flexray-demo.xml`（FIBEX 3.1.0） | Vector FIBEX Explorer `FbxConsistencyChecker` | **通过**：0 errors / 0 warnings |
+| 同上 | CANoe COM `Databases.Add` | **失败**：`E_FAIL`；GUI 导入尚未验收 |
+
+结论：
+
+- **ARXML 4.3.1 已可用于 CANoe**，`CHANNEL-NAME` 必须写 `CHANNEL-A`/`CHANNEL-B`，写成 `A`/`B`
+  时 AUTOSAR Explorer 会抛 `Index was out of range`；
+- **FIBEX 3.1 还不能进 CANoe**，需要通过 GUI 确认；若 GUI 同样失败，则增加 FIBEX 2.0 输出模式；
+- CANoe GUI 里实际读信号（Trace/信号窗口）仍未验收，见 [PLAN.md](PLAN.md) 7.1。
 
 ## 2. DaVinci 验收夹具
 
@@ -73,9 +108,8 @@ SafetyController=4、CameraSensor=5；网络 id：CanPt=0、CanBd=1、CanFd=2、
 
 - matrix ARXML 文件头默认声明 `AUTOSAR_00050.xsd`（AUTOSAR R21-11）；Export Preview 的
   `Schema` 还可切换 `AUTOSAR_00052.xsd`（R23-11）和 `AUTOSAR_00044.xsd`（AUTOSAR 4.3.1）。
-  前两者通过 MATLAB R2025b 的 XSD 校验；4.3.1 的 FlexRay cluster 已按 AUTOSAR Explorer
-  模板写出，但完整 ARXML 在 CANoe 的导入仍未通过。DaVinci 若要求其他模式版本，再扩展
-  G4 的 schema 选项。
+  三者都通过 XSD 校验；4.3.1 的 FlexRay 矩阵已通过 CANoe 导入（见 1.2）。DaVinci 若要求
+  其他模式版本，再扩展 G4 的 schema 选项。
 - SOME/IP 服务实例部署与网关路由不写入 matrix ARXML（`RXA-3320`/`RXA-3319`），
   导入 DaVinci 时这两类按预期缺失。
 - 非信号根 PDU 的周期不写入 ARXML（`RXA-3321`）；`I-SIGNAL-I-PDU-GROUP` 只列

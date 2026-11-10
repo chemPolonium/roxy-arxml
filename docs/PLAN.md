@@ -80,83 +80,104 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 
 | 编号 | 目标 | 状态 | 内容与边界 | 下一步 / 验收 |
 |---|---|---|---|---|
-| **G1** | 通信矩阵主数据 | **已完成** | CAN/CAN FD/Ethernet、Frame/PDU/Signal、Container/Multiplexed/SecOC、SoAd、SOME/IP 服务实例、PDU 级网关、供应商导入/对比/合并、DBC 导出、matrix ARXML、ECU Extract/ECU DBC。SOME/IP 部署和网关路由不写 matrix ARXML（`RXA-3319`/`RXA-3320`），留在工程、CSV 和 interface 导出。 | 用真实供应商语料回归；E2E/NM、信号级网关放到 G5。 |
+| **G1** | 通信矩阵主数据 | **已完成** | CAN/CAN FD/Ethernet/FlexRay、Frame/PDU/Signal、Container/Multiplexed/SecOC、SoAd、SOME/IP 服务实例、PDU 级网关、供应商导入/对比/合并、DBC 导出、matrix ARXML、ECU Extract/ECU DBC。SOME/IP 部署和网关路由不写 matrix ARXML（`RXA-3319`/`RXA-3320`），留在工程、CSV 和 interface 导出。 | 真实供应商语料回归见 7.3；E2E/NM 见 7.2。 |
 | **G2** | System Composer 接口材料 | **已完成** | Sender-Receiver 与 Client-Server Interface、ADT/IDT/DATA-TYPE-MAP、Unit/线性 CompuMethod/Range、命名规则、手工修改保留、ECU port map、traceability、interface drift、SWC 端口对比、baseline。 | MATLAB R2025b 已导入 14 个 DataInterface 和 2 个 ServiceInterface；C/S 参数当前只支持 primitive 标量。 |
 | **G3** | 结构化类型与枚举保真 | **部分完成** | 固定长度数组、record/Bus、枚举/值表、C/S 参数数组/record/多参数、async operation、field notifier。 | R2025b 实验已完成：固定数组导入为 `ValueType`（DataType、Dimensions），record 导入为 `StructType`；可变数组被拒绝。当前导出仍是 primitive 标量，数组/record 导出待 System Composer 端口绑定验证后再决定。 |
 | **G4** | DaVinci 交付验收 | **部分完成** | matrix ARXML 的 XSD/DaVinci 导入、ECU Extract、ECU DBC；导出 schema 选项已完成（R21-11 / R23-11 / AUTOSAR 4.3.1，写到 matrix 和 interface ARXML）。4.3.1 FlexRay ARXML 通过 AUTOSAR 4.3.1 XSD，CANoe 12 `Databases.Add` 成功，AUTOSAR Explorer 可读 frame/schedule/PDU/signal。 | 本机无 DaVinci；MATLAB XSD 已通过，AUTOSAR 4.3.1/CANoe 已回填。按 [ACCEPTANCE.md](ACCEPTANCE.md) 在 DaVinci 目标环境继续。 |
 | **G5** | 矩阵完整性补齐 | **部分完成** | 信号级网关（转发改名/缩放）已完成；E2E Profile/NM-PNC 声明、gateway/PduR、SOME/IP SD 部署写回、SecOC/E2E/NM 的标准表达、AUTOSAR schema/版本校验待做。 | 按 DaVinci/ECU 代码生成的实际需要排序；先确认 E2E/NM 和 SD 是否必需。 |
-| **G6** | 供应商与变更 | **部分完成** | 供应商版本/指纹、对象级对比、选择性合并、冲突预检已完成；字段级合并、三方合并、大矩阵性能、按网络/供应商导出与来源/基线待补。 | 用真实 Vector/CANoe 语料回归；字段级/三方合并和大矩阵放到 G6/G7。 |
+| **G6** | 供应商与变更 | **部分完成** | 供应商版本/指纹、对象级对比、选择性合并、冲突预检已完成；字段级合并、三方合并、大矩阵性能、按网络/供应商导出与来源/基线待补。 | Vector 样例已用于 FlexRay 往返验证；字段级/三方合并与大矩阵性能见 7.3。 |
 | **G7** | 工程化与质量 | **部分完成** | 工程文件保存/打开已完成（`.roxyproj` 下载/上传，打开后清空撤销历史）；自动保存、CLI/CI、真实语料、大矩阵性能/确定性/恢复、UI 回归、文档同步待补。 | 打开工程可恢复矩阵、规则、接口模型、基线和供应商记录；UI 双视口/明暗回归待做，自动保存/崩溃恢复仍未实现。 |
-| **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 4.3.1 写出与**读回**、FIBEX 3.1.0（静态段 + 动态段 frame triggering + ECU/controller/connector/frame port）已落地。ARXML 通过 AUTOSAR 4.3.1 XSD；CANoe 12 `Databases.Add` 成功；AUTOSAR Explorer 读出 frame、schedule、PDU、signal。FlexRay 导入支持簇参数（含 macrotick→µs 换算）、slot/base cycle/cycle repetition、A/B 通道合并和 COMM-CONNECTORS 归属，Save→Import 往返有测试覆盖。FIBEX 通过 Vector FIBEX Explorer 检查器（0 errors / 0 warnings），但 CANoe COM 对 3.1 FIBEX 仍 `E_FAIL`。LIN/LDF、以太网高级能力、SOME/IP 完整部署仍待确认。 | 继续做 CANoe GUI 读信号验收和 FIBEX 兼容；LIN/以太网高级能力需项目确认后再启动。 |
+| **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 4.3.1 写出与**读回**、FIBEX 3.1.0（静态段 + 动态段 frame triggering + ECU/controller/connector/frame port）已落地。ARXML 通过 AUTOSAR 4.3.1 XSD；CANoe 12 `Databases.Add` 成功；AUTOSAR Explorer 读出 frame、schedule、PDU、signal。FlexRay 导入支持簇参数（含 macrotick→µs 换算）、slot/base cycle/cycle repetition、A/B 通道合并和 COMM-CONNECTORS 归属，Save→Import 往返有测试覆盖。FIBEX 通过 Vector FIBEX Explorer 检查器（0 errors / 0 warnings），但 CANoe COM 对 3.1 FIBEX 仍 `E_FAIL`。LIN/LDF、以太网高级能力、SOME/IP 完整部署仍待确认。 | 剩余项见 7.1；LIN/以太网高级能力见 7.4。 |
 
 ## 5. 当前状态
 
-- **版本**：基线 `v0.2.0`（2026-11-03，ae19b39）；之后已提交工程保存/打开、schema 选项、
-  信号级网关和 FlexRay 手工建模/ARXML/FIBEX 3.1.0（静态段 + 动态 frame triggering）导出。
-  Cargo 和 web 版本均为 `0.2.0`。
-- **验证**：本次复跑 `cargo test --all-targets` **314 passed / 0 failed**；`npx tsc --noEmit`
-  通过；`vite build` 通过。
-- **工作区**：干净。G4 DaVinci 验收、G5 剩余项和 G3 端口绑定验证依赖仓库外条件。
-- **已完成**：G1、G2；G7 的工程保存/打开部分。
+- **版本**：基线 `v0.2.0`（2026-11-03，ae19b39）；Cargo 和 web 版本均为 `0.2.0`。
+- **最新提交**：`7f64e34` FlexRay 导入支持；此前 `db6775c` 全局搜索、`5d3b2eb`/`c40564b`
+  可视化与 UI 精修、`8de7103` FlexRay `CHANNEL-NAME` 修复、`2b49bb9` AUTOSAR 4.3.1 输出模式。
+- **验证**：`cargo test --all-targets` **317 passed / 0 failed**；`npx tsc --noEmit` 通过；
+  `vite build` 通过。
+- **已完成**：G1、G2；G7 的工程保存/打开。
 - **部分完成**：G3（实验完成，导出未开放）、G4（本机部分）、G5（信号级网关完成）、
-  G6（对象级对比/合并）、G7、G8（FlexRay 手工建模/多 PDU/ARXML/FIBEX 静态+动态
-  triggering/ECU/controller/port 完成，CANoe GUI 导入和 controller 参数待补）。
-- **进行中**：G4 DaVinci 外部验收；G7 UI 回归和自动保存；G8 FlexRay 收尾。
-- **待确认**：LIN/LDF、以太网高级能力和 SOME/IP 完整部署。
+  G6（对象级对比/合并）、G7、G8。
+- **外部依赖**：G4 DaVinci 验收、G5 剩余项和 G3 端口绑定验证依赖仓库外条件。
 
 ## 6. 验收状态
 
-- **MATLAB R2025b**（AUTOSAR Blockset 25.2、System Composer 25.2）：Interface ARXML 导入得到
-  14 个 DataInterface 和 2 个 ServiceInterface；`CameraService/GetCameraStatus` 的 IN 参数
-  `ObjectCount`、`CameraService` 的 field getter/setter、`VehicleSpeedService` 的 OUT 参数
-  `EngineSpeed` 均保留；ECU port map 同步列出 Server/Client 端口。
-- **matrix ARXML**：`arxml.importer` + `updateArchitecturalData` 导入含 CAN/CAN FD、Ethernet
-  VLAN、Container/Multiplexed/Secured PDU、SoAd、SecOC props 和网关帧的文件，无 XSD 错误，
-  无自动/手动工作区更改。
-- **DaVinci Configurator**：尚未验收；夹具和步骤见 [ACCEPTANCE.md](ACCEPTANCE.md)。
-- **R23-11 限制**：SystemTemplate 没有可移植的 SOME/IP service instance 部署和 gateway-route
-  元素；二者保留在工程、CSV、interface 导出和报告中（`RXA-3319`、`RXA-3320`）。
-- **预期诊断**：matrix ARXML 可能出现 `RXA-3319/3320/3321/3322`；DBC 可能出现 `RXA-3402/3404`。
+外部工具的验收记录集中在 [ACCEPTANCE.md](ACCEPTANCE.md)，本节只给结论：
 
-### G3 数组 / record 实验记录（MATLAB R2025b）
-
-手工夹具均带 `IMPLEMENTATION-DATA-TYPE` 和 `DATA-TYPE-MAP`（缺映射时 MATLAB 拒绝导入）：
-
-| 夹具 | 结构 | 结果 |
+| 目标工具 | 状态 | 结论 |
 |---|---|---|
-| V1 固定数组 | `APPLICATION-ARRAY-DATA-TYPE`，元素 `uint8`，`MAX-NUMBER-OF-ELEMENTS=4` | 导入为 `Simulink.dictionary.archdata.ValueType`，DataType `uint8`，Dimensions `4` |
-| V2 可变数组 | 带 `DYNAMIC-ARRAY-SIZE-PROFILE`、`ARRAY-SIZE-SEMANTICS=VARIABLE-SIZE` | 拒绝：`Variable-size arrays are not supported` |
-| V3 record | `APPLICATION-RECORD-DATA-TYPE`，两个 primitive 元素 | 导入为 `Simulink.dictionary.archdata.StructType`，含 Speed/Counter 两个 StructElement |
+| MATLAB R2025b（System Composer） | 已通过 | Interface ARXML 导入 14 个 DataInterface + 2 个 ServiceInterface；matrix ARXML 无 XSD 错误、无工作区更改 |
+| Vector CANoe 12（ARXML） | 已通过 | AUTOSAR 4.3.1 matrix ARXML `Databases.Add` 成功；AUTOSAR Explorer 能展开 frame/schedule/PDU/signal |
+| Vector CANoe 12（FIBEX 3.1） | 未通过 | COM `Databases.Add` 返回 `E_FAIL`；GUI 导入未验收；Vector FIBEX Explorer 检查器 0 errors / 0 warnings |
+| CANoe GUI 读信号 | 未验收 | 数据库能导入，但还没有在 Trace/信号窗口实际读值 |
+| DaVinci Configurator | 未验收 | 本机无 DaVinci，夹具和步骤见 [ACCEPTANCE.md](ACCEPTANCE.md) |
 
-结论：固定数组和 record 可以进入数据字典，但当前工具还没有数组/record 的建模和 UI，且尚未
-验证 System Composer 端口绑定；因此 G3 暂不开放导出，先保持 primitive 标量。
+## 7. 路线图与待办
 
-## 7. 排序原则与下一步
+按当前优先级排列；状态只用 **已完成 / 进行中 / 未开始 / 待确认**。
 
-排序只看两条：
+### 7.0 进行中
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| 工具栏菜单与中文标签重构 | 进行中 | 顶栏改为 `工程 / 导入 / 导出` 菜单，页面和按钮统一中文标签；代码在工作区，未提交 |
+
+下一步的起点是 7.1 的 **静态段调度冲突校验**，然后是 **CANoe GUI 读信号验收**。
+
+### 7.1 FlexRay 收尾（G8）
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| FlexRay 手工建模与多 PDU/帧 | 已完成 | 簇参数、slot/base cycle/repetition、A/B 通道 |
+| ARXML 4.3.1 写出 | 已完成 | `AUTOSAR_00044.xsd` XSD 0 errors，CANoe `Databases.Add` 成功 |
+| ARXML 4.3.1 读回 | 已完成 | 簇参数（macrotick→µs）、slot/base cycle/repetition、A/B 合并、COMM-CONNECTORS 归属；`导出矩阵 ARXML` → `导入矩阵` 往返有测试 |
+| FIBEX 3.1.0 导出 | 已完成 | Vector FIBEX Explorer 检查器 0 errors / 0 warnings |
+| 信号 / 槽位可视化 | 已完成 | 位布局 + PDU 色带 + 高亮；FlexRay slot × cycle 调度表 |
+| **CANoe GUI 读信号验收** | 未开始 | 在 Trace/信号窗口实际读值，确认 A/B 通道和 cycle multiplexing |
+| **FIBEX 3.1 的 CANoe 兼容性** | 未开始 | 先试 GUI 导入；失败则增加 FIBEX 2.0 输出模式（`导出 → FIBEX` 可选版本） |
+| **静态段调度冲突校验** | 未开始 | 同 slot/cycle 冲突、slot 越界、动态帧占用静态 slot、cycle repetition 与 base cycle 不匹配，进 `问题` 面板并在导出前阻断 |
+| FlexRay controller 参数展开 | 未开始 | ARXML/FIBEX 的 controller 时序仍是簇级默认值 |
+
+### 7.2 依赖外部环境的项
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| DaVinci 验收（G4） | 未开始 | 按 [ACCEPTANCE.md](ACCEPTANCE.md) 在装有 DaVinci 的环境导入 ECU Extract/DBC |
+| 数组/record 导出决策（G3） | 待确认 | R2025b 已导入为 ValueType/StructType，还需 System Composer 端口绑定验证 |
+| E2E/NM/PNC、SOME/IP SD 写回（G5） | 待确认 | 需要 DaVinci 需求确认，当前不臆造 BSW 配置 |
+
+### 7.3 工程化与质量（G6/G7）
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| 工程保存/打开（`.roxyproj`） | 已完成 | 含矩阵、规则、接口模型、基线、供应商记录和布局 |
+| 自动保存 / 崩溃恢复 | 未开始 | 目前只能手工下载工程文件 |
+| CLI/CI 工程入口 | 未开始 | 现有容器只支持导入、生成和导出 |
+| 字段级/三方合并 | 未开始 | 当前是对象级对比与选择性合并 |
+| 大矩阵性能基准 | 未开始 | 还没有基准语料和耗时门槛 |
+| UI 双视口/明暗回归 | 未开始 | 现有截图只在 1440×900 生成 |
+
+### 7.4 待确认能力
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| LIN / LDF | 待确认 | 需要目标项目确认是否存在 LIN 段 |
+| 以太网高级能力（TSN、gPTP、交换机拓扑） | 待确认 | 除非 DaVinci/ECU 代码生成要求，否则暂缓 |
+| SOME/IP 完整部署 | 待确认 | R23-11 SystemTemplate 无可移植元素（`RXA-3320`） |
+
+### 7.5 排序原则
 
 1. **System Composer 能直接消费的接口材料先做**：Interface、Data Element、ValueType、Unit、
    Range、Data Type Map 优先。
 2. **System Composer 做不了、但 DaVinci 生成 ECU 代码强相关的矩阵信息保留**：不生成伪接口，
    留在矩阵/DBC/matrix ARXML。
-
-两条都不强相关的配置先搁置。
-
-下一步顺序：
-
-1. **执行 DaVinci 验收**（G4）：按 [ACCEPTANCE.md](ACCEPTANCE.md) 在装有 DaVinci 的环境
-   导入 ECU Extract/ECU DBC，回填结果。
-2. **数组/record 导出决策**（G3）：R2025b 实验已完成；下一步在 System Composer 验证端口
-   绑定，通过后再决定是否开放导出。
-3. **G5 剩余项**：信号级网关已完成；E2E/NM、SOME/IP SD 写回和 gateway/PduR 需要
-   DaVinci 需求确认。本机无 DaVinci 时先不实现，避免臆造 BSW 配置。
-4. **工程化收口**（G7）：自动保存/崩溃恢复、CLI 工程入口、UI 双视口/明暗回归。
-5. **质量收口**（G6/G7）：真实语料、大矩阵性能、字段级/三方合并。
-6. **FlexRay 收尾**（G8）：完成 CANoe GUI 读信号验收，处理 FIBEX 3.1 的 CANoe COM 兼容性
-   和 controller 参数；LIN/LDF、以太网高级能力等先确认项目需求。
+3. 两条都不强相关的配置先搁置。
 
 ## 8. 风险与文档-实现差异
 
+- **FIBEX 只出不能进**：FIBEX 3.1 导出通过 Vector 检查器，但 CANoe COM 导入失败、GUI 未验收；
+  导入侧只支持 ARXML（含 FlexRay），不支持 FIBEX。
 - **自动保存未实现**：工程保存/打开已可用（`POST /api/project/save`、`POST /api/project/open`），
   打开后可恢复矩阵、规则、接口模型、基线、供应商记录和布局；但编辑过程没有自动保存或
   崩溃恢复，仍需手工下载 `.roxyproj`。源文件不在时依赖工程内嵌矩阵。
@@ -166,6 +187,8 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
   `StructType`，但尚未验证 System Composer 端口绑定；当前导出仍是 primitive 标量，C/S 参数
   也只支持 primitive。
 - **DaVinci 是外部依赖**：本机没有 DaVinci，G4 无法在仓库内闭环；G5 剩余项也依赖其需求。
+- **FlexRay 调度未校验**：可视化能显示 slot × cycle，但冲突、越界和 repetition 合法性还没有
+  进入 `问题` 面板，导出前不会阻断。
 - **UI 与大矩阵**：双视口/明暗回归未做；大矩阵性能尚未建立基准。
 
 ## 9. 非目标
@@ -179,5 +202,6 @@ Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
 ## 10. 相关文档
 
 - [README](../README.md)：功能、页面操作、构建运行、HTTP API、诊断码。
-- [ACCEPTANCE.md](ACCEPTANCE.md)：MATLAB R2025b 验证记录、DaVinci 夹具与验收步骤。
+- [ACCEPTANCE.md](ACCEPTANCE.md)：MATLAB R2025b、DaVinci 和 Vector 工具的验收记录与步骤。
 - [AUTOSAR.md](../AUTOSAR.md)：AUTOSAR 通信模型的数据字典参考。
+
