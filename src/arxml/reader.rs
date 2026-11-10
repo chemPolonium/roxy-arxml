@@ -345,6 +345,7 @@ impl<'a> Reader<'a> {
         self.wire_directions(&mut comm, &pdu_ids, &ecu_ids);
         self.read_soad(&mut comm, &pdu_ids);
         self.read_base_types(&mut comm);
+        self.read_compu_methods(&mut comm);
         self.read_signals(&mut comm, &pdu_ids);
         self.resolve_multiplexed_selectors(&mut comm);
         self.read_signal_ports(&mut comm);

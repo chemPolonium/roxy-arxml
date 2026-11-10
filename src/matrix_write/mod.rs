@@ -173,6 +173,9 @@ struct MatrixWriter<'a> {
     network_names: Names,
     group_names: Names,
     compu_names: Names,
+    /// Path of a written COMPU-METHOD, keyed by method id and physical range:
+    /// the same encoding with a different range is a separate method.
+    compu_paths: HashMap<String, String>,
     system_names: Names,
     system_short: HashMap<SystemSignalId, String>,
     pdu_group_names: Names,

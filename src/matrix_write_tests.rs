@@ -86,6 +86,54 @@ fn sorted_shapes(comm: &model::Comm) -> Vec<String> {
 }
 
 #[test]
+fn the_written_matrix_keeps_its_compu_method_names() {
+    let project = sample();
+    let back = read_back(&project);
+    let mut restored = model::Project {
+        comm: back.comm,
+        ..Default::default()
+    };
+    model::sync_encoding_catalog(&mut restored);
+
+    fn method_name(comm: &model::Comm, signal: &model::Signal) -> Option<String> {
+        signal
+            .compu_method
+            .and_then(|id| comm.compu_methods.iter().find(|method| method.id == id))
+            .map(|method| method.name.clone())
+    }
+
+    for signal in &project.comm.signals {
+        let pdu = project
+            .comm
+            .pdu_of(signal.id)
+            .and_then(|id| project.comm.pdu(id))
+            .map(|pdu| pdu.name.clone());
+        let start = project.comm.signal_start_bit(signal.id);
+        let restored_signal = restored
+            .comm
+            .signals
+            .iter()
+            .find(|candidate| {
+                candidate.name == signal.name
+                    && restored
+                        .comm
+                        .pdu_of(candidate.id)
+                        .and_then(|id| restored.comm.pdu(id))
+                        .map(|pdu| pdu.name.clone())
+                        == pdu
+                    && restored.comm.signal_start_bit(candidate.id) == start
+            })
+            .unwrap_or_else(|| panic!("signal {} was not read back", signal.name));
+        assert_eq!(
+            method_name(&restored.comm, restored_signal),
+            method_name(&project.comm, signal),
+            "signal {} must keep the COMPU-METHOD name it was written with",
+            signal.name
+        );
+    }
+}
+
+#[test]
 fn signal_triggerings_and_ports_reach_the_vector_signal_views() {
     let project = sample();
     let (text, report) = matrix_write::arxml(&project);

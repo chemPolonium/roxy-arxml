@@ -63,7 +63,7 @@ pub fn sync(project: &mut Project) {
     }
 }
 
-fn ensure_unit(comm: &mut Comm, display: &str) -> UnitId {
+pub(crate) fn ensure_unit(comm: &mut Comm, display: &str) -> UnitId {
     let display = display.trim();
     if let Some(unit) = comm.units.iter().find(|unit| unit.display_name == display) {
         return unit.id;
@@ -98,6 +98,18 @@ fn ensure_unit(comm: &mut Comm, display: &str) -> UnitId {
     id
 }
 
+fn category_of(factor: f64, offset: f64, values: &[(i64, String)]) -> CompuMethodCategory {
+    if values.is_empty() {
+        CompuMethodCategory::Linear
+    } else if factor != 1.0 || offset != 0.0 {
+        CompuMethodCategory::ScaleLinearAndTextTable
+    } else {
+        CompuMethodCategory::TextTable
+    }
+}
+
+/// The same encoding may be reached from several signals. The first signal gives
+/// it a readable name; every later signal reuses the catalog entry.
 fn ensure_method(
     comm: &mut Comm,
     hint: &str,
@@ -106,34 +118,81 @@ fn ensure_method(
     offset: f64,
     values: &[(i64, String)],
 ) -> CompuMethodId {
-    let category = if values.is_empty() {
-        CompuMethodCategory::Linear
-    } else if factor != 1.0 || offset != 0.0 {
-        CompuMethodCategory::ScaleLinearAndTextTable
-    } else {
-        CompuMethodCategory::TextTable
-    };
-    if let Some(method) = comm.compu_methods.iter().find(|method| {
-        method.category == category
-            && method.unit == unit
-            && method.factor == factor
-            && method.offset == offset
-            && method.values == values
-    }) {
-        return method.id;
+    let category = category_of(factor, offset, values);
+    if let Some(id) = method_id(comm, category, unit, factor, offset, values) {
+        return id;
     }
-    let id = CompuMethodId(
+    let mut name = identifier(&format!("{hint}Encoding"));
+    if name.is_empty() {
+        let id = next_method_id(comm);
+        name = format!("Encoding{}", id.get());
+    }
+    push_method(comm, name, category, unit, factor, offset, values)
+}
+
+/// Keep the name a supplier file gave a COMPU-METHOD. Imported methods are added
+/// before `sync` runs; content matching then makes every signal reuse the file's
+/// entry instead of creating a second, signal-named copy.
+pub(crate) fn ensure_named_method(
+    comm: &mut Comm,
+    name: &str,
+    unit: Option<UnitId>,
+    factor: f64,
+    offset: f64,
+    values: &[(i64, String)],
+) -> CompuMethodId {
+    let category = category_of(factor, offset, values);
+    if let Some(id) = method_id(comm, category, unit, factor, offset, values) {
+        return id;
+    }
+    let mut name = identifier(name);
+    if name.is_empty() {
+        name = format!("Encoding{}", next_method_id(comm).get());
+    }
+    push_method(comm, name, category, unit, factor, offset, values)
+}
+
+fn method_id(
+    comm: &Comm,
+    category: CompuMethodCategory,
+    unit: Option<UnitId>,
+    factor: f64,
+    offset: f64,
+    values: &[(i64, String)],
+) -> Option<CompuMethodId> {
+    comm.compu_methods
+        .iter()
+        .find(|method| {
+            method.category == category
+                && method.unit == unit
+                && method.factor == factor
+                && method.offset == offset
+                && method.values == values
+        })
+        .map(|method| method.id)
+}
+
+fn next_method_id(comm: &Comm) -> CompuMethodId {
+    CompuMethodId(
         comm.compu_methods
             .iter()
             .map(|method| method.id.get())
             .max()
             .unwrap_or(0)
             + 1,
-    );
-    let mut name = identifier(&format!("{hint}Encoding"));
-    if name.is_empty() {
-        name = format!("Encoding{}", id.get());
-    }
+    )
+}
+
+fn push_method(
+    comm: &mut Comm,
+    mut name: String,
+    category: CompuMethodCategory,
+    unit: Option<UnitId>,
+    factor: f64,
+    offset: f64,
+    values: &[(i64, String)],
+) -> CompuMethodId {
+    let id = next_method_id(comm);
     if comm
         .compu_methods
         .iter()

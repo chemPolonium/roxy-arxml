@@ -95,16 +95,43 @@ impl<'a> MatrixWriter<'a> {
     }
 
     fn write_compu(&mut self, signal: &Signal, pdu_short: &str, short: &str) -> Option<String> {
-        if signal.values.is_empty()
+        let default_encoding = signal.values.is_empty()
             && signal.factor == 1.0
             && signal.offset == 0.0
-            && signal.unit.as_deref().is_none_or(str::is_empty)
-        {
+            && signal.unit.as_deref().is_none_or(str::is_empty);
+        // A default encoding needs no method of its own, but when the matrix
+        // already gives it a catalog name, writing that method keeps the name
+        // through a save and read-back (and keeps shared methods shared).
+        if default_encoding && signal.compu_method.is_none() {
             return None;
         }
-        let name = self
-            .compu_names
-            .unique(&format!("{pdu_short}{short}"), &signal.id.to_string());
+        // Several signals can share one catalog method; write it once under the
+        // name the catalog gave it, so a save-and-read-back keeps the name. The
+        // range is per signal, so signals with different limits get their own
+        // method (the catalog itself carries no range).
+        let range_key = format!(
+            "{:?}|{:?}|{}|{}",
+            signal.min, signal.max, signal.min_open, signal.max_open
+        );
+        let cache_key = signal
+            .compu_method
+            .map(|id| format!("{}|{range_key}", id.get()));
+        if let Some(key) = &cache_key
+            && let Some(path) = self.compu_paths.get(key)
+        {
+            return Some(path.clone());
+        }
+        let catalog_name = signal.compu_method.and_then(|id| {
+            self.comm
+                .compu_methods
+                .iter()
+                .find(|method| method.id == id)
+                .map(|method| method.name.clone())
+        });
+        let name = self.compu_names.unique(
+            &catalog_name.unwrap_or_else(|| format!("{pdu_short}{short}")),
+            &signal.id.to_string(),
+        );
         let unit = signal
             .unit
             .as_deref()
@@ -188,7 +215,11 @@ impl<'a> MatrixWriter<'a> {
         }
         xml.push_str("    </COMPU-SCALES>\n  </COMPU-INTERNAL-TO-PHYS>\n</COMPU-METHOD>");
         self.tree.push(&["Matrix", "CompuMethods"], xml);
-        Some(format!("/Matrix/CompuMethods/{name}"))
+        let path = format!("/Matrix/CompuMethods/{name}");
+        if let Some(key) = cache_key {
+            self.compu_paths.insert(key, path.clone());
+        }
+        Some(path)
     }
 
     fn unit(&mut self, unit: &str) -> String {

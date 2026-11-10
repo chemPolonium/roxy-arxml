@@ -132,7 +132,7 @@ Info 级事实留在对应的日志里。
 | PDU | 维护 PDU 类型（Signal、Container、Multiplexed、Secured）、长度、父 PDU、发送方/接收方和帧映射。 |
 | 信号（Signals） | 维护信号布局、位宽、字节序、因子/偏移、量程、单位、编码、初始值和 update bit。 |
 | 信号组（Signal Groups） | 维护信号组成员和组发送方。 |
-| 计算方法（Compu Methods） | 查看/编辑缩放和文本表；导入或生成时会自动建立信号对应的计算方法。 |
+| 计算方法（Compu Methods） | 查看/编辑缩放和文本表；导入时保留文件里的方法名称，编辑或生成时自动建立信号对应的条目。 |
 | 基础类型（Base Types） | 查看平台基础类型和每个信号的存储类型。 |
 | 单位（Units） | 维护单位、显示名和 SI 换算。 |
 | 接口 / 数据元素 / 数据类型 | 检查生成结果、确认需要复核的类型、修改数据元素和类型引用。 |
@@ -625,6 +625,7 @@ Table、PDUs、Signals 和 sender/receiver 关系。
 I-SIGNAL、I-SIGNAL-GROUP 和 PDU 组，旧 Vector 用它作为可编辑对象集合；I-SIGNAL 写
 `DATA-TYPE-POLICY>OVERRIDE`，声明基类型和计算方法来自本地的
 `NETWORK-REPRESENTATION-PROPS`，否则旧 Vector 会把它们视为来自缺失的 ComSpec 而只读。
+`COMPU-METHOD` 按目录名写出：同一编码只写一次并保留 `计算方法` 页里的名称；物理量程不同的信号即使共用同一编码，也会各写一个方法（名称加后缀），所以 `导出矩阵 ARXML` → `导入矩阵` 不会把计算方法改名，供应商对比也不会因此产生冲突。
 每个 `PDU-TRIGGERING` 还通过 `I-SIGNAL-TRIGGERINGS` 反向引用其 PDU 的信号触发；缺少这层
 关联时，Signals 视图能列出信号，但 `Edit Signal` 对话框不会打开。旧 Vector 自己生成的信号
 不带 `I-SIGNAL-TYPE`、`TRANSFER-PROPERTY` 和 `SYSTEM-SIGNAL/DYNAMIC-LENGTH`，本项目也不再写

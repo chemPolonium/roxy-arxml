@@ -4233,6 +4233,7 @@ pub use baseline::{BaselineDiff, MappingBaseline, capture as capture_baseline};
 pub use build::build_generation;
 pub(crate) use build::known_base;
 pub use catalog::sync as sync_encoding_catalog;
+pub(crate) use catalog::{ensure_named_method, ensure_unit};
 pub use export::{ExportEcuPorts, ExportPlan, ExportPort, ExportServicePort, plan_export};
 pub use generation::plan_generation;
 pub use load::{TrafficReport, plan_traffic};

@@ -84,6 +84,7 @@ impl<'a> MatrixWriter<'a> {
             network_names: Names::default(),
             group_names: Names::default(),
             compu_names: Names::default(),
+            compu_paths: HashMap::new(),
             system_names: Names::default(),
             system_short: HashMap::new(),
             pdu_group_names: Names::default(),

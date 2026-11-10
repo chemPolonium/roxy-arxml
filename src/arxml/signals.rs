@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// The numbers a `COMPU-METHOD` (or one signal's reference to it) states.
+struct ScaleFacts {
+    factor: f64,
+    offset: f64,
+    unit: Option<String>,
+    min: Option<f64>,
+    max: Option<f64>,
+    min_open: bool,
+    max_open: bool,
+    linear_scales: usize,
+}
+
 impl<'a> Reader<'a> {
     pub(super) fn read_signals(&mut self, comm: &mut Comm, _pdu_ids: &HashMap<String, u32>) {
         let signals = self.nodes("I-SIGNAL");
@@ -498,6 +510,33 @@ impl<'a> Reader<'a> {
         bool,
         bool,
     ) {
+        let facts = self.scale_facts(node);
+        if facts.linear_scales > 1 {
+            self.report(
+                Severity::Warning,
+                "RXA-1144",
+                format!(
+                    "Signal {signal} has {} linear scales; only the first is modeled, because the interface type can carry one linear scaling.",
+                    facts.linear_scales
+                ),
+                path,
+            );
+        }
+        (
+            facts.factor,
+            facts.offset,
+            facts.unit,
+            facts.min,
+            facts.max,
+            facts.min_open,
+            facts.max_open,
+        )
+    }
+
+    /// The numeric facts of one COMPU-METHOD. The catalog import and the signal
+    /// reader must see exactly the same numbers; only the reader reports the
+    /// multi-scale warning.
+    fn scale_facts(&self, node: Node) -> ScaleFacts {
         let unit = reference(node, "UNIT-REF")
             .as_deref()
             .and_then(|path| self.objects.get(path))
@@ -514,21 +553,20 @@ impl<'a> Reader<'a> {
                     || below(*scale, "COMPU-NUMERATOR").is_some()
             })
             .collect();
-        if linear.len() > 1 {
-            self.report(
-                Severity::Warning,
-                "RXA-1144",
-                format!(
-                    "Signal {signal} has {} linear scales; only the first is modeled, because the interface type can carry one linear scaling.",
-                    linear.len()
-                ),
-                path,
-            );
-        }
+        let linear_scales = linear.len();
         let Some(scale) = linear.first().copied() else {
             // A pure text table carries meanings, not a physical scaling or a
             // physical range. Its values are read separately as the value table.
-            return (1.0, 0.0, unit, None, None, false, false);
+            return ScaleFacts {
+                factor: 1.0,
+                offset: 0.0,
+                unit,
+                min: None,
+                max: None,
+                min_open: false,
+                max_open: false,
+                linear_scales,
+            };
         };
         let limit = |tag: &str| -> Option<(Option<f64>, bool)> {
             let element = below(scale, tag)?;
@@ -557,23 +595,56 @@ impl<'a> Reader<'a> {
         let offset = numerator.first().copied().unwrap_or_default() / denominator;
         let factor = numerator.get(1).copied().unwrap_or(1.0) / denominator;
         if lower.0.is_none() && upper.0.is_none() {
-            // One or both limits absent: the matrix did not state a range.
-            // Computing it from the missing value as zero would turn the
-            // offset into a fake minimum/maximum.
-            return (factor, offset, unit, None, None, false, false);
+            return ScaleFacts {
+                factor,
+                offset,
+                unit,
+                min: None,
+                max: None,
+                min_open: false,
+                max_open: false,
+                linear_scales,
+            };
         }
         if factor < 0.0 {
             std::mem::swap(&mut lower, &mut upper);
         }
-        (
+        ScaleFacts {
             factor,
             offset,
             unit,
-            lower.0.map(|value| offset + factor * value),
-            upper.0.map(|value| offset + factor * value),
-            lower.1,
-            upper.1,
-        )
+            min: lower.0.map(|value| offset + factor * value),
+            max: upper.0.map(|value| offset + factor * value),
+            min_open: lower.1,
+            max_open: upper.1,
+            linear_scales,
+        }
+    }
+
+    /// Import the file's own COMPU-METHOD catalog, names included. `sync` runs
+    /// after the import and matches by content, so a signal picks the method the
+    /// file named instead of creating a second copy named after the signal.
+    pub(super) fn read_compu_methods(&mut self, comm: &mut Comm) {
+        for (_path, node) in self.nodes("COMPU-METHOD") {
+            let name = short_name(node);
+            if name.trim().is_empty() {
+                continue;
+            }
+            let facts = self.scale_facts(node);
+            let values = self.text_table(node);
+            let unit = facts
+                .unit
+                .as_deref()
+                .map(|display| crate::model::ensure_unit(comm, display));
+            crate::model::ensure_named_method(
+                comm,
+                &name,
+                unit,
+                facts.factor,
+                facts.offset,
+                &values,
+            );
+        }
     }
 
     /// The value→text pairs of a TEXTTABLE compu method, in the matrix's order.
