@@ -117,3 +117,4 @@ mod range;
 mod real;
 mod reopen;
 mod secured;
+mod structured;

@@ -824,6 +824,7 @@ pub fn sample(source_file: Option<String>) -> Project {
                     raw.base_type
                 )
             })),
+            structured_type: None,
             comment: raw.comment.map(Into::into),
             duplicate_of: None,
         });

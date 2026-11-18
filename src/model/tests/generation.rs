@@ -2,6 +2,47 @@
 
 use super::*;
 
+/// A signal typed with an array or record must not become a primitive scalar:
+/// the generator skips it and says why, while the rest of the matrix still
+/// produces elements.
+#[test]
+fn a_structured_signal_is_skipped_instead_of_becoming_a_scalar() {
+    let mut project = sample();
+    let id = {
+        let signal = project
+            .comm
+            .signals
+            .iter_mut()
+            .find(|signal| signal.name == "EngineSpeed")
+            .expect("the sample has EngineSpeed");
+        signal.structured_type = Some("/Types/EngineSpeedArray".into());
+        signal.id
+    };
+    let (model, report) = plan_generation(&project);
+    let line = report
+        .lines
+        .iter()
+        .find(|line| line.code == "RXA-2217")
+        .expect("the structured signal is reported");
+    assert_eq!(line.kind, ReportKind::Skipped);
+    assert_eq!(line.object, Some(Key::new(Kind::Signal, id)));
+    assert!(line.reason.contains("EngineSpeedArray"), "{}", line.reason);
+    assert!(
+        model
+            .elements
+            .iter()
+            .all(|element| element.source_signal != Some(id)),
+        "a structured signal must not get a data element"
+    );
+    assert!(
+        model
+            .elements
+            .iter()
+            .any(|element| element.source_signal.is_some()),
+        "the other signals still generate"
+    );
+}
+
 fn add_door_twins(project: &mut Project) -> [IsignalId; 2] {
     let template = project
         .comm

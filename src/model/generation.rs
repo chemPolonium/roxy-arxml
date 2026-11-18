@@ -234,6 +234,27 @@ pub fn plan_generation(project: &Project) -> (IfModel, GenerationReport) {
                 continue;
             }
         }
+        if let Some(type_path) = &signal.structured_type {
+            let type_name = type_path.rsplit('/').next().unwrap_or(type_path);
+            lines.push(
+                ReportLine::new(
+                    ReportKind::Skipped,
+                    "RXA-2217",
+                    Some(Key::new(Kind::Signal, signal.id)),
+                    format!("Signal {}", signal.name),
+                    format!(
+                        "Its data type {type_name} is an array, record or union, which this tool \
+                         does not model yet. The signal stays in the matrix, but no data element \
+                         is generated for it (see the import warning RXA-1162)."
+                    ),
+                )
+                .action(
+                    "Model the structured type, or leave the PDU out of the interface export \
+                     until structured types are supported.",
+                ),
+            );
+            continue;
+        }
         let Some(pdu) = pdu_id.and_then(|id| project.comm.pdu(id)) else {
             lines.push(
                 ReportLine::new(

@@ -602,6 +602,7 @@ pub fn add_signal(
         compu_method: None,
         values: vec![],
         base_type: None,
+        structured_type: None,
         comment: None,
         duplicate_of: None,
     });

@@ -186,6 +186,29 @@ impl<'a> Reader<'a> {
                 .and_then(|path| self.base_type_ids.get(path))
                 .copied();
 
+            // A supplier may type a signal with an array or record. The matrix
+            // model has no shape for those yet, so keep the bits but report the
+            // type instead of letting the width guess turn it into a scalar.
+            let structured = self.structured_type(node).or_else(|| {
+                system_ref
+                    .as_deref()
+                    .and_then(|target| self.objects.get(target).copied())
+                    .and_then(|system| self.structured_type(system))
+            });
+            if let Some((type_path, kind)) = &structured {
+                let type_name = type_path.rsplit('/').next().unwrap_or(type_path);
+                let article = if *kind == "array" { "an" } else { "a" };
+                self.report_action(
+                    Severity::Warning,
+                    "RXA-1162",
+                    format!(
+                        "Signal {name} uses {article} {kind} data type {type_name}, which this tool does not model; its bits stay in the matrix, but no interface data element is generated for it."
+                    ),
+                    &path,
+                    "Model the structured type (PLAN G3); until then the signal stays in the matrix without an interface data element.",
+                );
+            }
+
             let mapping = self.mappings.get(&path).copied();
             let Some(mapping) = mapping else {
                 self.report_action(
@@ -273,6 +296,7 @@ impl<'a> Reader<'a> {
                 compu_method: None,
                 values,
                 base_type,
+                structured_type: structured.map(|(path, _)| path),
                 comment: comment(node),
                 duplicate_of,
             };
@@ -373,6 +397,40 @@ impl<'a> Reader<'a> {
                 "/",
             );
         }
+    }
+
+    /// The structured data type an object names, if any: `(path, kind)`. Both
+    /// the signal and its SYSTEM-SIGNAL may carry the type reference, so the
+    /// caller checks both nodes.
+    fn structured_type(&self, node: Node) -> Option<(String, &'static str)> {
+        for tag in [
+            "APPLICATION-DATA-TYPE-REF",
+            "IMPLEMENTATION-DATA-TYPE-REF",
+            "DATA-TYPE-REF",
+            "TYPE-TREF",
+        ] {
+            let Some(target) = reference(node, tag) else {
+                continue;
+            };
+            let Some(type_node) = self.objects.get(&target).copied() else {
+                continue;
+            };
+            let kind = match type_node.tag_name().name() {
+                "APPLICATION-ARRAY-DATA-TYPE" => "array",
+                "APPLICATION-RECORD-DATA-TYPE" => "record",
+                "IMPLEMENTATION-DATA-TYPE" => {
+                    match child_text(type_node, "CATEGORY").as_deref().map(str::trim) {
+                        Some("ARRAY") => "array",
+                        Some("STRUCTURE") => "record",
+                        Some("UNION") => "union",
+                        _ => continue,
+                    }
+                }
+                _ => continue,
+            };
+            return Some((target, kind));
+        }
+        None
     }
 
     /// A type-level DATA-CONSTR applies when the I-Signal or SystemSignal

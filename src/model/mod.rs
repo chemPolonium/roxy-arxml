@@ -989,6 +989,11 @@ pub struct Signal {
     /// The `SW-BASE-TYPE` catalog entry this signal references, when the matrix
     /// named one. A type taken from the catalog is not a guess.
     pub base_type: Option<BaseTypeId>,
+    /// ARXML path of a structured data type (array, record or union) this
+    /// signal references. Such a type is not modeled yet, so the signal stays
+    /// in the matrix as raw bits but must not become a primitive data element
+    /// in an interface. `None` for primitive and untyped signals.
+    pub structured_type: Option<String>,
     pub comment: Option<String>,
     /// Set when the matrix names the same signal twice with different encoding.
     pub duplicate_of: Option<IsignalId>,
@@ -1367,6 +1372,8 @@ struct SignalWire {
     values: Vec<(i64, String)>,
     #[serde(default)]
     base_type: Option<String>,
+    #[serde(default)]
+    structured_type: Option<String>,
     comment: Option<String>,
     #[serde(default)]
     duplicate_of: Option<IsignalId>,
@@ -1600,6 +1607,7 @@ impl From<&Comm> for CommWire {
                         .base_type
                         .and_then(|id| comm.base_type(id))
                         .map(|base| base.name.clone()),
+                    structured_type: signal.structured_type.clone(),
                     comment: signal.comment.clone(),
                     duplicate_of: signal.duplicate_of,
                     senders: comm.signal_relation_senders(signal.id),
@@ -1966,6 +1974,7 @@ impl From<CommWire> for Comm {
                     compu_method: signal.compu_method,
                     values: signal.values,
                     base_type,
+                    structured_type: signal.structured_type,
                     comment: signal.comment,
                     duplicate_of: signal.duplicate_of,
                 }

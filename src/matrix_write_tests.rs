@@ -774,6 +774,7 @@ fn an_ethernet_matrix_survives_a_write_and_a_read() {
         compu_method: None,
         values: vec![],
         base_type: Some(model::BaseTypeId(2)),
+        structured_type: None,
         comment: None,
         duplicate_of: None,
     }];
@@ -1362,6 +1363,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 compu_method: None,
                 values: vec![],
                 base_type: Some(model::BaseTypeId(2)),
+                structured_type: None,
                 comment: None,
                 duplicate_of: None,
             },
@@ -1382,6 +1384,7 @@ fn system_signal_fanout_and_mapping_properties_survive_a_write() {
                 compu_method: None,
                 values: vec![],
                 base_type: Some(model::BaseTypeId(2)),
+                structured_type: None,
                 comment: None,
                 duplicate_of: None,
             },

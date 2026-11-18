@@ -389,6 +389,7 @@ pub(crate) fn parse_text(file: &str, text: &str) -> Result<Import, String> {
                 compu_method: None,
                 values,
                 base_type,
+                structured_type: None,
                 comment: dbc
                     .signal_comment(message.id, &signal.name)
                     .map(str::trim)
