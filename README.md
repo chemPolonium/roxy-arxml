@@ -5,9 +5,17 @@ CAN FD、FlexRay 与车载以太网通信，供应商 ARXML/DBC 可导入或追�
 System Composer 可导入的 Sender-Receiver / Client-Server 接口、数据元素和数据类型，检查问题，
 再输出 DBC、FIBEX 或新的 matrix ARXML。
 
-软件只负责到“制定 DBC / 通信矩阵”和“导出 Interface ARXML”为止；SWC、组件、端口和端口绑定
-由 System Composer 完成，Simulink 导出的 ARXML + C 代码交给 DaVinci Configurator 生成 ECU
-代码。System Composer 做不了、但 DaVinci 生成 ECU 代码强相关的通信信息留在矩阵和 matrix ARXML。
+在新工具链中，本工具取代 DaVinci Developer，排在 System Composer 之前：
+
+```text
+旧：DaVinci Developer → Simulink → DaVinci Configurator
+新：roxy-arxml → System Composer → Simulink → DaVinci Configurator
+```
+
+分工按三条规则：System Composer 能做的（SWC、组件、端口、绑定、内部行为）本工具不做；
+进入 DaVinci Configurator 之前 System Composer 和 Simulink 做不到的通信描述，本工具都要做；
+AUTOSAR 有规定、实际很少使用且这两个工具都不支持的特性（TSN/gPTP、交换机拓扑、可变长数组等）
+先搁置。详见 [目标、范围与进度](docs/PLAN.md)。
 
 - [目标、范围与进度](docs/PLAN.md)
 - [MATLAB / DaVinci / Vector 验收](docs/ACCEPTANCE.md)
@@ -247,10 +255,12 @@ DBC 只描述通信矩阵，不包含生成的 Interface/ADT；需要 System Com
 
 ### 交给 System Composer
 
-导出优先级和职责边界见 [目标、范围与进度](docs/PLAN.md)：System Composer 能直接消费的接口材料
-优先导出；SWC、端口和端口绑定由 System Composer 定义；ECUC/BSW/RTE 和 ECU 代码由 DaVinci
-Configurator 负责。Frame/PDU、SoAd、SOME/IP 部署、SecOC/E2E/NM 等 System Composer 没有对应物、
-但 DaVinci 生成 ECU 代码需要的内容，留在矩阵/DBC/ARXML。
+导出优先级和职责边界见 [目标、范围与进度](docs/PLAN.md)：本工具取代 DaVinci Developer，
+位于 System Composer 之前。System Composer 能直接消费的接口材料优先导出；SWC、组件、端口和
+端口绑定由 System Composer 定义，本工具只读取它导出的 SWC ARXML 做端口对比；ECUC/BSW/RTE
+和 ECU 代码由 DaVinci Configurator 负责。Frame/PDU、SoAd、SOME/IP 部署、SecOC/E2E/NM 等
+System Composer 和 Simulink 没有对应物、但 DaVinci 生成 ECU 代码需要的内容，留在矩阵/DBC/
+ARXML，并按 G5 补齐。
 
 - 生成器为每个 Data Element 建立一个独立的 ApplicationDataType；即使两个元素的基础类型和
   编码相同，也不共享类型，便于逐个元素修改而不影响其他元素。类型名取信号的语义名（如
@@ -465,6 +475,12 @@ Signed 由编码（`2C`/`NONE`/`IEEE754`/`BOOLEAN`）决定，不能再单独修
 按位宽推断。信号位宽大于所选 Base Type 的位宽时保存被拒绝。写回矩阵时只写被引用的目录项，
 名称、`BASE-TYPE-SIZE` 和 `BASE-TYPE-ENCODING` 原样保留；标准平台类型（`uint8`、`sint16`、
 `float32` 等）始终在目录中，DBC 没有声明基础类型时也能手动选择。
+
+供应商 ARXML 用数组、记录或联合类型给信号定类型时（`APPLICATION-ARRAY-DATA-TYPE`、
+`APPLICATION-RECORD-DATA-TYPE`，或 `CATEGORY=ARRAY/STRUCTURE/UNION` 的实现类型），本工具
+目前没有结构化类型模型。信号仍按位宽保留在矩阵中，导入用 `RXA-1162` 报告类型名和路径，
+生成时用 `RXA-2217` 跳过该信号，不再按位宽猜成标量数据元素；结构化类型的透传见
+[目标、范围与进度](docs/PLAN.md) 的 G3。
 
 Signal 的布局在新建和编辑时按 AUTOSAR 约束校验：一个 Signal 只映射到一个 PDU；同一 PDU 内
 任意两个信号的比特区间不得重叠（constr_3009）；信号结束位不能越过 PDU 长度（constr_3010）。
@@ -910,6 +926,7 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 | RXA-1149 | 信号 DATA-CONSTR/CompuMethod 范围无效：下限高于上限、开区间上下限相等、原始范围超出信号位宽或初始值越界；导入、保存和生成共用同一条检查 |
 | RXA-1160 | FlexRay 簇没有写出周期长度 `CYCLE`（也没有 `MACRO-PER-CYCLE` × `MACROTICK-DURATION`），读取时回退到默认 5000 µs |
 | RXA-1161 | FlexRay 帧的 triggering 没有 `SLOT-ID`，该帧不会被调度到任何槽位 |
+| RXA-1162 | 信号引用了数组/记录/联合类型（`APPLICATION-ARRAY/RECORD-DATA-TYPE`，或 `CATEGORY=ARRAY/STRUCTURE/UNION` 的实现类型）；该类型尚未建模，信号保留在矩阵中，但不生成接口数据元素 |
 
 ### 生成报告
 
@@ -932,6 +949,7 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 | RXA-2214 | Info | 同名同编码信号在同一接口里再次出现，只生成一个元素 |
 | RXA-2215 | Info | 多路复用 PDU 的所有分支都生成数据元素；报告按 Selector/code 列出分支信号，条件尚未门控 |
 | RXA-2216 | Info | SecuredIPdu 的信号来自 payload；认证/新鲜度字段不生成数据元素，分帧形式的 payload 在自己的帧中生成 |
+| RXA-2217 | Skipped | 信号的数据类型是数组/记录/联合；结构化类型尚未建模，信号保留在矩阵中但不生成数据元素 |
 
 ### 校验与导出
 
@@ -1044,6 +1062,14 @@ pnpm run build
 
 后端测试覆盖 ARXML/DBC 读取、矩阵编辑、生成规则、校验、导出引用检查和 HTTP API；
 前端由 TypeScript 严格模式检查类型。
+
+结构化接口夹具（数组/record）的 MATLAB 验收：
+
+```powershell
+matlab -batch "run('docs/acceptance_structured_types.m')"
+```
+
+夹具和预期结果见 [ACCEPTANCE.md](docs/ACCEPTANCE.md) 1.1.1。
 
 
 

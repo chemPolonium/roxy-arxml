@@ -4,6 +4,9 @@
 System Composer、DaVinci Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、FIBEX
 Explorer）的验收步骤与结果。目标、范围与进度见 [PLAN.md](PLAN.md)。
 
+> **环境更新（2026-11）**：本机 MATLAB 已升级到 **R2026b**（R2025b 仍保留）。下面记录的
+> MATLAB 实验结果除非另行注明，都是在 R2025b 上做的；R2026b 的数组/record 接口复验见 1.1.1。
+
 ## 1. MATLAB R2025b 已完成的验证
 
 环境：MATLAB R2025b，AUTOSAR Blockset 25.2，System Composer 25.2。
@@ -30,8 +33,48 @@ Explorer）的验收步骤与结果。目标、范围与进度见 [PLAN.md](PLAN
 | V2 可变数组 | 带 `DYNAMIC-ARRAY-SIZE-PROFILE`、`ARRAY-SIZE-SEMANTICS=VARIABLE-SIZE` | 拒绝：`Variable-size arrays are not supported` |
 | V3 record | `APPLICATION-RECORD-DATA-TYPE`，两个 primitive 元素 | 导入为 `Simulink.dictionary.archdata.StructType`，含 Speed/Counter 两个 StructElement |
 
-结论：固定数组和 record 可以进入数据字典，但工具还没有数组/record 的建模和 UI，且尚未验证
-System Composer 端口绑定；因此 G3 暂不开放导出，先保持 primitive 标量。
+结论：固定数组和 record 已被 System Composer R2025b 接受，按新定位属于本工具要透传的接口
+材料；当前工具还没有数组/record 的建模和 UI，导出仍是 primitive 标量，因此 G3 仍为部分完成。
+下一步先在导入侧把结构化类型识别并报告出来（已完成：`RXA-1162`/`RXA-2217`），再做透传并在
+R2026b 上复验导入与端口绑定；可变长数组被 R2025b 拒绝，按规则 3 搁置。
+
+### 1.1.1 R2026b 复验：数组与 record 的接口形状（2026-11-14，已通过）
+
+环境：MATLAB R2026b（26.2.0.3433840）Update 1，AUTOSAR Blockset 26.2。
+
+夹具：[samples/structured-interface.arxml](../samples/structured-interface.arxml)，含两个
+Sender-Receiver 接口：`ArrayInterface` 的数据元素是 `ByteArray4`（4 × `uint8`），
+`RecordInterface` 的数据元素是 `SpeedRecord`（`Speed` `uint16` + `Counter` `uint8`）。
+夹具同时提供 ADT、IDT、`DATA-TYPE-MAP`，以及夹具内定义的 `AUTOSAR_Platform/BaseTypes/uint8`
+和 `uint16`。
+
+脚本：[acceptance_structured_types.m](acceptance_structured_types.m)。它把夹具导入一个临时
+数据字典（先加 `AUTOSARClassic` 平台映射），用 `arxml.importer` +
+`updateArchitecturalData(..., 'UseValueTypes', true)` 导入，然后检查类型：
+
+```powershell
+matlab -batch "run('docs/acceptance_structured_types.m')"
+```
+
+结果：
+
+```text
+OK: array = ByteIdt [4 1], record = Bus: SpeedRecordIdt 1
+```
+
+- `ByteArray4` 导入为 `Simulink.dictionary.archdata.ValueType`，DataType `ByteIdt`，
+  Dimensions `[4 1]`；
+- `SpeedRecord` 导入为 `ValueType`，DataType `Bus: SpeedRecordIdt`（StructType），
+  Dimensions `1`。
+
+实现要点（第二步导出时按此写）：
+
+- `UseValueTypes=true` 才能得到 `ValueType`，否则是普通数值类型；
+- 数据字典必须先 `addPlatformMapping('AUTOSARClassic')`；
+- 该 schema（`AUTOSAR_00050`）下 `APPLICATION-RECORD-DATA-TYPE` 用 **`<ELEMENTS>`**，
+  不是 `<SUB-ELEMENTS>`；`IMPLEMENTATION-DATA-TYPE` 的 record 仍用 `<SUB-ELEMENTS>`；
+- `BASE-TYPE-REF` 指向的 `SW-BASE-TYPE` 必须在本文件内定义，MATLAB 不会从平台包补；
+- `SENDER-RECEIVER-INTERFACE` 需要 `<IS-SERVICE>false</IS-SERVICE>`。
 
 ### 1.2 Vector 工具验收
 
