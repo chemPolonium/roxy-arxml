@@ -126,9 +126,10 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
 
 ## 5. 当前状态
 
-- **版本**：`v0.3.0`（2026-11-18）；Cargo 和 web 版本均为 `0.3.0`。
-- **最新提交**：`v0.3.0` 发布：结构化类型诊断、R2026b 数组/record 夹具、新工具链定位与
-  应用图标；此前 `25b6e1c` 矩阵 ARXML 输出变化文档、`b014ab2` 计算方法量程后缀缩短、
+- **版本**：`v0.4.0`（2026-12-11）；Cargo 和 web 版本均为 `0.4.0`。
+- **最新提交**：`v0.4.0` 发布：单位短名大小写冲突检查（`RXA-2110`/`RXA-3214`）、单位合并、
+  公开合成矩阵夹具与测试；此前 `v0.3.0` 发布：结构化类型诊断、R2026b 数组/record 夹具、
+  新工具链定位与应用图标；再此前 `25b6e1c` 矩阵 ARXML 输出变化文档、`b014ab2` 计算方法量程后缀缩短、
   `b58f64d` SYSTEM-SIGNAL 往返保持缺失、`e3fb404` 保留 COMPU-METHOD 名称、
   `5935008` 供应商字段级合并、`cb4e415` FlexRay 调度校验、`2c5adff` 工具栏菜单与中文化、
   `7fa8543` 文档合并、`7f64e34` FlexRay 导入支持、`db6775c` 全局搜索、
@@ -136,10 +137,11 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
   `2b49bb9` AUTOSAR 4.3.1 输出模式。
 - **定位**：工具链改为 roxy-arxml → System Composer → Simulink → DaVinci Configurator，
   三条职责规则见第 1 节；G3/G5 的取舍按新规则重排。
-- **验证**：`cargo test --all-targets` **333 passed / 0 failed**；`npx tsc --noEmit` 通过；
+- **验证**：`cargo test --all-targets` **332 passed / 0 failed**；`npx tsc --noEmit` 通过；
   `vite build` 通过。
 - **已完成**：G1、G2；G6 的字段级合并；G7 的工程保存/打开；7.0 的工具栏菜单与中文化、
-  应用图标（exe + favicon）；7.1 的 FlexRay 调度校验、CANoe GUI 读信号和 FIBEX GUI 导入；
+  应用图标（exe + favicon）、单位短名冲突检查与合并；7.1 的 FlexRay 调度校验、CANoe GUI
+  读信号和 FIBEX GUI 导入；
   G3 的结构化类型识别与 R2026b 夹具验收（1.1.1）。
 - **部分完成**：G3（结构化类型已识别并报告，透传与导出未做）、G4（本机部分）、
   G5（信号级网关完成）、G6（三方合并待做）、G7、G8。
@@ -168,6 +170,7 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
 | 工具栏菜单与中文化 | 已完成 | 顶栏改为 `工程 / 导入 / 导出` 菜单，撤销/重做改为图标按钮；页面、表格和属性面板统一中文标签；属性面板与报告面板可折叠，窄窗口自动收起属性面板，Error 自动展开报告；文档截图同步重拍 |
 | 结构化类型识别（G3 第一步） | 已完成 | 导入遇到 `APPLICATION-ARRAY/RECORD-DATA-TYPE` 或 `CATEGORY=ARRAY/STRUCTURE/UNION` 的实现类型时，用 `RXA-1162` 报告类型名和路径；生成用 `RXA-2217` 跳过该信号，不再按位宽伪造成标量；`structured_type` 随编辑后的工程保存和恢复；R2026b 夹具已确认数组/record 的目标形状（1.1.1） |
 | 应用图标 | 已完成 | 根目录 `roxy-arxml.ico` 由 `build.rs` + `embed-resource` 写入 Windows 可执行文件；同一图标作为 `favicon.ico` 随 `web/public` 构建，浏览器标签页与 exe 使用同一图形 |
+| 单位短名冲突与合并 | 已完成 | 导出按 CONSTR_2508 忽略大小写保证单位短名唯一（`RXA-3214`）；`校验` 面板提前报告 `RXA-2110`；单位编辑器提供“合并到另一个单位”，转移 Compu Method、Signal 和数据类型引用后删除源单位，SI 换算不同时拒绝合并 |
 
 下一步的起点仍是 7.1 的 **FlexRay controller 参数展开**；7.1 完成后按新定位转向 7.2 的
 **数组/record 透传（G3）** 和 **E2E/NM/PNC、SOME/IP SD 补齐（G5）**，再到 7.3 的工程化项。
