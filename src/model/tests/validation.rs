@@ -400,3 +400,43 @@ fn the_same_rules_again_report_no_changes() {
             .collect::<Vec<_>>()
     );
 }
+
+/// AUTOSAR CONSTR_2508 compares SHORT-NAMEs case-insensitively, so `bar` and
+/// `Bar` cannot share one /Units package even though the matrix can hold both.
+#[test]
+fn units_whose_short_names_differ_only_by_case_are_reported() {
+    let mut project = sample();
+    project.comm.units.clear();
+    for (id, short) in [(100, "bar"), (101, "Bar")] {
+        project.comm.units.push(Unit {
+            id: UnitId(id),
+            short_name: short.into(),
+            long_name: short.into(),
+            display_name: short.into(),
+            factor_si_to_unit: 1.0,
+            offset_si_to_unit: 0.0,
+        });
+    }
+    validate(&mut project);
+    let rows: Vec<&Diagnostic> = project
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "RXA-2110")
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].severity, Severity::Warning);
+    assert!(
+        rows[0].message.contains("bar") && rows[0].message.contains("Bar"),
+        "the row must name both units: {}",
+        rows[0].message
+    );
+    assert!(
+        rows[0]
+            .suggested_action
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Rename"),
+        "the row must say what to do: {:?}",
+        rows[0].suggested_action
+    );
+}

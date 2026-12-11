@@ -965,6 +965,7 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 | RXA-2107 | FlexRay 帧的 slot 越界：0、超过 2047、超出静态槽数与 minislot 数之和，或簇没有动态段却使用了动态 slot |
 | RXA-2108 | 带 Message ID（动态段过滤）的 FlexRay 帧占用了静态 slot |
 | RXA-2109 | FlexRay 的 cycle repetition 不是 1/2/4/8/16/32/64，或 base cycle 不小于 repetition、超过 cycle counter max |
+| RXA-2110 | 两个单位短名仅大小写不同（如 `bar` / `Bar`），违反 AUTOSAR CONSTR_2508；导出时会自动给第二个加数字后缀，建议先改名 |
 | RXA-3100 | 同名数据元素冲突，导出被阻断 |
 | RXA-3101 | 用到的类型还没确认 |
 | RXA-3102 | 数据元素没有类型 |
@@ -982,6 +983,7 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 | RXA-3211 | 保留非标准位宽，写出自定义 SW-BASE-TYPE；确认目标导入器支持 |
 | RXA-3212 | 文件不含应用组件；组件在 System Composer 中建立，并让其数据映射引用指向数据映射集 |
 | RXA-3213 | SOME/IP operation 的 argument 没有可写的数据元素或类型；Client-Server 接口不完整，文件不写 |
+| RXA-3214 | 单位短名仅大小写不同（如 `bar` / `Bar`），违反 AUTOSAR CONSTR_2508；第二个单位自动加数字后缀，建议改名 |
 
 ### 矩阵写出
 

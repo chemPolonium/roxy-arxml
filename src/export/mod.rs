@@ -211,6 +211,67 @@ fn physical_range(
     ))
 }
 
+/// Settle the unit short names that will be written.
+///
+/// The matrix may keep two units whose names differ only by case (`bar` and
+/// `Bar`), and the catalog may carry imported short names that already collide.
+/// AUTOSAR CONSTR_2508 compares `SHORT-NAME`s case-insensitively, so the second
+/// one gets a numeric suffix and the operator is warned instead of receiving a
+/// file that Simulink rejects.
+fn settle_unit_names<'a>(
+    project: &model::Project,
+    stated: &[&'a str],
+    lines: &mut Vec<ReportLine>,
+) -> Vec<(String, &'a str)> {
+    let mut units = unit_names(stated.iter().copied());
+    // Keep a catalog name when the matrix already has one, so the file stays
+    // stable across exports.
+    for (short, display) in &mut units {
+        if let Some(unit) = project
+            .comm
+            .units
+            .iter()
+            .find(|unit| unit.display_name == *display)
+        {
+            *short = unit.short_name.clone();
+        }
+    }
+
+    let mut taken: BTreeMap<String, String> = BTreeMap::new();
+    let mut out: Vec<(String, &'a str)> = Vec::with_capacity(units.len());
+    for (wanted, display) in units {
+        let mut candidate = wanted.clone();
+        let mut suffix = 2;
+        let mut clash: Option<String> = None;
+        while let Some(existing) = taken.get(&candidate.to_ascii_lowercase()) {
+            clash.get_or_insert_with(|| existing.clone());
+            let stem = &wanted[..wanted.len().min(120)];
+            candidate = format!("{stem}{suffix}");
+            suffix += 1;
+        }
+        taken.insert(candidate.to_ascii_lowercase(), candidate.clone());
+        if let Some(existing) = clash {
+            lines.push(
+                ReportLine::new(
+                    ReportKind::NeedsReview,
+                    "RXA-3214",
+                    None,
+                    format!("Unit {display}"),
+                    format!(
+                        "Units {existing} and {wanted} are written into the same /Units package and \
+                         differ only by case. AUTOSAR CONSTR_2508 compares SHORT-NAMEs \
+                         case-insensitively, so {wanted} is written as {candidate}."
+                    ),
+                )
+                .action("Rename one of the conflicting units, or keep the automatic suffix."),
+            );
+        }
+        out.push((candidate, display));
+    }
+    out.sort();
+    out
+}
+
 /// Build the ARXML text for the objects in `plan`, plus the report of what was
 /// written and what could not be.
 pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportReport) {
@@ -332,20 +393,7 @@ pub fn arxml(project: &model::Project, plan: &ExportPlan) -> (String, ExportRepo
             stated_units.push(unit);
         }
     }
-    let units = {
-        let mut units = unit_names(stated_units.iter().copied());
-        for (short, display) in &mut units {
-            if let Some(unit) = project
-                .comm
-                .units
-                .iter()
-                .find(|unit| unit.display_name == *display)
-            {
-                *short = unit.short_name.clone();
-            }
-        }
-        units
-    };
+    let units = settle_unit_names(project, &stated_units, &mut lines);
     let unit_short = |unit: &str| {
         units
             .iter()

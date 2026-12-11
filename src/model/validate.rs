@@ -10,6 +10,35 @@ use super::*;
 pub fn validate(project: &mut Project) {
     project.diagnostics.retain(|d| d.phase != Phase::Validation);
 
+    // AUTOSAR CONSTR_2508 compares SHORT-NAMEs case-insensitively. Units all
+    // land in one /Units package, so `bar` and `Bar` cannot both be written even
+    // though the matrix can hold both. Name the conflict before export; the
+    // writer also suffixes the second one so the file stays importable.
+    let mut unit_conflicts: Vec<Diagnostic> = vec![];
+    let mut unit_names: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for unit in &project.comm.units {
+        let key = unit.short_name.to_ascii_lowercase();
+        if let Some(previous) = unit_names.get(&key) {
+            unit_conflicts.push(
+                Diagnostic::new(
+                    Severity::Warning,
+                    "RXA-2110",
+                    format!(
+                        "Unit short names {previous} and {} differ only by case; AUTOSAR CONSTR_2508 requires SHORT-NAME uniqueness even when case is ignored, so one /Units package cannot contain both.",
+                        unit.short_name
+                    ),
+                    Phase::Validation,
+                )
+                .object(Key::new(Kind::Unit, unit.id))
+                .action("Rename one of the units in Data Types / Units; export otherwise adds a numeric suffix to the second one."),
+            );
+        } else {
+            unit_names.insert(key, unit.short_name.clone());
+        }
+    }
+    project.diagnostics.extend(unit_conflicts);
+
     // The generator already names the signals it left out and why, so validation
     // stays quiet about those and only reports what it can see.
     let reported: std::collections::HashSet<IsignalId> = project

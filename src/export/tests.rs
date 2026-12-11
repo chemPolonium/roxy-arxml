@@ -196,6 +196,86 @@ fn units_that_share_a_written_name_are_numbered() {
     );
 }
 
+/// Two units whose short names differ only by case are legal to hold in the
+/// matrix but not in one AUTOSAR package: CONSTR_2508 compares `SHORT-NAME`s
+/// case-insensitively. The writer must settle the conflict and say so.
+#[test]
+fn units_that_differ_only_by_case_are_made_unique_and_reported() {
+    let mut project = crate::mock::sample(None);
+    crate::model::apply_generation(&mut project);
+    let plan = crate::model::plan_export(&project);
+    let ids: Vec<model::DataTypeId> = plan
+        .types
+        .iter()
+        .map(|item| model::DataTypeId(item.key.id))
+        .take(2)
+        .collect();
+    assert_eq!(
+        ids.len(),
+        2,
+        "the sample must have at least two exported data types"
+    );
+    for (id, unit) in ids.iter().zip(["bar", "Bar"]) {
+        project
+            .model
+            .types
+            .iter_mut()
+            .find(|data_type| data_type.id == *id)
+            .expect("the planned type")
+            .unit = Some(unit.into());
+    }
+    project.comm.units.clear();
+    for (id, short, display) in [(100, "bar", "bar"), (101, "Bar", "Bar")] {
+        project.comm.units.push(crate::model::Unit {
+            id: crate::model::UnitId(id),
+            short_name: short.into(),
+            long_name: display.into(),
+            display_name: display.into(),
+            factor_si_to_unit: 1.0,
+            offset_si_to_unit: 0.0,
+        });
+    }
+
+    let (text, report) = arxml(&project, &plan);
+    assert!(!text.is_empty(), "{}", report.headline());
+    let doc = roxmltree::Document::parse(&text).expect("the export must be well-formed");
+    let written: Vec<String> = doc
+        .descendants()
+        .filter(|node| node.has_tag_name("UNIT"))
+        .filter_map(|node| {
+            node.children()
+                .find(|child| child.has_tag_name("SHORT-NAME"))
+                .and_then(|child| child.text())
+        })
+        .map(str::to_string)
+        .collect();
+    let mut unique = written.clone();
+    unique.sort_by_key(|name| name.to_ascii_lowercase());
+    unique.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    assert_eq!(
+        unique.len(),
+        written.len(),
+        "unit short names are not unique case-insensitively: {written:?}"
+    );
+
+    let row = report
+        .lines
+        .iter()
+        .find(|line| line.code == "RXA-3214")
+        .expect("the case-only conflict must be reported");
+    assert_eq!(row.severity(), model::Severity::Warning);
+    assert!(
+        row.reason.contains("CONSTR_2508"),
+        "the report must name the constraint: {}",
+        row.reason
+    );
+    assert!(
+        row.reason.to_ascii_lowercase().contains("bar"),
+        "the report must name the conflicting units: {}",
+        row.reason
+    );
+}
+
 /// The normal path still writes, so the new stop cannot be a blanket block.
 #[test]
 fn a_reachable_export_is_still_written() {
