@@ -86,10 +86,12 @@ Vector FIBEX Explorer 3.3。
 | `samples/flexray-demo.arxml`（AUTOSAR 4.3.1） | CANoe COM `Databases.Add` | **通过**：数据库名 `FlexBus`，`dbs=1` |
 | 同上 | AUTOSAR Explorer | **通过**：System 树、Communication Matrix、Schedule Table（slot 10）、PDUs、Signals 均可展开 |
 | 同上 | AUTOSAR 4.3.1 XSD | **通过**：0 errors |
-| `samples/autosar-explorer-template.arxml`（Explorer 新建的空簇） | CANoe COM `Databases.Add` | **通过**：作为 4.3.1 结构基线 |
-| `samples/ref-flexray-431.arxml`（Vector 生成的完整样例） | 本工具 `POST /api/import` | **通过**：1 network / 1 frame / 1 PDU / 1 signal / 2 ECU；簇参数、slot 10、base 0、repetition 2、A/B 通道全部读回 |
 | `samples/flexray-demo.xml`（FIBEX 3.1.0） | Vector FIBEX Explorer `FbxConsistencyChecker` | **通过**：0 errors / 0 warnings |
 | 同上 | CANoe COM `Databases.Add` | **失败**：`E_FAIL`；GUI 导入已通过，见 1.4 |
+
+> 说明：早期用于 Vector 工具验收的两个样例（`autosar-explorer-template.arxml` 和
+> `ref-flexray-431.arxml`）是 Vector 工具生成的文件，已从仓库移除；仓库中的样例均为本工具
+> 生成或手写合成。
 
 结论：
 

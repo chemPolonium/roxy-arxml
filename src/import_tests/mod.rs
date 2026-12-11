@@ -69,6 +69,13 @@ fn read(text: &str) -> crate::arxml::Import {
     parse_all(&[("matrix.arxml".to_string(), text.to_string())]).expect("parse")
 }
 
+/// A matrix that ships with the repository, so the suite runs on any machine.
+pub(crate) fn sample(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("samples")
+        .join(name)
+}
+
 fn codes(import: &crate::arxml::Import) -> Vec<(String, String)> {
     import
         .diagnostics

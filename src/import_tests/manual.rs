@@ -124,17 +124,13 @@ fn a_base_type_is_read_from_its_encoding_not_its_name() {
     );
 }
 
-/// On the real matrix: the numeric base types are declared, so their signals carry
-/// a base type; the two character types are not numeric, and those signals are the
-/// only ones whose storage type stays a guess.
+/// On the public comfort sample: the numeric base types are declared, so their
+/// signals carry a base type; the character array is not numeric, and that signal
+/// is the one whose storage type stays a guess.
 #[test]
-fn the_real_matrix_declares_every_numeric_base_type() {
-    let path =
-        std::path::Path::new("C:/Users/chemp/source/rust/roxy-dbc/can-arxml-sample/Comfort.arxml");
-    if !path.is_file() {
-        return;
-    }
-    let import = parse_files(&[path.to_path_buf()]).expect("read the matrix");
+fn the_public_matrix_declares_every_numeric_base_type() {
+    let path = sample("comfort-matrix.arxml");
+    let import = parse_files(&[path]).expect("read the public comfort matrix");
     let declared = import
         .comm
         .signals

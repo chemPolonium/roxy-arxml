@@ -67,148 +67,6 @@ const MATRIX: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 </AUTOSAR>
 "#;
 
-/// A real Vector SOME/IP sample carries SocketAddress, ports, services and SoAd
-/// PDU routes. This is the shape the inventory parser is built against.
-#[test]
-fn socket_addresses_and_soad_routes_are_read_from_a_vector_sample() {
-    let path = std::path::Path::new(
-        "C:/Users/Public/Documents/Vector/CANoe/Sample Configurations 12.0.101/Ethernet/Simulation/SOMEIPBasicAutosar/DB/Network.arxml",
-    );
-    if !path.is_file() {
-        return;
-    }
-    let import = crate::arxml::parse_files(std::slice::from_ref(&path.to_path_buf()))
-        .expect("read the Vector SOME/IP sample");
-    assert!(!import.comm.socket_addresses.is_empty());
-    assert!(!import.comm.soad_bundles.is_empty());
-    let socket = import
-        .comm
-        .socket_addresses
-        .iter()
-        .find(|socket| socket.name == "socket_address_camf_adas_aep")
-        .expect("the camera socket");
-    assert_eq!(socket.transport, "UDP");
-    assert_eq!(socket.port, Some(30500));
-    assert_eq!(socket.ip_address.as_deref(), Some("192.168.3.6"));
-    assert_eq!(socket.network_mask.as_deref(), Some("255.255.255.0"));
-    assert_eq!(socket.address_source.as_deref(), Some("FIXED"));
-    assert_eq!(socket.default_gateway, None);
-    assert!(
-        import
-            .comm
-            .ecus
-            .iter()
-            .any(|ecu| ecu.name == "ADAS"
-                && ecu.ethernet_mac.as_deref() == Some("02:00:00:00:01:04")),
-        "a MAC nested in the controller variants is read"
-    );
-    assert!(
-        socket
-            .provided_services
-            .iter()
-            .any(|service| service == "ADASDisplayInfo")
-    );
-    assert!(socket.ecu.is_some());
-    let bundle = import
-        .comm
-        .soad_bundles
-        .iter()
-        .find(|bundle| bundle.name == "ID3")
-        .expect("the ADAS connection bundle");
-    assert!(bundle.client.is_some());
-    assert!(bundle.server.is_some());
-    assert!(!bundle.pdus.is_empty());
-    assert!(
-        bundle
-            .pdus
-            .iter()
-            .any(|route| route.header_id == Some(131_137_636))
-    );
-    assert!(
-        !import
-            .diagnostics
-            .iter()
-            .any(|item| item.code == "RXA-1152"),
-        "I-PDU-PORT-REFS state the direction, so no fallback is needed"
-    );
-    let issues = import.comm.soad_diagnostics();
-    assert!(issues.is_empty(), "{issues:?}");
-    let camf = import
-        .comm
-        .ecus
-        .iter()
-        .find(|ecu| ecu.name == "CAMF")
-        .expect("CAMF")
-        .id;
-    let adas = import
-        .comm
-        .ecus
-        .iter()
-        .find(|ecu| ecu.name == "ADAS")
-        .expect("ADAS")
-        .id;
-    let pdu = import
-        .comm
-        .pdus
-        .iter()
-        .find(|pdu| pdu.name == "TrafficSignDetectionPDU")
-        .expect("the routed PDU")
-        .id;
-    assert!(import.comm.pdu_senders(pdu).contains(&camf));
-    assert!(import.comm.pdu_receivers(pdu).contains(&adas));
-    let matrix = import.comm.communication_matrix();
-    let link = matrix
-        .links
-        .iter()
-        .find(|link| link.sender == camf && link.receiver == adas)
-        .expect("the CAMF→ADAS link");
-    assert!(
-        link.messages
-            .iter()
-            .any(|message| message.bundle == Some(bundle.id) && message.pdus == vec![pdu])
-    );
-
-    let mut project = Project {
-        comm: import.comm.clone(),
-        ..Default::default()
-    };
-    project.name = "SOMEIPBasic".into();
-    let (written, report) = crate::matrix_write::arxml(&project);
-    assert!(!report.blocked(), "{}", report.headline());
-    assert!(written.contains("<SO-AD-CONFIG>"), "{written}");
-    let back = crate::arxml::parse_all(&[("someip.arxml".to_string(), written)])
-        .expect("read the written SOME/IP matrix");
-    assert_eq!(back.comm.socket_addresses.len(), 2);
-    assert_eq!(back.comm.soad_bundles.len(), 1);
-    let socket = back
-        .comm
-        .socket_addresses
-        .iter()
-        .find(|socket| socket.ip_address.as_deref() == Some("192.168.3.6"))
-        .expect("the written camera socket");
-    assert_eq!(socket.port, Some(30500));
-    assert_eq!(socket.network_mask.as_deref(), Some("255.255.255.0"));
-    assert_eq!(socket.address_source.as_deref(), Some("FIXED"));
-    assert_eq!(socket.transport, "UDP");
-    assert_eq!(socket.vlan_id, Some(3));
-    assert!(socket.ecu.is_some());
-    assert!(socket.provided_services.is_empty());
-    assert!(
-        report.lines.iter().any(|line| line.code == "RXA-3315"),
-        "the report names what SoAd writeback leaves out"
-    );
-    let bundle = &back.comm.soad_bundles[0];
-    assert_eq!(bundle.name, "ID3");
-    assert_eq!(bundle.vlan_id, Some(3));
-    assert!(bundle.client.is_some());
-    assert!(bundle.server.is_some());
-    assert!(
-        bundle
-            .pdus
-            .iter()
-            .any(|route| route.header_id == Some(131_137_636))
-    );
-}
 
 #[test]
 fn soad_consistency_diagnostics_name_conflicts_and_missing_endpoints() {
@@ -441,6 +299,28 @@ fn socket_addresses_and_soad_bundles_are_written_back_to_their_channel() {
     assert_eq!(adas_socket.network_mask.as_deref(), Some("255.255.255.0"));
     assert_eq!(adas_socket.address_source.as_deref(), Some("DHCPV4"));
     assert_eq!(adas_socket.default_gateway.as_deref(), Some("10.0.0.254"));
+    assert!(
+        adas_socket
+            .consumed_services
+            .iter()
+            .any(|service| service == "DisplayClient"),
+        "the consumed service is read: {:?}",
+        adas_socket.consumed_services
+    );
+    let cam_socket = import
+        .comm
+        .socket_addresses
+        .iter()
+        .find(|socket| socket.name == "camSock")
+        .expect("the server socket");
+    assert!(
+        cam_socket
+            .provided_services
+            .iter()
+            .any(|service| service == "DisplayServer"),
+        "the provided service is read: {:?}",
+        cam_socket.provided_services
+    );
     assert!(
         import
             .diagnostics

@@ -129,26 +129,23 @@ fn the_same_file_always_reads_to_the_same_ids() {
     assert_eq!(names(&read(MATRIX)), names(&read(MATRIX)));
 }
 
-/// The acceptance input on this machine: a Vector-exported comfort matrix.
+/// The public comfort sample: a synthetic CAN matrix with scaling, a character
+/// array and an untyped signal.
 #[test]
-fn the_real_comfort_matrix_reads_without_errors() {
-    let path =
-        std::path::Path::new("C:/Users/chemp/source/rust/roxy-dbc/can-arxml-sample/Comfort.arxml");
-    if !path.is_file() {
-        return;
-    }
-    let import = parse_files(&[path.to_path_buf()]).expect("read the real matrix");
-    assert_eq!(import.comm.signals.len(), 30);
-    assert_eq!(import.comm.pdus.len(), 9);
-    assert_eq!(import.comm.frames.len(), 18);
-    assert_eq!(import.comm.ecus.len(), 5);
+fn the_public_comfort_matrix_reads_without_errors() {
+    let path = sample("comfort-matrix.arxml");
+    let import = parse_files(&[path]).expect("read the public comfort matrix");
+    assert_eq!(import.comm.signals.len(), 6);
+    assert_eq!(import.comm.pdus.len(), 3);
+    assert_eq!(import.comm.frames.len(), 3);
+    assert_eq!(import.comm.ecus.len(), 3);
     assert_eq!(import.comm.networks.len(), 1);
     assert!(
         !import
             .diagnostics
             .iter()
             .any(|d| d.severity == Severity::Error),
-        "the comfort matrix must read without errors: {:?}",
+        "the public comfort matrix must read without errors: {:?}",
         codes(&import)
     );
     let speed = import
@@ -449,20 +446,15 @@ fn a_saved_project_keeps_a_matrix_that_was_edited_here() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// One batch decision has to answer every review row the real matrices produce,
-/// otherwise the report head offers less than it claims.
+/// One batch decision has to answer every review row the public matrices
+/// produce, otherwise the report head offers less than it claims.
 #[test]
-fn confirming_the_real_types_answers_every_review_row() {
-    let dir = std::path::Path::new("C:/Users/chemp/source/rust/roxy-dbc/can-arxml-sample");
-    let paths: Vec<std::path::PathBuf> = ["Comfort.arxml", "PowerTrain.arxml"]
-        .iter()
-        .map(|name| dir.join(name))
-        .filter(|path| path.is_file())
-        .collect();
-    if paths.len() < 2 {
-        return;
-    }
-    let import = parse_files(&paths).expect("read both matrices");
+fn confirming_the_public_types_answers_every_review_row() {
+    let paths: Vec<std::path::PathBuf> = vec![
+        sample("comfort-matrix.arxml"),
+        sample("powertrain-matrix.arxml"),
+    ];
+    let import = parse_files(&paths).expect("read both public matrices");
     let mut project = crate::model::Project::default();
     project.mock = false;
     project.comm = import.comm;

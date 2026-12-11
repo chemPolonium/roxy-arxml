@@ -87,19 +87,15 @@ fn a_reference_resolves_across_two_files() {
     );
 }
 
-/// The comfort matrix puts three different scalings on `uint16` - CarSpeed (0.5,
-/// mph), EngSpeed (rpm) and Voltage (V). Each has to keep its own type, and the
-/// written file has to carry that type's factor, offset and unit in a
-/// `COMPU-METHOD`, because that is the only place a MATLAB `numerictype` reads
-/// them from.
+/// The public comfort matrix puts four different scalings on `uint16`/`uint8` -
+/// CarSpeed (0.5, mph), EngineSpeed (rpm), Voltage (V) and OutsideTemp (degC).
+/// Each has to keep its own type, and the written file has to carry that type's
+/// factor, offset and unit in a `COMPU-METHOD`, because that is the only place a
+/// MATLAB `numerictype` reads them from.
 #[test]
-fn a_real_scaling_survives_into_the_compu_method() {
-    let path =
-        std::path::Path::new("C:/Users/chemp/source/rust/roxy-dbc/can-arxml-sample/Comfort.arxml");
-    if !path.is_file() {
-        return;
-    }
-    let import = parse_files(&[path.to_path_buf()]).expect("read the matrix");
+fn a_public_scaling_survives_into_the_compu_method() {
+    let path = sample("comfort-matrix.arxml");
+    let import = parse_files(&[path]).expect("read the public comfort matrix");
     let mut project = crate::model::Project::default();
     project.comm = import.comm;
     crate::model::apply_generation(&mut project);

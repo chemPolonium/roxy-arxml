@@ -4,7 +4,7 @@ use super::MATRIX;
 use crate::arxml::parse_files;
 use crate::model::{self, Project, Severity, Stage};
 use crate::project;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("roxy-arxml-reopen-{tag}-{}", std::process::id()));
@@ -76,16 +76,11 @@ fn a_mapping_baseline_survives_a_reopen() {
 
 /// A merge is only worth reading if a reopen can read all of it back.
 #[test]
-fn a_project_saved_from_two_matrices_re_reads_both() {
-    let sample = Path::new("C:/Users/chemp/source/rust/roxy-dbc/can-arxml-sample");
-    let paths: Vec<PathBuf> = ["Comfort.arxml", "PowerTrain.arxml"]
-        .iter()
-        .map(|name| sample.join(name))
-        .filter(|path| path.is_file())
-        .collect();
-    if paths.len() < 2 {
-        return;
-    }
+fn a_project_saved_from_two_public_matrices_re_reads_both() {
+    let paths: Vec<PathBuf> = vec![
+        super::sample("comfort-matrix.arxml"),
+        super::sample("powertrain-matrix.arxml"),
+    ];
     let source = project_from(&paths, "Merge");
     let merged = source.comm.signals.len();
     let one = parse_files(&paths[..1])
@@ -117,8 +112,8 @@ fn a_project_saved_from_two_matrices_re_reads_both() {
             .logs
             .iter()
             .any(|line| line.text.contains("re-read from")
-                && line.text.contains("Comfort.arxml")
-                && line.text.contains("PowerTrain.arxml")),
+                && line.text.contains("comfort-matrix.arxml")
+                && line.text.contains("powertrain-matrix.arxml")),
         "the log must name both files: {:?}",
         loaded.logs.iter().map(|l| &l.text).collect::<Vec<_>>()
     );
@@ -169,20 +164,15 @@ fn a_reopened_project_still_names_where_each_object_came_from() {
     );
 }
 
-/// The rules page promises its numbers from the same generator, on a real
-/// vendor matrix as much as on the built-in sample.
+/// The rules page promises its numbers from the same generator, on the public
+/// sample matrices as much as on the built-in sample.
 #[test]
-fn the_rules_page_numbers_hold_for_a_real_matrix() {
-    let dir = Path::new("C:/Users/chemp/source/rust/roxy-dbc/can-arxml-sample");
-    let paths: Vec<PathBuf> = ["Comfort.arxml", "PowerTrain.arxml"]
-        .iter()
-        .map(|name| dir.join(name))
-        .filter(|path| path.is_file())
-        .collect();
-    if paths.is_empty() {
-        return;
-    }
-    let source = project_from(&paths, "Real");
+fn the_rules_page_numbers_hold_for_the_public_matrix() {
+    let paths: Vec<PathBuf> = vec![
+        super::sample("comfort-matrix.arxml"),
+        super::sample("powertrain-matrix.arxml"),
+    ];
+    let source = project_from(&paths, "Public");
     let options = crate::model::rule_options(&source);
     let grouping: Vec<&crate::model::RuleOption> = options
         .iter()
@@ -220,16 +210,11 @@ fn the_rules_page_numbers_hold_for_a_real_matrix() {
 /// finding has to say what to do next — not just what went wrong.
 #[test]
 fn every_import_problem_offers_a_suggested_action() {
-    let dir = Path::new("C:/Users/chemp/source/rust/roxy-dbc/can-arxml-sample");
-    let paths: Vec<PathBuf> = ["Comfort.arxml", "PowerTrain.arxml"]
-        .iter()
-        .map(|name| dir.join(name))
-        .filter(|path| path.is_file())
-        .collect();
-    if paths.is_empty() {
-        return;
-    }
-    let import = parse_files(&paths).expect("read the matrices");
+    let paths: Vec<PathBuf> = vec![
+        super::sample("comfort-matrix.arxml"),
+        super::sample("powertrain-matrix.arxml"),
+    ];
+    let import = parse_files(&paths).expect("read the public matrices");
     let mut missing: Vec<String> = import
         .diagnostics
         .iter()
@@ -262,16 +247,13 @@ fn every_import_problem_offers_a_suggested_action() {
     );
 }
 
-/// The same promise on a real vendor matrix, and with teeth: take the biggest
-/// PDU out of the generation and every signal it carried must still be named by
-/// a report line instead of quietly disappearing.
+/// The same promise on the public comfort matrix, and with teeth: take the
+/// biggest PDU out of the generation and every signal it carried must still be
+/// named by a report line instead of quietly disappearing.
 #[test]
-fn a_real_matrix_leaves_no_signal_unexplained() {
-    let path = Path::new("C:/Users/chemp/source/rust/roxy-dbc/can-arxml-sample/Comfort.arxml");
-    if !path.is_file() {
-        return;
-    }
-    let mut source = project_from(&[path.to_path_buf()], "Comfort");
+fn a_public_matrix_leaves_no_signal_unexplained() {
+    let path = super::sample("comfort-matrix.arxml");
+    let mut source = project_from(&[path], "Comfort");
 
     let unexplained =
         |source: &crate::model::Project, report: &crate::model::GenerationReport| -> Vec<String> {
@@ -298,7 +280,7 @@ fn a_real_matrix_leaves_no_signal_unexplained() {
     let report = source.generation.clone().expect("the generation report");
     assert!(
         unexplained(&source, &report).is_empty(),
-        "Comfort.arxml signals with no data element and no report line: {:?}",
+        "comfort-matrix.arxml signals with no data element and no report line: {:?}",
         unexplained(&source, &report)
     );
 
@@ -340,18 +322,15 @@ fn a_real_matrix_leaves_no_signal_unexplained() {
     );
 }
 
-/// A grouping the rules page offers for a real matrix that declares no signal
-/// groups must name that cause once.
+/// A grouping the rules page offers for the public matrix that declares no
+/// signal groups must name that cause once.
 #[test]
-fn a_real_matrix_without_signal_groups_names_the_cause() {
-    let path = Path::new("C:/Users/chemp/source/rust/roxy-dbc/can-arxml-sample/Comfort.arxml");
-    if !path.is_file() {
-        return;
-    }
-    let mut source = project_from(&[path.to_path_buf()], "Comfort");
+fn a_public_matrix_without_signal_groups_names_the_cause() {
+    let path = super::sample("comfort-matrix.arxml");
+    let mut source = project_from(&[path], "Comfort");
     assert!(
         source.comm.groups.is_empty(),
-        "Comfort.arxml is expected to declare no signal groups, found {}",
+        "comfort-matrix.arxml is expected to declare no signal groups, found {}",
         source.comm.groups.len()
     );
     source.rules.grouping = crate::model::Grouping::PerSignalGroup;
