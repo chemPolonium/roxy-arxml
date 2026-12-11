@@ -154,6 +154,7 @@ pub fn router(state: AppState) -> Router {
         .route("/data-type/update", post(handlers::update_data_type))
         .route("/description", post(handlers::update_description))
         .route("/units", post(handlers::save_unit))
+        .route("/units/merge", post(handlers::merge_units))
         .route("/units/delete", post(handlers::delete_unit))
         .route("/compu-methods", post(handlers::save_compu_method))
         .route("/compu-methods/delete", post(handlers::delete_compu_method))

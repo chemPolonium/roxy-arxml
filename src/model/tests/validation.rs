@@ -440,3 +440,116 @@ fn units_whose_short_names_differ_only_by_case_are_reported() {
         rows[0].suggested_action
     );
 }
+
+/// Merging two units must move every reference and remove the source, so the
+/// case-insensitive conflict disappears instead of merely being hidden.
+#[test]
+fn merging_units_moves_every_reference_and_removes_the_source() {
+    let mut project = sample();
+    apply_generation(&mut project);
+    project.comm.units.clear();
+    for (id, short) in [(100, "bar"), (101, "Bar")] {
+        project.comm.units.push(Unit {
+            id: UnitId(id),
+            short_name: short.into(),
+            long_name: short.into(),
+            display_name: short.into(),
+            factor_si_to_unit: 1.0,
+            offset_si_to_unit: 0.0,
+        });
+    }
+    project.comm.compu_methods.push(CompuMethod {
+        id: CompuMethodId(100),
+        name: "UnitMergeSource".into(),
+        category: CompuMethodCategory::Linear,
+        unit: Some(UnitId(100)),
+        factor: 1.0,
+        offset: 0.0,
+        values: vec![],
+    });
+    let signal_id = project.comm.signals[0].id;
+    {
+        let signal = project.comm.signal_mut(signal_id).expect("a signal");
+        signal.compu_method = Some(CompuMethodId(100));
+        signal.unit = Some("bar".into());
+    }
+    let type_id = project.model.types[0].id;
+    {
+        let data_type = project
+            .model
+            .types
+            .iter_mut()
+            .find(|data_type| data_type.id == type_id)
+            .expect("a generated type");
+        data_type.compu_method = Some(CompuMethodId(100));
+        data_type.unit = Some("bar".into());
+    }
+
+    merge_units(&mut project, UnitId(100), UnitId(101)).expect("merge the units");
+
+    assert!(
+        project.comm.units.iter().all(|unit| unit.id != UnitId(100)),
+        "the source unit must be gone"
+    );
+    assert_eq!(
+        project
+            .comm
+            .units
+            .iter()
+            .find(|unit| unit.id == UnitId(101))
+            .expect("the target unit")
+            .short_name,
+        "Bar"
+    );
+    assert_eq!(
+        project
+            .comm
+            .compu_methods
+            .iter()
+            .find(|method| method.id == CompuMethodId(100))
+            .expect("the method")
+            .unit,
+        Some(UnitId(101)),
+        "the method must point at the target unit"
+    );
+    assert_eq!(
+        project
+            .comm
+            .signal(signal_id)
+            .expect("the signal")
+            .unit
+            .as_deref(),
+        Some("Bar")
+    );
+    assert_eq!(
+        project
+            .model
+            .types
+            .iter()
+            .find(|data_type| data_type.id == type_id)
+            .expect("the type")
+            .unit
+            .as_deref(),
+        Some("Bar")
+    );
+}
+
+#[test]
+fn merging_units_with_different_scaling_is_refused() {
+    let mut project = sample();
+    project.comm.units.clear();
+    for (id, short, factor) in [(100, "bar", 1.0), (101, "Bar", 2.0)] {
+        project.comm.units.push(Unit {
+            id: UnitId(id),
+            short_name: short.into(),
+            long_name: short.into(),
+            display_name: short.into(),
+            factor_si_to_unit: factor,
+            offset_si_to_unit: 0.0,
+        });
+    }
+    let error = merge_units(&mut project, UnitId(100), UnitId(101))
+        .expect_err("different scaling must not be merged silently");
+    assert!(error.contains("different SI factors"), "{error}");
+    assert_eq!(project.comm.units.len(), 2, "nothing may be removed");
+}

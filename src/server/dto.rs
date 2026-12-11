@@ -39,6 +39,12 @@ pub struct UnitEdit {
 }
 
 #[derive(Deserialize)]
+pub struct UnitMerge {
+    pub source: u32,
+    pub target: u32,
+}
+
+#[derive(Deserialize)]
 pub struct CompuMethodEdit {
     pub id: Option<u32>,
     pub name: String,

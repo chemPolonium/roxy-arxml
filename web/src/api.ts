@@ -145,6 +145,8 @@ export const api = {
     post<Snapshot>("/api/matrix/delete", { kind, id }),
   saveUnit: (unit: Omit<Unit, "id"> & { id?: number }) =>
     post<Snapshot>("/api/units", unit),
+  mergeUnits: (source: number, target: number) =>
+    post<Snapshot>("/api/units/merge", { source, target }),
   deleteUnit: (id: number) => post<Snapshot>("/api/units/delete", { id }),
   saveCompuMethod: (method: Omit<CompuMethod, "id"> & { id?: number }) =>
     post<Snapshot>("/api/compu-methods", method),

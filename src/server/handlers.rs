@@ -15,7 +15,7 @@ use super::{
     InterfaceEdit, MergeRequest, ObjectRequest, PlanResponse, ProjectFileResponse,
     ProjectOpenRequest, RenameRequest, RoutingGroupName, RoutingGroupRename, RuleOptionsResponse,
     RuleSection, RulesRequest, SchemaRequest, ScopeRequest, Snapshot, SwcDiffRequest,
-    TypeIdsRequest, TypeNameRequest, UnitEdit, UpdateRequest,
+    TypeIdsRequest, TypeNameRequest, UnitEdit, UnitMerge, UpdateRequest,
 };
 use crate::model::{
     CompuMethod, CompuMethodId, Diagnostic, EcuId, Phase, Project, Severity, SourceDocument, Stage,
@@ -1331,6 +1331,23 @@ pub async fn save_compu_method(
     }
     model::apply_generation(&mut project);
     model::sync_encoding_catalog(&mut project);
+    state.remember(before).await;
+    Ok(Json(state.snapshot(&project).await))
+}
+
+pub async fn merge_units(
+    State(state): State<AppState>,
+    Json(request): Json<UnitMerge>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut project = state.project.write().await;
+    let before = project.clone();
+    model::merge_units(&mut project, UnitId(request.source), UnitId(request.target))
+        .map_err(ApiError::bad)?;
+    model::sync_encoding_catalog(&mut project);
+    if !project.model.elements.is_empty() {
+        model::apply_generation(&mut project);
+        model::sync_encoding_catalog(&mut project);
+    }
     state.remember(before).await;
     Ok(Json(state.snapshot(&project).await))
 }

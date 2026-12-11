@@ -12,9 +12,10 @@ interface Props {
       | (Omit<Unit, "id"> & { id?: number })
       | (Omit<CompuMethod, "id"> & { id?: number }),
   ) => Promise<string | null>;
+  onMerge?: (source: number, target: number) => Promise<string | null>;
 }
 
-export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Props) {
+export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave, onMerge }: Props) {
   const unit = kind === "Unit" ? snapshot.comm.units.find((item) => item.id === editKey?.id) : undefined;
   const method =
     kind === "CompuMethod"
@@ -36,6 +37,41 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [mergeTarget, setMergeTarget] = useState("");
+  const [merging, setMerging] = useState(false);
+  const [mergeError, setMergeError] = useState<string | null>(null);
+
+  const conflicts =
+    kind === "Unit" && unit
+      ? snapshot.comm.units.filter(
+          (item) =>
+            item.id !== unit.id &&
+            shortName.trim() !== "" &&
+            item.short_name.toLowerCase() === shortName.trim().toLowerCase(),
+        )
+      : [];
+
+  const merge = async () => {
+    if (!unit || !onMerge || mergeTarget === "") return;
+    const target = snapshot.comm.units.find((item) => item.id === Number(mergeTarget));
+    if (!target) return;
+    if (
+      !window.confirm(
+        `将单位“${unit.display_name}”合并到“${target.display_name}”，并删除前者？所有引用会改为后者。`,
+      )
+    ) {
+      return;
+    }
+    setMerging(true);
+    setMergeError(null);
+    try {
+      const message = await onMerge(unit.id, target.id);
+      if (message) setMergeError(message);
+      else onClose();
+    } finally {
+      setMerging(false);
+    }
+  };
 
   const submit = async (event: Event) => {
     event.preventDefault();
@@ -111,6 +147,36 @@ export function CatalogEditor({ kind, editKey, snapshot, onClose, onSave }: Prop
               <span>偏移 SI → 单位</span>
               <input type="number" step="any" value={unitOffset} onInput={(e) => setUnitOffset((e.currentTarget as HTMLInputElement).value)} />
             </label>
+            {unit && onMerge && conflicts.length > 0 && (
+              <div className="field span-2">
+                <span>短名冲突</span>
+                <p className="hint">
+                  这些单位的短名与当前单位仅大小写不同。AUTOSAR CONSTR_2508 要求同一包内忽略大小写唯一，
+                  可以把当前单位合并到其中一个。
+                </p>
+                <SearchSelect
+                  value={mergeTarget}
+                  onChange={setMergeTarget}
+                  placeholder="选择要合并到的单位"
+                  options={[
+                    { value: "", label: "（选择目标单位）" },
+                    ...conflicts.map((item) => ({
+                      value: String(item.id),
+                      label: `${item.display_name} (${item.short_name})`,
+                    })),
+                  ]}
+                />
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={mergeTarget === "" || merging}
+                  onClick={() => void merge()}
+                >
+                  {merging ? "合并中…" : "合并并删除当前单位"}
+                </button>
+                {mergeError && <div className="form-error">{mergeError}</div>}
+              </div>
+            )}
           </div>
         ) : (
           <div className="form-grid">

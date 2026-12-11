@@ -142,7 +142,7 @@ Info 级事实留在对应的日志里。
 | 信号组（Signal Groups） | 维护信号组成员和组发送方。 |
 | 计算方法（Compu Methods） | 查看/编辑缩放和文本表；导入时保留文件里的方法名称，编辑或生成时自动建立信号对应的条目。 |
 | 基础类型（Base Types） | 查看平台基础类型和每个信号的存储类型。 |
-| 单位（Units） | 维护单位、显示名和 SI 换算。 |
+| 单位（Units） | 维护单位、显示名和 SI 换算；短名仅大小写冲突时可合并到另一个单位。 |
 | 接口 / 数据元素 / 数据类型 | 检查生成结果、确认需要复核的类型、修改数据元素和类型引用。 |
 | 导出预览（Export Preview） | 检查将写出的对象、排除项、ECU 端口映射、网关路由、基线变化和 interface drift；选择 AUTOSAR schema 后导出 ARXML。 |
 | 映射规则（Mapping Rules） | 设置接口分组、命名、包路径、接口前缀、类型映射和排除的 PDU。 |
@@ -856,6 +856,7 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 | POST | `/api/data-type/update` | 修改生成的数据类型（名称、基础类型、单位、缩放） |
 | POST | `/api/description` | 修改任一对象的 AUTOSAR DESC 说明 |
 | POST | `/api/units` | 新增或修改单位 |
+| POST | `/api/units/merge` | 把一个单位合并到另一个单位，转移全部引用后删除源单位 |
 | POST | `/api/units/delete` | 删除单位 |
 | POST | `/api/compu-methods` | 新增或修改 CompuMethod |
 | POST | `/api/compu-methods/delete` | 删除 CompuMethod |

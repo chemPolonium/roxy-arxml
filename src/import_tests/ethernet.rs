@@ -67,7 +67,6 @@ const MATRIX: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 </AUTOSAR>
 "#;
 
-
 #[test]
 fn soad_consistency_diagnostics_name_conflicts_and_missing_endpoints() {
     let text = r#"<?xml version="1.0" encoding="utf-8"?>

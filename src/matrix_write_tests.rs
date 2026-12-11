@@ -964,7 +964,6 @@ fn a_dangling_reference_stops_the_write() {
     );
 }
 
-
 /// Two signals of one PDU cannot share a short name inside one package; the
 /// later one is renamed and the report says so, instead of dropping it.
 #[test]

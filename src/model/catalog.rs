@@ -98,6 +98,79 @@ pub(crate) fn ensure_unit(comm: &mut Comm, display: &str) -> UnitId {
     id
 }
 
+/// Merge `source` into `target` and remove `source`.
+///
+/// Every computation method, signal and generated data type that named the
+/// source unit now names the target. The two units must describe the same
+/// physical scale; otherwise the merge would silently change the meaning of the
+/// linked objects, so it is refused instead.
+pub(crate) fn merge_units(
+    project: &mut Project,
+    source: UnitId,
+    target: UnitId,
+) -> Result<(), String> {
+    if source == target {
+        return Err("Pick two different units to merge.".into());
+    }
+    let source_unit = project
+        .comm
+        .units
+        .iter()
+        .find(|unit| unit.id == source)
+        .cloned()
+        .ok_or_else(|| "The unit to merge is no longer in the catalog.".to_string())?;
+    let target_unit = project
+        .comm
+        .units
+        .iter()
+        .find(|unit| unit.id == target)
+        .cloned()
+        .ok_or_else(|| "The target unit is no longer in the catalog.".to_string())?;
+    if (source_unit.factor_si_to_unit - target_unit.factor_si_to_unit).abs() > 1e-12
+        || (source_unit.offset_si_to_unit - target_unit.offset_si_to_unit).abs() > 1e-12
+    {
+        return Err(format!(
+            "Units {} and {} use different SI factors or offsets; align them before merging so the linked objects keep their physical meaning.",
+            source_unit.display_name, target_unit.display_name
+        ));
+    }
+
+    let methods: Vec<CompuMethodId> = project
+        .comm
+        .compu_methods
+        .iter()
+        .filter(|method| method.unit == Some(source))
+        .map(|method| method.id)
+        .collect();
+    for method in &mut project.comm.compu_methods {
+        if method.unit == Some(source) {
+            method.unit = Some(target);
+        }
+    }
+    for signal in &mut project.comm.signals {
+        if signal.unit.as_deref() == Some(source_unit.display_name.as_str())
+            || signal
+                .compu_method
+                .is_some_and(|method| methods.contains(&method))
+        {
+            signal.unit = Some(target_unit.display_name.clone());
+        }
+    }
+    for data_type in &mut project.model.types {
+        if data_type.unit.as_deref() == Some(source_unit.display_name.as_str())
+            || data_type
+                .compu_method
+                .is_some_and(|method| methods.contains(&method))
+        {
+            data_type.unit = Some(target_unit.display_name.clone());
+        }
+    }
+    project.comm.units.retain(|unit| unit.id != source);
+    project.dirty = true;
+    project.touch();
+    Ok(())
+}
+
 fn category_of(factor: f64, offset: f64, values: &[(i64, String)]) -> CompuMethodCategory {
     if values.is_empty() {
         CompuMethodCategory::Linear

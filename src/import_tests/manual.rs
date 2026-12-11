@@ -206,7 +206,6 @@ fn the_public_matrix_declares_every_numeric_base_type() {
     );
 }
 
-
 /// Vector puts the physical scaling on the SYSTEM-SIGNAL, not on the I-SIGNAL. A
 /// signal that only refers to such a system signal must still get its factor/offset.
 #[test]
@@ -667,7 +666,6 @@ fn a_signal_group_is_read_as_membership() {
     assert!(missing.message.contains("Missing"));
     assert!(missing.suggested_action.is_some());
 }
-
 
 #[test]
 fn supplier_file_records_survive_a_reopen() {

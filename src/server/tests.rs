@@ -939,6 +939,51 @@ async fn units_and_compu_methods_are_first_class_catalog_entries() {
 }
 
 #[tokio::test]
+async fn merging_units_moves_references_and_removes_the_source() {
+    let app = app();
+    let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;
+    let units = sample["comm"]["units"].as_array().expect("units");
+    let source = units
+        .iter()
+        .find(|unit| unit["short_name"] == "Bar")
+        .expect("the sample Bar unit")["id"]
+        .as_u64()
+        .expect("source id");
+    let target = units
+        .iter()
+        .find(|unit| unit["short_name"] == "Nm")
+        .expect("the sample Nm unit")["id"]
+        .as_u64()
+        .expect("target id");
+
+    let (status, merged) = call(
+        &app,
+        Method::POST,
+        "/api/units/merge",
+        json!({ "source": source, "target": target }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let units = merged["comm"]["units"].as_array().expect("units");
+    assert!(
+        units.iter().all(|unit| unit["id"] != source),
+        "the source unit must be removed"
+    );
+    assert!(
+        units.iter().any(|unit| unit["id"] == target),
+        "the target unit must stay"
+    );
+    assert!(
+        merged["comm"]["compu_methods"]
+            .as_array()
+            .expect("methods")
+            .iter()
+            .all(|method| method["unit"] != source),
+        "no computation method may still point at the removed unit"
+    );
+}
+
+#[tokio::test]
 async fn a_signal_selects_a_base_type_from_the_catalog() {
     let app = app();
     let (_, sample) = call(&app, Method::POST, "/api/sample", Value::Null).await;

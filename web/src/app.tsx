@@ -915,6 +915,17 @@ export function App() {
     }
   };
 
+  const mergeUnits = async (source: number, target: number): Promise<string | null> => {
+    try {
+      const next = await api.mergeUnits(source, target);
+      setSnapshot(next);
+      setSelected({ kind: "Unit", id: target });
+      return null;
+    } catch (reason) {
+      return reason instanceof Error ? reason.message : String(reason);
+    }
+  };
+
   if (!snapshot) {
     return <div className="boot">正在连接 Roxy 后端…</div>;
   }
@@ -2035,6 +2046,7 @@ export function App() {
             snapshot={snapshot}
             onClose={() => setEditor(null)}
             onSave={saveCatalog}
+            onMerge={mergeUnits}
           />
         ) : (
           <MatrixEditor

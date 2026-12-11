@@ -525,8 +525,6 @@ fn a_gbk_dbc_is_read_with_its_comments() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-
-
 /// GenSigStartValue is the DBC raw initial value, so it maps directly to
 /// I-SIGNAL/INIT-VALUE instead of being reported as an unsupported attribute.
 #[test]
