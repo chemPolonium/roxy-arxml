@@ -4805,7 +4805,7 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     let snapshot = app.session.snapshot();
     let badges: Vec<Option<usize>> = ALL_PAGES.iter().map(|page| page.badge(snapshot)).collect();
     if !layout.left.is_empty() {
-        section_title(view, layout.left.x + 2, layout.left.y + 1, "页面", "PAGES");
+        section_title(view, layout.left.x + 1, layout.left.y + 1, "页面", "PAGES");
         app.pages.set_viewport(layout.pages.h);
         let mut pages = app.pages.clone();
         pages.set_viewport(layout.pages.h);
@@ -6001,6 +6001,22 @@ mod tests {
                 .map(|cell| cell.text.as_str()),
             Some("EngineSpeed")
         );
+    }
+
+    #[test]
+    fn page_list_heading_is_aligned_with_the_top_left_interior() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        let layout = base_layout(DEFAULT_W, DEFAULT_H, &app.splits);
+        let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
+        {
+            let mut view = buffer.view();
+            app.draw(&mut view);
+        }
+        // The heading starts at the same left column as the list markers just
+        // inside the panel border, with no extra left padding.
+        assert_eq!(buffer.cell(layout.left.x + 1, layout.left.y + 1).ch, '▌');
+        assert_ne!(buffer.cell(layout.left.x, layout.left.y + 1).ch, '▌');
     }
 
     #[test]
