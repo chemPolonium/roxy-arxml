@@ -5056,9 +5056,9 @@ fn draw_inspector_link(
     max_w: u16,
 ) -> u16 {
     let style = if hovered == Some(target) {
-        st(BRIGHT).bold().underline()
+        st(BRIGHT).underline()
     } else {
-        st(CYAN).bold().underline()
+        st(CYAN).underline()
     };
     let full_w = text_width(label);
     view.print_clipped(x, y, max_w.max(1), label, style);
