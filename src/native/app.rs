@@ -4845,6 +4845,11 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
 }
 
 fn draw_table(app: &mut NativeApp, view: &mut View<'_>, rect: Rect, style: &TableStyle) {
+    let modal_open = app
+        .layers
+        .layers()
+        .iter()
+        .any(|layer| layer.kind == OverlayKind::Modal);
     view.fill_bg(rect, TABLE_BG);
     let layout = app.table.layout(rect);
     for row in app.table.visible_rows() {
@@ -4887,7 +4892,11 @@ fn draw_table(app: &mut NativeApp, view: &mut View<'_>, rect: Rect, style: &Tabl
         }
     }
     app.table.render_header(view, &layout, style);
-    app.table.render_scrollbars(view, &layout, style);
+    // canvat 0.3.0 scrollbars are vector layers and View::darken only dims
+    // cell styles, so hide the base table scrollbars while a modal mask is up.
+    if !modal_open {
+        app.table.render_scrollbars(view, &layout, style);
+    }
     view.outline(rect, Line::thin(BORDER));
 }
 
@@ -5745,6 +5754,43 @@ mod tests {
         }
         assert_eq!(app.inspector_hover, Some(target));
         assert!(rect.x < DEFAULT_W);
+    }
+
+    #[test]
+    fn modal_masks_hide_base_table_scrollbars() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        app.page = Page::Signals;
+        app.reload_table();
+        let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
+        {
+            let mut view = buffer.view();
+            app.draw(&mut view);
+        }
+        assert!(
+            !buffer.vectors().is_empty(),
+            "signal table should draw vector scrollbars"
+        );
+
+        let bounds = Rect::new(0, 0, DEFAULT_W, DEFAULT_H);
+        let dialog = ConfirmDialog::new("确认 / Confirm", "Test modal mask")
+            .buttons(["取消 Cancel", "确定 OK"])
+            .max_width(40);
+        let (w, h) = dialog.size(bounds);
+        let layer = app
+            .layers
+            .open(bounds, OverlaySpec::modal((w, h)), Some(Focus::Table));
+        app.dialog = Some(dialog);
+        app.dialog_layer = Some(layer);
+        let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
+        {
+            let mut view = buffer.view();
+            app.draw(&mut view);
+        }
+        assert!(
+            buffer.vectors().is_empty(),
+            "base scrollbars must not stay visible under a modal mask"
+        );
     }
 
     #[test]

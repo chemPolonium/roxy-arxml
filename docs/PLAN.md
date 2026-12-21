@@ -137,7 +137,7 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
   `2b49bb9` AUTOSAR 4.3.1 输出模式。
 - **定位**：工具链改为 roxy-arxml → System Composer → Simulink → DaVinci Configurator，
   三条职责规则见第 1 节；G3/G5 的取舍按新规则重排。
-- **验证**：`cargo test --all-targets` **356 passed / 0 failed**；旧 Preact/Vite 前端与 `--web`
+- **验证**：`cargo test --all-targets` **357 passed / 0 failed**；旧 Preact/Vite 前端与 `--web`
   Axum 服务已移除，不再需要 `npx tsc` 或 `vite build`。
 - **已完成**：G1、G2；G6 的字段级合并；G7 的工程保存/打开；7.0 的工具栏菜单与中文化、
   应用图标（exe + favicon）、单位短名冲突检查与合并；7.1 的 FlexRay 调度校验、CANoe GUI
