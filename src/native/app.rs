@@ -212,10 +212,6 @@ struct DiffState {
     list: ListState,
 }
 
-fn bounds_of(ctx: &Context) -> Rect {
-    Rect::new(0, 0, ctx.width, ctx.height)
-}
-
 fn diff_key(kind: &str, name: &str) -> String {
     format!("{kind}\u{0}{name}")
 }
@@ -1369,12 +1365,6 @@ impl NativeApp {
             .open(bounds, OverlaySpec::modal((w, h)), Some(restore));
         self.confirm_layer = Some(layer);
         self.set_focus(Focus::ConfirmSave);
-    }
-
-    fn clear_tooltip(&mut self, ticks: u64, bounds: Rect) {
-        if self.tooltip.clear() {
-            self.tooltip.sync(ticks, bounds, &mut self.layers);
-        }
     }
 
     fn update_table_tooltip(&mut self, layout: &BaseLayout, m: MouseEvent, ctx: &Context) {
@@ -3460,6 +3450,15 @@ impl NativeApp {
         let Some(rect) = self.layers.get(id).map(|layer| layer.rect) else {
             return;
         };
+        if self.tooltip.layer() == Some(id) {
+            if matches!(
+                m.kind,
+                MouseKind::Down(_) | MouseKind::ScrollUp | MouseKind::ScrollDown
+            ) {
+                self.tooltip.clear();
+            }
+            return;
+        }
         if self.dialog_layer == Some(id) {
             let outcome = self
                 .dialog
@@ -3810,6 +3809,25 @@ impl NativeApp {
             !layout.right_split.divider.is_empty() && layout.right_split.divider.contains(m.x, m.y);
         let on_bottom = !layout.bottom_split.divider.is_empty()
             && layout.bottom_split.divider.contains(m.x, m.y);
+        let over_table_resize = if layout.table.contains(m.x, m.y) {
+            let table_layout = self.table.layout(layout.table);
+            matches!(
+                self.table.hit(&table_layout, m.x, m.y),
+                Some(TableHit::HeaderResize { .. })
+            )
+        } else {
+            false
+        };
+        if on_left
+            || on_right
+            || self.splits.left.is_dragging()
+            || self.splits.right.is_dragging()
+            || over_table_resize
+        {
+            ctx.set_cursor(PointerShape::ResizeHorizontal);
+        } else if on_bottom || self.splits.bottom.is_dragging() {
+            ctx.set_cursor(PointerShape::ResizeVertical);
+        }
         if dragging || on_left || on_right || on_bottom {
             let mut event = None;
             if let Some(resized) = self.splits.left.handle_mouse(layout.body, m) {
@@ -3967,7 +3985,7 @@ impl NativeApp {
                 if !self.layers.is_empty() {
                     match self.layers.route_key(ev.key) {
                         OverlayRoute::Consumed => return,
-                        OverlayRoute::Closed(closed) => {
+                        OverlayRoute::Closed(closed) | OverlayRoute::ClosedPassThrough(closed) => {
                             self.handle_closed(closed);
                             return;
                         }
@@ -3981,20 +3999,10 @@ impl NativeApp {
                 self.handle_base_key(ev, ctx);
             }
             Event::Mouse(m) => {
-                // Tooltips are advisory: a press or wheel on another item must
-                // dismiss the tooltip and still reach the base widget. Closing
-                // it through the layer stack would consume the event and leave
-                // the click seemingly dead until a second click.
-                if matches!(
-                    m.kind,
-                    MouseKind::Down(_)
-                        | MouseKind::Drag(_)
-                        | MouseKind::ScrollUp
-                        | MouseKind::ScrollDown
-                ) {
-                    self.clear_tooltip(ctx.ticks, bounds_of(ctx));
-                }
-                if !self.layers.is_empty() {
+                loop {
+                    if self.layers.is_empty() {
+                        break;
+                    }
                     match self.layers.route_mouse(m) {
                         OverlayRoute::Layer(id) => {
                             self.handle_layer_mouse(id, m, ctx);
@@ -4005,7 +4013,10 @@ impl NativeApp {
                             self.handle_closed(closed);
                             return;
                         }
-                        OverlayRoute::Base => {}
+                        OverlayRoute::ClosedPassThrough(closed) => {
+                            self.handle_closed(closed);
+                        }
+                        OverlayRoute::Base => break,
                     }
                 }
                 if ctx.width >= MIN_W && ctx.height >= MIN_H {
@@ -4582,7 +4593,8 @@ fn split_style() -> SplitStyle {
 fn tooltip_style() -> TooltipStyle {
     TooltipStyle {
         background: Style::new().fg(TEXT).bg(DIALOG_BG),
-        text: st(TEXT).bold(),
+        text: st(TEXT),
+        border: Line::medium(AMBER),
     }
 }
 
@@ -4845,11 +4857,6 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
 }
 
 fn draw_table(app: &mut NativeApp, view: &mut View<'_>, rect: Rect, style: &TableStyle) {
-    let modal_open = app
-        .layers
-        .layers()
-        .iter()
-        .any(|layer| layer.kind == OverlayKind::Modal);
     view.fill_bg(rect, TABLE_BG);
     let layout = app.table.layout(rect);
     for row in app.table.visible_rows() {
@@ -4892,11 +4899,7 @@ fn draw_table(app: &mut NativeApp, view: &mut View<'_>, rect: Rect, style: &Tabl
         }
     }
     app.table.render_header(view, &layout, style);
-    // canvat 0.3.0 scrollbars are vector layers and View::darken only dims
-    // cell styles, so hide the base table scrollbars while a modal mask is up.
-    if !modal_open {
-        app.table.render_scrollbars(view, &layout, style);
-    }
+    app.table.render_scrollbars(view, &layout, style);
     view.outline(rect, Line::thin(BORDER));
 }
 
@@ -5702,12 +5705,17 @@ mod tests {
             alt: false,
             shift: false,
         };
-        // A tooltip on an overlay would otherwise consume the outside press;
-        // clearing it first lets the click reach the base table/list.
-        app.clear_tooltip(0, bounds);
-        assert!(!app.tooltip.is_visible());
-        assert!(app.layers.is_empty());
+        // canvat 0.3.1 dismisses a tooltip on an outside press and returns
+        // ClosedPassThrough so the same click continues to the base widget.
+        match app.layers.route_mouse(click) {
+            OverlayRoute::ClosedPassThrough(closed) => {
+                assert_eq!(closed.kind, OverlayKind::Tooltip);
+            }
+            other => panic!("expected ClosedPassThrough, got {other:?}"),
+        }
         assert!(matches!(app.layers.route_mouse(click), OverlayRoute::Base));
+        assert!(app.tooltip.sync(1, bounds, &mut app.layers));
+        assert!(!app.tooltip.is_visible());
     }
 
     #[test]
@@ -5757,7 +5765,7 @@ mod tests {
     }
 
     #[test]
-    fn modal_masks_hide_base_table_scrollbars() {
+    fn modal_mask_darkens_base_table_scrollbars() {
         let mut app = NativeApp::new();
         app.session.load_sample();
         app.page = Page::Signals;
@@ -5771,6 +5779,7 @@ mod tests {
             !buffer.vectors().is_empty(),
             "signal table should draw vector scrollbars"
         );
+        let before = buffer.vectors().to_vec();
 
         let bounds = Rect::new(0, 0, DEFAULT_W, DEFAULT_H);
         let dialog = ConfirmDialog::new("确认 / Confirm", "Test modal mask")
@@ -5788,8 +5797,13 @@ mod tests {
             app.draw(&mut view);
         }
         assert!(
-            buffer.vectors().is_empty(),
-            "base scrollbars must not stay visible under a modal mask"
+            !buffer.vectors().is_empty(),
+            "base scrollbars stay drawn but must be darkened under the mask"
+        );
+        assert_ne!(
+            buffer.vectors(),
+            before.as_slice(),
+            "canvat should darken vector scrollbands under the modal mask"
         );
     }
 

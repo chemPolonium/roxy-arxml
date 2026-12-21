@@ -1,5 +1,5 @@
 # The shared Tsinghua sparse index can lag behind crates.io releases such as
-# canvat 0.3.0. Point the project's mirror alias at a synced crates.io sparse
+# canvat 0.3.1. Point the project's mirror alias at a synced crates.io sparse
 # mirror until the machine-wide mirror catches up.
 [source.mirror]
 registry = "sparse+https://rsproxy.cn/index/"
