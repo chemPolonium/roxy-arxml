@@ -3520,8 +3520,23 @@ impl NativeApp {
             _ => {}
         }
 
+        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
+            && layout.left.contains(m.x, m.y)
+        {
+            let key = if matches!(m.kind, MouseKind::ScrollUp) {
+                Key::Up
+            } else {
+                Key::Down
+            };
+            if self.pages.handle_key(key, false) {
+                self.switch_page_index(self.pages.selected(), ctx);
+            }
+            return;
+        }
+
         if down && layout.pages.contains(m.x, m.y) {
             self.set_focus(Focus::Pages);
+            self.pages.set_viewport(layout.pages.h);
             if let Some(idx) = self.pages.hit(layout.pages, m.x, m.y) {
                 self.pages.select(idx);
                 self.switch_page_index(idx, ctx);
@@ -4278,6 +4293,7 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     section_title(view, layout.left.x + 2, layout.left.y + 1, "页面", "PAGES");
     let snapshot = app.session.snapshot();
     let badges: Vec<Option<usize>> = ALL_PAGES.iter().map(|page| page.badge(snapshot)).collect();
+    app.pages.set_viewport(layout.pages.h);
     let mut pages = app.pages.clone();
     pages.set_viewport(layout.pages.h);
     {
