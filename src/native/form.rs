@@ -738,22 +738,26 @@ impl FormModal {
         }
         let mut open_popup = None;
         for index in 0..self.fields.len() {
-            let Some(field_rect) = self.field_rect(&line, index) else {
-                continue;
-            };
-            if !field_rect.contains(m.x, m.y) {
-                continue;
-            }
-            if matches!(&self.fields[index].kind, FieldKind::Note(_)) {
-                break;
-            }
-            if down {
+            // Feed the mouse event to every field, not only the row under the
+            // pointer. Otherwise the previously hovered select/checkbox never
+            // receives the outside Move/Up and stays drawn in its hover/pressed
+            // style when the pointer moves vertically to another row.
+            let field_rect = self.field_rect(&line, index);
+            let input_rect = field_rect
+                .map(|rect| Self::input_rect(&line, rect))
+                .unwrap_or_default();
+            let inside_row = field_rect.is_some_and(|rect| rect.contains(m.x, m.y));
+            if inside_row && down && !matches!(&self.fields[index].kind, FieldKind::Note(_)) {
                 self.focus_index(index);
             }
-            let input_rect = Self::input_rect(&line, field_rect);
+            let input_rect = if field_rect.is_some() {
+                input_rect
+            } else {
+                Rect::new(0, 0, 0, 0)
+            };
             match &mut self.fields[index].kind {
                 FieldKind::Text { input, .. } => {
-                    if down {
+                    if inside_row && down {
                         input.touch(ticks);
                     }
                 }
@@ -761,18 +765,17 @@ impl FormModal {
                     checkbox.handle_mouse(input_rect, m);
                 }
                 FieldKind::Select { state, .. } => {
-                    if state.handle_mouse_field(input_rect, m) && state.is_open() {
+                    if state.handle_mouse_field(input_rect, m) && state.is_open() && inside_row {
                         open_popup = Some(index);
                     }
                 }
                 FieldKind::Multi { state, .. } => {
-                    if state.handle_mouse_field(input_rect, m) && state.is_open() {
+                    if state.handle_mouse_field(input_rect, m) && state.is_open() && inside_row {
                         open_popup = Some(index);
                     }
                 }
                 FieldKind::Note(_) => {}
             }
-            break;
         }
         if open_popup.is_none() {
             open_popup = self.open_popup_field();
@@ -897,6 +900,62 @@ fn field_is_open(kind: &FieldKind) -> bool {
         FieldKind::Select { state, .. } => state.is_open(),
         FieldKind::Multi { state, .. } => state.is_open(),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mouse(x: u16, y: u16, kind: MouseKind) -> MouseEvent {
+        MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        }
+    }
+
+    fn hovered(form: &FormModal, key: &str) -> bool {
+        match &form.field(key).expect("field").kind {
+            FieldKind::Select { state, .. } => state.is_hovered(),
+            FieldKind::Multi { state, .. } => state.is_hovered(),
+            FieldKind::Bool { checkbox } => checkbox.is_hovered(),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn moving_vertically_clears_previous_field_hover() {
+        let mut form = FormModal::new(
+            "hover",
+            vec![
+                FormField::select("a", "A", vec![(Some(1), "One".into())], Some(Some(1)), ""),
+                FormField::select("b", "B", vec![(Some(2), "Two".into())], Some(Some(2)), ""),
+            ],
+        );
+        let rect = Rect::new(0, 0, 60, 20);
+        let line = FormModal::layout(rect);
+        let a = form.field_input_rect(rect, 0).expect("field a");
+        let b = form.field_input_rect(rect, 1).expect("field b");
+        form.handle_mouse(rect, mouse(a.x + 1, a.y, MouseKind::Move), 0);
+        assert!(hovered(&form, "a"));
+        assert!(!hovered(&form, "b"));
+
+        // Moving down onto another field clears the first field's hover.
+        form.handle_mouse(rect, mouse(b.x + 1, b.y, MouseKind::Move), 0);
+        assert!(!hovered(&form, "a"));
+        assert!(hovered(&form, "b"));
+
+        // Moving left onto the label column clears hover for every field.
+        form.handle_mouse(rect, mouse(line.body.x + 1, b.y, MouseKind::Move), 0);
+        assert!(!hovered(&form, "a"));
+        assert!(!hovered(&form, "b"));
     }
 }
 
