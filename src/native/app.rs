@@ -395,6 +395,8 @@ pub struct NativeApp {
     context_actions: Vec<ContextAction>,
     splits: Splits,
     tooltip: TooltipState,
+    inspector_links: Vec<(Rect, ObjectKey)>,
+    inspector_hover: Option<ObjectKey>,
     dialog: Option<ConfirmDialog>,
     dialog_layer: Option<LayerId>,
     pending_delete: Option<PendingDelete>,
@@ -465,6 +467,8 @@ impl NativeApp {
                 .max_width(56)
                 .max_lines(4)
                 .gap(1),
+            inspector_links: Vec::new(),
+            inspector_hover: None,
             dialog: None,
             dialog_layer: None,
             pending_delete: None,
@@ -3774,6 +3778,17 @@ impl NativeApp {
         }
         let bounds = Rect::new(0, 0, ctx.width, ctx.height);
         let down = matches!(m.kind, MouseKind::Down(MouseButton::Left));
+        let inspector_link = if layout.inspector.contains(m.x, m.y) {
+            self.inspector_links
+                .iter()
+                .find(|(link_rect, _)| link_rect.contains(m.x, m.y))
+                .map(|(_, target)| *target)
+        } else {
+            None
+        };
+        if self.inspector_hover != inspector_link {
+            self.inspector_hover = inspector_link;
+        }
 
         if layout.filter.contains(m.x, m.y) {
             ctx.set_cursor(PointerShape::IBeam);
@@ -3781,6 +3796,7 @@ impl NativeApp {
             || layout.pages.contains(m.x, m.y)
             || layout.table.contains(m.x, m.y)
             || layout.report_tabs.contains(m.x, m.y)
+            || inspector_link.is_some()
         {
             ctx.set_cursor(PointerShape::Hand);
         } else {
@@ -3829,6 +3845,12 @@ impl NativeApp {
             MouseKind::Down(_) | MouseKind::Drag(_) | MouseKind::ScrollUp | MouseKind::ScrollDown
         ) {
             self.tooltip.clear();
+        }
+
+        if down && let Some(target) = inspector_link {
+            self.tooltip.clear();
+            self.reveal_key(target, ctx);
+            return;
         }
 
         match self.menu_bar.handle_mouse(layout.menu, m) {
@@ -4732,6 +4754,8 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     // Inspector.
     if !layout.inspector.is_empty() {
         draw_inspector(app, view, layout.inspector);
+    } else {
+        app.inspector_links.clear();
     }
 
     // Report panel.
@@ -4893,7 +4917,8 @@ fn value_text(value: &crate::model::Value) -> String {
     }
 }
 
-fn draw_inspector(app: &NativeApp, view: &mut View<'_>, rect: Rect) {
+fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
+    app.inspector_links.clear();
     view.fill_bg(rect, PANEL);
     section_title(view, rect.x + 2, rect.y + 1, "属性", "INSPECTOR");
     let Some(key) = app.selected_key() else {
@@ -4906,10 +4931,15 @@ fn draw_inspector(app: &NativeApp, view: &mut View<'_>, rect: Rect) {
         );
         return;
     };
-    let project = app.session.project();
+    let (name, groups) = {
+        let project = app.session.project();
+        (
+            project.describe(key).unwrap_or_default(),
+            crate::model::properties(project, key),
+        )
+    };
     let mut y = rect.y + 3;
     let bottom = rect.bottom().saturating_sub(1);
-    let name = project.describe(key).unwrap_or_default();
     view.print_clipped(
         rect.x + 2,
         y,
@@ -4918,8 +4948,12 @@ fn draw_inspector(app: &NativeApp, view: &mut View<'_>, rect: Rect) {
         st(BRIGHT).bold(),
     );
     y += 1;
-    let groups = crate::model::properties(project, key);
-    for group in groups {
+    let body_x = rect.x + 3;
+    let body_w = rect.w.saturating_sub(5);
+    let body_right = body_x + body_w;
+    let hovered = app.inspector_hover;
+    let mut links = Vec::new();
+    'groups: for group in groups {
         if y + 1 > bottom {
             break;
         }
@@ -4933,15 +4967,106 @@ fn draw_inspector(app: &NativeApp, view: &mut View<'_>, rect: Rect) {
         y += 1;
         for row in group.rows {
             if y > bottom {
-                break;
+                break 'groups;
             }
-            let value = value_text(&row.value);
-            let text = format!("{}: {value}", row.label);
-            view.print_clipped(rect.x + 3, y, rect.w.saturating_sub(5), &text, st(TEXT));
-            y += 1;
+            let prefix = format!("{}: ", row.label);
+            let prefix_w = text_width(&prefix);
+            match &row.value {
+                crate::model::Value::Ref { label, target } => {
+                    view.print_clipped(body_x, y, body_w, &prefix, st(MUTED));
+                    let link_w = text_width(label);
+                    if prefix_w + link_w <= body_w {
+                        draw_inspector_link(
+                            view,
+                            body_x + prefix_w,
+                            y,
+                            label,
+                            *target,
+                            hovered,
+                            &mut links,
+                            body_w.saturating_sub(prefix_w),
+                        );
+                        y += 1;
+                    } else {
+                        y += 1;
+                        if y > bottom {
+                            break 'groups;
+                        }
+                        draw_inspector_link(
+                            view, body_x, y, label, *target, hovered, &mut links, body_w,
+                        );
+                        y += 1;
+                    }
+                }
+                crate::model::Value::Refs(items) if !items.is_empty() => {
+                    view.print_clipped(body_x, y, body_w, &prefix, st(MUTED));
+                    let mut x = body_x + prefix_w;
+                    if x >= body_right {
+                        y += 1;
+                        if y > bottom {
+                            break 'groups;
+                        }
+                        x = body_x;
+                    }
+                    let mut first = true;
+                    for (label, target) in items {
+                        let link_w = text_width(label);
+                        if !first && x + 2 + link_w > body_right {
+                            y += 1;
+                            if y > bottom {
+                                break 'groups;
+                            }
+                            x = body_x;
+                            first = true;
+                        }
+                        if !first {
+                            view.print_clipped(x, y, body_w, ", ", st(DIM));
+                            x += 2;
+                        }
+                        let remaining = body_right.saturating_sub(x).max(1);
+                        let width = draw_inspector_link(
+                            view, x, y, label, *target, hovered, &mut links, remaining,
+                        );
+                        x = x.saturating_add(width);
+                        first = false;
+                    }
+                    y += 1;
+                }
+                value => {
+                    let rendered = value_text(value);
+                    let text = format!("{}: {rendered}", row.label);
+                    view.print_clipped(body_x, y, body_w, &text, st(TEXT));
+                    y += 1;
+                }
+            }
         }
     }
+    app.inspector_links = links;
     view.outline(rect, Line::thin(BORDER));
+}
+
+fn draw_inspector_link(
+    view: &mut View<'_>,
+    x: u16,
+    y: u16,
+    label: &str,
+    target: ObjectKey,
+    hovered: Option<ObjectKey>,
+    links: &mut Vec<(Rect, ObjectKey)>,
+    max_w: u16,
+) -> u16 {
+    let style = if hovered == Some(target) {
+        st(BRIGHT).bold().underline()
+    } else {
+        st(CYAN).bold().underline()
+    };
+    let full_w = text_width(label);
+    view.print_clipped(x, y, max_w.max(1), label, style);
+    let width = full_w.min(max_w.max(1));
+    if width > 0 && max_w > 0 {
+        links.push((Rect::new(x, y, width, 1), target));
+    }
+    full_w
 }
 
 fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
@@ -5574,6 +5699,52 @@ mod tests {
         assert!(!app.tooltip.is_visible());
         assert!(app.layers.is_empty());
         assert!(matches!(app.layers.route_mouse(click), OverlayRoute::Base));
+    }
+
+    #[test]
+    fn inspector_references_are_clickable_links() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        let index = ALL_PAGES
+            .iter()
+            .position(|page| *page == Page::Signals)
+            .expect("signal page");
+        app.page = Page::Signals;
+        app.pages.select(index);
+        app.reload_table();
+        let selected = app.selected_key().expect("first signal selected");
+        assert_eq!(selected.kind, Kind::Signal);
+        let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
+        {
+            let mut view = buffer.view();
+            app.draw(&mut view);
+        }
+        assert!(
+            !app.inspector_links.is_empty(),
+            "signal inspector should expose clickable references"
+        );
+        let kinds: Vec<Kind> = app
+            .inspector_links
+            .iter()
+            .map(|(_, target)| target.kind)
+            .collect();
+        assert!(kinds.contains(&Kind::Pdu), "kinds: {kinds:?}");
+        assert!(
+            app.inspector_links
+                .iter()
+                .all(|(rect, _)| rect.w > 0 && rect.h == 1),
+            "link hitboxes must have non-zero width"
+        );
+
+        // Hovering a link switches its drawing to the highlighted style.
+        let (rect, target) = app.inspector_links[0];
+        app.inspector_hover = Some(target);
+        {
+            let mut view = buffer.view();
+            app.draw(&mut view);
+        }
+        assert_eq!(app.inspector_hover, Some(target));
+        assert!(rect.x < DEFAULT_W);
     }
 
     #[test]

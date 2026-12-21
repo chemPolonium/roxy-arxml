@@ -736,8 +736,9 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 
 ![全局搜索](docs/images/command-palette.png)
 
-选中对象后，右侧属性面板显示领域模型属性与引用；`Enter`、右键菜单或
-`Ctrl+K` 可打开对象编辑器，Frame 可进入信号布局或 FlexRay 槽位，Signal 可打开所属 PDU。
+选中对象后，右侧属性面板显示领域模型属性与引用，引用对象显示为青色下划线链接，点击即可
+跳转并选中目标；`Enter`、右键菜单或 `Ctrl+K` 可打开对象编辑器，Frame 可进入信号布局或
+FlexRay 槽位，Signal 可打开所属 PDU。
 
 ![属性面板快捷动作](docs/images/inspector-actions.png)
 
