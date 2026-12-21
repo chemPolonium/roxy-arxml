@@ -904,6 +904,8 @@ mod tests {
             y,
             x_frac: 0,
             y_frac: 0,
+            wheel_x: 0,
+            wheel_y: 0,
             kind,
             clicks: 0,
             ctrl: false,

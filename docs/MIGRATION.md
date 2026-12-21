@@ -5,13 +5,14 @@
 旧 Preact 前端、Axum 运行服务、`web/` 目录和 `rust-embed` 静态资源已从发布程序中移除。
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
-依赖固定为 crates.io 上的 `canvat = "0.5.0"`，只启用 `window` 特性：
-Direct2D / DirectWrite 原生窗口、连续横向滚动的虚拟表格、矢量滚动条、覆盖层、
-菜单、下拉/多选控件、可拖拽分栏、tooltip、确认对话框、主题预设、图层 backdrop、
-不透明弹窗覆盖、tooltip 点击透传、resize 鼠标指针、Markdown 富文本渲染、文件对话框、
-窗口生命周期和后台重绘唤醒都来自该版本。
+依赖固定为 crates.io 上的 `canvat = "0.6.0"`，只启用 `window` 特性：
+Direct2D / DirectWrite 原生窗口、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
+精准触控板滚轮与横向滚轮、矢量滚动条、覆盖层、图层局部不透明 backdrop、菜单、
+下拉/多选控件、可拖拽分栏、tooltip、确认对话框、主题预设、Markdown 富文本渲染、
+窗口位置/尺寸/最大化状态持久化、文件对话框、窗口生命周期和后台重绘唤醒都来自该版本。
+`roxy-arxml` 不使用 0.6.0 的 BigText 大字号矢量层，该能力留给其他应用。
 `Cargo.lock` 记录 crates.io 版本与校验和；项目级 `.cargo/config.toml` 暂把本机全局配置
-里的 `mirror` 别名指到已同步 0.5.0 的 crates.io 镜像（rsproxy），待清华稀疏索引同步后
+里的 `mirror` 别名指到已同步 0.6.0 的 crates.io 镜像（rsproxy），待清华稀疏索引同步后
 可删除，不影响其他环境直连 crates.io。
 
 ## 已完成
@@ -39,14 +40,20 @@ Direct2D / DirectWrite 原生窗口、连续横向滚动的虚拟表格、矢量
   模态表单、确认框、弹出菜单和 tooltip 共用 `native/theme.rs` 的调色板同步切换。
   roxy 继续使用应用自有配色而不是 canvat 的 `Theme` 预设；主题为当前运行期设置，
   默认深色。
-- 表头排序三态：点击列标题依次切换升序、降序，第三次点击同一列取消排序并恢复
-  原始数据顺序；`canvat::TableState` 只提供升序/降序的 `toggle_sort`，取消排序由
-  roxy 在收到 `SortChanged` 后调用 `set_sort(None)` 并重建显示顺序。
-- 0.5.0 的 `View::cover` 与 `Backdrop` 已接入：每个浮层窗口在绘制前只清空并覆盖
-  自身矩形内的底层单元格、边界规则和矢量片段，模态弹窗窗口自身完全不透明，底层文字/
-  线条/滚动条不会透出来；窗口外界面保持原颜色与内容不变（不压暗、不全屏覆盖）。
-  弹出菜单、下拉和 tooltip 同样只在不透明矩形内显示。`MarkdownDocument` 等富文本原语
-  已可选用，当前页面/报告仍按自有表格与文本布局绘制。
+- 表头排序三态：0.6.0 的 `TableState` 原生按“不排序 → 升序 → 降序 → 不排序”循环，
+  第三次点击发出 `TableEvent::SortCleared { col }`；roxy 在收到 `SortChanged` /
+  `SortCleared` 后重建显示顺序并恢复原始数据顺序，表头箭头由 canvat 绘制。
+- 0.5.0 / 0.6.0 的 `Backdrop` 与 `View::cover` 已接入：每个浮层窗口只在自己矩形内
+  通过 `Backdrop::OpaqueLocal` / `apply_for_layer` 清空并覆盖底层单元格、边界规则和
+  矢量片段，模态弹窗窗口自身完全不透明，底层文字/线条/滚动条不会透出来；窗口外界面
+  保持原颜色与内容不变（不压暗、不全屏覆盖）。弹出菜单、下拉和 tooltip 同样只在不透明
+  矩形内显示。`MarkdownDocument` 等富文本原语已可选用，当前页面/报告仍按自有表格与
+  文本布局绘制；0.6.0 的 BigText 大字号功能未使用。
+- 0.6.0 的窗口几何持久化已接入：`WindowConfig::state_path` 把窗口位置、尺寸和最大化
+  状态保存到 `%LOCALAPPDATA%\roxy-arxml\window.state`（无 `LOCALAPPDATA` 时回退到
+  `APPDATA` 或应用目录），启动时恢复并夹取到屏幕工作区。
+- 0.6.0 的精准触控板滚轮累积与横向滚轮已接入：表格纵向滚轮仍由 roxy 按整档滚动 3 行，
+  `Shift+滚轮` 与横向滚轮交给 canvat `TableState` 处理。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`

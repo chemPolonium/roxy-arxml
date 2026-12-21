@@ -17,8 +17,8 @@ use canvat::{
     LayerStack, Line, ListState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome, MenuState,
     MouseButton, MouseEvent, MouseKind, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome,
     PointerShape, PopupPlacement, PopupStyle, ProgressOptions, ProgressState, Rect, RepaintHandle,
-    ScrollState, SelectPopupLayout, SortState, SplitEvent, SplitLayout, SplitState, SplitStyle,
-    Style, TableColumn, TableEvent, TableHit, TableState, TableStyle, TabsState, TextInputOptions,
+    ScrollState, SelectPopupLayout, SplitEvent, SplitLayout, SplitState, SplitStyle, Style,
+    TableColumn, TableEvent, TableHit, TableState, TableStyle, TabsState, TextInputOptions,
     TextInputState, TooltipState, TooltipStyle, View, text_width,
 };
 #[cfg(windows)]
@@ -3779,7 +3779,10 @@ impl NativeApp {
                 }
                 Some(TableEvent::Cancel) => self.set_focus(Focus::Pages),
                 Some(TableEvent::SortChanged { col, ascending }) => {
-                    self.apply_sort_event(col, ascending, None);
+                    self.apply_sort_event(col, ascending);
+                }
+                Some(TableEvent::SortCleared { col }) => {
+                    self.apply_sort_cleared(col);
                 }
                 _ => {}
             },
@@ -4044,7 +4047,6 @@ impl NativeApp {
         if self.handle_table_wheel(area, m) {
             return;
         }
-        let previous_sort = self.table.sort();
         if let Some(event) = self.table.handle_mouse(area, m) {
             match event {
                 TableEvent::SelectCell { .. } => {
@@ -4060,7 +4062,10 @@ impl NativeApp {
                     self.open_context_menu(Rect::new(m.x, m.y, 1, 1), bounds);
                 }
                 TableEvent::SortChanged { col, ascending } => {
-                    self.apply_sort_event(col, ascending, previous_sort);
+                    self.apply_sort_event(col, ascending);
+                }
+                TableEvent::SortCleared { col } => {
+                    self.apply_sort_cleared(col);
                 }
                 TableEvent::ColumnResized { col, width } => {
                     self.last_action = format!("列 {} 宽度：{width}", col + 1);
@@ -4070,23 +4075,18 @@ impl NativeApp {
         }
     }
 
-    fn apply_sort_event(&mut self, col: usize, ascending: bool, previous: Option<SortState>) {
-        // canvat's header click cycles unsorted -> ascending -> descending and
-        // reports the new state. Treat descending -> ascending on the same
-        // column as the third click that restores the original row order.
-        let clear = previous.is_some_and(|sort| sort.col == col && !sort.ascending && ascending);
-        if clear {
-            self.table.set_sort(None);
-            self.rebuild_display();
-            self.last_action = format!("已取消第 {} 列排序（恢复原始顺序）", col + 1);
-        } else {
-            self.rebuild_display();
-            self.last_action = format!(
-                "按第 {} 列排序（{}）",
-                col + 1,
-                if ascending { "升序" } else { "降序" }
-            );
-        }
+    fn apply_sort_event(&mut self, col: usize, ascending: bool) {
+        self.rebuild_display();
+        self.last_action = format!(
+            "按第 {} 列排序（{}）",
+            col + 1,
+            if ascending { "升序" } else { "降序" }
+        );
+    }
+
+    fn apply_sort_cleared(&mut self, col: usize) {
+        self.rebuild_display();
+        self.last_action = format!("已取消第 {} 列排序（恢复原始顺序）", col + 1);
     }
 }
 
@@ -5043,12 +5043,15 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     // Overlay layers on top of everything.
     let bounds = Rect::new(0, 0, w, h);
     let layers: Vec<_> = app.layers.layers().to_vec();
+    let base = Backdrop::OpaqueLocal(Style::new().bg(palette().dialog_bg));
     for layer in &layers {
-        layer.policy.backdrop.apply(view, bounds);
-        // Each overlay window face is opaque: clear the cells, boundary rules
-        // and vector pieces behind its rectangle only, leaving the rest of the
-        // interface untouched.
-        view.cover(layer.rect, Style::new().bg(palette().dialog_bg));
+        layer
+            .policy
+            .backdrop
+            .apply_for_layer(view, bounds, layer.rect);
+        // Each overlay window face is opaque over its own rectangle only,
+        // leaving the rest of the interface untouched.
+        base.apply_for_layer(view, bounds, layer.rect);
         draw_layer(
             app,
             view,
@@ -5764,37 +5767,22 @@ mod tests {
         app.session.load_sample();
         app.page = Page::Signals;
         app.reload_table();
-        let original_first = app.display.first().copied();
+        let original = app.display.clone();
 
-        app.table.set_sort(Some(SortState {
-            col: 0,
-            ascending: true,
-        }));
-        app.rebuild_display();
+        // canvat 0.6.0 cycles header clicks: ascending -> descending -> none.
+        let asc = app.table.toggle_sort(0).expect("first click ascends");
+        assert!(asc.ascending);
+        app.apply_sort_event(0, asc.ascending);
         let asc_first = app.display.first().copied();
+        let desc = app.table.toggle_sort(0).expect("second click descends");
+        assert!(!desc.ascending);
+        app.apply_sort_event(0, desc.ascending);
+        assert_eq!(app.table.sort(), Some(desc));
+        assert_eq!(app.table.toggle_sort(0), None);
+        app.apply_sort_cleared(0);
 
-        let previous = app.table.sort();
-        app.table.set_sort(Some(SortState {
-            col: 0,
-            ascending: false,
-        }));
-        app.apply_sort_event(0, false, previous);
-        assert_eq!(
-            app.table.sort(),
-            Some(SortState {
-                col: 0,
-                ascending: false
-            })
-        );
-
-        let previous = app.table.sort();
-        app.table.set_sort(Some(SortState {
-            col: 0,
-            ascending: true,
-        }));
-        app.apply_sort_event(0, true, previous);
         assert_eq!(app.table.sort(), None);
-        assert_eq!(app.display.first().copied(), original_first);
+        assert_eq!(app.display, original);
         assert_ne!(app.display.first().copied(), asc_first);
         assert!(app.last_action.contains("已取消"));
     }
@@ -5954,6 +5942,8 @@ mod tests {
             y,
             x_frac: 0,
             y_frac: 0,
+            wheel_x: 0,
+            wheel_y: 0,
             kind,
             clicks,
             ctrl: false,
@@ -6041,6 +6031,8 @@ mod tests {
             y: 4,
             x_frac: 0,
             y_frac: 0,
+            wheel_x: 0,
+            wheel_y: 0,
             kind: MouseKind::Down(MouseButton::Left),
             clicks: 1,
             ctrl: false,
@@ -6281,6 +6273,8 @@ mod tests {
             y: layout.table.y + 2,
             x_frac: 0,
             y_frac: 0,
+            wheel_x: 0,
+            wheel_y: 0,
             kind,
             clicks: 0,
             ctrl: false,
@@ -6315,6 +6309,8 @@ mod tests {
             y,
             x_frac: 0,
             y_frac: 0,
+            wheel_x: 0,
+            wheel_y: 0,
             kind,
             clicks: 0,
             ctrl: false,

@@ -16,6 +16,13 @@ use std::time::Duration;
 
 const TITLE: &str = "Roxy ARXML — 通信矩阵工作台";
 
+fn window_state_path() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA")) {
+        return PathBuf::from(dir).join("roxy-arxml").join("window.state");
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roxy-arxml.window-state")
+}
+
 /// Run the native window on the main thread.
 pub fn run() -> Result<(), String> {
     #[cfg(windows)]
@@ -25,6 +32,7 @@ pub fn run() -> Result<(), String> {
         let config = canvat::WindowConfig::new(TITLE, 140, 40)
             .min_size(96, 28)
             .icon_path(icon)
+            .state_path(window_state_path())
             // Background work wakes the loop through RepaintHandle; avoid a
             // periodic tick repaint when the window is idle.
             .tick_rate(Duration::from_secs(3600));
