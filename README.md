@@ -20,51 +20,55 @@ AUTOSAR 有规定、实际很少使用且这两个工具都不支持的特性（
 - [目标、范围与进度](docs/PLAN.md)
 - [MATLAB / DaVinci / Vector 验收](docs/ACCEPTANCE.md)
 - [AUTOSAR 数据模型参考](AUTOSAR.md)
+- [canvat 原生 GUI 迁移](docs/MIGRATION.md)
 
-Rust 后端负责解析、生成、校验和写出；Preact + TypeScript 前端只负责页面、表格和交互。
-最终程序在本机暴露一个端口，浏览器直接访问；Vite 只参与开发与构建，不进入运行时。
+Rust 后端负责解析、生成、校验和写出。默认入口是 `canvat` 原生窗口（当前迁移进行中）；
+迁移期间旧 Preact + TypeScript 浏览器工作台仍通过 `--web` 保留。最终程序不再依赖浏览器
+端口；Vite 只参与旧前端的开发与构建，不进入原生运行时。
 
 ## 技术栈
 
 | 层 | 技术 | 职责 |
 |---|---|---|
-| 后端 | Rust + Axum + Tokio | 通信矩阵、规则、生成、校验、ARXML 读写、HTTP API |
-| 前端 | Preact + TypeScript | 组件、页面状态、表格和属性面板 |
-| 构建 | Vite | 前端开发服务器和生产构建，不参与业务运行时 |
-| 样式 | 手写 CSS | 无 UI 组件库，避免依赖膨胀 |
+| 核心与原生 GUI | Rust + canvat | 通信矩阵、规则、生成、校验、ARXML 读写、原生窗口页面 |
+| 旧浏览器工作台（迁移期） | Rust + Axum + Tokio | JSON API 与静态文件服务，仅 `--web` 使用 |
+| 旧前端（迁移期） | Preact + TypeScript + Vite | 旧页面、组件、表格和属性面板 |
 
 ## 构建与运行
 
-前端构建产物会嵌入 Rust 可执行文件，运行时不依赖 `web/dist` 目录：
-
 ```powershell
-cd web
-pnpm install
-pnpm build
-cd ..
 cargo build --release
 target\release\roxy-arxml.exe
 ```
 
-启动后终端会打印实际监听地址，并自动在默认浏览器中打开工作台；如果浏览器没有自动打开，
-访问终端里的 `http://127.0.0.1:2011/`。无图形环境或自动化运行时设置 `ROXY_NO_OPEN=1`
-可以只打印地址、不启动浏览器。
+默认打开 `canvat` 原生窗口：顶部菜单、左侧页面列表、中央虚拟化表格、右侧属性
+Inspector、底部报告/校验/导出标签。`工程 / 导入 / 导出 / 帮助` 菜单和 `Ctrl+K` 命令面板
+提供加载示例、导入/追加矩阵、打开/保存工程、生成、校验、导出 ARXML/DBC/FIBEX/CSV 等操作；
+支持 Windows 原生文件对话框、拖放、关闭确认、后台任务和动态标题。当前已迁移的页面和仍需
+在旧浏览器中完成的操作见 [docs/MIGRATION.md](docs/MIGRATION.md)。
 
-- 默认只监听本机回环地址；需要让同一局域网访问时，设置
-  `ROXY_ADDR=0.0.0.0:2011`。服务没有登录或鉴权，这个地址会把编辑 API 暴露给局域网，
-  只应在可信网络使用。前端与 API 同源提供，服务不再开启跨域访问。
+旧浏览器工作台在迁移期间保留：
+
+```powershell
+target\release\roxy-arxml.exe --web
+```
+
+此时终端会打印实际监听地址，并自动在默认浏览器中打开；未自动打开时访问
+`http://127.0.0.1:2011/`。设置 `ROXY_NO_OPEN=1` 只打印地址、不启动浏览器。默认只监听
+本机回环地址；需要让同一局域网访问时设置 `ROXY_ADDR=0.0.0.0:2011`。该服务没有登录或鉴权，
+会把编辑 API 暴露给局域网，只应在可信网络使用。旧浏览器资源仍由 `web/dist` 通过
+`rust-embed` 编入可执行文件；修改旧前端后需重新执行 `pnpm build` 和 `cargo build`。
 - 空工程从“导入矩阵”开始；“加载示例”载入内置示例矩阵。
 - 界面和帮助为简体中文；Help 页附 AUTOSAR 中英词汇对照表和译法来源。本文件描述界面操作时
   使用界面上的中文标签，AUTOSAR 元素名（`FLEXRAY-CLUSTER`、`PDU-TO-FRAME-MAPPING` 等）
-  和 ECU、PDU、ARXML 这类缩写保留英文；全局操作在顶栏的 `工程` / `导入` / `导出` 菜单里。- `pnpm build` 生成 `web/dist`，`cargo build` 通过 `rust-embed` 把它编入可执行文件。
-  改前端后需要重新执行 `pnpm build` 和 `cargo build`。
+  和 ECU、PDU、ARXML 这类缩写保留英文；全局操作在顶栏的 `工程` / `导入` / `导出` 菜单里。
 
-### 开发模式
+### 旧前端开发模式
 
-后端：
+旧浏览器工作台后端：
 
 ```powershell
-cargo run
+cargo run -- --web
 ```
 
 前端热更新：
@@ -75,7 +79,7 @@ pnpm dev
 ```
 
 Vite 在 <http://127.0.0.1:5173> 提供页面，并把 `/api` 代理到
-`http://127.0.0.1:2011`。开发时访问 Vite 的端口；生产运行时只访问 Axum 的端口。
+`http://127.0.0.1:2011`。开发时访问 Vite 的端口；旧工作台生产运行时访问 Axum 的端口。
 
 ### 命令行（CI 与回归）
 
@@ -1064,7 +1068,8 @@ pnpm run build
 ```
 
 后端测试覆盖 ARXML/DBC 读取、矩阵编辑、生成规则、校验、导出引用检查和 HTTP API；
-前端由 TypeScript 严格模式检查类型。
+原生 canvat 页面测试会在示例矩阵上逐页绘制到 `canvat::Buffer`；前端由 TypeScript
+严格模式检查类型。
 
 测试期使用 dev-dependency `autosar-data-specification` 按文件声明的 XSD 版本校验
 `samples/*.arxml`、生成的 interface ARXML 和 matrix ARXML：元素/属性是否在对应版本允许、

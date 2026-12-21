@@ -28,6 +28,7 @@ mod matrix_write;
 mod matrix_write_tests;
 mod mock;
 mod model;
+mod native;
 mod project;
 #[cfg(test)]
 mod schema_tests;
@@ -43,8 +44,7 @@ mod supplier_merge;
 
 use std::io::Write as _;
 
-#[tokio::main]
-async fn main() {
+fn main() {
     // Windows has no SIGPIPE; a closed pipe must not print a backtrace.
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -133,7 +133,24 @@ async fn main() {
         };
         std::process::exit(sample_export(std::path::Path::new(out)));
     }
-    if let Err(error) = server::run().await {
+    if args.iter().any(|arg| arg == "--web") {
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                eprintln!("Could not start the HTTP runtime: {error}");
+                std::process::exit(1);
+            }
+        };
+        if let Err(error) = runtime.block_on(server::run()) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Err(error) = native::run() {
         eprintln!("{error}");
         std::process::exit(1);
     }

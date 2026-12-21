@@ -7,6 +7,7 @@ edition = "2024"
 axum = { version = "0.8", features = ["json"] }
 base64 = "0.22"
 can-dbc = "10.0"
+canvat = { version = "0.2.0-alpha.7", default-features = false, features = ["window"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 encoding_rs = "0.8"
 roxmltree = "0.21"
