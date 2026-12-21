@@ -1381,19 +1381,7 @@ impl NativeApp {
             && let Some(cell) = data_row.cells.get(col)
             && let Some(anchor) = self.table.cell_rect(&table_layout, row, col)
         {
-            let mut text = cell.title.clone().unwrap_or_default();
-            if let Some(detail) = &cell.detail {
-                if text.is_empty() {
-                    text = detail.clone();
-                } else {
-                    text.push_str(" — ");
-                    text.push_str(detail);
-                }
-            }
-            if text.is_empty() && text_width(&cell.text) > anchor.w.saturating_sub(2) {
-                text = cell.text.clone();
-            }
-            if !text.is_empty() {
+            if let Some(text) = tables::cell_tooltip(cell, anchor.w) {
                 let target = ((row as u64) << 24) ^ ((col as u64) << 8) ^ 0x5441_424c_45;
                 self.tooltip.hover(target, anchor, text, ctx.ticks);
                 return;

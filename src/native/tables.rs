@@ -6,6 +6,7 @@
 use crate::model::{ByteOrder, Comm, GenStatus, IfModel, Key, Kind, PduKind, Project};
 use crate::native::pages::Page;
 use crate::snapshot::Snapshot;
+use canvat::text_width;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -630,8 +631,7 @@ fn frames(project: &Project) -> TableData {
                             )
                         })
                         .unwrap_or_else(|| "—".into()),
-                )
-                .title("PDU 到帧映射的起始位置与打包字节序"),
+                ),
                 sender_cell(&sender_ids, comm),
                 {
                     let text = if flexray {
@@ -653,19 +653,11 @@ fn frames(project: &Project) -> TableData {
                             if frame.can_fd { " · FD" } else { "" }
                         )
                     };
-                    Cell::new(text)
-                        .tone(if flexray || ethernet {
-                            Tone::Muted
-                        } else {
-                            Tone::Default
-                        })
-                        .title(if flexray {
-                            "FlexRay slot / base cycle+repetition / channel"
-                        } else if ethernet {
-                            "以太网帧没有 CAN ID"
-                        } else {
-                            "CAN ID"
-                        })
+                    Cell::new(text).tone(if flexray || ethernet {
+                        Tone::Muted
+                    } else {
+                        Tone::Default
+                    })
                 },
                 Cell::new(format!("{} B", frame.length)).right(),
                 {
@@ -804,7 +796,7 @@ fn signals(project: &Project) -> TableData {
                     {
                         let mut cell = Cell::new(signal.name.clone());
                         if let Some(system) = &system_signal {
-                            cell = cell.detail(system.clone()).title(system.clone());
+                            cell = cell.detail(system.clone());
                         }
                         cell
                     },
@@ -826,11 +818,6 @@ fn signals(project: &Project) -> TableData {
                     )),
                     Cell::new(format!(
                         "{} / {}",
-                        fmt_num(signal.factor),
-                        fmt_num(signal.offset)
-                    ))
-                    .title(format!(
-                        "系数 {} · 偏移 {}",
                         fmt_num(signal.factor),
                         fmt_num(signal.offset)
                     )),
@@ -1489,7 +1476,10 @@ fn help() -> TableData {
             "拖动调整页面栏 / 属性栏 / 报告栏大小；双击重置；Ctrl+0 重置全部",
         ),
         ("Ctrl+1 / 2 / 3", "折叠或展开页面栏 / 属性栏 / 报告栏"),
-        ("悬停表格单元格", "显示被截断的完整文本、详情或提示"),
+        (
+            "悬停表格单元格",
+            "仅当文本被截断或单元格含有未显示的详情时弹出 tooltip",
+        ),
         (
             "模态表单",
             "Tab/Shift+Tab 切换字段 · Enter 打开下拉/确认 · Ctrl+Enter 保存 · Esc 取消",
@@ -2136,6 +2126,61 @@ fn visualization(project: &Project) -> TableData {
     }
 }
 
+/// Tooltip text for a cell rendered in `width` columns, or `None` when the
+/// visible cell already shows all of its information.
+///
+/// A tooltip appears only in two cases:
+/// - the cell text is clipped by the column width, in which case the full
+///   text (plus any extra detail) is shown;
+/// - the cell carries hidden detail/title text that is not already visible in
+///   the cell, in which case only that extra information is shown.
+///
+/// Duplicate title/detail values and values identical to the visible cell text
+/// are ignored so a fully visible cell never gets a redundant tooltip.
+pub fn cell_tooltip(cell: &Cell, width: u16) -> Option<String> {
+    let displayed = format!(" {} ", cell.text);
+    let clipped = text_width(&displayed) > width;
+    let visible = cell.text.trim();
+    let mut extras: Vec<String> = Vec::new();
+    for value in [cell.title.as_deref(), cell.detail.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        let value = value.trim();
+        if value.is_empty() || value == visible {
+            continue;
+        }
+        // A title such as "name — source file" only needs to show the part
+        // that is not already visible in the cell.
+        let extra = [format!("{visible} — "), format!("{visible} · ")]
+            .into_iter()
+            .find_map(|prefix| value.strip_prefix(&prefix))
+            .map(str::trim)
+            .filter(|rest| !rest.is_empty())
+            .unwrap_or(value);
+        if !extras.iter().any(|existing| existing == extra) {
+            extras.push(extra.to_string());
+        }
+    }
+    if clipped {
+        if visible.is_empty() {
+            return (!extras.is_empty()).then(|| extras.join(" — "));
+        }
+        let mut text = visible.to_string();
+        for extra in extras {
+            if !text.contains(&extra) {
+                text.push_str(" — ");
+                text.push_str(&extra);
+            }
+        }
+        Some(text)
+    } else if extras.is_empty() {
+        None
+    } else {
+        Some(extras.join(" — "))
+    }
+}
+
 /// Best-effort display name for a cell in current page rows.
 pub fn cell_title(cell: &Cell) -> String {
     if let Some(detail) = &cell.detail {
@@ -2182,4 +2227,48 @@ pub fn snapshot_summary(snapshot: &Snapshot) -> String {
         "{} 信号 · {} PDU · {} 帧 · {} ECU · {errors} 错误 / {warnings} 警告",
         counts.signals, counts.pdus, counts.frames, counts.ecus
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_cells_do_not_get_redundant_tooltips() {
+        assert_eq!(cell_tooltip(&Cell::new("EngineSpeed"), 20), None);
+        let duplicate = Cell::new("EngineSpeed").title("EngineSpeed");
+        assert_eq!(cell_tooltip(&duplicate, 20), None);
+        let same_detail = Cell::new("EngineSpeed")
+            .detail("EngineSpeed")
+            .title("EngineSpeed");
+        assert_eq!(cell_tooltip(&same_detail, 20), None);
+    }
+
+    #[test]
+    fn clipped_cells_show_their_full_text() {
+        let cell = Cell::new("VeryLongSignalNameThatDoesNotFit");
+        assert_eq!(
+            cell_tooltip(&cell, 10).as_deref(),
+            Some("VeryLongSignalNameThatDoesNotFit")
+        );
+    }
+
+    #[test]
+    fn hidden_details_and_clipped_text_combine_without_duplicates() {
+        let hidden = Cell::new("EngineA 等 2 个").title("EngineA, EngineB");
+        assert_eq!(
+            cell_tooltip(&hidden, 30).as_deref(),
+            Some("EngineA, EngineB")
+        );
+        let project = Cell::new("Demo").title("Demo — samples/demo.arxml");
+        assert_eq!(
+            cell_tooltip(&project, 30).as_deref(),
+            Some("samples/demo.arxml")
+        );
+        let clipped = Cell::new("VeryLongSignalName").detail("EngineSpeed");
+        assert_eq!(
+            cell_tooltip(&clipped, 10).as_deref(),
+            Some("VeryLongSignalName — EngineSpeed")
+        );
+    }
 }
