@@ -212,6 +212,10 @@ struct DiffState {
     list: ListState,
 }
 
+fn bounds_of(ctx: &Context) -> Rect {
+    Rect::new(0, 0, ctx.width, ctx.height)
+}
+
 fn diff_key(kind: &str, name: &str) -> String {
     format!("{kind}\u{0}{name}")
 }
@@ -1361,6 +1365,12 @@ impl NativeApp {
             .open(bounds, OverlaySpec::modal((w, h)), Some(restore));
         self.confirm_layer = Some(layer);
         self.set_focus(Focus::ConfirmSave);
+    }
+
+    fn clear_tooltip(&mut self, ticks: u64, bounds: Rect) {
+        if self.tooltip.clear() {
+            self.tooltip.sync(ticks, bounds, &mut self.layers);
+        }
     }
 
     fn update_table_tooltip(&mut self, layout: &BaseLayout, m: MouseEvent, ctx: &Context) {
@@ -3949,6 +3959,19 @@ impl NativeApp {
                 self.handle_base_key(ev, ctx);
             }
             Event::Mouse(m) => {
+                // Tooltips are advisory: a press or wheel on another item must
+                // dismiss the tooltip and still reach the base widget. Closing
+                // it through the layer stack would consume the event and leave
+                // the click seemingly dead until a second click.
+                if matches!(
+                    m.kind,
+                    MouseKind::Down(_)
+                        | MouseKind::Drag(_)
+                        | MouseKind::ScrollUp
+                        | MouseKind::ScrollDown
+                ) {
+                    self.clear_tooltip(ctx.ticks, bounds_of(ctx));
+                }
                 if !self.layers.is_empty() {
                     match self.layers.route_mouse(m) {
                         OverlayRoute::Layer(id) => {
@@ -5534,6 +5557,23 @@ mod tests {
             let mut view = buffer.view();
             app.draw(&mut view);
         }
+        let click = MouseEvent {
+            x: 3,
+            y: 4,
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::Down(MouseButton::Left),
+            clicks: 1,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        // A tooltip on an overlay would otherwise consume the outside press;
+        // clearing it first lets the click reach the base table/list.
+        app.clear_tooltip(0, bounds);
+        assert!(!app.tooltip.is_visible());
+        assert!(app.layers.is_empty());
+        assert!(matches!(app.layers.route_mouse(click), OverlayRoute::Base));
     }
 
     #[test]
