@@ -4710,7 +4710,9 @@ fn dialog_style(button_style: &ControlStyle) -> DialogStyle {
 }
 
 fn modal_policy() -> OverlayPolicy {
-    OverlayPolicy::modal().backdrop(Backdrop::Opaque(Style::new().bg(BG_TOP)))
+    // Keep the surrounding interface unchanged; the modal window itself is
+    // made opaque by covering its own rectangle before drawing it.
+    OverlayPolicy::modal().backdrop(Backdrop::None)
 }
 
 fn section_title(view: &mut View<'_>, x: u16, y: u16, zh: &str, en: &str) {
@@ -4942,6 +4944,10 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     let layers: Vec<_> = app.layers.layers().to_vec();
     for layer in &layers {
         layer.policy.backdrop.apply(view, bounds);
+        // Each overlay window face is opaque: clear the cells, boundary rules
+        // and vector pieces behind its rectangle only, leaving the rest of the
+        // interface untouched.
+        view.cover(layer.rect, Style::new().bg(DIALOG_BG));
         draw_layer(
             app,
             view,
@@ -5934,7 +5940,7 @@ mod tests {
     }
 
     #[test]
-    fn modal_backdrop_occludes_base_table_scrollbars() {
+    fn modal_window_is_opaque_without_changing_outside_ui() {
         let mut app = NativeApp::new();
         app.session.load_sample();
         app.page = Page::Signals;
@@ -5949,9 +5955,13 @@ mod tests {
             !buffer.vectors().is_empty(),
             "signal table should draw vector scrollbars"
         );
+        let outside_x = layout.left.x + 1;
+        let outside_y = layout.left.y;
+        let outside = buffer.cell(outside_x, outside_y);
+        assert_eq!(outside.ch, '▌');
 
         let bounds = Rect::new(0, 0, DEFAULT_W, DEFAULT_H);
-        let dialog = ConfirmDialog::new("确认 / Confirm", "Test modal backdrop")
+        let dialog = ConfirmDialog::new("确认 / Confirm", "Opaque modal window")
             .buttons(["取消 Cancel", "确定 OK"])
             .max_width(40);
         let (w, h) = dialog.size(bounds);
@@ -5960,6 +5970,7 @@ mod tests {
             OverlaySpec::modal((w, h)).policy(modal_policy()),
             Some(Focus::Table),
         );
+        let rect = app.layers.get(layer).expect("modal layer").rect;
         app.dialog = Some(dialog);
         app.dialog_layer = Some(layer);
         let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
@@ -5967,13 +5978,17 @@ mod tests {
             let mut view = buffer.view();
             app.draw(&mut view);
         }
-        assert!(
-            buffer.vectors().is_empty(),
-            "opaque modal backdrop must clear base vector scrollbars"
-        );
-        let outside = buffer.cell(layout.left.x + 1, layout.left.y);
-        assert_eq!(outside.ch, ' ');
-        assert_eq!(outside.style.bg, BG_TOP);
+        // The window rectangle is opaque over base cells/rules/vectors.
+        let inside = buffer.cell(rect.x + 1, rect.y + 2);
+        assert_eq!(inside.ch, ' ');
+        assert_eq!(inside.style.bg, DIALOG_BG);
+        // Base vector scrollbars outside the window still exist; the rest of
+        // the interface outside the window keeps its original colors.
+        assert!(!buffer.vectors().is_empty());
+        let after = buffer.cell(outside_x, outside_y);
+        assert_eq!(after.ch, outside.ch);
+        assert_eq!(after.style.bg, outside.style.bg);
+        assert_eq!(after.style.fg, outside.style.fg);
     }
 
     #[test]
