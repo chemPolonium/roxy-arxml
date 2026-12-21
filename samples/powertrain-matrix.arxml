@@ -2,17 +2,23 @@
 <!-- A synthetic CAN powertrain matrix used to exercise merges with the comfort sample. -->
 <AUTOSAR xmlns="http://autosar.org/schema/r4.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://autosar.org/schema/r4.0 AUTOSAR_4-2-1.xsd">
   <AR-PACKAGES>
-    <AR-PACKAGE><SHORT-NAME>Cluster</SHORT-NAME><ELEMENTS>
+    <AR-PACKAGE><SHORT-NAME>Cluster</SHORT-NAME><AR-PACKAGES>
       <AR-PACKAGE><SHORT-NAME>PowertrainBus</SHORT-NAME><ELEMENTS>
         <CAN-CLUSTER><SHORT-NAME>PowertrainBus</SHORT-NAME><CAN-CLUSTER-VARIANTS><CAN-CLUSTER-CONDITIONAL>
           <BAUDRATE>500000</BAUDRATE>
+          <PHYSICAL-CHANNELS><CAN-PHYSICAL-CHANNEL>
+            <SHORT-NAME>PowertrainBusChannel</SHORT-NAME>
+            <FRAME-TRIGGERINGS>
+              <CAN-FRAME-TRIGGERING><SHORT-NAME>FT_Powertrain</SHORT-NAME>
+                <FRAME-REF DEST="CAN-FRAME">/PowertrainFrames/PowertrainFrame</FRAME-REF>
+                <CAN-ADDRESSING-MODE>STANDARD</CAN-ADDRESSING-MODE>
+                <IDENTIFIER>512</IDENTIFIER>
+              </CAN-FRAME-TRIGGERING>
+            </FRAME-TRIGGERINGS>
+          </CAN-PHYSICAL-CHANNEL></PHYSICAL-CHANNELS>
         </CAN-CLUSTER-CONDITIONAL></CAN-CLUSTER-VARIANTS></CAN-CLUSTER>
-        <CAN-FRAME-TRIGGERING><SHORT-NAME>FT_Powertrain</SHORT-NAME>
-          <FRAME-REF DEST="CAN-FRAME">/PowertrainFrames/PowertrainFrame</FRAME-REF>
-          <IDENTIFIER>512</IDENTIFIER>
-        </CAN-FRAME-TRIGGERING>
       </ELEMENTS></AR-PACKAGE>
-    </ELEMENTS></AR-PACKAGE>
+    </AR-PACKAGES></AR-PACKAGE>
 
     <AR-PACKAGE><SHORT-NAME>PowertrainFrames</SHORT-NAME><ELEMENTS>
       <CAN-FRAME><SHORT-NAME>PowertrainFrame</SHORT-NAME><FRAME-LENGTH>8</FRAME-LENGTH>

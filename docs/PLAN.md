@@ -171,6 +171,7 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
 | 结构化类型识别（G3 第一步） | 已完成 | 导入遇到 `APPLICATION-ARRAY/RECORD-DATA-TYPE` 或 `CATEGORY=ARRAY/STRUCTURE/UNION` 的实现类型时，用 `RXA-1162` 报告类型名和路径；生成用 `RXA-2217` 跳过该信号，不再按位宽伪造成标量；`structured_type` 随编辑后的工程保存和恢复；R2026b 夹具已确认数组/record 的目标形状（1.1.1） |
 | 应用图标 | 已完成 | 根目录 `roxy-arxml.ico` 由 `build.rs` + `embed-resource` 写入 Windows 可执行文件；同一图标作为 `favicon.ico` 随 `web/public` 构建，浏览器标签页与 exe 使用同一图形 |
 | 单位短名冲突与合并 | 已完成 | 导出按 CONSTR_2508 忽略大小写保证单位短名唯一（`RXA-3214`）；`校验` 面板提前报告 `RXA-2110`；单位编辑器提供“合并到另一个单位”，转移 Compu Method、Signal 和数据类型引用后删除源单位，SI 换算不同时拒绝合并 |
+| AUTOSAR schema 测试期校验 | 已完成 | 测试引入 `autosar-data-specification` dev-dependency，按文件声明的 XSD 版本校验 `samples/*.arxml` 与生成的 interface/matrix ARXML 的元素、属性、重数、枚举/模式和 `SHORT-NAME`；据此修正了合成矩阵中 `AR-PACKAGE` 与 `CAN-FRAME-TRIGGERING` 的层次 |
 
 下一步的起点仍是 7.1 的 **FlexRay controller 参数展开**；7.1 完成后按新定位转向 7.2 的
 **数组/record 透传（G3）** 和 **E2E/NM/PNC、SOME/IP SD 补齐（G5）**，再到 7.3 的工程化项。

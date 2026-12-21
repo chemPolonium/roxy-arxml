@@ -1066,6 +1066,11 @@ pnpm run build
 后端测试覆盖 ARXML/DBC 读取、矩阵编辑、生成规则、校验、导出引用检查和 HTTP API；
 前端由 TypeScript 严格模式检查类型。
 
+测试期使用 dev-dependency `autosar-data-specification` 按文件声明的 XSD 版本校验
+`samples/*.arxml`、生成的 interface ARXML 和 matrix ARXML：元素/属性是否在对应版本允许、
+重数与 choice 冲突、必填属性、枚举/正则/字符数据约束、`SHORT-NAME` 是否存在等。它只覆盖
+XSD 结构，不替代单位的 `CONSTR_2508` 检查、路径解析和业务语义校验。
+
 结构化接口夹具（数组/record）的 MATLAB 验收：
 
 ```powershell

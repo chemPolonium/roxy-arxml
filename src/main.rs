@@ -29,6 +29,8 @@ mod matrix_write_tests;
 mod mock;
 mod model;
 mod project;
+#[cfg(test)]
+mod schema_tests;
 mod scope;
 mod server;
 mod supplier_add;
