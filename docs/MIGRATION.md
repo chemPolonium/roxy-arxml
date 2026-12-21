@@ -5,12 +5,12 @@
 旧 Preact 前端、Axum 运行服务、`web/` 目录和 `rust-embed` 静态资源已从发布程序中移除。
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
-依赖固定为 crates.io 上的 `canvat = "0.3.1"`，只启用 `window` 特性：
-Direct2D / DirectWrite 原生窗口、矢量滚动条、覆盖层、菜单、虚拟表格、下拉/多选控件、
-可拖拽分栏、tooltip、确认对话框、覆盖矢量层/规则线的模态遮罩、tooltip 点击透传、
-resize 鼠标指针、文件对话框、窗口生命周期和后台重绘唤醒都来自该版本。
+依赖固定为 crates.io 上的 `canvat = "0.4.0"`，只启用 `window` 特性：
+Direct2D / DirectWrite 原生窗口、连续横向滚动的虚拟表格、矢量滚动条、覆盖层、菜单、
+下拉/多选控件、可拖拽分栏、tooltip、确认对话框、主题预设、覆盖矢量层/规则线的模态遮罩、
+tooltip 点击透传、resize 鼠标指针、文件对话框、窗口生命周期和后台重绘唤醒都来自该版本。
 `Cargo.lock` 记录 crates.io 版本与校验和；项目级 `.cargo/config.toml` 暂把本机全局配置
-里的 `mirror` 别名指到已同步 0.3.1 的 crates.io 镜像（rsproxy），待清华稀疏索引同步后
+里的 `mirror` 别名指到已同步 0.4.0 的 crates.io 镜像（rsproxy），待清华稀疏索引同步后
 可删除，不影响其他环境直连 crates.io。
 
 ## 已完成
@@ -30,6 +30,9 @@ resize 鼠标指针、文件对话框、窗口生命周期和后台重绘唤醒�
 - 模态表单把鼠标 Move/Up 事件转发给所有字段（含不可见字段的 outside 清理），垂直移动到
   另一行或标签列时前一字段的 hover/pressed 样式会正确清除。
 - 分栏分隔条和表头列宽拖拽在悬停/拖动时使用水平或垂直 resize 鼠标指针。
+- 0.4.0 的 `TableState` 横向滚动按连续字符格偏移工作：最大偏移严格等于
+  `可滚列总宽 - 可滚视口宽`，滚动条拖动、Shift+滚轮、键盘滚动与左右边缘列裁剪口径一致，
+  不会再整列跳屏或滚到只剩最后一列。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`
