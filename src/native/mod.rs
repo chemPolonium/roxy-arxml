@@ -9,6 +9,7 @@ mod form;
 mod pages;
 mod session;
 mod tables;
+mod theme;
 
 use std::path::PathBuf;
 use std::time::Duration;

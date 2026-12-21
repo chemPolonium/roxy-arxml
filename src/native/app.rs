@@ -30,36 +30,12 @@ use crate::native::form::{FormAction, FormModal};
 use crate::native::pages::{ALL_PAGES, Page};
 use crate::native::session::Session;
 use crate::native::tables::{self, RowTarget, TableData, TableRow, Tone};
+use crate::native::theme::{self, UiTheme, palette};
 use crate::supplier_diff::{SupplierDiff, SupplierDiffStatus};
 
 // ---------------------------------------------------------------------------
 // Palette
 // ---------------------------------------------------------------------------
-
-const BG_TOP: Color = Color::hex(0x0A0F18);
-const BG_BOTTOM: Color = Color::hex(0x121B2B);
-const HEADER_BG: Color = Color::hex(0x15324E);
-const HEADER_MUTED: Color = Color::hex(0xB9D6F2);
-const PANEL: Color = Color::hex(0x0D1624);
-const PANEL_ALT: Color = Color::hex(0x121E30);
-const TABLE_BG: Color = Color::hex(0x0B1524);
-const DIALOG_BG: Color = Color::hex(0x101C2E);
-const INPUT_BG: Color = Color::hex(0x09111D);
-const SELECT_BG: Color = Color::hex(0x1A3554);
-const ROW_SEL: Color = Color::hex(0x1D4468);
-const BTN_BG: Color = Color::hex(0x173A5C);
-const BTN_HOVER: Color = Color::hex(0x23557F);
-const FOOTER_BG: Color = Color::hex(0x070C14);
-const STATUS_BG: Color = Color::hex(0x05090F);
-const BORDER: Color = Color::hex(0x2C4664);
-const TEXT: Color = Color::hex(0xE8EEF7);
-const BRIGHT: Color = Color::hex(0xFFFFFF);
-const MUTED: Color = Color::hex(0x97ADC7);
-const DIM: Color = Color::hex(0x63778F);
-const AMBER: Color = Color::hex(0xFFC857);
-const CYAN: Color = Color::hex(0x5AD2FF);
-const GREEN: Color = Color::hex(0x4EDD96);
-const RED: Color = Color::hex(0xFF6B6B);
 
 const DEFAULT_W: u16 = 140;
 const DEFAULT_H: u16 = 40;
@@ -120,6 +96,7 @@ enum Command {
     Undo,
     Redo,
     Help,
+    Theme(UiTheme),
     Quit,
     Page(Page),
     Object(ObjectKey),
@@ -450,7 +427,7 @@ impl NativeApp {
             report_tabs: TabsState::new(["报告", "校验", "导出"]),
             focus: Focus::Table,
             layers: LayerStack::new(),
-            menu_bar: MenuBarState::new(["工程", "导入", "导出", "帮助"]),
+            menu_bar: MenuBarState::new(["工程", "导入", "导出", "视图", "帮助"]),
             menu_open: None,
             context_menu,
             context_layer: None,
@@ -735,6 +712,21 @@ impl NativeApp {
                 MenuItem::action("导出可追溯性 CSV…"),
                 MenuItem::action("打开导出预览页"),
             ],
+            3 => {
+                let theme = theme::active_theme();
+                vec![
+                    MenuItem::action(format!(
+                        "{}深色主题 Dark",
+                        if theme == UiTheme::Dark { "● " } else { "" }
+                    )),
+                    MenuItem::action(format!(
+                        "{}浅色主题 Light",
+                        if theme == UiTheme::Light { "● " } else { "" }
+                    )),
+                    MenuItem::separator(),
+                    MenuItem::action("切换主题 Toggle theme").hint("Ctrl+T"),
+                ]
+            }
             _ => vec![
                 MenuItem::action("快捷键与帮助"),
                 MenuItem::action("关于 Roxy ARXML"),
@@ -2966,6 +2958,16 @@ impl NativeApp {
         self.last_action.starts_with("校验完成")
     }
 
+    fn apply_theme(&mut self, theme: UiTheme) {
+        theme::set_theme(theme);
+        self.last_action = format!("主题：{}", theme.label());
+    }
+
+    fn toggle_theme(&mut self) {
+        let theme = theme::toggle_theme();
+        self.last_action = format!("主题：{}", theme.label());
+    }
+
     fn run_menu_action(&mut self, menu_idx: usize, item_idx: usize, ctx: &mut Context) {
         let bounds = Rect::new(0, 0, ctx.width, ctx.height);
         match (menu_idx, item_idx) {
@@ -3006,8 +3008,11 @@ impl NativeApp {
             (2, 11) => self.open_form(ctx, FormPurpose::ExportEcus),
             (2, 12) => self.action_export_traceability(ctx),
             (2, 13) => self.action_page(Page::Export, ctx),
-            (3, 0) => self.action_page(Page::Help, ctx),
-            (3, 1) => {
+            (3, 0) => self.apply_theme(UiTheme::Dark),
+            (3, 1) => self.apply_theme(UiTheme::Light),
+            (3, 3) => self.toggle_theme(),
+            (4, 0) => self.action_page(Page::Help, ctx),
+            (4, 1) => {
                 self.last_action =
                     "Roxy ARXML — AUTOSAR 通信矩阵与接口生成工作台 · canvat 原生窗口".into();
             }
@@ -3279,6 +3284,7 @@ impl NativeApp {
             Command::Undo => self.action_undo(ctx),
             Command::Redo => self.action_redo(ctx),
             Command::Help => self.action_page(Page::Help, ctx),
+            Command::Theme(theme) => self.apply_theme(theme),
             Command::Quit => self.request_quit(ctx),
             Command::Page(page) => self.action_page(page, ctx),
             Command::Object(key) => self.reveal_key(key, ctx),
@@ -3698,6 +3704,10 @@ impl NativeApp {
                 } else {
                     self.last_action = "先在表格中选中一个对象".into();
                 }
+                return;
+            }
+            if ev.is_ctrl('t') {
+                self.toggle_theme();
                 return;
             }
         }
@@ -4331,6 +4341,8 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         Command::Undo,
         Command::Redo,
         Command::Help,
+        Command::Theme(UiTheme::Dark),
+        Command::Theme(UiTheme::Light),
         Command::Quit,
     ];
     let mut items = vec![
@@ -4362,6 +4374,8 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         CommandItem::new("撤销 / Undo").group("编辑"),
         CommandItem::new("重做 / Redo").group("编辑"),
         CommandItem::new("快捷键与帮助 / Help").group("帮助"),
+        CommandItem::new("深色主题 / Dark theme").group("视图"),
+        CommandItem::new("浅色主题 / Light theme").group("视图"),
         CommandItem::new("退出 / Quit").group("应用"),
     ];
     for page in ALL_PAGES {
@@ -4626,86 +4640,147 @@ fn focus_name(focus: Focus) -> &'static str {
 // ---------------------------------------------------------------------------
 
 fn base_styles() -> (ControlStyle, ControlStyle, PopupStyle) {
-    let button = ControlStyle::new(Style::new().fg(BRIGHT).bg(BTN_BG).bold())
-        .hover(Style::new().fg(BRIGHT).bg(BTN_HOVER).bold())
-        .active(Style::new().fg(HEADER_BG).bg(CYAN).bold())
-        .focused(Style::new().fg(HEADER_BG).bg(CYAN).bold().underline())
-        .disabled(Style::new().fg(DIM).bg(PANEL).dim());
-    let field = ControlStyle::new(Style::new().fg(TEXT).bg(INPUT_BG).bold())
-        .hover(Style::new().fg(BRIGHT).bg(SELECT_BG).bold())
-        .active(Style::new().fg(HEADER_BG).bg(AMBER).bold())
-        .focused(Style::new().fg(BRIGHT).bg(SELECT_BG).bold().underline())
-        .disabled(Style::new().fg(DIM).bg(PANEL).dim());
+    let button = ControlStyle::new(
+        Style::new()
+            .fg(palette().bright)
+            .bg(palette().btn_bg)
+            .bold(),
+    )
+    .hover(
+        Style::new()
+            .fg(palette().bright)
+            .bg(palette().btn_hover)
+            .bold(),
+    )
+    .active(Style::new().fg(palette().ink).bg(palette().cyan_bg).bold())
+    .focused(
+        Style::new()
+            .fg(palette().ink)
+            .bg(palette().cyan_bg)
+            .bold()
+            .underline(),
+    )
+    .disabled(Style::new().fg(palette().dim).bg(palette().panel).dim());
+    let field = ControlStyle::new(
+        Style::new()
+            .fg(palette().text)
+            .bg(palette().input_bg)
+            .bold(),
+    )
+    .hover(
+        Style::new()
+            .fg(palette().bright)
+            .bg(palette().select_bg)
+            .bold(),
+    )
+    .active(Style::new().fg(palette().ink).bg(palette().amber_bg).bold())
+    .focused(
+        Style::new()
+            .fg(palette().bright)
+            .bg(palette().select_bg)
+            .bold()
+            .underline(),
+    )
+    .disabled(Style::new().fg(palette().dim).bg(palette().panel).dim());
     let popup = PopupStyle {
-        background: Style::new().bg(DIALOG_BG).fg(TEXT),
-        border: Line::medium(CYAN),
-        text: Style::new().fg(TEXT),
-        hover: Style::new().fg(BRIGHT).bg(BTN_HOVER).bold(),
-        selected: Style::new().fg(HEADER_BG).bg(CYAN).bold(),
-        disabled: Style::new().fg(DIM).dim(),
-        muted: Style::new().fg(MUTED).dim(),
-        danger: Style::new().fg(RED).bold(),
+        background: Style::new().bg(palette().dialog_bg).fg(palette().text),
+        border: Line::medium(palette().cyan),
+        text: Style::new().fg(palette().text),
+        hover: Style::new()
+            .fg(palette().bright)
+            .bg(palette().btn_hover)
+            .bold(),
+        selected: Style::new().fg(palette().ink).bg(palette().cyan_bg).bold(),
+        disabled: Style::new().fg(palette().dim).dim(),
+        muted: Style::new().fg(palette().muted).dim(),
+        danger: Style::new().fg(palette().red).bold(),
     };
     (button, field, popup)
 }
 
 fn menu_bar_style() -> ControlStyle {
-    ControlStyle::new(Style::new().fg(BRIGHT).bg(HEADER_BG).bold())
-        .hover(Style::new().fg(BRIGHT).bg(BTN_HOVER).bold())
-        .active(Style::new().fg(HEADER_BG).bg(AMBER).bold())
-        .focused(Style::new().fg(BRIGHT).bg(BTN_HOVER).bold().underline())
+    ControlStyle::new(
+        Style::new()
+            .fg(palette().bright)
+            .bg(palette().header_bg)
+            .bold(),
+    )
+    .hover(
+        Style::new()
+            .fg(palette().bright)
+            .bg(palette().btn_hover)
+            .bold(),
+    )
+    .active(Style::new().fg(palette().ink).bg(palette().amber_bg).bold())
+    .focused(
+        Style::new()
+            .fg(palette().bright)
+            .bg(palette().btn_hover)
+            .bold()
+            .underline(),
+    )
 }
 
 fn table_style() -> TableStyle {
     TableStyle {
-        header_style: Style::new().fg(BRIGHT).bg(HEADER_BG).bold(),
-        header_sort_style: Style::new().fg(HEADER_BG).bg(AMBER).bold(),
-        selected_row_style: Style::new().fg(BRIGHT).bg(ROW_SEL),
-        selected_cell_style: Style::new().fg(AMBER).bg(ROW_SEL).bold().underline(),
-        scrollbar_track_style: Style::new().fg(DIM).bg(TABLE_BG),
-        scrollbar_thumb_style: Style::new().fg(CYAN).bg(TABLE_BG).bold(),
+        header_style: Style::new()
+            .fg(palette().bright)
+            .bg(palette().header_bg)
+            .bold(),
+        header_sort_style: Style::new().fg(palette().ink).bg(palette().amber_bg).bold(),
+        selected_row_style: Style::new().fg(palette().bright).bg(palette().row_sel),
+        selected_cell_style: Style::new()
+            .fg(palette().amber)
+            .bg(palette().row_sel)
+            .bold()
+            .underline(),
+        scrollbar_track_style: Style::new().fg(palette().dim).bg(palette().table_bg),
+        scrollbar_thumb_style: Style::new()
+            .fg(palette().cyan)
+            .bg(palette().table_bg)
+            .bold(),
     }
 }
 
 fn tone_color(tone: Tone) -> Color {
     match tone {
-        Tone::Default => TEXT,
-        Tone::Muted => MUTED,
-        Tone::Accent => CYAN,
-        Tone::Success => GREEN,
-        Tone::Warning => AMBER,
-        Tone::Danger => RED,
+        Tone::Default => palette().text,
+        Tone::Muted => palette().muted,
+        Tone::Accent => palette().cyan,
+        Tone::Success => palette().green,
+        Tone::Warning => palette().amber,
+        Tone::Danger => palette().red,
     }
 }
 
 fn split_style() -> SplitStyle {
     SplitStyle {
-        normal: st(DIM),
-        hovered: st(CYAN).bold(),
-        dragging: st(AMBER).bold(),
+        normal: st(palette().dim),
+        hovered: st(palette().cyan).bold(),
+        dragging: st(palette().amber).bold(),
     }
 }
 
 fn tooltip_style() -> TooltipStyle {
     TooltipStyle {
-        background: Style::new().fg(TEXT).bg(DIALOG_BG),
-        text: st(TEXT),
-        border: Line::medium(AMBER),
+        background: Style::new().fg(palette().text).bg(palette().dialog_bg),
+        text: st(palette().text),
+        border: Line::medium(palette().amber),
     }
 }
 
 fn dialog_style(button_style: &ControlStyle) -> DialogStyle {
     DialogStyle {
-        background: Style::new().bg(DIALOG_BG),
-        border: Line::medium(AMBER),
-        title: st(AMBER).bold(),
-        message: st(TEXT),
+        background: Style::new().bg(palette().dialog_bg),
+        border: Line::medium(palette().amber),
+        title: st(palette().amber).bold(),
+        message: st(palette().text),
         buttons: *button_style,
-        danger: ControlStyle::new(st(BRIGHT).bg(Color::hex(0x7A2830)).bold())
-            .hover(st(BRIGHT).bg(Color::hex(0xA33A45)).bold())
-            .active(st(BRIGHT).bg(RED).bold())
-            .focused(st(BRIGHT).bg(RED).bold().underline())
-            .disabled(st(DIM).bg(PANEL).dim()),
+        danger: ControlStyle::new(st(palette().on_danger).bg(palette().danger_bg).bold())
+            .hover(st(palette().on_danger).bg(palette().danger_hover).bold())
+            .active(st(palette().on_danger).bg(palette().red).bold())
+            .focused(st(palette().on_danger).bg(palette().red).bold().underline())
+            .disabled(st(palette().dim).bg(palette().panel).dim()),
     }
 }
 
@@ -4720,10 +4795,10 @@ fn section_title(view: &mut View<'_>, x: u16, y: u16, zh: &str, en: &str) {
         x,
         y,
         &[
-            ("▌ ", st(CYAN).bold()),
-            (zh, st(AMBER).bold()),
-            (" / ", st(DIM)),
-            (en, st(DIM)),
+            ("▌ ", st(palette().cyan).bold()),
+            (zh, st(palette().amber).bold()),
+            (" / ", st(palette().dim)),
+            (en, st(palette().dim)),
         ],
     );
 }
@@ -4731,9 +4806,9 @@ fn section_title(view: &mut View<'_>, x: u16, y: u16, zh: &str, en: &str) {
 fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     let w = view.width();
     let h = view.height();
-    view.fill_gradient_v(view.rect(), BG_TOP, BG_BOTTOM);
+    view.fill_gradient_v(view.rect(), palette().bg_top, palette().bg_bottom);
     if w < MIN_W || h < MIN_H {
-        view.fill_bg(view.rect(), BG_TOP);
+        view.fill_bg(view.rect(), palette().bg_top);
         if w >= 24 && h >= 3 {
             view.print_aligned(
                 0,
@@ -4741,7 +4816,7 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
                 w,
                 "窗口过小 / Window too small",
                 Align::Center,
-                st(AMBER).bold(),
+                st(palette().amber).bold(),
             );
             if w >= 48 {
                 view.print_aligned(
@@ -4750,7 +4825,7 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
                     w,
                     &format!("至少 {MIN_W}×{MIN_H} 格 / Need at least {MIN_W}×{MIN_H} cells"),
                     Align::Center,
-                    st(MUTED),
+                    st(palette().muted),
                 );
             }
         }
@@ -4762,34 +4837,37 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     let table_style = table_style();
 
     // Menu bar and brand.
-    view.fill_char(layout.menu, ' ', Style::new().bg(HEADER_BG));
+    view.fill_char(layout.menu, ' ', Style::new().bg(palette().header_bg));
     let menu_style = menu_bar_style();
     app.menu_bar.render(view, layout.menu, &menu_style);
     let brand = " Roxy ARXML · 通信矩阵工作台";
     let bw = text_width(brand);
     if w > bw + 46 {
-        view.print(w - bw - 1, 0, brand, st(HEADER_MUTED).bold());
+        view.print(w - bw - 1, 0, brand, st(palette().header_muted).bold());
     }
 
     // Toolbar.
-    view.fill_char(layout.toolbar, ' ', Style::new().bg(PANEL_ALT));
-    view.print(1, 1, "筛选", st(MUTED));
+    view.fill_char(layout.toolbar, ' ', Style::new().bg(palette().panel_alt));
+    view.print(1, 1, "筛选", st(palette().muted));
     let cursor_style = if app.focus == Focus::Filter {
-        Style::new().fg(INPUT_BG).bg(CYAN).bold()
+        Style::new().fg(palette().ink).bg(palette().cyan_bg).bold()
     } else {
-        Style::new().fg(BG_TOP).bg(MUTED).bold()
+        Style::new().fg(palette().bg_top).bg(palette().muted).bold()
     };
     let filter_opts = TextInputOptions::default()
         .styles(
-            st(TEXT).bold(),
-            Style::new().fg(BRIGHT).bg(SELECT_BG).bold(),
-            st(DIM),
+            st(palette().text).bold(),
+            Style::new()
+                .fg(palette().bright)
+                .bg(palette().select_bg)
+                .bold(),
+            st(palette().dim),
             cursor_style,
         )
         .placeholder("按名称 / 类型 / 属性过滤…")
         .cursor_shape(CursorShape::Block)
         .blink_half_period(5)
-        .background(Style::new().bg(INPUT_BG));
+        .background(Style::new().bg(palette().input_bg));
     app.filter_input
         .render(view, layout.filter, app.ticks, &filter_opts);
     let schema_text = format!("Schema {}", app.session.snapshot().schema.label());
@@ -4800,15 +4878,21 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
             1,
             layout.progress.x - schema_x - 1,
             &schema_text,
-            st(DIM),
+            st(palette().dim),
         );
     }
     if app.task_running {
         let opts = ProgressOptions::default()
             .styles(
-                Style::new().fg(CYAN).bg(INPUT_BG).bold(),
-                Style::new().fg(BORDER).bg(INPUT_BG),
-                Style::new().fg(BRIGHT).bg(INPUT_BG).bold(),
+                Style::new()
+                    .fg(palette().cyan)
+                    .bg(palette().input_bg)
+                    .bold(),
+                Style::new().fg(palette().border).bg(palette().input_bg),
+                Style::new()
+                    .fg(palette().bright)
+                    .bg(palette().input_bg)
+                    .bold(),
             )
             .chars('█', '░');
         app.task_progress.render(view, layout.progress, &opts);
@@ -4819,8 +4903,8 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
         if panel.is_empty() {
             continue;
         }
-        view.fill_bg(panel, PANEL);
-        view.outline(panel, Line::thin(BORDER));
+        view.fill_bg(panel, palette().panel);
+        view.outline(panel, Line::thin(palette().border));
     }
     let split_style = split_style();
     app.splits
@@ -4847,9 +4931,9 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
                 let row = (idx - pages.offset()) as u16;
                 let selected = idx == pages.selected();
                 let style = if selected {
-                    Style::new().fg(HEADER_BG).bg(CYAN).bold()
+                    Style::new().fg(palette().ink).bg(palette().cyan_bg).bold()
                 } else {
-                    st(MUTED)
+                    st(palette().muted)
                 };
                 let label = ALL_PAGES[idx].title();
                 let badge = badges[idx]
@@ -4880,7 +4964,7 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     }
 
     // Footer help and status line.
-    view.fill_char(layout.footer, ' ', Style::new().bg(FOOTER_BG));
+    view.fill_char(layout.footer, ' ', Style::new().bg(palette().footer_bg));
     let scope_text = match (app.scope.network, app.scope.ecu) {
         (Some(network), Some(ecu)) => format!(" [范围 网络#{network} · ECU#{ecu}]"),
         (Some(network), None) => format!(" [范围 网络#{network}]"),
@@ -4892,15 +4976,15 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
         1,
         layout.footer.y,
         &[
-            (action.as_str(), st(AMBER).bold()),
+            (action.as_str(), st(palette().amber).bold()),
             (
                 "  Tab 焦点  Enter 打开  Insert 新建  Del 删除  F2 重命名  Ctrl+K 命令  Ctrl+G 生成  Ctrl+R 校验",
-                st(MUTED),
+                st(palette().muted),
             ),
-            (scope_text.as_str(), st(CYAN)),
+            (scope_text.as_str(), st(palette().cyan)),
         ],
     );
-    view.fill_char(layout.status, ' ', Style::new().bg(STATUS_BG));
+    view.fill_char(layout.status, ' ', Style::new().bg(palette().status_bg));
     let busy = if app.task_running {
         "● 运行中"
     } else {
@@ -4910,11 +4994,18 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
         1,
         layout.status.y,
         &[
-            ("● ", st(if app.task_running { AMBER } else { GREEN })),
-            (busy, st(TEXT).bold()),
-            ("  焦点 ", st(DIM)),
-            (focus_name(app.focus), st(CYAN).bold()),
-            ("  ", st(DIM)),
+            (
+                "● ",
+                st(if app.task_running {
+                    palette().amber
+                } else {
+                    palette().green
+                }),
+            ),
+            (busy, st(palette().text).bold()),
+            ("  焦点 ", st(palette().dim)),
+            (focus_name(app.focus), st(palette().cyan).bold()),
+            ("  ", st(palette().dim)),
             (
                 if app.session.snapshot().dirty {
                     "已修改 DIRTY"
@@ -4922,9 +5013,9 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
                     "已保存 SAVED"
                 },
                 if app.session.snapshot().dirty {
-                    st(AMBER).bold()
+                    st(palette().amber).bold()
                 } else {
-                    st(GREEN)
+                    st(palette().green)
                 },
             ),
         ],
@@ -4936,7 +5027,7 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     );
     let rw = text_width(&right);
     if w > rw + 46 {
-        view.print(w - rw - 1, layout.status.y, &right, st(DIM));
+        view.print(w - rw - 1, layout.status.y, &right, st(palette().dim));
     }
 
     // Overlay layers on top of everything.
@@ -4947,7 +5038,7 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
         // Each overlay window face is opaque: clear the cells, boundary rules
         // and vector pieces behind its rectangle only, leaving the rest of the
         // interface untouched.
-        view.cover(layer.rect, Style::new().bg(DIALOG_BG));
+        view.cover(layer.rect, Style::new().bg(palette().dialog_bg));
         draw_layer(
             app,
             view,
@@ -4961,16 +5052,16 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
 }
 
 fn draw_table(app: &mut NativeApp, view: &mut View<'_>, rect: Rect, style: &TableStyle) {
-    view.fill_bg(rect, TABLE_BG);
+    view.fill_bg(rect, palette().table_bg);
     let layout = app.table.layout(rect);
     for row in app.table.visible_rows() {
         if let Some(rr) = app.table.row_rect(&layout, row) {
             let bg = if app.table.is_row_selected(row) {
-                ROW_SEL
+                palette().row_sel
             } else if row % 2 == 1 {
-                PANEL
+                palette().panel
             } else {
-                TABLE_BG
+                palette().table_bg
             };
             view.fill_bg(rr, bg);
         }
@@ -5004,7 +5095,7 @@ fn draw_table(app: &mut NativeApp, view: &mut View<'_>, rect: Rect, style: &Tabl
     }
     app.table.render_header(view, &layout, style);
     app.table.render_scrollbars(view, &layout, style);
-    view.outline(rect, Line::thin(BORDER));
+    view.outline(rect, Line::thin(palette().border));
 }
 
 fn value_text(value: &crate::model::Value) -> String {
@@ -5150,7 +5241,7 @@ fn inspector_scroll_lane(rect: Rect) -> Rect {
 
 fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
     app.inspector_links.clear();
-    view.fill_bg(rect, PANEL);
+    view.fill_bg(rect, palette().panel);
     section_title(view, rect.x + 1, rect.y, "属性", "INSPECTOR");
     let Some(key) = app.selected_key() else {
         app.inspector_scroll.set_len(0);
@@ -5161,7 +5252,7 @@ fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
             rect.y + 3,
             rect.w.saturating_sub(4),
             "未选择对象 / No selection",
-            st(MUTED),
+            st(palette().muted),
         );
         return;
     };
@@ -5177,7 +5268,7 @@ fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
         rect.y + 3,
         rect.w.saturating_sub(4),
         &format!("{} · {name}", kind_label(key.kind)),
-        st(BRIGHT).bold(),
+        st(palette().bright).bold(),
     );
     if app.inspector_scroll_key != Some(key) {
         app.inspector_scroll_key = Some(key);
@@ -5210,15 +5301,15 @@ fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
             }
             let max_w = body_right.saturating_sub(x);
             let style = match span.style {
-                InspStyle::Group => st(AMBER).bold(),
-                InspStyle::Prefix => st(MUTED),
-                InspStyle::Value => st(TEXT),
-                InspStyle::Separator => st(DIM),
+                InspStyle::Group => st(palette().amber).bold(),
+                InspStyle::Prefix => st(palette().muted),
+                InspStyle::Value => st(palette().text),
+                InspStyle::Separator => st(palette().dim),
                 InspStyle::Link => {
                     if hovered == span.target {
-                        st(BRIGHT).underline()
+                        st(palette().bright).underline()
                     } else {
-                        st(CYAN).underline()
+                        st(palette().cyan).underline()
                     }
                 }
             };
@@ -5237,9 +5328,9 @@ fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
     if lines.len() > viewport_h as usize && viewport_h > 0 {
         let lane = inspector_scroll_lane(rect);
         app.inspector_scroll
-            .draw_scrollbar(view, lane, st(DIM), st(CYAN));
+            .draw_scrollbar(view, lane, st(palette().dim), st(palette().cyan));
     }
-    view.outline(rect, Line::thin(BORDER));
+    view.outline(rect, Line::thin(palette().border));
 }
 
 fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
@@ -5258,15 +5349,20 @@ fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
     match app.report_tabs.selected() {
         0 => {
             if let Some(generation) = &project.generation {
-                line(view, &mut y, &generation.headline(), st(GREEN).bold());
+                line(
+                    view,
+                    &mut y,
+                    &generation.headline(),
+                    st(palette().green).bold(),
+                );
                 for report_line in &generation.lines {
                     if y >= bottom {
                         break;
                     }
                     let style = match report_line.severity() {
-                        crate::model::Severity::Error => st(RED),
-                        crate::model::Severity::Warning => st(AMBER),
-                        crate::model::Severity::Info => st(MUTED),
+                        crate::model::Severity::Error => st(palette().red),
+                        crate::model::Severity::Warning => st(palette().amber),
+                        crate::model::Severity::Info => st(palette().muted),
                     };
                     let text = format!(
                         "{} {} · {} — {}",
@@ -5282,14 +5378,14 @@ fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
                     view,
                     &mut y,
                     "尚无生成报告；按 Ctrl+G 生成接口。",
-                    st(MUTED),
+                    st(palette().muted),
                 );
             }
             for log in project.logs.iter().rev().take(3) {
                 if y >= bottom {
                     break;
                 }
-                line(view, &mut y, &log.text, st(DIM));
+                line(view, &mut y, &log.text, st(palette().dim));
             }
         }
         1 => {
@@ -5300,11 +5396,11 @@ fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
                 &mut y,
                 &format!("校验：{errors} 个错误 · {warnings} 个警告 · 来自矩阵、生成与导出"),
                 if errors > 0 {
-                    st(RED).bold()
+                    st(palette().red).bold()
                 } else if warnings > 0 {
-                    st(AMBER).bold()
+                    st(palette().amber).bold()
                 } else {
-                    st(GREEN).bold()
+                    st(palette().green).bold()
                 },
             );
             for diagnostic in diagnostics {
@@ -5312,9 +5408,9 @@ fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
                     break;
                 }
                 let style = match diagnostic.severity {
-                    crate::model::Severity::Error => st(RED),
-                    crate::model::Severity::Warning => st(AMBER),
-                    crate::model::Severity::Info => st(MUTED),
+                    crate::model::Severity::Error => st(palette().red),
+                    crate::model::Severity::Warning => st(palette().amber),
+                    crate::model::Severity::Info => st(palette().muted),
                 };
                 let mut text = format!(
                     "{} {} · {}",
@@ -5331,7 +5427,7 @@ fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
         }
         _ => {
             if let Some(report) = &project.export_report {
-                line(view, &mut y, &report.headline(), st(TEXT).bold());
+                line(view, &mut y, &report.headline(), st(palette().text).bold());
                 for report_line in report.lines.iter().take(3) {
                     let text = format!(
                         "{} {} · {} — {}",
@@ -5340,22 +5436,22 @@ fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
                         report_line.subject,
                         report_line.reason
                     );
-                    line(view, &mut y, &text, st(MUTED));
+                    line(view, &mut y, &text, st(palette().muted));
                 }
             } else {
-                line(view, &mut y, "尚未导出接口 ARXML。", st(MUTED));
+                line(view, &mut y, "尚未导出接口 ARXML。", st(palette().muted));
             }
             if let Some(report) = &project.matrix_report {
-                line(view, &mut y, &report.headline(), st(TEXT).bold());
+                line(view, &mut y, &report.headline(), st(palette().text).bold());
             } else {
-                line(view, &mut y, "尚未导出矩阵 ARXML。", st(DIM));
+                line(view, &mut y, "尚未导出矩阵 ARXML。", st(palette().dim));
             }
             if y < bottom {
                 line(
                     view,
                     &mut y,
                     "顶部 导出 菜单使用 Windows 原生保存对话框；取消不会留下状态。",
-                    st(DIM),
+                    st(palette().dim),
                 );
             }
         }
@@ -5377,8 +5473,8 @@ fn draw_diff_modal(
     rect: Rect,
     _button_style: &ControlStyle,
 ) {
-    view.fill_char(rect, ' ', Style::new().bg(DIALOG_BG));
-    view.outline(rect, Line::medium(AMBER));
+    view.fill_char(rect, ' ', Style::new().bg(palette().dialog_bg));
+    view.outline(rect, Line::medium(palette().amber));
     let Some(diff) = app.diff.as_mut() else {
         return;
     };
@@ -5387,7 +5483,7 @@ fn draw_diff_modal(
         rect.y + 1,
         rect.w.saturating_sub(4),
         "供应商文件比较 / Supplier Diff",
-        st(AMBER).bold(),
+        st(palette().amber).bold(),
     );
     let summary = format!(
         "{} 新增 · {} 已更改 · {} 冲突 · {} 缺失 · {} 未更改",
@@ -5402,14 +5498,14 @@ fn draw_diff_modal(
         rect.y + 2,
         rect.w.saturating_sub(4),
         &format!("{} — {summary}", diff.report.file),
-        st(TEXT),
+        st(palette().text),
     );
     view.print_clipped(
         rect.x + 2,
         rect.y + 3,
         rect.w.saturating_sub(4),
         "Space 选择/取消 · A 全选可应用项 · Enter 应用所选 · N 添加所有新对象 · C 导出 CSV · Esc 关闭",
-        st(MUTED),
+        st(palette().muted),
     );
     let list = diff_list_rect(rect);
     view.print_clipped(
@@ -5417,7 +5513,7 @@ fn draw_diff_modal(
         rect.y + 5,
         rect.w.saturating_sub(4),
         "   状态      种类           名称                       变更",
-        st(DIM).bold(),
+        st(palette().dim).bold(),
     );
     diff.list.set_viewport(list.h);
     let offset = diff.list.offset();
@@ -5438,11 +5534,11 @@ fn draw_diff_modal(
             SupplierDiffStatus::Added | SupplierDiffStatus::Changed
         );
         let row_bg = if index == selected_row {
-            ROW_SEL
+            palette().row_sel
         } else if index % 2 == 1 {
-            PANEL_ALT
+            palette().panel_alt
         } else {
-            DIALOG_BG
+            palette().dialog_bg
         };
         view.fill_char(
             Rect::new(list.x, y, list.w, 1),
@@ -5455,21 +5551,26 @@ fn draw_diff_modal(
             "   "
         };
         let status = match row.status {
-            SupplierDiffStatus::Added => ("新增", GREEN),
-            SupplierDiffStatus::Changed => ("已更改", AMBER),
-            SupplierDiffStatus::Conflict => ("冲突", RED),
-            SupplierDiffStatus::Missing => ("缺失", RED),
+            SupplierDiffStatus::Added => ("新增", palette().green),
+            SupplierDiffStatus::Changed => ("已更改", palette().amber),
+            SupplierDiffStatus::Conflict => ("冲突", palette().red),
+            SupplierDiffStatus::Missing => ("缺失", palette().red),
         };
         view.print_clipped(
             list.x,
             y,
             5,
             marker,
-            st(if checked { CYAN } else { MUTED }).bold(),
+            st(if checked {
+                palette().cyan
+            } else {
+                palette().muted
+            })
+            .bold(),
         );
         view.print_clipped(list.x + 5, y, 10, status.0, st(status.1).bold());
-        view.print_clipped(list.x + 15, y, 14, &row.kind, st(TEXT));
-        view.print_clipped(list.x + 30, y, 26, &row.name, st(BRIGHT));
+        view.print_clipped(list.x + 15, y, 14, &row.kind, st(palette().text));
+        view.print_clipped(list.x + 30, y, 26, &row.name, st(palette().bright));
         let changes = if row.changes.is_empty() {
             "—".to_string()
         } else {
@@ -5486,17 +5587,17 @@ fn draw_diff_modal(
             list.w.saturating_sub(57),
             &format!("{changes}{field_note}"),
             st(if row.status == SupplierDiffStatus::Conflict {
-                RED
+                palette().red
             } else {
-                MUTED
+                palette().muted
             }),
         );
     }
     diff.list.draw_scrollbar(
         view,
         Rect::new(list.right().saturating_sub(1), list.y, 1, list.h),
-        Style::new().fg(DIM),
-        Style::new().fg(CYAN).bold(),
+        Style::new().fg(palette().dim),
+        Style::new().fg(palette().cyan).bold(),
     );
     let selected_count = diff.selected.len();
     view.print_clipped(
@@ -5506,14 +5607,14 @@ fn draw_diff_modal(
         &format!(
             "已选 {selected_count} 个对象 · 仅新增/已更改可应用；已更改对象应用全部可合并字段"
         ),
-        st(DIM),
+        st(palette().dim),
     );
     view.print_clipped(
         rect.x + 2,
         rect.bottom().saturating_sub(2),
         rect.w.saturating_sub(4),
         "Enter 应用所选 · N 添加所有新对象 · C 导出差异 CSV · Esc 关闭",
-        st(MUTED),
+        st(palette().muted),
     );
 }
 
@@ -5578,25 +5679,28 @@ fn draw_layer(
     }
     if app.palette_layer == Some(id) {
         let (input_rect, list_rect) = palette_layout(rect);
-        view.fill_char(rect, ' ', Style::new().bg(DIALOG_BG));
-        view.outline(rect, Line::medium(CYAN));
+        view.fill_char(rect, ' ', Style::new().bg(palette().dialog_bg));
+        view.outline(rect, Line::medium(palette().cyan));
         view.print(
             rect.x + 2,
             rect.y + 1,
             "命令面板 / Command Palette",
-            st(CYAN).bold(),
+            st(palette().cyan).bold(),
         );
         let options = TextInputOptions::default()
             .styles(
-                st(TEXT).bold(),
-                Style::new().fg(BRIGHT).bg(SELECT_BG).bold(),
-                st(DIM),
-                Style::new().fg(INPUT_BG).bg(CYAN).bold(),
+                st(palette().text).bold(),
+                Style::new()
+                    .fg(palette().bright)
+                    .bg(palette().select_bg)
+                    .bold(),
+                st(palette().dim),
+                Style::new().fg(palette().ink).bg(palette().cyan_bg).bold(),
             )
             .placeholder("输入命令名称… / Type a command…")
             .cursor_shape(CursorShape::Block)
             .blink_half_period(5)
-            .background(Style::new().bg(INPUT_BG));
+            .background(Style::new().bg(palette().input_bg));
         let _ = app
             .palette
             .input_mut()
@@ -5606,27 +5710,27 @@ fn draw_layer(
         return;
     }
     if app.confirm_layer == Some(id) {
-        view.fill_char(rect, ' ', Style::new().bg(DIALOG_BG));
-        view.outline(rect, Line::medium(AMBER));
+        view.fill_char(rect, ' ', Style::new().bg(palette().dialog_bg));
+        view.outline(rect, Line::medium(palette().amber));
         view.print(
             rect.x + 2,
             rect.y + 1,
             "未保存的更改 / Unsaved changes",
-            st(AMBER).bold(),
+            st(palette().amber).bold(),
         );
         view.print_clipped(
             rect.x + 3,
             rect.y + 3,
             rect.w.saturating_sub(6),
             "工程有未保存的修改，退出前要保存吗？",
-            st(TEXT),
+            st(palette().text),
         );
         view.print_clipped(
             rect.x + 3,
             rect.y + 4,
             rect.w.saturating_sub(6),
             "Save changes before quitting?",
-            st(MUTED),
+            st(palette().muted),
         );
         let (save, discard, cancel) = confirm_layout(rect);
         app.confirm_save
@@ -5643,6 +5747,32 @@ fn draw_layer(
 mod tests {
     use super::*;
     use canvat::{App, Buffer};
+
+    #[test]
+    fn light_theme_switches_palette_and_draws_all_pages() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        let dark_bg = palette().bg_top;
+        theme::set_theme(UiTheme::Light);
+        assert_eq!(theme::active_theme(), UiTheme::Light);
+        assert_ne!(palette().bg_top, dark_bg);
+        for page in ALL_PAGES {
+            app.page = page;
+            app.filter_input.set_text("");
+            app.table.set_sort(None);
+            app.table.clear_selection();
+            app.reload_table();
+            let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
+            {
+                let mut view = buffer.view();
+                app.draw(&mut view);
+            }
+        }
+        let menu = app.build_menu(3);
+        assert_eq!(menu.items().len(), 4);
+        assert_eq!(theme::toggle_theme(), UiTheme::Dark);
+        assert_eq!(palette().bg_top, dark_bg);
+    }
 
     #[test]
     fn every_native_page_draws_with_the_sample_project() {
@@ -5981,7 +6111,7 @@ mod tests {
         // The window rectangle is opaque over base cells/rules/vectors.
         let inside = buffer.cell(rect.x + 1, rect.y + 2);
         assert_eq!(inside.ch, ' ');
-        assert_eq!(inside.style.bg, DIALOG_BG);
+        assert_eq!(inside.style.bg, palette().dialog_bg);
         // Base vector scrollbars outside the window still exist; the rest of
         // the interface outside the window keeps its original colors.
         assert!(!buffer.vectors().is_empty());
@@ -5995,7 +6125,7 @@ mod tests {
     fn filter_and_palette_commands_are_consistent() {
         let app = NativeApp::new();
         assert_eq!(app.palette_commands.len(), app.palette.items().len());
-        assert_eq!(app.palette_commands.len(), 29 + ALL_PAGES.len());
+        assert_eq!(app.palette_commands.len(), 31 + ALL_PAGES.len());
     }
 
     #[test]

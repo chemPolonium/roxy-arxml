@@ -1455,6 +1455,7 @@ fn help() -> TableData {
         ("Ctrl+S", "保存工程文件"),
         ("Ctrl+E", "导出接口 ARXML"),
         ("Ctrl+Shift+E", "导出矩阵 ARXML"),
+        ("Ctrl+T", "切换深色 / 浅色主题"),
         ("Ctrl+Z / Ctrl+Y", "撤销 / 重做"),
         ("Ctrl+G", "生成接口模型"),
         ("Ctrl+R", "校验生成模型"),
