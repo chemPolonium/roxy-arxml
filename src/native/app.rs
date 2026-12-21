@@ -199,6 +199,12 @@ struct ModalPopup {
     layout: SelectPopupLayout,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DragCapture {
+    Table,
+    Inspector,
+}
+
 #[derive(Clone, Debug)]
 enum PendingDelete {
     Key(ObjectKey),
@@ -3782,6 +3788,29 @@ impl NativeApp {
         }
         let bounds = Rect::new(0, 0, ctx.width, ctx.height);
         let down = matches!(m.kind, MouseKind::Down(MouseButton::Left));
+        // An active pointer drag owns all mouse events until release. In
+        // particular, dragging a table scrollbar across the bottom split
+        // divider must keep scrolling and keep its cursor instead of letting
+        // the divider turn it into a vertical resize or swallow Up/Drag.
+        if let Some(capture) = self.drag_capture() {
+            self.tooltip.clear();
+            match capture {
+                DragCapture::Table => self.handle_table_mouse(layout.table, m, ctx),
+                DragCapture::Inspector => {
+                    let scroll_lane = inspector_scroll_lane(layout.inspector);
+                    match m.kind {
+                        MouseKind::Drag(MouseButton::Left) => {
+                            self.scroll_inspector_to(scroll_lane, m.y);
+                        }
+                        MouseKind::Up(MouseButton::Left) => {
+                            self.inspector_scroll_drag = false;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            return;
+        }
         let inspector_link = if layout.inspector.contains(m.x, m.y) {
             self.inspector_links
                 .iter()
@@ -3883,19 +3912,6 @@ impl NativeApp {
             self.tooltip.clear();
             return;
         }
-        if self.inspector_scroll_drag {
-            match m.kind {
-                MouseKind::Drag(MouseButton::Left) => {
-                    self.scroll_inspector_to(scroll_lane, m.y);
-                    return;
-                }
-                MouseKind::Up(MouseButton::Left) => {
-                    self.inspector_scroll_drag = false;
-                    return;
-                }
-                _ => {}
-            }
-        }
 
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
             && layout.inspector.contains(m.x, m.y)
@@ -3982,32 +3998,47 @@ impl NativeApp {
                 MouseKind::Drag(MouseButton::Left) | MouseKind::Up(MouseButton::Left)
             )
         {
-            if let Some(event) = self.table.handle_mouse(layout.table, m) {
-                match event {
-                    TableEvent::SelectCell { .. } => {
-                        self.set_focus(Focus::Table);
-                    }
-                    TableEvent::ActivateCell { .. } => {
-                        self.set_focus(Focus::Table);
-                        self.activate_selected(ctx);
-                    }
-                    TableEvent::ContextMenu { .. } => {
-                        self.set_focus(Focus::Table);
-                        self.open_context_menu(Rect::new(m.x, m.y, 1, 1), bounds);
-                    }
-                    TableEvent::SortChanged { col, ascending } => {
-                        self.rebuild_display();
-                        self.last_action = format!(
-                            "按第 {} 列排序（{}）",
-                            col + 1,
-                            if ascending { "升序" } else { "降序" }
-                        );
-                    }
-                    TableEvent::ColumnResized { col, width } => {
-                        self.last_action = format!("列 {} 宽度：{width}", col + 1);
-                    }
-                    TableEvent::Scrolled | TableEvent::HeaderClick { .. } | TableEvent::Cancel => {}
+            self.handle_table_mouse(layout.table, m, ctx);
+        }
+    }
+
+    fn drag_capture(&self) -> Option<DragCapture> {
+        if self.table.is_dragging() {
+            Some(DragCapture::Table)
+        } else if self.inspector_scroll_drag {
+            Some(DragCapture::Inspector)
+        } else {
+            None
+        }
+    }
+
+    fn handle_table_mouse(&mut self, area: Rect, m: MouseEvent, ctx: &mut Context) {
+        if let Some(event) = self.table.handle_mouse(area, m) {
+            match event {
+                TableEvent::SelectCell { .. } => {
+                    self.set_focus(Focus::Table);
                 }
+                TableEvent::ActivateCell { .. } => {
+                    self.set_focus(Focus::Table);
+                    self.activate_selected(ctx);
+                }
+                TableEvent::ContextMenu { .. } => {
+                    self.set_focus(Focus::Table);
+                    let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+                    self.open_context_menu(Rect::new(m.x, m.y, 1, 1), bounds);
+                }
+                TableEvent::SortChanged { col, ascending } => {
+                    self.rebuild_display();
+                    self.last_action = format!(
+                        "按第 {} 列排序（{}）",
+                        col + 1,
+                        if ascending { "升序" } else { "降序" }
+                    );
+                }
+                TableEvent::ColumnResized { col, width } => {
+                    self.last_action = format!("列 {} 宽度：{width}", col + 1);
+                }
+                TableEvent::Scrolled | TableEvent::HeaderClick { .. } | TableEvent::Cancel => {}
             }
         }
     }
@@ -5970,5 +6001,70 @@ mod tests {
                 .map(|cell| cell.text.as_str()),
             Some("EngineSpeed")
         );
+    }
+
+    #[test]
+    fn table_scrollbar_drag_keeps_capture_over_split_divider() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        app.page = Page::Signals;
+        app.reload_table();
+        let layout = base_layout(DEFAULT_W, DEFAULT_H, &app.splits);
+        let table_layout = app.table.layout(layout.table);
+        assert!(
+            table_layout.hbar.w > 0,
+            "signal table should have a horizontal scrollbar"
+        );
+        let hbar = table_layout.hbar;
+        let divider = layout.bottom_split.divider;
+        assert!(!divider.is_empty(), "report split divider should exist");
+        let mouse = |x, y, kind| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+
+        // Press on the horizontal scrollbar thumb and start dragging.
+        app.table.handle_mouse(
+            layout.table,
+            mouse(
+                hbar.x + hbar.w / 2,
+                hbar.y,
+                MouseKind::Down(MouseButton::Left),
+            ),
+        );
+        assert!(app.table.is_dragging());
+        assert_eq!(app.drag_capture(), Some(DragCapture::Table));
+        let before = app.table.h_scroll();
+
+        // While the pointer is over the bottom split divider, the active table
+        // drag still owns the event: it must keep capturing pointer movement
+        // and must not be switched to a vertical split resize.
+        let drag = mouse(
+            hbar.x + hbar.w.saturating_sub(1),
+            divider.y,
+            MouseKind::Drag(MouseButton::Left),
+        );
+        assert!(divider.contains(drag.x, drag.y));
+        app.table.handle_mouse(layout.table, drag);
+        assert!(app.table.is_dragging());
+        assert_eq!(app.drag_capture(), Some(DragCapture::Table));
+        assert!(
+            app.table.h_scroll() > before,
+            "horizontal scroll should continue while dragging over the divider"
+        );
+
+        app.table.handle_mouse(
+            layout.table,
+            mouse(hbar.x, divider.y, MouseKind::Up(MouseButton::Left)),
+        );
+        assert!(!app.table.is_dragging());
+        assert_eq!(app.drag_capture(), None);
     }
 }
