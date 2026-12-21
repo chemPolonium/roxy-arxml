@@ -158,9 +158,9 @@ dependencies = [
 
 [[package]]
 name = "canvat"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76e5500443edb71d647f425f1ee9653ee2bd81df05fa8c2ffe08b7284b3eeef9"
+checksum = "b3a1266381fa96fc8ea69338975b7dba6b07ce556fe1981882de04fb6edff5d0"
 dependencies = [
  "windows",
  "windows-sys",

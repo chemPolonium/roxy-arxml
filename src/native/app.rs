@@ -9,11 +9,13 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+#[cfg(test)]
+use canvat::OverlayKind;
 use canvat::{
-    Align, App, ButtonState, ClosedLayer, Color, CommandItem, CommandPaletteState, ConfirmDialog,
-    Context, ControlStyle, CursorShape, DialogStyle, Event, Key, LayerId, LayerStack, Line,
-    ListState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome, MenuState, MouseButton,
-    MouseEvent, MouseKind, OverlayKind, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome,
+    Align, App, Backdrop, ButtonState, ClosedLayer, Color, CommandItem, CommandPaletteState,
+    ConfirmDialog, Context, ControlStyle, CursorShape, DialogStyle, Event, Key, LayerId,
+    LayerStack, Line, ListState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome, MenuState,
+    MouseButton, MouseEvent, MouseKind, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome,
     PointerShape, PopupPlacement, PopupStyle, ProgressOptions, ProgressState, Rect, RepaintHandle,
     ScrollState, SelectPopupLayout, SplitEvent, SplitLayout, SplitState, SplitStyle, Style,
     TableColumn, TableEvent, TableHit, TableState, TableStyle, TabsState, TextInputOptions,
@@ -58,7 +60,6 @@ const AMBER: Color = Color::hex(0xFFC857);
 const CYAN: Color = Color::hex(0x5AD2FF);
 const GREEN: Color = Color::hex(0x4EDD96);
 const RED: Color = Color::hex(0xFF6B6B);
-const MASK_ALPHA: f32 = 0.55;
 
 const DEFAULT_W: u16 = 140;
 const DEFAULT_H: u16 = 40;
@@ -1335,7 +1336,7 @@ impl NativeApp {
         };
         let layer = self.layers.open(
             bounds,
-            OverlaySpec::modal((w, h)).policy(OverlayPolicy::modal().close_on_outside(true)),
+            OverlaySpec::modal((w, h)).policy(modal_policy().close_on_outside(true)),
             Some(restore),
         );
         self.palette_layer = Some(layer);
@@ -1372,9 +1373,11 @@ impl NativeApp {
         } else {
             self.focus
         };
-        let layer = self
-            .layers
-            .open(bounds, OverlaySpec::modal((w, h)), Some(restore));
+        let layer = self.layers.open(
+            bounds,
+            OverlaySpec::modal((w, h)).policy(modal_policy()),
+            Some(restore),
+        );
         self.confirm_layer = Some(layer);
         self.set_focus(Focus::ConfirmSave);
     }
@@ -1435,9 +1438,11 @@ impl NativeApp {
         } else {
             self.focus
         };
-        let layer = self
-            .layers
-            .open(bounds, OverlaySpec::modal((w, h)), Some(restore));
+        let layer = self.layers.open(
+            bounds,
+            OverlaySpec::modal((w, h)).policy(modal_policy()),
+            Some(restore),
+        );
         self.modal = Some(ModalState { purpose, form });
         self.modal_layer = Some(layer);
         self.modal_popup = None;
@@ -1757,7 +1762,7 @@ impl NativeApp {
         };
         let layer = self.layers.open(
             bounds,
-            OverlaySpec::modal((w, h)).policy(OverlayPolicy::modal().close_on_outside(true)),
+            OverlaySpec::modal((w, h)).policy(modal_policy().close_on_outside(true)),
             Some(restore),
         );
         self.dialog = Some(dialog);
@@ -2515,9 +2520,11 @@ impl NativeApp {
                     ctx.height.saturating_sub(2).max(10)
                 };
                 let restore = self.focus;
-                let layer = self
-                    .layers
-                    .open(bounds, OverlaySpec::modal((w, h)), Some(restore));
+                let layer = self.layers.open(
+                    bounds,
+                    OverlaySpec::modal((w, h)).policy(modal_policy()),
+                    Some(restore),
+                );
                 self.diff = Some(DiffState {
                     report,
                     paths,
@@ -4702,6 +4709,10 @@ fn dialog_style(button_style: &ControlStyle) -> DialogStyle {
     }
 }
 
+fn modal_policy() -> OverlayPolicy {
+    OverlayPolicy::modal().backdrop(Backdrop::Opaque(Style::new().bg(BG_TOP)))
+}
+
 fn section_title(view: &mut View<'_>, x: u16, y: u16, zh: &str, en: &str) {
     view.print_spans(
         x,
@@ -4930,9 +4941,7 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     let bounds = Rect::new(0, 0, w, h);
     let layers: Vec<_> = app.layers.layers().to_vec();
     for layer in &layers {
-        if layer.kind == OverlayKind::Modal {
-            view.darken(bounds, 1.0 - MASK_ALPHA);
-        }
+        layer.policy.backdrop.apply(view, bounds);
         draw_layer(
             app,
             view,
@@ -5700,7 +5709,7 @@ mod tests {
             });
             let layer = app.layers.open(
                 bounds,
-                OverlaySpec::modal((modal_rect.w, modal_rect.h)),
+                OverlaySpec::modal((modal_rect.w, modal_rect.h)).policy(modal_policy()),
                 Some(Focus::Table),
             );
             let actual_rect = app
@@ -5724,7 +5733,7 @@ mod tests {
             if let Some((field, layout)) = layout {
                 let popup_layer = app.layers.open(
                     bounds,
-                    OverlaySpec::modal((layout.rect.w, layout.rect.h)),
+                    OverlaySpec::modal((layout.rect.w, layout.rect.h)).policy(modal_policy()),
                     None,
                 );
                 app.modal_popup = Some(ModalPopup {
@@ -5817,7 +5826,7 @@ mod tests {
         let (w, h) = dialog.size(bounds);
         let dialog_layer = app.layers.open(
             bounds,
-            OverlaySpec::modal((w, h)).policy(OverlayPolicy::modal().close_on_outside(true)),
+            OverlaySpec::modal((w, h)).policy(modal_policy().close_on_outside(true)),
             Some(Focus::Table),
         );
         app.dialog = Some(dialog);
@@ -5925,11 +5934,12 @@ mod tests {
     }
 
     #[test]
-    fn modal_mask_darkens_base_table_scrollbars() {
+    fn modal_backdrop_occludes_base_table_scrollbars() {
         let mut app = NativeApp::new();
         app.session.load_sample();
         app.page = Page::Signals;
         app.reload_table();
+        let layout = base_layout(DEFAULT_W, DEFAULT_H, &app.splits);
         let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
         {
             let mut view = buffer.view();
@@ -5939,16 +5949,17 @@ mod tests {
             !buffer.vectors().is_empty(),
             "signal table should draw vector scrollbars"
         );
-        let before = buffer.vectors().to_vec();
 
         let bounds = Rect::new(0, 0, DEFAULT_W, DEFAULT_H);
-        let dialog = ConfirmDialog::new("确认 / Confirm", "Test modal mask")
+        let dialog = ConfirmDialog::new("确认 / Confirm", "Test modal backdrop")
             .buttons(["取消 Cancel", "确定 OK"])
             .max_width(40);
         let (w, h) = dialog.size(bounds);
-        let layer = app
-            .layers
-            .open(bounds, OverlaySpec::modal((w, h)), Some(Focus::Table));
+        let layer = app.layers.open(
+            bounds,
+            OverlaySpec::modal((w, h)).policy(modal_policy()),
+            Some(Focus::Table),
+        );
         app.dialog = Some(dialog);
         app.dialog_layer = Some(layer);
         let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
@@ -5957,14 +5968,12 @@ mod tests {
             app.draw(&mut view);
         }
         assert!(
-            !buffer.vectors().is_empty(),
-            "base scrollbars stay drawn but must be darkened under the mask"
+            buffer.vectors().is_empty(),
+            "opaque modal backdrop must clear base vector scrollbars"
         );
-        assert_ne!(
-            buffer.vectors(),
-            before.as_slice(),
-            "canvat should darken vector scrollbands under the modal mask"
-        );
+        let outside = buffer.cell(layout.left.x + 1, layout.left.y);
+        assert_eq!(outside.ch, ' ');
+        assert_eq!(outside.style.bg, BG_TOP);
     }
 
     #[test]
