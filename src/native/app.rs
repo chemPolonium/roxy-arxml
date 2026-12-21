@@ -15,9 +15,9 @@ use canvat::{
     ListState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome, MenuState, MouseButton,
     MouseEvent, MouseKind, OverlayKind, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome,
     PointerShape, PopupPlacement, PopupStyle, ProgressOptions, ProgressState, Rect, RepaintHandle,
-    SelectPopupLayout, SplitEvent, SplitLayout, SplitState, SplitStyle, Style, TableColumn,
-    TableEvent, TableHit, TableState, TableStyle, TabsState, TextInputOptions, TextInputState,
-    TooltipState, TooltipStyle, View, text_width,
+    ScrollState, SelectPopupLayout, SplitEvent, SplitLayout, SplitState, SplitStyle, Style,
+    TableColumn, TableEvent, TableHit, TableState, TableStyle, TabsState, TextInputOptions,
+    TextInputState, TooltipState, TooltipStyle, View, text_width,
 };
 #[cfg(windows)]
 use canvat::{FileDialogFilter, OpenFileDialog, SaveFileDialog};
@@ -393,6 +393,9 @@ pub struct NativeApp {
     tooltip: TooltipState,
     inspector_links: Vec<(Rect, ObjectKey)>,
     inspector_hover: Option<ObjectKey>,
+    inspector_scroll: ScrollState,
+    inspector_scroll_key: Option<ObjectKey>,
+    inspector_scroll_drag: bool,
     dialog: Option<ConfirmDialog>,
     dialog_layer: Option<LayerId>,
     pending_delete: Option<PendingDelete>,
@@ -465,6 +468,9 @@ impl NativeApp {
                 .gap(1),
             inspector_links: Vec::new(),
             inspector_hover: None,
+            inspector_scroll: ScrollState::new(),
+            inspector_scroll_key: None,
+            inspector_scroll_drag: false,
             dialog: None,
             dialog_layer: None,
             pending_delete: None,
@@ -1394,6 +1400,17 @@ impl NativeApp {
             }
         }
         self.tooltip.clear();
+    }
+
+    fn scroll_inspector_to(&mut self, lane: Rect, y: u16) {
+        if lane.h == 0 {
+            return;
+        }
+        let track = lane.h.saturating_sub(1).max(1) as f32;
+        let rel = y.saturating_sub(lane.y).min(lane.h.saturating_sub(1)) as f32;
+        let max = self.inspector_scroll.max_offset();
+        let target = ((rel / track) * max as f32).round() as usize;
+        self.inspector_scroll.scroll_to(target);
     }
 
     // -----------------------------------------------------------------------
@@ -3871,6 +3888,40 @@ impl NativeApp {
             return;
         }
 
+        let scroll_lane = inspector_scroll_lane(layout.inspector);
+        if down && scroll_lane.contains(m.x, m.y) && self.inspector_scroll.can_scroll() {
+            self.inspector_scroll_drag = true;
+            self.scroll_inspector_to(scroll_lane, m.y);
+            self.tooltip.clear();
+            return;
+        }
+        if self.inspector_scroll_drag {
+            match m.kind {
+                MouseKind::Drag(MouseButton::Left) => {
+                    self.scroll_inspector_to(scroll_lane, m.y);
+                    return;
+                }
+                MouseKind::Up(MouseButton::Left) => {
+                    self.inspector_scroll_drag = false;
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
+            && layout.inspector.contains(m.x, m.y)
+        {
+            let delta = if matches!(m.kind, MouseKind::ScrollUp) {
+                -3
+            } else {
+                3
+            };
+            self.inspector_scroll.scroll_by(delta);
+            self.tooltip.clear();
+            return;
+        }
+
         match self.menu_bar.handle_mouse(layout.menu, m) {
             MenuBarOutcome::Open(idx) => {
                 let restore = if self.focus == Focus::MenuBar {
@@ -4929,11 +4980,129 @@ fn value_text(value: &crate::model::Value) -> String {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InspStyle {
+    Group,
+    Prefix,
+    Value,
+    Link,
+    Separator,
+}
+
+struct InspSpan {
+    text: String,
+    style: InspStyle,
+    target: Option<ObjectKey>,
+}
+
+struct InspLine {
+    spans: Vec<InspSpan>,
+}
+
+fn insp_span(text: impl Into<String>, style: InspStyle, target: Option<ObjectKey>) -> InspSpan {
+    InspSpan {
+        text: text.into(),
+        style,
+        target,
+    }
+}
+
+fn build_inspector_lines(groups: Vec<crate::model::Group>, body_w: u16) -> Vec<InspLine> {
+    let width = body_w.max(1);
+    let mut lines = Vec::new();
+    for group in groups {
+        lines.push(InspLine {
+            spans: vec![insp_span(
+                format!("— {} —", group.title),
+                InspStyle::Group,
+                None,
+            )],
+        });
+        for row in group.rows {
+            let prefix = format!("{}: ", row.label);
+            let prefix_w = text_width(&prefix);
+            match &row.value {
+                crate::model::Value::Ref { label, target } => {
+                    let link_w = text_width(label);
+                    if prefix_w.saturating_add(link_w) <= width {
+                        lines.push(InspLine {
+                            spans: vec![
+                                insp_span(prefix, InspStyle::Prefix, None),
+                                insp_span(label.clone(), InspStyle::Link, Some(*target)),
+                            ],
+                        });
+                    } else {
+                        lines.push(InspLine {
+                            spans: vec![insp_span(prefix, InspStyle::Prefix, None)],
+                        });
+                        lines.push(InspLine {
+                            spans: vec![insp_span(label.clone(), InspStyle::Link, Some(*target))],
+                        });
+                    }
+                }
+                crate::model::Value::Refs(items) if !items.is_empty() => {
+                    let mut current = vec![insp_span(prefix, InspStyle::Prefix, None)];
+                    let mut used = prefix_w;
+                    let mut has_link = false;
+                    for (label, target) in items {
+                        let link_w = text_width(label);
+                        let sep_w = if has_link { 2 } else { 0 };
+                        if used > 0 && used.saturating_add(sep_w).saturating_add(link_w) > width {
+                            lines.push(InspLine {
+                                spans: std::mem::take(&mut current),
+                            });
+                            used = 0;
+                            has_link = false;
+                        }
+                        if has_link {
+                            current.push(insp_span(", ", InspStyle::Separator, None));
+                            used = used.saturating_add(2);
+                        }
+                        current.push(insp_span(label.clone(), InspStyle::Link, Some(*target)));
+                        used = used.saturating_add(link_w);
+                        has_link = true;
+                    }
+                    if !current.is_empty() {
+                        lines.push(InspLine { spans: current });
+                    }
+                }
+                value => {
+                    let rendered = value_text(value);
+                    lines.push(InspLine {
+                        spans: vec![
+                            insp_span(prefix, InspStyle::Prefix, None),
+                            insp_span(rendered, InspStyle::Value, None),
+                        ],
+                    });
+                }
+            }
+        }
+    }
+    lines
+}
+
+fn inspector_scroll_lane(rect: Rect) -> Rect {
+    if rect.is_empty() {
+        return Rect::default();
+    }
+    let top = rect.y.saturating_add(4);
+    let bottom = rect.bottom().saturating_sub(1);
+    Rect::new(
+        rect.right().saturating_sub(2),
+        top,
+        1,
+        bottom.saturating_sub(top),
+    )
+}
+
 fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
     app.inspector_links.clear();
     view.fill_bg(rect, PANEL);
     section_title(view, rect.x + 2, rect.y + 1, "属性", "INSPECTOR");
     let Some(key) = app.selected_key() else {
+        app.inspector_scroll.set_len(0);
+        app.inspector_scroll_key = None;
+        app.inspector_scroll_drag = false;
         view.print_clipped(
             rect.x + 2,
             rect.y + 3,
@@ -4950,135 +5119,74 @@ fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
             crate::model::properties(project, key),
         )
     };
-    let mut y = rect.y + 3;
-    let bottom = rect.bottom().saturating_sub(1);
     view.print_clipped(
         rect.x + 2,
-        y,
+        rect.y + 3,
         rect.w.saturating_sub(4),
         &format!("{} · {name}", kind_label(key.kind)),
         st(BRIGHT).bold(),
     );
-    y += 1;
-    let body_x = rect.x + 3;
-    let body_w = rect.w.saturating_sub(5);
-    let body_right = body_x + body_w;
+    if app.inspector_scroll_key != Some(key) {
+        app.inspector_scroll_key = Some(key);
+        app.inspector_scroll.scroll_to(0);
+        app.inspector_scroll_drag = false;
+    }
+    let content_top = rect.y.saturating_add(4);
+    let content_bottom = rect.bottom().saturating_sub(1);
+    let viewport_h = content_bottom.saturating_sub(content_top);
+    let body_x = rect.x.saturating_add(3);
+    let body_w = rect.w.saturating_sub(6).max(1);
+    let body_right = body_x.saturating_add(body_w);
+    let lines = build_inspector_lines(groups, body_w);
+    app.inspector_scroll.set_len(lines.len());
+    app.inspector_scroll.set_viewport(viewport_h);
+    let offset = app.inspector_scroll.offset();
     let hovered = app.inspector_hover;
     let mut links = Vec::new();
-    'groups: for group in groups {
-        if y + 1 > bottom {
-            break;
-        }
-        view.print_clipped(
-            rect.x + 2,
-            y,
-            rect.w.saturating_sub(4),
-            &format!("— {} —", group.title),
-            st(AMBER).bold(),
-        );
-        y += 1;
-        for row in group.rows {
-            if y > bottom {
-                break 'groups;
+    for (visible_row, line) in lines
+        .iter()
+        .skip(offset)
+        .take(viewport_h as usize)
+        .enumerate()
+    {
+        let y = content_top.saturating_add(visible_row as u16);
+        let mut x = body_x;
+        for span in &line.spans {
+            if x >= body_right {
+                break;
             }
-            let prefix = format!("{}: ", row.label);
-            let prefix_w = text_width(&prefix);
-            match &row.value {
-                crate::model::Value::Ref { label, target } => {
-                    view.print_clipped(body_x, y, body_w, &prefix, st(MUTED));
-                    let link_w = text_width(label);
-                    if prefix_w + link_w <= body_w {
-                        draw_inspector_link(
-                            view,
-                            body_x + prefix_w,
-                            y,
-                            label,
-                            *target,
-                            hovered,
-                            &mut links,
-                            body_w.saturating_sub(prefix_w),
-                        );
-                        y += 1;
+            let max_w = body_right.saturating_sub(x);
+            let style = match span.style {
+                InspStyle::Group => st(AMBER).bold(),
+                InspStyle::Prefix => st(MUTED),
+                InspStyle::Value => st(TEXT),
+                InspStyle::Separator => st(DIM),
+                InspStyle::Link => {
+                    if hovered == span.target {
+                        st(BRIGHT).underline()
                     } else {
-                        y += 1;
-                        if y > bottom {
-                            break 'groups;
-                        }
-                        draw_inspector_link(
-                            view, body_x, y, label, *target, hovered, &mut links, body_w,
-                        );
-                        y += 1;
+                        st(CYAN).underline()
                     }
                 }
-                crate::model::Value::Refs(items) if !items.is_empty() => {
-                    view.print_clipped(body_x, y, body_w, &prefix, st(MUTED));
-                    let mut x = body_x + prefix_w;
-                    if x >= body_right {
-                        y += 1;
-                        if y > bottom {
-                            break 'groups;
-                        }
-                        x = body_x;
-                    }
-                    let mut first = true;
-                    for (label, target) in items {
-                        let link_w = text_width(label);
-                        if !first && x + 2 + link_w > body_right {
-                            y += 1;
-                            if y > bottom {
-                                break 'groups;
-                            }
-                            x = body_x;
-                            first = true;
-                        }
-                        if !first {
-                            view.print_clipped(x, y, body_w, ", ", st(DIM));
-                            x += 2;
-                        }
-                        let remaining = body_right.saturating_sub(x).max(1);
-                        let width = draw_inspector_link(
-                            view, x, y, label, *target, hovered, &mut links, remaining,
-                        );
-                        x = x.saturating_add(width);
-                        first = false;
-                    }
-                    y += 1;
-                }
-                value => {
-                    let rendered = value_text(value);
-                    let text = format!("{}: {rendered}", row.label);
-                    view.print_clipped(body_x, y, body_w, &text, st(TEXT));
-                    y += 1;
+            };
+            view.print_clipped(x, y, max_w, &span.text, style);
+            let full_w = text_width(&span.text);
+            if let Some(target) = span.target {
+                let clipped_w = full_w.min(max_w);
+                if clipped_w > 0 {
+                    links.push((Rect::new(x, y, clipped_w, 1), target));
                 }
             }
+            x = x.saturating_add(full_w);
         }
     }
     app.inspector_links = links;
-    view.outline(rect, Line::thin(BORDER));
-}
-
-fn draw_inspector_link(
-    view: &mut View<'_>,
-    x: u16,
-    y: u16,
-    label: &str,
-    target: ObjectKey,
-    hovered: Option<ObjectKey>,
-    links: &mut Vec<(Rect, ObjectKey)>,
-    max_w: u16,
-) -> u16 {
-    let style = if hovered == Some(target) {
-        st(BRIGHT).underline()
-    } else {
-        st(CYAN).underline()
-    };
-    let full_w = text_width(label);
-    view.print_clipped(x, y, max_w.max(1), label, style);
-    let width = full_w.min(max_w.max(1));
-    if width > 0 && max_w > 0 {
-        links.push((Rect::new(x, y, width, 1), target));
+    if lines.len() > viewport_h as usize && viewport_h > 0 {
+        let lane = inspector_scroll_lane(rect);
+        app.inspector_scroll
+            .draw_scrollbar(view, lane, st(DIM), st(CYAN));
     }
-    full_w
+    view.outline(rect, Line::thin(BORDER));
 }
 
 fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
@@ -5752,6 +5860,20 @@ mod tests {
                 .all(|(rect, _)| rect.w > 0 && rect.h == 1),
             "link hitboxes must have non-zero width"
         );
+
+        // The signal inspector overflows its viewport and scrolls vertically.
+        assert!(app.inspector_scroll.can_scroll());
+        let thumb = app.inspector_scroll.scrollbar_thumb_frac();
+        assert!(thumb.is_some());
+        let first_links = app.inspector_links.clone();
+        assert!(app.inspector_scroll.scroll_by(4));
+        assert!(app.inspector_scroll.offset() > 0);
+        {
+            let mut view = buffer.view();
+            app.draw(&mut view);
+        }
+        assert_ne!(app.inspector_links, first_links);
+        app.inspector_scroll.scroll_to(0);
 
         // Hovering a link switches its drawing to the highlighted style.
         let (rect, target) = app.inspector_links[0];
