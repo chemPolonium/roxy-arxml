@@ -4002,6 +4002,22 @@ impl NativeApp {
         }
     }
 
+    fn handle_table_wheel(&mut self, area: Rect, m: MouseEvent) -> bool {
+        if m.shift || !area.contains(m.x, m.y) {
+            return false;
+        }
+        let delta = match m.kind {
+            MouseKind::ScrollUp => -3,
+            MouseKind::ScrollDown => 3,
+            _ => return false,
+        };
+        let _ = self.table.layout(area);
+        if self.table.scroll_rows_by(delta) {
+            self.tooltip.clear();
+        }
+        true
+    }
+
     fn drag_capture(&self) -> Option<DragCapture> {
         if self.table.is_dragging() {
             Some(DragCapture::Table)
@@ -4013,6 +4029,9 @@ impl NativeApp {
     }
 
     fn handle_table_mouse(&mut self, area: Rect, m: MouseEvent, ctx: &mut Context) {
+        if self.handle_table_wheel(area, m) {
+            return;
+        }
         if let Some(event) = self.table.handle_mouse(area, m) {
             match event {
                 TableEvent::SelectCell { .. } => {
@@ -6041,6 +6060,34 @@ mod tests {
         );
         assert_ne!(buffer.cell(layout.left.x, layout.left.y).ch, '▌');
         assert_ne!(buffer.cell(layout.inspector.x, layout.inspector.y).ch, '▌');
+    }
+
+    #[test]
+    fn table_wheel_scrolls_three_rows_per_notch() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        app.page = Page::Signals;
+        app.reload_table();
+        let layout = base_layout(DEFAULT_W, DEFAULT_H, &app.splits);
+        let _ = app.table.layout(layout.table);
+        assert_eq!(app.table.row_offset(), 0);
+        let wheel = |kind, shift| MouseEvent {
+            x: layout.table.x + 2,
+            y: layout.table.y + 2,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift,
+        };
+        assert!(app.handle_table_wheel(layout.table, wheel(MouseKind::ScrollDown, false)));
+        assert_eq!(app.table.row_offset(), 3);
+        assert!(app.handle_table_wheel(layout.table, wheel(MouseKind::ScrollUp, false)));
+        assert_eq!(app.table.row_offset(), 0);
+        // Shift+wheel remains horizontal scrolling handled by canvat.
+        assert!(!app.handle_table_wheel(layout.table, wheel(MouseKind::ScrollDown, true)));
     }
 
     #[test]
