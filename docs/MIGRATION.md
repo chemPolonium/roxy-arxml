@@ -5,11 +5,12 @@
 旧 Preact 前端、Axum 运行服务、`web/` 目录和 `rust-embed` 静态资源已从发布程序中移除。
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
-依赖固定为 crates.io 上的 `canvat = "0.2.0-alpha.7"`，只启用 `window` 特性：
-Direct2D / DirectWrite 原生窗口、覆盖层、菜单、虚拟表格、下拉/多选控件、文件对话框、
-窗口生命周期和后台重绘唤醒都来自该版本。`Cargo.lock` 记录 crates.io 版本与校验和；
-项目级 `.cargo/config.toml` 暂把本机全局配置里的 `mirror` 别名指到已同步 alpha.7 的
-crates.io 镜像（rsproxy），待清华稀疏索引同步后可删除，不影响其他环境直连 crates.io。
+依赖固定为 crates.io 上的 `canvat = "0.3.0"`，只启用 `window` 特性：
+Direct2D / DirectWrite 原生窗口、矢量滚动条、覆盖层、菜单、虚拟表格、下拉/多选控件、
+可拖拽分栏、tooltip、确认对话框、文件对话框、窗口生命周期和后台重绘唤醒都来自该版本。
+`Cargo.lock` 记录 crates.io 版本与校验和；项目级 `.cargo/config.toml` 暂把本机全局配置
+里的 `mirror` 别名指到已同步 0.3.0 的 crates.io 镜像（rsproxy），待清华稀疏索引同步后
+可删除，不影响其他环境直连 crates.io。
 
 ## 已完成
 
@@ -20,6 +21,13 @@ crates.io 镜像（rsproxy），待清华稀疏索引同步后可删除，不影
 - 菜单栏下拉菜单、动态右键上下文菜单、`Ctrl+K` 命令面板（命令、全部页面和全局对象搜索）。
 - `LayerStack` 浮层栈、模态暗化、外部点击/Esc 关闭、关闭后焦点恢复、嵌套下拉/多选弹层。
 - `TableState` 虚拟化、列宽拖拽、排序、横向/纵向滚动、键盘与鼠标选择、右键菜单。
+- canvat 0.3.0 矢量滚动条（含像素级拖动）已随表格与列表滚动条渲染自动启用。
+- 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
+  重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
+- 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`
+  提示（被截断的单元格也会显示完整内容）。
+- 删除对象、套接字、连接束、SOME/IP 服务、网关路由和路由组前使用 `ConfirmDialog`
+  确认（危险按钮、可取消、可键盘/鼠标操作）。
 - 搜索过滤与范围筛选：按网络 / ECU / 收发方向过滤帧、PDU、信号组和信号（网络与 ECU
   右键菜单设置，上下文菜单或命令可清除），状态栏显示范围。
 - Windows 原生打开/保存文件对话框、文件拖放；动态标题、关闭确认（保存/放弃/取消）、

@@ -10,13 +10,14 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use canvat::{
-    Align, App, ButtonState, ClosedLayer, Color, CommandItem, CommandPaletteState, Context,
-    ControlStyle, CursorShape, Event, Key, LayerId, LayerStack, Line, ListState, MenuBarOutcome,
-    MenuBarState, MenuItem, MenuOutcome, MenuState, MouseButton, MouseEvent, MouseKind,
-    OverlayKind, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome, PointerShape,
-    PopupPlacement, PopupStyle, ProgressOptions, ProgressState, Rect, RepaintHandle,
-    SelectPopupLayout, Style, TableColumn, TableEvent, TableState, TableStyle, TabsState,
-    TextInputOptions, TextInputState, View, text_width,
+    Align, App, ButtonState, ClosedLayer, Color, CommandItem, CommandPaletteState, ConfirmDialog,
+    Context, ControlStyle, CursorShape, DialogStyle, Event, Key, LayerId, LayerStack, Line,
+    ListState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome, MenuState, MouseButton,
+    MouseEvent, MouseKind, OverlayKind, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome,
+    PointerShape, PopupPlacement, PopupStyle, ProgressOptions, ProgressState, Rect, RepaintHandle,
+    SelectPopupLayout, SplitEvent, SplitLayout, SplitState, SplitStyle, Style, TableColumn,
+    TableEvent, TableHit, TableState, TableStyle, TabsState, TextInputOptions, TextInputState,
+    TooltipState, TooltipStyle, View, text_width,
 };
 #[cfg(windows)]
 use canvat::{FileDialogFilter, OpenFileDialog, SaveFileDialog};
@@ -198,6 +199,12 @@ struct ModalPopup {
     layout: SelectPopupLayout,
 }
 
+#[derive(Clone, Debug)]
+enum PendingDelete {
+    Key(ObjectKey),
+    Target(RowTarget),
+}
+
 struct DiffState {
     report: SupplierDiff,
     paths: Vec<PathBuf>,
@@ -227,12 +234,46 @@ enum TaskMessage {
 // Layout
 // ---------------------------------------------------------------------------
 
+#[derive(Clone, Debug)]
+struct Splits {
+    left: SplitState,
+    right: SplitState,
+    bottom: SplitState,
+}
+
+impl Splits {
+    fn new() -> Self {
+        Self {
+            left: SplitState::horizontal(25)
+                .min_size(16)
+                .max_size(40)
+                .min_other(44),
+            right: SplitState::horizontal_end(42)
+                .min_size(24)
+                .max_size(64)
+                .min_other(20),
+            bottom: SplitState::vertical_end(9)
+                .min_size(4)
+                .max_size(24)
+                .min_other(8),
+        }
+    }
+
+    fn dragging(&self) -> bool {
+        self.left.is_dragging() || self.right.is_dragging() || self.bottom.is_dragging()
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct BaseLayout {
     menu: Rect,
     toolbar: Rect,
     filter: Rect,
     progress: Rect,
+    body: Rect,
+    left_split: SplitLayout,
+    right_split: SplitLayout,
+    bottom_split: SplitLayout,
     left: Rect,
     pages: Rect,
     table: Rect,
@@ -244,38 +285,46 @@ struct BaseLayout {
     status: Rect,
 }
 
-fn base_layout(w: u16, h: u16) -> BaseLayout {
+fn base_layout(w: u16, h: u16, splits: &Splits) -> BaseLayout {
     let top = 2u16;
     let status_y = h.saturating_sub(1);
     let footer_y = h.saturating_sub(2);
     let content_h = h.saturating_sub(4);
-    let left_w = 25u16.min(w / 4).max(18);
-    let right_w = 42u16.min(w / 3).max(28);
-    let report_h = 9u16.min(content_h / 3).max(4);
-    let main_h = content_h.saturating_sub(report_h);
-    let table_w = w.saturating_sub(left_w + right_w).max(20);
     let filter_w = 44u16.min(w.saturating_sub(40)).max(16);
-    let left = Rect::new(0, top, left_w, content_h);
-    let report = Rect::new(left_w, top + main_h, w.saturating_sub(left_w), report_h);
+    let body = Rect::new(0, top, w, content_h);
+    let left_split = splits.left.layout(body);
+    let bottom_split = splits.bottom.layout(left_split.second);
+    let right_split = splits.right.layout(bottom_split.first);
+    let left = left_split.first;
+    let report = bottom_split.second;
     BaseLayout {
         menu: Rect::new(0, 0, w, 1),
         toolbar: Rect::new(0, 1, w, 1),
         filter: Rect::new(7, 1, filter_w, 1),
         progress: Rect::new(w.saturating_sub(26), 1, 18, 1),
+        body,
+        left_split,
+        right_split,
+        bottom_split,
         left,
         pages: Rect::new(
-            left.x + 1,
-            left.y + 2,
+            left.x.saturating_add(1),
+            left.y.saturating_add(2),
             left.w.saturating_sub(2),
             left.h.saturating_sub(3),
         ),
-        table: Rect::new(left_w, top, table_w, main_h),
-        inspector: Rect::new(w.saturating_sub(right_w), top, right_w, main_h),
+        table: right_split.first,
+        inspector: right_split.second,
         report,
-        report_tabs: Rect::new(report.x + 2, report.y, report.w.saturating_sub(4), 1),
+        report_tabs: Rect::new(
+            report.x.saturating_add(2),
+            report.y,
+            report.w.saturating_sub(4),
+            1,
+        ),
         report_body: Rect::new(
-            report.x + 2,
-            report.y + 2,
+            report.x.saturating_add(2),
+            report.y.saturating_add(2),
             report.w.saturating_sub(4),
             report.h.saturating_sub(3),
         ),
@@ -340,6 +389,11 @@ pub struct NativeApp {
     diff: Option<DiffState>,
     diff_layer: Option<LayerId>,
     context_actions: Vec<ContextAction>,
+    splits: Splits,
+    tooltip: TooltipState,
+    dialog: Option<ConfirmDialog>,
+    dialog_layer: Option<LayerId>,
+    pending_delete: Option<PendingDelete>,
     scope: Scope,
     ticks: u64,
     wake: Option<RepaintHandle>,
@@ -401,6 +455,15 @@ impl NativeApp {
             diff: None,
             diff_layer: None,
             context_actions: Vec::new(),
+            splits: Splits::new(),
+            tooltip: TooltipState::new()
+                .delay_ticks(0)
+                .max_width(56)
+                .max_lines(4)
+                .gap(1),
+            dialog: None,
+            dialog_layer: None,
+            pending_delete: None,
             scope: Scope::default(),
             ticks: 0,
             wake: None,
@@ -1300,6 +1363,35 @@ impl NativeApp {
         self.set_focus(Focus::ConfirmSave);
     }
 
+    fn update_table_tooltip(&mut self, layout: &BaseLayout, m: MouseEvent, ctx: &Context) {
+        let table_layout = self.table.layout(layout.table);
+        if let Some(TableHit::Cell { row, col }) = self.table.hit(&table_layout, m.x, m.y)
+            && let Some(&master) = self.display.get(row)
+            && let Some(data_row) = self.data.rows.get(master)
+            && let Some(cell) = data_row.cells.get(col)
+            && let Some(anchor) = self.table.cell_rect(&table_layout, row, col)
+        {
+            let mut text = cell.title.clone().unwrap_or_default();
+            if let Some(detail) = &cell.detail {
+                if text.is_empty() {
+                    text = detail.clone();
+                } else {
+                    text.push_str(" — ");
+                    text.push_str(detail);
+                }
+            }
+            if text.is_empty() && text_width(&cell.text) > anchor.w.saturating_sub(2) {
+                text = cell.text.clone();
+            }
+            if !text.is_empty() {
+                let target = ((row as u64) << 24) ^ ((col as u64) << 8) ^ 0x5441_424c_45;
+                self.tooltip.hover(target, anchor, text, ctx.ticks);
+                return;
+            }
+        }
+        self.tooltip.clear();
+    }
+
     // -----------------------------------------------------------------------
     // Modal forms and editors
     // -----------------------------------------------------------------------
@@ -1529,9 +1621,160 @@ impl NativeApp {
     }
 
     fn delete_selected(&mut self, ctx: &mut Context) {
+        if self.dialog_layer.is_some() {
+            return;
+        }
         let target = self.selected_row().and_then(|row| row.target.clone());
-        if let Some(target) = target {
-            match target {
+        let pending = if let Some(target) = target {
+            let project = self.session.project();
+            let (label, name) = match &target {
+                RowTarget::Socket(id) => (
+                    "套接字地址",
+                    project
+                        .comm
+                        .socket_address(*id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{id}")),
+                ),
+                RowTarget::Bundle(id) => (
+                    "SoAd 连接束",
+                    project
+                        .comm
+                        .soad_bundle(*id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{id}")),
+                ),
+                RowTarget::SomeIp(id) => (
+                    "SOME/IP 服务",
+                    project
+                        .comm
+                        .someip_services
+                        .iter()
+                        .find(|item| item.id.get() == *id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{id}")),
+                ),
+                RowTarget::Gateway(id) => (
+                    "网关路由",
+                    project
+                        .comm
+                        .gateway_routes
+                        .iter()
+                        .find(|item| item.id.get() == *id)
+                        .map(|route| {
+                            format!(
+                                "{} → {}",
+                                project
+                                    .comm
+                                    .pdu(route.source_pdu)
+                                    .map(|pdu| pdu.name.clone())
+                                    .unwrap_or_else(|| format!("#{}", route.source_pdu.get())),
+                                project
+                                    .comm
+                                    .pdu(route.target_pdu)
+                                    .map(|pdu| pdu.name.clone())
+                                    .unwrap_or_else(|| format!("#{}", route.target_pdu.get()))
+                            )
+                        })
+                        .unwrap_or_else(|| format!("#{id}")),
+                ),
+                RowTarget::RoutingGroup(name) => ("路由组", name.clone()),
+                RowTarget::RuleOption { .. } => {
+                    self.last_action = "规则选项不能删除".into();
+                    return;
+                }
+            };
+            Some((
+                format!(
+                    "删除{label} {name}？其依赖对象也会一并删除，可用 Ctrl+Z 撤销。\nDelete {label} {name}? Dependencies are removed too and the change is undoable."
+                ),
+                PendingDelete::Target(target),
+            ))
+        } else if let Some(key) = self.selected_key() {
+            if !matches!(
+                key.kind,
+                Kind::Unit
+                    | Kind::CompuMethod
+                    | Kind::Ecu
+                    | Kind::Network
+                    | Kind::Frame
+                    | Kind::Pdu
+                    | Kind::Signal
+                    | Kind::SignalGroup
+            ) {
+                self.last_action = "该对象不能删除".into();
+                return;
+            }
+            let label = kind_label(key.kind);
+            let name = self
+                .session
+                .project()
+                .describe(key)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| format!("#{}", key.id));
+            Some((
+                format!(
+                    "删除{label} {name}？其依赖对象也会一并删除，可用 Ctrl+Z 撤销。\nDelete {label} {name}? Dependencies are removed too and the change is undoable."
+                ),
+                PendingDelete::Key(key),
+            ))
+        } else {
+            None
+        };
+        let Some((message, pending)) = pending else {
+            self.last_action = "先在表格中选中一个可删除的对象".into();
+            return;
+        };
+        self.open_delete_confirm(ctx, message, pending);
+    }
+
+    fn open_delete_confirm(&mut self, ctx: &mut Context, message: String, pending: PendingDelete) {
+        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+        let dialog = ConfirmDialog::new("确认删除 / Delete", message)
+            .buttons(["取消 Cancel", "删除 Delete"])
+            .danger(1)
+            .max_width(58);
+        let (w, h) = dialog.size(bounds);
+        let restore = if matches!(self.focus, Focus::MenuBar | Focus::Palette) {
+            Focus::Table
+        } else {
+            self.focus
+        };
+        let layer = self.layers.open(
+            bounds,
+            OverlaySpec::modal((w, h)).policy(OverlayPolicy::modal().close_on_outside(true)),
+            Some(restore),
+        );
+        self.dialog = Some(dialog);
+        self.dialog_layer = Some(layer);
+        self.pending_delete = Some(pending);
+        self.tooltip.clear();
+        self.set_focus(Focus::Modal);
+    }
+
+    fn handle_dialog_outcome(
+        &mut self,
+        id: LayerId,
+        outcome: canvat::DialogOutcome,
+        ctx: &mut Context,
+    ) {
+        match outcome {
+            canvat::DialogOutcome::Changed | canvat::DialogOutcome::Ignored => {}
+            canvat::DialogOutcome::Dismissed => self.close_layer(id),
+            canvat::DialogOutcome::Selected(index) => {
+                self.close_layer(id);
+                if index == 1
+                    && let Some(pending) = self.pending_delete.take()
+                {
+                    self.delete_confirmed(ctx, pending);
+                }
+            }
+        }
+    }
+
+    fn delete_confirmed(&mut self, ctx: &mut Context, pending: PendingDelete) {
+        match pending {
+            PendingDelete::Target(target) => match target {
                 RowTarget::Socket(id) => {
                     self.session.delete_socket(id);
                     self.last_action = format!("已删除套接字地址 #{id}（可撤销）");
@@ -1555,40 +1798,28 @@ impl NativeApp {
                     Err(error) => self.last_action = format!("删除失败：{error}"),
                 },
                 RowTarget::RuleOption { .. } => self.last_action = "规则选项不能删除".into(),
-            }
-            self.reload_and_select(None, ctx);
-            return;
-        }
-        let Some(key) = self.selected_key() else {
-            self.last_action = "先在表格中选中一个对象".into();
-            return;
-        };
-        match key.kind {
-            Kind::Unit => match self.session.delete_unit(key.id) {
-                Ok(()) => {
-                    self.last_action = "已删除单位（可撤销）".into();
-                    self.reload_and_select(None, ctx);
-                }
-                Err(error) => self.last_action = format!("删除失败：{error}"),
             },
-            Kind::CompuMethod => match self.session.delete_compu_method(key.id) {
-                Ok(()) => {
-                    self.last_action = "已删除计算方法（可撤销）".into();
-                    self.reload_and_select(None, ctx);
+            PendingDelete::Key(key) => match key.kind {
+                Kind::Unit => match self.session.delete_unit(key.id) {
+                    Ok(()) => self.last_action = "已删除单位（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                Kind::CompuMethod => match self.session.delete_compu_method(key.id) {
+                    Ok(()) => self.last_action = "已删除计算方法（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                Kind::Ecu
+                | Kind::Network
+                | Kind::Frame
+                | Kind::Pdu
+                | Kind::Signal
+                | Kind::SignalGroup => {
+                    self.last_action = self.session.delete_object(key);
                 }
-                Err(error) => self.last_action = format!("删除失败：{error}"),
+                _ => self.last_action = "该对象不能删除".into(),
             },
-            Kind::Ecu
-            | Kind::Network
-            | Kind::Frame
-            | Kind::Pdu
-            | Kind::Signal
-            | Kind::SignalGroup => {
-                self.last_action = self.session.delete_object(key);
-                self.reload_and_select(None, ctx);
-            }
-            _ => self.last_action = "该对象不能删除".into(),
         }
+        self.reload_and_select(None, ctx);
     }
 
     fn activate_selected(&mut self, ctx: &mut Context) {
@@ -1715,6 +1946,10 @@ impl NativeApp {
         } else if self.diff_layer == Some(id) {
             self.diff_layer = None;
             self.diff = None;
+        } else if self.dialog_layer == Some(id) {
+            self.dialog_layer = None;
+            self.dialog = None;
+            self.pending_delete = None;
         }
         if let Some(token) = closed.restore_focus {
             self.set_focus(token);
@@ -3034,6 +3269,15 @@ impl NativeApp {
 
     fn handle_layer_key(&mut self, id: LayerId, ev: canvat::KeyEvent, ctx: &mut Context) {
         let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+        if self.dialog_layer == Some(id) {
+            let outcome = self
+                .dialog
+                .as_mut()
+                .map(|dialog| dialog.handle_key(ev))
+                .unwrap_or(canvat::DialogOutcome::Ignored);
+            self.handle_dialog_outcome(id, outcome, ctx);
+            return;
+        }
         if self
             .modal_popup
             .as_ref()
@@ -3202,6 +3446,15 @@ impl NativeApp {
         let Some(rect) = self.layers.get(id).map(|layer| layer.rect) else {
             return;
         };
+        if self.dialog_layer == Some(id) {
+            let outcome = self
+                .dialog
+                .as_mut()
+                .map(|dialog| dialog.handle_mouse(rect, m))
+                .unwrap_or(canvat::DialogOutcome::Ignored);
+            self.handle_dialog_outcome(id, outcome, ctx);
+            return;
+        }
         if let Some(popup) = self
             .modal_popup
             .as_ref()
@@ -3340,6 +3593,38 @@ impl NativeApp {
     fn handle_base_key(&mut self, ev: canvat::KeyEvent, ctx: &mut Context) {
         let bounds = Rect::new(0, 0, ctx.width, ctx.height);
         if ev.ctrl && !ev.alt {
+            if ev.is_ctrl('0') {
+                self.splits = Splits::new();
+                self.last_action = "已重置分栏布局".into();
+                return;
+            }
+            if ev.is_ctrl('1') {
+                self.splits.left.toggle_collapsed();
+                self.last_action = if self.splits.left.is_collapsed() {
+                    "页面栏已折叠".into()
+                } else {
+                    "页面栏已展开".into()
+                };
+                return;
+            }
+            if ev.is_ctrl('2') {
+                self.splits.right.toggle_collapsed();
+                self.last_action = if self.splits.right.is_collapsed() {
+                    "属性栏已折叠".into()
+                } else {
+                    "属性栏已展开".into()
+                };
+                return;
+            }
+            if ev.is_ctrl('3') {
+                self.splits.bottom.toggle_collapsed();
+                self.last_action = if self.splits.bottom.is_collapsed() {
+                    "报告栏已折叠".into()
+                } else {
+                    "报告栏已展开".into()
+                };
+                return;
+            }
             if ev.is_ctrl('k') {
                 self.open_palette(ctx);
                 return;
@@ -3473,7 +3758,7 @@ impl NativeApp {
     }
 
     fn handle_base_mouse(&mut self, m: MouseEvent, ctx: &mut Context) {
-        let layout = base_layout(ctx.width, ctx.height);
+        let layout = base_layout(ctx.width, ctx.height, &self.splits);
         if layout.menu.is_empty() {
             return;
         }
@@ -3490,6 +3775,50 @@ impl NativeApp {
             ctx.set_cursor(PointerShape::Hand);
         } else {
             ctx.set_cursor(PointerShape::Arrow);
+        }
+
+        let dragging = self.splits.dragging();
+        let on_left =
+            !layout.left_split.divider.is_empty() && layout.left_split.divider.contains(m.x, m.y);
+        let on_right =
+            !layout.right_split.divider.is_empty() && layout.right_split.divider.contains(m.x, m.y);
+        let on_bottom = !layout.bottom_split.divider.is_empty()
+            && layout.bottom_split.divider.contains(m.x, m.y);
+        if dragging || on_left || on_right || on_bottom {
+            let mut event = None;
+            if let Some(resized) = self.splits.left.handle_mouse(layout.body, m) {
+                event = Some(("页面栏", resized));
+            }
+            if let Some(resized) = self.splits.right.handle_mouse(layout.bottom_split.first, m) {
+                event = Some(("属性栏", resized));
+            }
+            if let Some(resized) = self.splits.bottom.handle_mouse(layout.left_split.second, m) {
+                event = Some(("报告栏", resized));
+            }
+            self.tooltip.clear();
+            if let Some((panel, SplitEvent::Reset)) = event {
+                self.last_action = format!("{panel}分隔条已重置");
+            } else if let Some((panel, SplitEvent::Resized)) = event {
+                self.last_action = format!("已调整{panel}大小");
+            } else if let Some((panel, SplitEvent::Collapsed(collapsed))) = event {
+                self.last_action = if collapsed {
+                    format!("{panel}已折叠")
+                } else {
+                    format!("{panel}已展开")
+                };
+            }
+            if dragging || on_left || on_right || on_bottom {
+                return;
+            }
+        }
+
+        if matches!(m.kind, MouseKind::Move) {
+            self.update_table_tooltip(&layout, m, ctx);
+        } else if matches!(
+            m.kind,
+            MouseKind::Down(_) | MouseKind::Drag(_) | MouseKind::ScrollUp | MouseKind::ScrollDown
+        ) {
+            self.tooltip.clear();
         }
 
         match self.menu_bar.handle_mouse(layout.menu, m) {
@@ -3595,8 +3924,8 @@ impl NativeApp {
     }
 }
 
-impl App for NativeApp {
-    fn update(&mut self, ctx: &mut Context, event: Event) {
+impl NativeApp {
+    fn dispatch_event(&mut self, ctx: &mut Context, event: Event) {
         if self.wake.is_none() {
             self.wake = Some(ctx.repaint_handle());
         }
@@ -3732,6 +4061,19 @@ impl App for NativeApp {
                 self.drain_task();
             }
         }
+    }
+}
+
+impl App for NativeApp {
+    fn update(&mut self, ctx: &mut Context, event: Event) {
+        if matches!(event, Event::Blur | Event::Key(_)) {
+            self.tooltip.clear();
+            let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+            self.tooltip.sync(ctx.ticks, bounds, &mut self.layers);
+        }
+        self.dispatch_event(ctx, event);
+        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+        self.tooltip.sync(ctx.ticks, bounds, &mut self.layers);
     }
 
     fn draw(&mut self, view: &mut View<'_>) {
@@ -4184,6 +4526,36 @@ fn tone_color(tone: Tone) -> Color {
     }
 }
 
+fn split_style() -> SplitStyle {
+    SplitStyle {
+        normal: st(DIM),
+        hovered: st(CYAN).bold(),
+        dragging: st(AMBER).bold(),
+    }
+}
+
+fn tooltip_style() -> TooltipStyle {
+    TooltipStyle {
+        background: Style::new().fg(TEXT).bg(DIALOG_BG),
+        text: st(TEXT).bold(),
+    }
+}
+
+fn dialog_style(button_style: &ControlStyle) -> DialogStyle {
+    DialogStyle {
+        background: Style::new().bg(DIALOG_BG),
+        border: Line::medium(AMBER),
+        title: st(AMBER).bold(),
+        message: st(TEXT),
+        buttons: *button_style,
+        danger: ControlStyle::new(st(BRIGHT).bg(Color::hex(0x7A2830)).bold())
+            .hover(st(BRIGHT).bg(Color::hex(0xA33A45)).bold())
+            .active(st(BRIGHT).bg(RED).bold())
+            .focused(st(BRIGHT).bg(RED).bold().underline())
+            .disabled(st(DIM).bg(PANEL).dim()),
+    }
+}
+
 fn section_title(view: &mut View<'_>, x: u16, y: u16, zh: &str, en: &str) {
     view.print_spans(
         x,
@@ -4226,7 +4598,7 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
         return;
     }
 
-    let layout = base_layout(w, h);
+    let layout = base_layout(w, h, &app.splits);
     let (button_style, field_style, popup_style) = base_styles();
     let table_style = table_style();
 
@@ -4285,45 +4657,66 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
 
     // Panels.
     for panel in [layout.left, layout.table, layout.inspector, layout.report] {
+        if panel.is_empty() {
+            continue;
+        }
         view.fill_bg(panel, PANEL);
         view.outline(panel, Line::thin(BORDER));
     }
+    let split_style = split_style();
+    app.splits
+        .left
+        .render_divider(view, &layout.left_split, &split_style);
+    app.splits
+        .right
+        .render_divider(view, &layout.right_split, &split_style);
+    app.splits
+        .bottom
+        .render_divider(view, &layout.bottom_split, &split_style);
 
     // Left page list.
-    section_title(view, layout.left.x + 2, layout.left.y + 1, "页面", "PAGES");
     let snapshot = app.session.snapshot();
     let badges: Vec<Option<usize>> = ALL_PAGES.iter().map(|page| page.badge(snapshot)).collect();
-    app.pages.set_viewport(layout.pages.h);
-    let mut pages = app.pages.clone();
-    pages.set_viewport(layout.pages.h);
-    {
-        let mut pv = view.region(layout.pages);
-        for idx in pages.visible_range() {
-            let row = (idx - pages.offset()) as u16;
-            let selected = idx == pages.selected();
-            let style = if selected {
-                Style::new().fg(HEADER_BG).bg(CYAN).bold()
-            } else {
-                st(MUTED)
-            };
-            let label = ALL_PAGES[idx].title();
-            let badge = badges[idx]
-                .map(|count| format!(" {count}"))
-                .unwrap_or_default();
-            let text = format!("{} {label}{badge}", if selected { "▸" } else { " " });
-            pv.print_clipped(0, row, layout.pages.w, &text, style);
+    if !layout.left.is_empty() {
+        section_title(view, layout.left.x + 2, layout.left.y + 1, "页面", "PAGES");
+        app.pages.set_viewport(layout.pages.h);
+        let mut pages = app.pages.clone();
+        pages.set_viewport(layout.pages.h);
+        {
+            let mut pv = view.region(layout.pages);
+            for idx in pages.visible_range() {
+                let row = (idx - pages.offset()) as u16;
+                let selected = idx == pages.selected();
+                let style = if selected {
+                    Style::new().fg(HEADER_BG).bg(CYAN).bold()
+                } else {
+                    st(MUTED)
+                };
+                let label = ALL_PAGES[idx].title();
+                let badge = badges[idx]
+                    .map(|count| format!(" {count}"))
+                    .unwrap_or_default();
+                let text = format!("{} {label}{badge}", if selected { "▸" } else { " " });
+                pv.print_clipped(0, row, layout.pages.w, &text, style);
+            }
         }
     }
     // Table.
-    draw_table(app, view, layout.table, &table_style);
+    if !layout.table.is_empty() {
+        draw_table(app, view, layout.table, &table_style);
+    }
 
     // Inspector.
-    draw_inspector(app, view, layout.inspector);
+    if !layout.inspector.is_empty() {
+        draw_inspector(app, view, layout.inspector);
+    }
 
     // Report panel.
-    app.report_tabs
-        .render(view, layout.report_tabs, &field_style);
-    draw_report(app, view, layout.report_body);
+    if !layout.report.is_empty() {
+        app.report_tabs
+            .render(view, layout.report_tabs, &field_style);
+        draw_report(app, view, layout.report_body);
+    }
 
     // Footer help and status line.
     view.fill_char(layout.footer, ' ', Style::new().bg(FOOTER_BG));
@@ -4814,6 +5207,16 @@ fn draw_layer(
 ) {
     let id = layer.id;
     let rect = layer.rect;
+    if app.dialog_layer == Some(id) {
+        if let Some(dialog) = app.dialog.as_mut() {
+            dialog.render(view, rect, &dialog_style(button_style));
+        }
+        return;
+    }
+    if app.tooltip.layer() == Some(id) {
+        app.tooltip.render(view, &tooltip_style());
+        return;
+    }
     if app
         .modal_popup
         .as_ref()
@@ -5031,6 +5434,105 @@ mod tests {
             }
             app.close_modal();
             assert!(app.modal.is_none());
+        }
+    }
+
+    #[test]
+    fn native_splits_tooltips_and_confirm_dialog_draw() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        let bounds = Rect::new(0, 0, DEFAULT_W, DEFAULT_H);
+
+        // Drag the left split divider, reset it with a double click, and draw
+        // both the expanded and collapsed layouts.
+        let layout = base_layout(DEFAULT_W, DEFAULT_H, &app.splits);
+        let divider = layout.left_split.divider;
+        let mouse = |x, y, kind, clicks| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        assert_eq!(
+            app.splits.left.handle_mouse(
+                layout.body,
+                mouse(divider.x, divider.y, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        assert_eq!(
+            app.splits.left.handle_mouse(
+                layout.body,
+                mouse(
+                    divider.x + 5,
+                    divider.y,
+                    MouseKind::Drag(MouseButton::Left),
+                    0
+                )
+            ),
+            Some(SplitEvent::Resized)
+        );
+        assert_eq!(app.splits.left.size(), 30);
+        assert_eq!(
+            app.splits.left.handle_mouse(
+                layout.body,
+                mouse(
+                    divider.x + 5,
+                    divider.y,
+                    MouseKind::Down(MouseButton::Left),
+                    2
+                )
+            ),
+            Some(SplitEvent::Reset)
+        );
+        assert_eq!(app.splits.left.size(), 25);
+        app.splits.bottom.set_collapsed(true);
+        app.splits.right.set_size(34);
+        {
+            let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
+            let mut view = buffer.view();
+            app.draw(&mut view);
+        }
+        app.splits = Splits::new();
+
+        // ConfirmDialog modal layer draws over the workbench.
+        let dialog = ConfirmDialog::new(
+            "确认删除 / Delete",
+            "删除对象？其依赖对象也会一并删除。\nDelete this object?",
+        )
+        .buttons(["取消 Cancel", "删除 Delete"])
+        .danger(1)
+        .max_width(50);
+        let (w, h) = dialog.size(bounds);
+        let dialog_layer = app.layers.open(
+            bounds,
+            OverlaySpec::modal((w, h)).policy(OverlayPolicy::modal().close_on_outside(true)),
+            Some(Focus::Table),
+        );
+        app.dialog = Some(dialog);
+        app.dialog_layer = Some(dialog_layer);
+        {
+            let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
+            let mut view = buffer.view();
+            app.draw(&mut view);
+        }
+        app.close_layer(dialog_layer);
+        assert!(app.dialog.is_none());
+
+        // Table-cell tooltip opens its own overlay layer and renders.
+        app.tooltip
+            .hover(7, Rect::new(12, 10, 12, 1), "完整名称与说明 Tooltip", 0);
+        assert!(app.tooltip.sync(0, bounds, &mut app.layers));
+        assert!(app.tooltip.is_visible());
+        {
+            let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
+            let mut view = buffer.view();
+            app.draw(&mut view);
         }
     }
 
