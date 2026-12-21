@@ -4251,11 +4251,15 @@ pub use catalog::sync as sync_encoding_catalog;
 pub(crate) use catalog::{ensure_named_method, ensure_unit, merge_units};
 pub use export::{ExportEcuPorts, ExportPlan, ExportPort, ExportServicePort, plan_export};
 pub use generation::plan_generation;
-pub use load::{TrafficReport, plan_traffic};
+#[allow(unused_imports)]
+pub use load::{TrafficReport, TrafficStatus, plan_traffic};
+#[allow(unused_imports)]
 pub use properties::{Group, Value, properties};
 pub use range::{prune_signal_range_diagnostics, signal_range_diagnostics, signal_range_issues};
 pub use report::{Fix, GenerationReport, ReportKind, ReportLine};
+#[allow(unused_imports)]
 pub use rules::RuleOption;
+#[allow(unused_imports)]
 pub use rules::{
     DataTypeSharing, Grouping, Naming, Rules, TypeMapping, describe_grouping, describe_naming,
     describe_type_mapping, rule_errors, rule_options, rule_preview_example,

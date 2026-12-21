@@ -1,9 +1,10 @@
 //! Roxy ARXML — browse a communication matrix, generate the software interface
 //! model, validate it, and export ARXML for System Composer.
 //!
-//! The Rust side is the application backend: it owns the matrix, the generator
-//! and the writers. The Preact frontend talks to it over the JSON API in
-//! `server`; the CLI modes below stay available for CI and regression checks.
+//! The Rust side owns the matrix, the generator, the writers and the native
+//! canvat workbench. `server` is retained only as an in-process test harness
+//! for the historical JSON API contract; the CLI modes below stay available for
+//! CI and regression checks.
 
 // The core is exercised by the CLI and the test suite; some of its editor and
 // project-file operations are not exposed by the first web release yet.
@@ -35,7 +36,9 @@ mod schema_tests;
 mod scope;
 #[cfg(test)]
 mod semantic_tests;
+#[cfg(test)]
 mod server;
+mod snapshot;
 mod supplier_add;
 #[cfg(test)]
 mod supplier_add_tests;
@@ -132,23 +135,6 @@ fn main() {
             std::process::exit(2);
         };
         std::process::exit(sample_export(std::path::Path::new(out)));
-    }
-    if args.iter().any(|arg| arg == "--web") {
-        let runtime = match tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-        {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                eprintln!("Could not start the HTTP runtime: {error}");
-                std::process::exit(1);
-            }
-        };
-        if let Err(error) = runtime.block_on(server::run()) {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
-        return;
     }
     if let Err(error) = native::run() {
         eprintln!("{error}");

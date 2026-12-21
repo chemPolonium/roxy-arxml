@@ -1,7 +1,7 @@
 //! Native page list, matching the browser workbench's navigation.
 
 use crate::model::Kind;
-use crate::server::Snapshot;
+use crate::snapshot::Snapshot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -135,9 +135,6 @@ impl Page {
     }
 
     pub fn pending_migration(self) -> bool {
-        matches!(
-            self,
-            Page::Visualization | Page::Traffic | Page::Ethernet | Page::SomeIp | Page::Gateways
-        )
+        false
     }
 }

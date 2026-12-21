@@ -22,17 +22,17 @@ AUTOSAR 有规定、实际很少使用且这两个工具都不支持的特性（
 - [AUTOSAR 数据模型参考](AUTOSAR.md)
 - [canvat 原生 GUI 迁移](docs/MIGRATION.md)
 
-Rust 后端负责解析、生成、校验和写出。默认入口是 `canvat` 原生窗口（当前迁移进行中）；
-迁移期间旧 Preact + TypeScript 浏览器工作台仍通过 `--web` 保留。最终程序不再依赖浏览器
-端口；Vite 只参与旧前端的开发与构建，不进入原生运行时。
+Rust 侧负责解析、生成、校验、矩阵编辑和写出，并通过 `canvat` 原生窗口直接操作共享领域
+模型。程序不需要浏览器、本地 HTTP 端口或前端构建；旧 Preact 工作台、Axum 运行服务和
+`web/` 目录已经从发布程序中移除。`src/server/` 仅作为测试期的历史 JSON API 回归夹具保留，
+不进入常规依赖。
 
 ## 技术栈
 
 | 层 | 技术 | 职责 |
 |---|---|---|
-| 核心与原生 GUI | Rust + canvat | 通信矩阵、规则、生成、校验、ARXML 读写、原生窗口页面 |
-| 旧浏览器工作台（迁移期） | Rust + Axum + Tokio | JSON API 与静态文件服务，仅 `--web` 使用 |
-| 旧前端（迁移期） | Preact + TypeScript + Vite | 旧页面、组件、表格和属性面板 |
+| 核心与 GUI | Rust + canvat | 通信矩阵、规则、生成、校验、ARXML 读写、原生窗口页面与编辑器 |
+| 测试夹具 | Axum + Tokio + Tower | 仅测试期保留的历史 JSON API 合同回归 |
 
 ## 构建与运行
 
@@ -43,43 +43,15 @@ target\release\roxy-arxml.exe
 
 默认打开 `canvat` 原生窗口：顶部菜单、左侧页面列表、中央虚拟化表格、右侧属性
 Inspector、底部报告/校验/导出标签。`工程 / 导入 / 导出 / 帮助` 菜单和 `Ctrl+K` 命令面板
-提供加载示例、导入/追加矩阵、打开/保存工程、生成、校验、导出 ARXML/DBC/FIBEX/CSV 等操作；
-支持 Windows 原生文件对话框、拖放、关闭确认、后台任务和动态标题。当前已迁移的页面和仍需
-在旧浏览器中完成的操作见 [docs/MIGRATION.md](docs/MIGRATION.md)。
-
-旧浏览器工作台在迁移期间保留：
-
-```powershell
-target\release\roxy-arxml.exe --web
-```
-
-此时终端会打印实际监听地址，并自动在默认浏览器中打开；未自动打开时访问
-`http://127.0.0.1:2011/`。设置 `ROXY_NO_OPEN=1` 只打印地址、不启动浏览器。默认只监听
-本机回环地址；需要让同一局域网访问时设置 `ROXY_ADDR=0.0.0.0:2011`。该服务没有登录或鉴权，
-会把编辑 API 暴露给局域网，只应在可信网络使用。旧浏览器资源仍由 `web/dist` 通过
-`rust-embed` 编入可执行文件；修改旧前端后需重新执行 `pnpm build` 和 `cargo build`。
+提供加载示例、导入/追加矩阵、供应商对比合并、打开/保存工程、生成、校验、导出
+ARXML/DBC/FIBEX/CSV、基线、接口/SWC 对比等全部操作；支持 Windows 原生文件对话框、拖放、
+关闭确认、后台任务和动态标题。所有页面（含以太网、SOME/IP、网关、网络流量、布局可视化、
+规则、导出预览）和对象/目录/生成模型/SoAd/SOME/IP/网关编辑器都在原生窗口内实现，详见
+[docs/MIGRATION.md](docs/MIGRATION.md)。
 - 空工程从“导入矩阵”开始；“加载示例”载入内置示例矩阵。
 - 界面和帮助为简体中文；Help 页附 AUTOSAR 中英词汇对照表和译法来源。本文件描述界面操作时
   使用界面上的中文标签，AUTOSAR 元素名（`FLEXRAY-CLUSTER`、`PDU-TO-FRAME-MAPPING` 等）
   和 ECU、PDU、ARXML 这类缩写保留英文；全局操作在顶栏的 `工程` / `导入` / `导出` 菜单里。
-
-### 旧前端开发模式
-
-旧浏览器工作台后端：
-
-```powershell
-cargo run -- --web
-```
-
-前端热更新：
-
-```powershell
-cd web
-pnpm dev
-```
-
-Vite 在 <http://127.0.0.1:5173> 提供页面，并把 `/api` 代理到
-`http://127.0.0.1:2011`。开发时访问 Vite 的端口；旧工作台生产运行时访问 Axum 的端口。
 
 ### 命令行（CI 与回归）
 
@@ -199,8 +171,8 @@ DBC 导出，`ARXML` 链接会按记录涉及的 Network 生成范围化的 matr
 未映射信号以 `Missing` 行列出，
 便于在 MATLAB/Excel 中继续处理。导出预览 顶部的 `Traceability CSV` 导出逐 Signal 的
 `Signal, PDU, Frame, Network, Senders, Receivers, Interface, DataElement, DataType, Status,
-Exported`，用于评审和确认矩阵信号没有在生成/导出过程中丢失；数据由 `GET /api/traceability`
-返回。
+Exported`，用于评审和确认矩阵信号没有在生成/导出过程中丢失；原生窗口通过
+`导出` 菜单、命令面板或导出预览右键菜单调用同一追踪查询。
 
 同一页的 **Interface drift check** 可上传 System Composer 当前使用的 interface ARXML。工具按
 `SENDER-RECEIVER-INTERFACE` 短名、`VARIABLE-DATA-PROTOTYPE` 短名和 `TYPE-TREF` 的最后一段，
@@ -222,7 +194,8 @@ Type 映射和 SOME/IP 服务契约，也可用 `Set baseline` 手工设基线�
 Signal 的 PDU/Frame/Network、length、factor/offset、min/max、unit、init value、base type；
 Frame 的 network、length、cycle、CAN ID 和 senders。端口变化显示如
 `Tx -EngineStatus` / `Tx +EngineStatus`。基线随工程文件保存，面板可 `Download CSV` 导出
-`Kind, Name, Status, Change` 的变更清单。API 为 `POST /api/baseline`。
+`Kind, Name, Status, Change` 的变更清单。原生窗口可在导出预览右键菜单、`导出` 菜单或命令面板
+执行 `设为基线`。
 
 导出的接口文件只包含绑定 interface 所需的内容：Sender-Receiver Interface 及其数据元素、
 Client-Server Interface 及其 operations、每个数据元素各自的 ApplicationDataType、同名
@@ -233,7 +206,7 @@ System Composer 中建立；导出报告的信息行 `RXA-3212` 会说明这一�
 ### DBC 导出
 
 `概览` 的 **CAN / DBC 导出** 按网络写出一个 Vector DBC，可选任意 CAN 或 CAN FD 网络
-（`POST /api/export-dbc`，请求体 `{ "network": <network id> }`）。写出内容：
+（原生窗口使用 `导出 → 导出 DBC…` 或网络右键菜单，选择网络）。写出内容：
 
 - `BU_` 节点表、`BO_` 报文（扩展帧 ID 带 `0x80000000`）、`SG_` 信号；
 - AUTOSAR 与 DBC 的起始位约定相同（Motorola 为最高有效位、Intel 为最低有效位），因此不改写
@@ -331,7 +304,7 @@ Payload B/s、Payload share、Bus share，以及网络的 Payload、Capacity、P
 arbitration/data 位时序和 BRS 位置。超过 80% 标为 High，超过 100% 标为 Over。页首和每个网络
 都明确说明：**这是估算，不是 CANoe/CANalyzer 认证的 bus load**；bit stuffing、网关转发和重传
 未计入，发布决策仍应使用总线分析或时序模型。一个没有正 Cycle 的 Frame 按 event 处理，不计入
-周期负载。数据由 `GET /api/network-load` 返回；页面可 `Download CSV`，逐 Frame 导出网络、
+周期负载。原生窗口 `网络流量` 页面直接使用同一估算查询并支持当前表 CSV 导出。
 状态、标称/数据速率、负载口径、CAN ID/扩展帧、长度、周期、帧率、Payload/S share、Bus bit/
 share 和单帧 Bus time。
 
@@ -732,7 +705,7 @@ PDU 有自己的起始位和字节序；静态帧的 payload 长度必须等于�
 - 通道 `COMM-CONNECTORS` 决定 ECU 的网络归属，PDU 组决定 sender/receiver；
 - `导出矩阵 ARXML` → `导入矩阵` 的往返在测试里校验簇参数、帧调度和 ECU 归属完全一致。
 
-`概览 → FlexRay / FIBEX 导出`（或 `POST /api/export-fibex`）把一个 FlexRay 网络写成
+`概览` 的 FlexRay / FIBEX 导出（原生窗口 `导出 → 导出 FIBEX…` 或网络右键菜单）把一个 FlexRay 网络写成
 ASAM FIBEX 3.1.0：簇、通道、静态 slot、cycle-multiplexed frame triggering、动态段
 frame triggering、PDU、signal 和 coding；ECU 会写出 FlexRay controller/connector，
 帧的 sender/receiver 会写成 connector 的 output/input port。动态段帧写成带 slot ID 的
@@ -763,29 +736,17 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 
 ![全局搜索](docs/images/command-palette.png)
 
-选中对象后，右侧属性面板在 `编辑` / `重命名` / `删除` 之外增加对象相关快捷动作。
-例如 Frame 可以直接打开信号布局、FlexRay 槽位或所属 PDU；Signal 可以打开所属 PDU。
+选中对象后，右侧属性面板显示领域模型属性与引用；`Enter`、右键菜单或
+`Ctrl+K` 可打开对象编辑器，Frame 可进入信号布局或 FlexRay 槽位，Signal 可打开所属 PDU。
 
 ![属性面板快捷动作](docs/images/inspector-actions.png)
 
 ## 信号与槽位可视化
 
-侧边栏的 `信号 / 槽位布局` 提供两个视图；在 `帧` 页面选中任意 Frame 后可用页头的
-`信号布局` / `FlexRay 槽位` 按钮，或右键 `在信号布局中打开` / `查看 FlexRay 槽位`，
-双击 Frame 行也可直接打开信号布局：
-
-- **信号位布局**：选择 Frame 和缩放比例，按字节显示 8 个 bit；PDU 色带标出帧内范围，
-  每个 Signal 的起始位、长度和颜色可点击高亮，并在下方列出 PDU、位范围、长度、
-  factor/offset、范围和单位。
-- **FlexRay 槽位**：选择网络、通道、周期范围和缩放比例，按 `slot × cycle` 显示静态段
-  Frame；cycle multiplexing 按 base cycle + repetition 计算，动态段 Frame 单独列出。
-  点击格子或动态段行可跳到对应 Frame。
-
-![Frame 页的信号布局入口](docs/images/frame-layout-actions.png)
-
-![信号位布局](docs/images/signal-bit-layout.png)
-
-![FlexRay 槽位调度](docs/images/flexray-schedule.png)
+侧边栏的 `信号 / 槽位布局` 页面按 Frame 列出调度地址和信号位布局；在 `帧` 页面选中
+Frame 后按 `Enter`、或右键 `在信号布局中打开` / `查看 FlexRay 槽位`，可直接跳到该 Frame
+的布局或调度视图。FlexRay 调度视图列出 slot、base cycle、repetition、通道和周期，信号
+布局视图列出每个信号的起止位、位宽、字节序与所属 PDU。
 
 ## AUTOSAR 命名
 
@@ -805,7 +766,10 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 
 源文件中的名称如果必须改写才能写出，报告为 Info `RXA-3210`，并同时给出原名和实际写出的名字。
 
-## HTTP API
+## 历史 HTTP API（仅测试夹具）
+
+原生窗口不再经过 HTTP；下面列出的路由只保留在 `src/server/` 中，供既有回归测试验证
+领域命令契约。测试路由没有静态页面回退，也不再启动监听服务。
 
 | 方法 | 路径 | 作用 |
 |---|---|---|
@@ -865,9 +829,9 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 | POST | `/api/compu-methods` | 新增或修改 CompuMethod |
 | POST | `/api/compu-methods/delete` | 删除 CompuMethod |
 
-导入请求的 JSON 体允许到 128 MiB（Base64 编码后），避免大型矩阵或多文件追加被 Axum 默认的
-2 MiB 请求体限制截断。前端与 API 同源，服务不再返回跨域许可头。所有会改变工程的操作返回
-新的完整快照，前端不需要自行推测变更结果。
+导入请求的 JSON 体在测试夹具中允许到 128 MiB（Base64 编码后），避免大型矩阵或多文件追加
+被默认 2 MiB 请求体限制截断。所有会改变工程的操作返回新的完整快照，测试调用方不需要自行
+推测变更结果。
 
 ## 诊断代码
 
@@ -1031,8 +995,10 @@ DataElement 和 DataType。Frame 结果右侧可以直接进入 `信号布局` �
 
 ```
 src/
-  main.rs              入口：HTTP 服务 + --selfcheck/--import/--export 等 CLI
-  server/              Axum 路由、JSON DTO、静态资源嵌入、HTTP 测试
+  main.rs              入口：原生 canvat 窗口 + --selfcheck/--import/--export 等 CLI
+  native/              canvat 原生工作台：应用外壳、表单/编辑器、页面表格、同步会话、页面定义
+  snapshot.rs          原生 UI 与测试夹具共享的只读快照/编辑 DTO
+  server/              仅测试期保留的历史 JSON API 契约夹具（不参与运行时）
   model/               领域模型、规则、生成、校验、导出计划、属性面板数据
   model/baseline.rs    Interface/矩阵/ECU 端口的基线差异
   model/load.rs        网络周期负载估算
@@ -1049,12 +1015,6 @@ src/
   matrix_write/        通信矩阵写成 ARXML
   export/              接口模型写成 System Composer 可读的 ARXML
   mock.rs              内置示例矩阵
-web/
-  src/                 Preact 页面、组件、API 类型、CSV 导出
-  src/components/      表格、属性面板、规则页、导出预览、以太网/负载页面
-  src/pages.ts         页面定义与表格行构建
-  src/styles.css       手写 CSS
-  vite.config.ts       开发代理与生产构建
 ```
 
 ## 测试
@@ -1062,14 +1022,11 @@ web/
 ```powershell
 cargo test --all-targets
 cargo check --all-targets
-cd web
-pnpm run typecheck
-pnpm run build
 ```
 
-后端测试覆盖 ARXML/DBC 读取、矩阵编辑、生成规则、校验、导出引用检查和 HTTP API；
-原生 canvat 页面测试会在示例矩阵上逐页绘制到 `canvat::Buffer`；前端由 TypeScript
-严格模式检查类型。
+后端测试覆盖 ARXML/DBC 读取、矩阵编辑、生成规则、校验、导出引用检查和历史 API 合同；
+原生 canvat 测试会在示例矩阵上逐页绘制到 `canvat::Buffer`，并构建/渲染/提交全部原生编辑器
+表单；历史前端已移除，不再需要 Node 或 Vite 构建。
 
 测试期使用 dev-dependency `autosar-data-specification` 按文件声明的 XSD 版本校验
 `samples/*.arxml`、生成的 interface ARXML 和 matrix ARXML：元素/属性是否在对应版本允许、

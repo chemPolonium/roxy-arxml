@@ -7,12 +7,8 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
 use axum::extract::DefaultBodyLimit;
-use axum::http::{StatusCode, Uri, header};
-use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use rust_embed::RustEmbed;
 use tokio::sync::{Mutex, RwLock};
 use tower_http::trace::TraceLayer;
 
@@ -24,12 +20,6 @@ mod handlers;
 mod tests;
 
 pub use dto::*;
-
-/// The Vite build is embedded so one executable can serve the whole UI on its
-/// local port. `web/dist` is built by `pnpm run build` before `cargo build`.
-#[derive(RustEmbed)]
-#[folder = "web/dist"]
-struct Assets;
 
 /// The single-user application state. A local Roxy instance serves one project;
 /// commands are serialized by the async `RwLock`.
@@ -163,83 +153,14 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .nest("/api", api)
-        .fallback(static_file)
         // Matrices arrive as base64 inside JSON; the 2 MiB extractor default
         // rejects a single large ARXML or a multi-file append.
         .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
         .layer(TraceLayer::new_for_http())
 }
 
-/// Serve the embedded Vite build. Unknown paths fall back to `index.html` so a
-/// browser refresh on the workbench keeps working.
-async fn static_file(uri: Uri) -> Response {
-    let requested = uri.path().trim_start_matches('/');
-    let fallback = requested.is_empty() || !requested.contains('.');
-    let path = if requested.is_empty() {
-        "index.html"
-    } else {
-        requested
-    };
-    let Some(file) = Assets::get(path).or_else(|| {
-        if fallback {
-            Assets::get("index.html")
-        } else {
-            None
-        }
-    }) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let served_path = if Assets::get(path).is_some() {
-        path
-    } else {
-        "index.html"
-    };
-    let mime = mime_guess::from_path(served_path).first_or_octet_stream();
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, mime.as_ref())],
-        Body::from(file.data.into_owned()),
-    )
-        .into_response()
-}
-
-/// Run the HTTP server. `ROXY_ADDR` overrides the default local address; the
-/// local workbench is opened in the default browser unless `ROXY_NO_OPEN=1`.
-pub async fn run() -> Result<(), String> {
-    let address = std::env::var("ROXY_ADDR").unwrap_or_else(|_| "127.0.0.1:2011".into());
-    let listener = tokio::net::TcpListener::bind(&address)
-        .await
-        .map_err(|error| format!("Could not listen on {address}: {error}"))?;
-    let local = listener
-        .local_addr()
-        .map_err(|error| format!("Could not read the bound address: {error}"))?;
-    let url = browser_url(local);
-    println!("Roxy ARXML is serving on {url}");
-    if open_disabled() {
-        println!("Open {url} in your browser. Press Ctrl+C to stop.");
-    } else {
-        println!("Opening the Roxy ARXML workbench in your default browser…");
-        open_browser(&url);
-        println!("If it did not open, visit {url}. Press Ctrl+C to stop.");
-    }
-    axum::serve(listener, router(AppState::new()))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
-        .map_err(|error| format!("HTTP server stopped: {error}"))
-}
-
-fn open_disabled() -> bool {
-    std::env::var("ROXY_NO_OPEN").is_ok_and(|value| {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        )
-    })
-}
-
-/// A loopback URL even when the listener is bound to every interface.
+/// A loopback URL even when the address is bound to every interface.
+/// Kept with the test-only API harness for its historical URL contract test.
 fn browser_url(address: std::net::SocketAddr) -> String {
     let host = if address.ip().is_unspecified() {
         "127.0.0.1".to_string()
@@ -252,33 +173,4 @@ fn browser_url(address: std::net::SocketAddr) -> String {
         host
     };
     format!("http://{host}:{}/", address.port())
-}
-
-fn open_browser(url: &str) {
-    #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut command = std::process::Command::new("cmd");
-        command.args(["/C", "start", "", url]);
-        command
-    };
-    #[cfg(target_os = "macos")]
-    let mut command = {
-        let mut command = std::process::Command::new("open");
-        command.arg(url);
-        command
-    };
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut command = {
-        let mut command = std::process::Command::new("xdg-open");
-        command.arg(url);
-        command
-    };
-    #[cfg(not(any(target_os = "windows", target_os = "macos", unix)))]
-    {
-        println!("Automatic browser launch is not supported on this platform.");
-        return;
-    }
-    if let Err(error) = command.spawn() {
-        println!("Could not open the browser automatically: {error}");
-    }
 }

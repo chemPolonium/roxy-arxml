@@ -126,7 +126,7 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
 
 ## 5. 当前状态
 
-- **版本**：`v0.4.0`（2026-12-11）；Cargo 和 web 版本均为 `0.4.0`。
+- **版本**：`v0.4.0`（2026-12-11）。
 - **最新提交**：`v0.4.0` 发布：单位短名大小写冲突检查（`RXA-2110`/`RXA-3214`）、单位合并、
   公开合成矩阵夹具与测试；此前 `v0.3.0` 发布：结构化类型诊断、R2026b 数组/record 夹具、
   新工具链定位与应用图标；再此前 `25b6e1c` 矩阵 ARXML 输出变化文档、`b014ab2` 计算方法量程后缀缩短、
@@ -137,8 +137,8 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
   `2b49bb9` AUTOSAR 4.3.1 输出模式。
 - **定位**：工具链改为 roxy-arxml → System Composer → Simulink → DaVinci Configurator，
   三条职责规则见第 1 节；G3/G5 的取舍按新规则重排。
-- **验证**：`cargo test --all-targets` **348 passed / 0 failed**；`npx tsc --noEmit` 通过；
-  `vite build` 通过。
+- **验证**：`cargo test --all-targets` **354 passed / 0 failed**；旧 Preact/Vite 前端与 `--web`
+  Axum 服务已移除，不再需要 `npx tsc` 或 `vite build`。
 - **已完成**：G1、G2；G6 的字段级合并；G7 的工程保存/打开；7.0 的工具栏菜单与中文化、
   应用图标（exe + favicon）、单位短名冲突检查与合并；7.1 的 FlexRay 调度校验、CANoe GUI
   读信号和 FIBEX GUI 导入；
@@ -169,11 +169,11 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
 |---|---|---|
 | 工具栏菜单与中文化 | 已完成 | 顶栏改为 `工程 / 导入 / 导出` 菜单，撤销/重做改为图标按钮；页面、表格和属性面板统一中文标签；属性面板与报告面板可折叠，窄窗口自动收起属性面板，Error 自动展开报告；文档截图同步重拍 |
 | 结构化类型识别（G3 第一步） | 已完成 | 导入遇到 `APPLICATION-ARRAY/RECORD-DATA-TYPE` 或 `CATEGORY=ARRAY/STRUCTURE/UNION` 的实现类型时，用 `RXA-1162` 报告类型名和路径；生成用 `RXA-2217` 跳过该信号，不再按位宽伪造成标量；`structured_type` 随编辑后的工程保存和恢复；R2026b 夹具已确认数组/record 的目标形状（1.1.1） |
-| 应用图标 | 已完成 | 根目录 `roxy-arxml.ico` 由 `build.rs` + `embed-resource` 写入 Windows 可执行文件；同一图标作为 `favicon.ico` 随 `web/public` 构建，浏览器标签页与 exe 使用同一图形 |
+| 应用图标 | 已完成 | 根目录 `roxy-arxml.ico` 由 `build.rs` + `embed-resource` 写入 Windows 可执行文件，也作为 canvat 原生窗口图标使用；浏览器 favicon 随旧前端移除 |
 | 单位短名冲突与合并 | 已完成 | 导出按 CONSTR_2508 忽略大小写保证单位短名唯一（`RXA-3214`）；`校验` 面板提前报告 `RXA-2110`；单位编辑器提供“合并到另一个单位”，转移 Compu Method、Signal 和数据类型引用后删除源单位，SI 换算不同时拒绝合并 |
 | AUTOSAR schema 测试期校验 | 已完成 | 测试引入 `autosar-data-specification` dev-dependency，按文件声明的 XSD 版本校验 `samples/*.arxml` 与生成的 interface/matrix ARXML 的元素、属性、重数、枚举/模式和 `SHORT-NAME`；据此修正了合成矩阵中 `AR-PACKAGE` 与 `CAN-FRAME-TRIGGERING` 的层次 |
 | AUTOSAR 语义测试期校验 | 已完成 | 测试引入 `autosar-data` / `autosar-data-abstraction` dev-dependency，严格加载样本与生成的 interface/matrix ARXML，检查加载 warning、断引用和版本兼容性，并用类型化 API 对照集群/帧/PDU/信号/数据类型/单位/接口/服务/ECU；显式断言 Ethernet Frame 不在抽象 `Frame` 内、样例生成矩阵中 9 个原始 `I-SIGNAL-GROUP` 归一化为 5 个逻辑组，同时修正了 CAN/Ethernet cluster 的 SYSTEM 引用路径与 FlexRay 的 `CYCLE-REPETITION` 枚举名 |
-| canvat 原生窗口迁移 | 进行中 | 引入 crates.io `canvat 0.2.0-alpha.7`（`window` 特性），默认启动原生三栏窗口，已完成菜单栏/命令面板/右键菜单、`LayerStack` 浮层、虚拟表格、过滤排序、属性 Inspector、报告/校验/导出标签、文件对话框/拖放、关闭确认、后台唤醒；已接通示例/导入/追加/打开/保存/生成/校验/撤销重做/schema 及各类导出；对象编辑器、可视化/流量/以太网/SOME/IP/网关页和供应商合并仍留在 `--web` 旧界面迁移。详见 [MIGRATION.md](MIGRATION.md) |
+| canvat 原生窗口迁移 | 已完成 | 引入 crates.io `canvat 0.2.0-alpha.7`（`window` 特性），原生窗口成为唯一 GUI：菜单/命令面板/全局对象搜索/动态右键菜单、`LayerStack` 浮层与嵌套下拉/多选、虚拟表格、过滤排序与范围筛选、属性 Inspector、报告标签、文件对话框/拖放、关闭确认、后台唤醒；全部 22 个页面、矩阵/目录/生成模型/SoAd/SOME/IP/网关编辑器、规则编辑、供应商对比合并、接口/SWC 对比、基线/可追溯性/范围与 ECU 导出均已实现；`--web`、Axum 服务、`web/`、`rust-embed` 已移除，`src/server/` 仅作测试期接口契约夹具。详见 [MIGRATION.md](MIGRATION.md) |
 
 下一步的起点仍是 7.1 的 **FlexRay controller 参数展开**；7.1 完成后按新定位转向 7.2 的
 **数组/record 透传（G3）** 和 **E2E/NM/PNC、SOME/IP SD 补齐（G5）**，再到 7.3 的工程化项。
@@ -234,7 +234,7 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
 - **FIBEX 只出不能进**：本工具仍不支持导入 FIBEX（导入侧只有 ARXML/DBC）；CANoe GUI 已能
   导入我们导出的 FIBEX 并启动模拟测量，但 CANoe COM `Databases.Add` 仍 `E_FAIL`，自动化
   脚本需走 GUI。
-- **自动保存未实现**：工程保存/打开已可用（`POST /api/project/save`、`POST /api/project/open`），
+- **自动保存未实现**：工程保存/打开已可用（原生 `工程` 菜单 / `Ctrl+S` / `Ctrl+O`），
   打开后可恢复矩阵、规则、接口模型、基线、供应商记录和布局；但编辑过程没有自动保存或
   崩溃恢复，仍需手工下载 `.roxyproj`。源文件不在时依赖工程内嵌矩阵。
 - **E2E/NM 和 SOME/IP SD 尚未实现**：代码中 E2E/NM/PNC 的匹配数为 0，SD 部署仍只存在于
@@ -246,7 +246,7 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
   C/S 参数也只支持 primitive。导入已用 `RXA-1162` 报告结构化类型，生成用 `RXA-2217` 跳过，
   不再静默伪造成标量。可变长数组被 R2025b 拒绝，按规则 3 搁置。
 - **SWC 只读**：本工具不生成 SWC、组件或端口绑定，只读取 System Composer 导出的 SWC ARXML
-  做端口对比（`POST /api/swc/compare`）；界面不提供组件编辑入口。
+  做端口对比（原生 `Ctrl+K` 命令面板 / 导出预览右键菜单）；界面不提供组件编辑入口。
 - **职责边界依赖 DaVinci 需求**：哪些通信描述必须在进入 DaVinci 之前写进 ECU Extract/matrix
   ARXML，取决于 DaVinci Configurator 的实际导入行为；本机没有 DaVinci，边界只能按验收结果收敛。
 - **DaVinci 是外部依赖**：本机没有 DaVinci，G4 无法在仓库内闭环；G5 剩余项也依赖其需求。

@@ -9,10 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::model::{
-    Diagnostic, EcuId, NetworkId, Phase, Project, SchemaVersion, Severity, SourceDocument, Stage,
+    CompuMethod, CompuMethodId, Diagnostic, EcuId, Grouping, Key, Kind, Naming, NetworkId, Phase,
+    Project, Rules, SchemaVersion, Severity, SourceDocument, Stage, TypeMapping, Unit, UnitId,
 };
-use crate::server::Snapshot;
-use crate::{append, export, import, matrix_write, mock, model};
+use crate::snapshot::{CompuMethodEdit, Snapshot, UnitEdit};
+use crate::{append, export, import, matrix, matrix_write, mock, model};
 
 const HISTORY_LIMIT: usize = 50;
 
@@ -70,6 +71,12 @@ impl Session {
             self.past.remove(0);
         }
         self.future.clear();
+    }
+
+    fn commit_trial(&mut self, before: Project, trial: Project) {
+        self.project = trial;
+        self.remember(before);
+        self.refresh();
     }
 
     pub fn can_undo(&self) -> bool {
@@ -423,6 +430,39 @@ impl Session {
         })
     }
 
+    pub fn export_matrix_scope(
+        &mut self,
+        networks: &[u32],
+    ) -> Result<ExportFile<matrix_write::MatrixReport>, String> {
+        if networks.is_empty() {
+            return Err("请至少选择一个网络".into());
+        }
+        let mut ids = vec![];
+        for id in networks {
+            let network = crate::model::NetworkId(*id);
+            if self.project.comm.network(network).is_none() {
+                return Err(format!("网络 #{id} 不在矩阵中"));
+            }
+            ids.push(network);
+        }
+        let before = self.project.clone();
+        let scoped = crate::scope::for_networks(&self.project, &ids);
+        let filename = matrix_write::default_name(&format!("{}_Scoped", scoped.name));
+        let (content, mut report) = matrix_write::arxml(&scoped);
+        if !content.is_empty() {
+            report.path = Some(filename.clone());
+            self.project.touch();
+        }
+        self.project.matrix_report = Some(report.clone());
+        self.remember(before);
+        self.refresh();
+        Ok(ExportFile {
+            filename,
+            content,
+            report,
+        })
+    }
+
     pub fn export_matrix_ecu(
         &mut self,
         ecu: EcuId,
@@ -487,6 +527,752 @@ impl Session {
             report,
         }
     }
+
+    pub fn traceability_rows(&self) -> Vec<crate::model::TraceRow> {
+        crate::model::traceability(&self.project)
+    }
+
+    pub fn compare_supplier_paths(
+        &self,
+        paths: &[PathBuf],
+    ) -> Result<(crate::supplier_diff::SupplierDiff, Vec<(String, String)>), String> {
+        let entries = Self::read_paths(paths)?;
+        let imported = import::parse_entries(&entries)?;
+        let file = imported.files.join(", ");
+        let mut incoming = Project {
+            comm: imported.comm,
+            ..Default::default()
+        };
+        model::sync_encoding_catalog(&mut incoming);
+        let diff = crate::supplier_diff::compare(&self.project, &incoming.comm, &file);
+        Ok((diff, entries))
+    }
+
+    pub fn merge_supplier_paths(
+        &mut self,
+        paths: &[PathBuf],
+        rows: Vec<crate::supplier_merge::MergeTarget>,
+        add_all: bool,
+    ) -> Result<String, String> {
+        if !add_all && rows.is_empty() {
+            return Err("请至少选择一个新增或已更改的对象".into());
+        }
+        let entries = Self::read_paths(paths)?;
+        let imported = import::parse_entries(&entries)?;
+        let file = imported.files.join(", ");
+        let fingerprint = crate::arxml::fingerprint(
+            &entries
+                .iter()
+                .map(|(_, text)| text.as_str())
+                .collect::<String>(),
+        );
+        let supplier_networks: Vec<String> = imported
+            .comm
+            .networks
+            .iter()
+            .map(|network| network.name.clone())
+            .collect();
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let mut incoming = Project {
+            comm: imported.comm.clone(),
+            ..Default::default()
+        };
+        model::sync_encoding_catalog(&mut incoming);
+        let report = crate::supplier_diff::compare(&trial, &incoming.comm, &file);
+        let added_count = report.added;
+        let changed_count = report.changed;
+        let missing_count = report.missing;
+        let applied = if add_all {
+            append::append(&mut trial, &imported);
+            format!("all {added_count} new object(s)")
+        } else {
+            let mut added = vec![];
+            let mut changed = vec![];
+            let all_added: Vec<(String, String)> = report
+                .rows
+                .iter()
+                .filter(|row| row.status == crate::supplier_diff::SupplierDiffStatus::Added)
+                .map(|row| (row.kind.clone(), row.name.clone()))
+                .collect();
+            for target in &rows {
+                let Some(row) = report
+                    .rows
+                    .iter()
+                    .find(|row| row.kind == target.kind && row.name == target.name)
+                else {
+                    return Err(format!(
+                        "{} {} 不在此文件的差异中",
+                        target.kind, target.name
+                    ));
+                };
+                match row.status {
+                    crate::supplier_diff::SupplierDiffStatus::Added => {
+                        added.push((target.kind.clone(), target.name.clone()));
+                    }
+                    crate::supplier_diff::SupplierDiffStatus::Changed => {
+                        if let Some(fields) = &target.fields {
+                            if fields.is_empty() {
+                                return Err(format!(
+                                    "{} {}：请至少选择一个字段",
+                                    target.kind, target.name
+                                ));
+                            }
+                            for field in fields {
+                                let Some(change) =
+                                    row.fields.iter().find(|item| item.label == *field)
+                                else {
+                                    return Err(format!(
+                                        "{} {} 没有已更改字段 {field}",
+                                        target.kind, target.name
+                                    ));
+                                };
+                                if !change.mergeable {
+                                    return Err(format!(
+                                        "{} {} 的字段 {field} 不能单独合并",
+                                        target.kind, target.name
+                                    ));
+                                }
+                            }
+                        }
+                        changed.push(target.clone());
+                    }
+                    crate::supplier_diff::SupplierDiffStatus::Conflict
+                    | crate::supplier_diff::SupplierDiffStatus::Missing => {
+                        return Err(format!(
+                            "{} {} 的状态不能自动应用",
+                            target.kind, target.name
+                        ));
+                    }
+                }
+            }
+            crate::supplier_add::apply_additions(&mut trial, &imported, &all_added, &added)?;
+            if !changed.is_empty() {
+                crate::supplier_merge::apply_changes(&mut trial, &incoming.comm, &changed)?;
+            }
+            format!("{} added, {} changed object(s)", added.len(), changed.len())
+        };
+        model::sync_encoding_catalog(&mut trial);
+        trial.supplier_files.insert(
+            0,
+            crate::model::SupplierFileRecord {
+                name: file,
+                fingerprint,
+                at: crate::stamp(),
+                added: added_count,
+                changed: changed_count,
+                missing: missing_count,
+                applied: applied.clone(),
+                networks: supplier_networks,
+            },
+        );
+        trial.supplier_files.truncate(20);
+        trial.touch();
+        trial.dirty = true;
+        self.commit_trial(before, trial);
+        Ok(format!("供应商合并完成：{applied}"))
+    }
+
+    // -----------------------------------------------------------------------
+    // Matrix and generated-object edits
+    // -----------------------------------------------------------------------
+
+    pub fn create_object(&mut self, kind: Kind, edit: &matrix::MatrixEdit) -> Result<u32, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let id = matrix::create(&mut trial, kind, edit)?;
+        model::sync_encoding_catalog(&mut trial);
+        self.commit_trial(before, trial);
+        Ok(id)
+    }
+
+    pub fn update_object(&mut self, key: Key, edit: &matrix::MatrixEdit) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        matrix::apply_edit(&mut trial, key, edit)?;
+        model::sync_encoding_catalog(&mut trial);
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn delete_object(&mut self, key: Key) -> String {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let removed = matrix::delete(&mut trial, key);
+        trial
+            .comm
+            .descriptions
+            .retain(|description| description.object != key);
+        model::sync_encoding_catalog(&mut trial);
+        self.commit_trial(before, trial);
+        format!("已删除 {} {}", matrix::label(key.kind), removed.name)
+    }
+
+    pub fn rename_object(&mut self, key: Key, name: &str) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        if !matrix::rename(&mut trial, key, name) {
+            return Err("名称为空或已被同类对象使用".into());
+        }
+        model::sync_encoding_catalog(&mut trial);
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn update_description(&mut self, key: Key, text: &str) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        if key.kind == Kind::Rule || trial.describe(key).is_none() {
+            return Err("该对象已不在模型中".into());
+        }
+        let text = text.trim().to_string();
+        let text = (!text.is_empty()).then_some(text);
+        match key.kind {
+            Kind::Interface => {
+                if let Some(interface) = trial
+                    .model
+                    .interfaces
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    interface.comment = text;
+                    interface.edited = true;
+                }
+            }
+            Kind::DataType => {
+                if let Some(data_type) = trial
+                    .model
+                    .types
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    data_type.comment = text;
+                    data_type.edited = true;
+                }
+            }
+            Kind::DataElement => {
+                if let Some(element) = trial
+                    .model
+                    .elements
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    element.comment = text;
+                    element.status = crate::model::GenStatus::Modified;
+                }
+            }
+            _ => trial.comm.set_description(key, text.as_deref()),
+        }
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn edit_element(
+        &mut self,
+        id: u32,
+        name: Option<&str>,
+        data_type: Option<u32>,
+        interface: Option<u32>,
+        comment: Option<&str>,
+    ) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        model::edit_element(&mut trial, id, name, data_type, interface, comment)?;
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn edit_interface(&mut self, id: u32, name: &str) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        model::edit_interface(&mut trial, id, name)?;
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn edit_data_type(
+        &mut self,
+        id: u32,
+        name: &str,
+        base_type: &str,
+        unit: Option<&str>,
+        factor: f64,
+        offset: f64,
+    ) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        model::edit_data_type(&mut trial, id, name, base_type, unit, factor, offset)?;
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Catalog: units and computation methods
+    // -----------------------------------------------------------------------
+
+    pub fn save_unit(&mut self, edit: &UnitEdit) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let short = edit.short_name.trim().to_string();
+        let display = edit.display_name.trim().to_string();
+        if short.is_empty() || display.is_empty() {
+            return Err("单位需要短名和显示名".into());
+        }
+        if !crate::export::identifier_ok(&short) {
+            return Err("单位短名必须以字母开头，只能包含字母和数字".into());
+        }
+        if trial.comm.units.iter().any(|unit| {
+            Some(unit.id.get()) != edit.id && unit.short_name.eq_ignore_ascii_case(&short)
+        }) {
+            return Err(format!("单位短名 {short} 已被使用"));
+        }
+        let id = edit.id.map(UnitId).unwrap_or_else(|| {
+            UnitId(
+                trial
+                    .comm
+                    .units
+                    .iter()
+                    .map(|unit| unit.id.get())
+                    .max()
+                    .unwrap_or(0)
+                    + 1,
+            )
+        });
+        let unit = Unit {
+            id,
+            short_name: short,
+            long_name: edit.long_name.trim().to_string(),
+            display_name: display.clone(),
+            factor_si_to_unit: edit.factor_si_to_unit,
+            offset_si_to_unit: edit.offset_si_to_unit,
+        };
+        match trial.comm.units.iter_mut().find(|item| item.id == id) {
+            Some(item) => *item = unit,
+            None => trial.comm.units.push(unit),
+        }
+        let methods: Vec<CompuMethodId> = trial
+            .comm
+            .compu_methods
+            .iter()
+            .filter(|method| method.unit == Some(id))
+            .map(|method| method.id)
+            .collect();
+        for signal in &mut trial.comm.signals {
+            if signal
+                .compu_method
+                .is_some_and(|method| methods.contains(&method))
+            {
+                signal.unit = Some(display.clone());
+            }
+        }
+        for data_type in &mut trial.model.types {
+            if data_type
+                .compu_method
+                .is_some_and(|method| methods.contains(&method))
+            {
+                data_type.unit = Some(display.clone());
+            }
+        }
+        model::sync_encoding_catalog(&mut trial);
+        if !trial.model.elements.is_empty() {
+            model::apply_generation(&mut trial);
+            model::sync_encoding_catalog(&mut trial);
+        }
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn save_compu_method(&mut self, edit: &CompuMethodEdit) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let name = edit.name.trim().to_string();
+        if name.is_empty() {
+            return Err("计算方法需要名称".into());
+        }
+        if !crate::export::identifier_ok(&name) {
+            return Err("计算方法名称必须以字母开头，只能包含字母和数字".into());
+        }
+        if trial.comm.compu_methods.iter().any(|method| {
+            Some(method.id.get()) != edit.id && method.name.eq_ignore_ascii_case(&name)
+        }) {
+            return Err(format!("计算方法 {name} 已被使用"));
+        }
+        if let Some(unit) = edit.unit
+            && trial.comm.units.iter().all(|item| item.id.get() != unit)
+        {
+            return Err("该单位不在目录中".into());
+        }
+        let mut factor = edit.factor;
+        let mut offset = edit.offset;
+        let mut values = edit.values.clone();
+        match edit.category {
+            crate::model::CompuMethodCategory::Linear => values.clear(),
+            crate::model::CompuMethodCategory::TextTable => {
+                if values.is_empty() {
+                    return Err("文本表计算方法至少需要一个值".into());
+                }
+                factor = 1.0;
+                offset = 0.0;
+            }
+            crate::model::CompuMethodCategory::ScaleLinearAndTextTable => {
+                if values.is_empty() {
+                    return Err("线性+文本表计算方法至少需要一个文本值".into());
+                }
+                if factor == 0.0 {
+                    return Err("线性+文本表计算方法的系数不能为 0".into());
+                }
+            }
+        }
+        let id = edit.id.map(CompuMethodId).unwrap_or_else(|| {
+            CompuMethodId(
+                trial
+                    .comm
+                    .compu_methods
+                    .iter()
+                    .map(|method| method.id.get())
+                    .max()
+                    .unwrap_or(0)
+                    + 1,
+            )
+        });
+        let method = CompuMethod {
+            id,
+            name,
+            category: edit.category,
+            unit: edit.unit.map(UnitId),
+            factor,
+            offset,
+            values: values.clone(),
+        };
+        match trial
+            .comm
+            .compu_methods
+            .iter_mut()
+            .find(|item| item.id == id)
+        {
+            Some(item) => *item = method,
+            None => trial.comm.compu_methods.push(method),
+        }
+        let unit = edit
+            .unit
+            .and_then(|unit| trial.comm.units.iter().find(|item| item.id.get() == unit));
+        let unit = unit.map(|unit| unit.display_name.clone());
+        for signal in &mut trial.comm.signals {
+            if signal.compu_method == Some(id) {
+                signal.factor = factor;
+                signal.offset = offset;
+                signal.values = values.clone();
+                signal.unit = unit.clone();
+            }
+        }
+        for data_type in &mut trial.model.types {
+            if data_type.compu_method == Some(id) {
+                data_type.factor = (factor != 1.0).then_some(factor);
+                data_type.offset = (offset != 0.0).then_some(offset);
+                data_type.values = values.clone();
+                data_type.unit = unit.clone();
+            }
+        }
+        model::apply_generation(&mut trial);
+        model::sync_encoding_catalog(&mut trial);
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn merge_units(&mut self, source: u32, target: u32) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        model::merge_units(&mut trial, UnitId(source), UnitId(target))?;
+        model::sync_encoding_catalog(&mut trial);
+        if !trial.model.elements.is_empty() {
+            model::apply_generation(&mut trial);
+            model::sync_encoding_catalog(&mut trial);
+        }
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn delete_unit(&mut self, id: u32) -> Result<(), String> {
+        if self
+            .project
+            .comm
+            .compu_methods
+            .iter()
+            .any(|method| method.unit == Some(UnitId(id)))
+        {
+            return Err("该单位仍被计算方法使用，请先解除引用".into());
+        }
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.comm.units.retain(|unit| unit.id.get() != id);
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn delete_compu_method(&mut self, id: u32) -> Result<(), String> {
+        if self
+            .project
+            .comm
+            .signals
+            .iter()
+            .any(|signal| signal.compu_method == Some(CompuMethodId(id)))
+            || self
+                .project
+                .model
+                .types
+                .iter()
+                .any(|data_type| data_type.compu_method == Some(CompuMethodId(id)))
+        {
+            return Err("该计算方法仍被信号或数据类型使用".into());
+        }
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial
+            .comm
+            .compu_methods
+            .retain(|method| method.id != CompuMethodId(id));
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Ethernet SoAd, gateways, SOME/IP
+    // -----------------------------------------------------------------------
+
+    pub fn save_socket(&mut self, edit: &matrix::SoAdSocketEdit) -> Result<u32, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let id = matrix::save_socket(&mut trial, edit)?;
+        self.commit_trial(before, trial);
+        Ok(id)
+    }
+
+    pub fn delete_socket(&mut self, id: u32) {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        matrix::delete_socket(&mut trial, id);
+        self.commit_trial(before, trial);
+    }
+
+    pub fn save_bundle(&mut self, edit: &matrix::SoAdBundleEdit) -> Result<u32, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let id = matrix::save_bundle(&mut trial, edit)?;
+        self.commit_trial(before, trial);
+        Ok(id)
+    }
+
+    pub fn delete_bundle(&mut self, id: u32) {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        matrix::delete_bundle(&mut trial, id);
+        self.commit_trial(before, trial);
+    }
+
+    pub fn rename_routing_group(&mut self, from: &str, to: &str) -> Result<usize, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let changed = matrix::rename_routing_group(&mut trial, from, to)?;
+        self.commit_trial(before, trial);
+        Ok(changed)
+    }
+
+    pub fn delete_routing_group(&mut self, name: &str) -> Result<usize, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let changed = matrix::delete_routing_group(&mut trial, name)?;
+        self.commit_trial(before, trial);
+        Ok(changed)
+    }
+
+    pub fn save_gateway(&mut self, edit: &matrix::GatewayEdit) -> Result<u32, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let id = matrix::save_gateway(&mut trial, edit)?;
+        self.commit_trial(before, trial);
+        Ok(id)
+    }
+
+    pub fn delete_gateway(&mut self, id: u32) {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        matrix::delete_gateway(&mut trial, id);
+        self.commit_trial(before, trial);
+    }
+
+    pub fn save_service(&mut self, edit: &matrix::SomeIpServiceEdit) -> Result<u32, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let id = matrix::save_service(&mut trial, edit)?;
+        self.commit_trial(before, trial);
+        Ok(id)
+    }
+
+    pub fn delete_service(&mut self, id: u32) {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        matrix::delete_service(&mut trial, id);
+        self.commit_trial(before, trial);
+    }
+
+    // -----------------------------------------------------------------------
+    // Rules, export selection and baseline
+    // -----------------------------------------------------------------------
+
+    pub fn update_rules(&mut self, rules: Rules) {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.rules = rules;
+        trial.touch();
+        trial.dirty = true;
+        trial.log(Phase::Generation, "Mapping rules changed.");
+        self.commit_trial(before, trial);
+    }
+
+    pub fn apply_rule_choice(&mut self, section: &str, option: &str) -> Result<(), String> {
+        let mut rules = self.project.rules.clone();
+        match section {
+            "Interface grouping" => {
+                let value = Grouping::all()
+                    .into_iter()
+                    .find(|value| model::describe_grouping(*value) == option)
+                    .ok_or_else(|| format!("未知分组选项：{option}"))?;
+                rules.grouping = value;
+            }
+            "Data element naming" => {
+                let value = Naming::all()
+                    .into_iter()
+                    .find(|value| model::describe_naming(*value) == option)
+                    .ok_or_else(|| format!("未知命名选项：{option}"))?;
+                rules.naming = value;
+            }
+            "Data type mapping" => {
+                let value = TypeMapping::all()
+                    .into_iter()
+                    .find(|value| model::describe_type_mapping(*value) == option)
+                    .ok_or_else(|| format!("未知类型映射选项：{option}"))?;
+                rules.type_mapping = value;
+            }
+            _ => return Err(format!("未知规则分组：{section}")),
+        }
+        self.update_rules(rules);
+        Ok(())
+    }
+
+    pub fn set_export_ecus(&mut self, ecus: Vec<EcuId>) {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.export_ecus = ecus;
+        trial.touch();
+        self.commit_trial(before, trial);
+    }
+
+    pub fn set_baseline(&mut self) -> crate::model::BaselineDiff {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.mapping_baseline = Some(model::capture_baseline(&trial));
+        trial.touch();
+        let diff = trial
+            .mapping_baseline
+            .as_ref()
+            .map(|baseline| baseline.diff(&trial))
+            .unwrap_or_else(|| model::capture_baseline(&trial).diff(&trial));
+        self.commit_trial(before, trial);
+        diff
+    }
+
+    pub fn confirm_types(&mut self, ids: &[u32]) -> String {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let review_ids = if ids.is_empty() {
+            model::reviewable_types(&trial)
+                .into_iter()
+                .map(|(id, _, _)| id)
+                .collect()
+        } else {
+            ids.to_vec()
+        };
+        let names = model::confirm_data_types(&mut trial, &review_ids);
+        if names.is_empty() {
+            return "没有需要确认的数据类型".into();
+        }
+        trial.log(
+            Phase::Generation,
+            format!("Confirmed data types: {}", names.join(", ")),
+        );
+        model::apply_generation(&mut trial);
+        model::sync_encoding_catalog(&mut trial);
+        self.commit_trial(before, trial);
+        format!("已确认 {} 个数据类型并重新生成", names.len())
+    }
+
+    pub fn clear_type_confirmation(&mut self, name: &str) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        if !model::clear_type_confirmation(&mut trial, name) {
+            return Err(format!("{name} 没有人工确认记录"));
+        }
+        trial.log(
+            Phase::Generation,
+            format!("{name} is flagged for review again."),
+        );
+        model::apply_generation(&mut trial);
+        model::sync_encoding_catalog(&mut trial);
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn export_ecu_dbc(
+        &self,
+        ecu: EcuId,
+        network: Option<NetworkId>,
+    ) -> Result<ExportFile<crate::dbc_export::DbcReport>, String> {
+        if self.project.comm.ecu(ecu).is_none() {
+            return Err(format!("ECU #{} is not in the matrix.", ecu.get()));
+        }
+        let scoped = crate::scope::for_ecu(&self.project, ecu);
+        let network = network
+            .filter(|network| {
+                scoped
+                    .comm
+                    .network(*network)
+                    .is_some_and(|network| network.medium.eq_ignore_ascii_case("CAN"))
+            })
+            .or_else(|| {
+                scoped
+                    .comm
+                    .networks
+                    .iter()
+                    .find(|network| network.medium.eq_ignore_ascii_case("CAN"))
+                    .map(|network| network.id)
+            })
+            .ok_or_else(|| "该 ECU 没有可导出的 CAN / CAN FD 网络".to_string())?;
+        let (content, report) = crate::dbc_export::dbc(&scoped, Some(network));
+        let name = scoped
+            .comm
+            .network(network)
+            .map(|network| network.name.clone())
+            .unwrap_or_else(|| "CAN".into());
+        let filename = crate::dbc_export::default_name(
+            &format!(
+                "{}_{}",
+                scoped.name,
+                self.project
+                    .comm
+                    .ecu(ecu)
+                    .map(|ecu| ecu.name.as_str())
+                    .unwrap_or("ECU")
+            ),
+            &name,
+        );
+        Ok(ExportFile {
+            filename,
+            content,
+            report,
+        })
+    }
 }
 
 pub struct ExportFile<R> {
@@ -515,5 +1301,43 @@ mod tests {
         let undo = session.undo();
         assert!(undo);
         assert!(session.can_redo());
+    }
+
+    #[test]
+    fn scoped_exports_and_supplier_compare_work_on_the_sample() {
+        let mut session = Session::new();
+        session.load_sample();
+        let network = session
+            .project()
+            .comm
+            .networks
+            .first()
+            .map(|network| network.id.get())
+            .expect("sample network");
+        let scoped = session
+            .export_matrix_scope(&[network])
+            .expect("scoped matrix export");
+        assert!(!scoped.content.is_empty());
+        let ecu = session.project().comm.ecus[0].id;
+        let extract = session.export_matrix_ecu(ecu).expect("ECU extract");
+        assert!(!extract.content.is_empty());
+        let matrix = session.export_matrix().expect("matrix export");
+        let dir = std::env::temp_dir().join(format!("roxy-native-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("matrix.arxml");
+        std::fs::write(&path, &matrix.content).expect("write temp matrix");
+        let (diff, entries) = session
+            .compare_supplier_paths(std::slice::from_ref(&path))
+            .expect("supplier compare");
+        assert!(!entries.is_empty());
+        assert!(!diff.rows.is_empty(), "{}", diff.headline());
+        assert_eq!(diff.added, 0, "{}", diff.headline());
+        assert!(
+            session
+                .merge_supplier_paths(std::slice::from_ref(&path), vec![], false)
+                .is_err(),
+            "merge without a selection must be refused"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

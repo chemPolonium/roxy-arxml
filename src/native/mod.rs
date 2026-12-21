@@ -1,10 +1,11 @@
 //! Native canvat window for Roxy ARXML.
 //!
-//! The old browser workbench remains available via `--web` while the page
-//! editors are migrated. The native app talks to the same model and writers
-//! directly through [`session::Session`].
+//! The window talks to the shared model and writers directly through
+//! [`session::Session`]; there is no browser or HTTP service at runtime.
 
 mod app;
+mod editors;
+mod form;
 mod pages;
 mod session;
 mod tables;
@@ -31,10 +32,7 @@ pub fn run() -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        Err(
-            "The native canvat window is currently built on Windows; use --web for the browser UI."
-                .into(),
-        )
+        Err("The native canvat window is currently built on Windows.".into())
     }
 }
 

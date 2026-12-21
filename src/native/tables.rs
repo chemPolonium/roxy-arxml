@@ -5,7 +5,8 @@
 
 use crate::model::{ByteOrder, Comm, GenStatus, IfModel, Key, Kind, PduKind, Project};
 use crate::native::pages::Page;
-use crate::server::Snapshot;
+use crate::snapshot::Snapshot;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -62,9 +63,20 @@ impl Cell {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowTarget {
+    Socket(u32),
+    Bundle(u32),
+    SomeIp(u32),
+    Gateway(u32),
+    RoutingGroup(String),
+    RuleOption { section: String, option: String },
+}
+
 #[derive(Clone, Debug)]
 pub struct TableRow {
     pub key: Option<Key>,
+    pub target: Option<RowTarget>,
     pub cells: Vec<Cell>,
 }
 
@@ -98,7 +110,19 @@ fn right_column(label: &str, width: u16) -> ColumnSpec {
 }
 
 fn row(key: Option<Key>, cells: Vec<Cell>) -> TableRow {
-    TableRow { key, cells }
+    TableRow {
+        key,
+        target: None,
+        cells,
+    }
+}
+
+fn target_row(target: RowTarget, cells: Vec<Cell>) -> TableRow {
+    TableRow {
+        key: None,
+        target: Some(target),
+        cells,
+    }
 }
 
 fn fmt_num(value: f64) -> String {
@@ -323,9 +347,11 @@ pub fn build(project: &Project, page: Page) -> TableData {
         Page::Export => export_preview(project),
         Page::Rules => rules(project),
         Page::Help => help(),
-        Page::Visualization | Page::Traffic | Page::Ethernet | Page::SomeIp | Page::Gateways => {
-            pending(page)
-        }
+        Page::Ethernet => ethernet(project),
+        Page::SomeIp => someip(project),
+        Page::Gateways => gateways(project),
+        Page::Traffic => traffic(project),
+        Page::Visualization => visualization(project),
     }
 }
 
@@ -1136,6 +1162,181 @@ fn export_preview(project: &Project) -> TableData {
             ));
         }
     }
+    for ecu in &plan.ecus {
+        let mut ports = vec![];
+        for port in &ecu.sent {
+            ports.push(format!(
+                "TX {} ({}){}",
+                port.name,
+                port.elements.join(", "),
+                if port.exported { "" } else { " [未导出]" }
+            ));
+        }
+        for port in &ecu.received {
+            ports.push(format!(
+                "RX {} ({}){}",
+                port.name,
+                port.elements.join(", "),
+                if port.exported { "" } else { " [未导出]" }
+            ));
+        }
+        for port in &ecu.provided_services {
+            ports.push(format!(
+                "Server {} {}/{}",
+                port.name, port.service_id, port.instance_id
+            ));
+        }
+        for port in &ecu.required_services {
+            ports.push(format!(
+                "Client {} {}/{}",
+                port.name, port.service_id, port.instance_id
+            ));
+        }
+        for missing in &ecu.missing {
+            ports.push(format!("缺失 {}：{}", missing.name, missing.reason));
+        }
+        rows.push(row(
+            Some(ecu.key),
+            vec![
+                Cell::new("ECU 端口").tone(Tone::Accent),
+                Cell::new(ecu.name.clone()),
+                Cell::muted(if ports.is_empty() {
+                    "—".into()
+                } else {
+                    ports.join("; ")
+                }),
+            ],
+        ));
+    }
+    for service in &plan.services {
+        rows.push(row(
+            None,
+            vec![
+                Cell::new("SOME/IP 服务").tone(Tone::Accent),
+                Cell::new(service.name.clone()),
+                Cell::muted(format!(
+                    "{}#{} v{}.{} · 事件组 {} / 事件 {} / 字段 {} / 方法 {} / 参数 {} / 消费方 {}{}",
+                    service.service_id,
+                    service.instance_id,
+                    service.major_version,
+                    service.minor_version,
+                    service.event_groups,
+                    service.events,
+                    service.fields,
+                    service.methods,
+                    service.arguments,
+                    service.consumers,
+                    if service.exported {
+                        ""
+                    } else {
+                        " · 未导出操作"
+                    }
+                )),
+            ],
+        ));
+    }
+    for route in &plan.gateway_routes {
+        rows.push(row(
+            None,
+            vec![
+                Cell::new("网关").tone(Tone::Accent),
+                Cell::new(format!("{} → {}", route.gateway, route.target_pdu)),
+                Cell::muted(format!(
+                    "{}:{} → {}:{} · 信号映射 {}",
+                    route.source_network,
+                    route.source_pdu,
+                    route.target_network,
+                    route.target_pdu,
+                    route.signal_mappings
+                )),
+            ],
+        ));
+    }
+    for mux in &plan.multiplexed {
+        let mut variants = vec![];
+        for variant in &mux.dynamic {
+            variants.push(format!(
+                "m{}{}: {}",
+                variant.code,
+                if variant.initial { "·初始" } else { "" },
+                variant
+                    .signals
+                    .iter()
+                    .map(|signal| format!(
+                        "{}{}",
+                        signal.name,
+                        if signal.exported { "" } else { "(未导出)" }
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if !mux.static_signals.is_empty() {
+            variants.push(format!(
+                "静态: {}",
+                mux.static_signals
+                    .iter()
+                    .map(|signal| signal.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        rows.push(row(
+            Some(mux.pdu),
+            vec![
+                Cell::new("多路复用").tone(Tone::Accent),
+                Cell::new(mux.name.clone()),
+                Cell::muted(format!(
+                    "{}{}",
+                    mux.selector
+                        .as_ref()
+                        .map(|signal| format!("选择器 {} · ", signal.name))
+                        .unwrap_or_default(),
+                    variants.join("; ")
+                )),
+            ],
+        ));
+    }
+    if let Some(baseline) = &project.mapping_baseline {
+        let diff = baseline.diff(project);
+        rows.push(row(
+            None,
+            vec![
+                Cell::new("基线").tone(Tone::Accent),
+                Cell::new(format!("基线 {}", diff.stamp)),
+                Cell::muted(format!(
+                    "{} 接口一致 · {} 已更改 · {} 新增 · {} 移除 · {} 服务变更 · {} ECU 端口变更 · {} 矩阵变更",
+                    diff.unchanged,
+                    diff.changed,
+                    diff.added,
+                    diff.removed,
+                    diff.services_changed + diff.services_added + diff.services_removed,
+                    diff.ports_changed,
+                    diff.matrix_changed
+                )),
+            ],
+        ));
+        for entry in diff
+            .entries
+            .iter()
+            .filter(|entry| format!("{:?}", entry.status) != "Unchanged")
+            .take(60)
+        {
+            rows.push(row(
+                entry.key,
+                vec![
+                    Cell::new("基线变更").tone(Tone::Warning),
+                    Cell::new(entry.name.clone()),
+                    Cell::muted(format!(
+                        "{} · {} · {}",
+                        entry.kind,
+                        format!("{:?}", entry.status),
+                        entry.changes.join("; ")
+                    )),
+                ],
+            ));
+        }
+    }
     for (key, name, reason, action) in &plan.excluded {
         rows.push(row(
             Some(*key),
@@ -1170,8 +1371,11 @@ fn rules(project: &Project) -> TableData {
     let mut rows = vec![];
     for (section, options) in crate::model::rule_options(project) {
         for option in options {
-            rows.push(row(
-                Some(Key::new(Kind::Rule, 0u32)),
+            rows.push(target_row(
+                RowTarget::RuleOption {
+                    section: section.to_string(),
+                    option: option.name.clone(),
+                },
                 vec![
                     Cell::new(section),
                     Cell::new(option.name),
@@ -1221,9 +1425,34 @@ fn rules(project: &Project) -> TableData {
             Cell::muted("同名重复信号不重复生成数据元素"),
         ],
     ));
+    rows.push(row(
+        Some(Key::new(Kind::Rule, 0u32)),
+        vec![
+            Cell::new("基础"),
+            Cell::new("按信号位宽"),
+            Cell::muted(if rules.preserve_signal_width {
+                "是"
+            } else {
+                "否"
+            }),
+            Cell::muted("生成与信号精确等宽的自定义 SW-BASE-TYPE"),
+        ],
+    ));
+    rows.push(row(
+        Some(Key::new(Kind::Rule, 0u32)),
+        vec![
+            Cell::new("基础"),
+            Cell::new("数据类型共享"),
+            Cell::muted(match rules.data_type_sharing {
+                crate::model::DataTypeSharing::PerElement => "每元素独立",
+                crate::model::DataTypeSharing::PerEncoding => "按相同编码共享",
+            }),
+            Cell::muted("生成时每个元素拥有类型，或共享相同编码类型"),
+        ],
+    ));
     TableData {
         columns: vec![
-            column("分组", 12),
+            column("分组", 18),
             column("选项", 34),
             column("当前值", 30),
             column("结果 / 说明", 60),
@@ -1246,11 +1475,38 @@ fn help() -> TableData {
             "Tab / Shift+Tab",
             "在页面、筛选、表格、报告与属性之间切换焦点",
         ),
-        ("Enter", "在表格中激活选中行；在菜单中执行命令"),
+        ("Enter", "在表格中打开/编辑选中对象"),
+        (
+            "Insert",
+            "在当前页面新建对象（矩阵对象 / 目录 / SoAd / 服务 / 网关）",
+        ),
+        ("Delete", "删除当前选中的可删除对象（可撤销）"),
+        ("F2", "重命名选中的矩阵对象"),
+        ("Ctrl+D", "编辑选中对象的 AUTOSAR DESC 说明"),
         ("右键", "在表格行上打开上下文菜单"),
+        (
+            "模态表单",
+            "Tab/Shift+Tab 切换字段 · Enter 打开下拉/确认 · Ctrl+Enter 保存 · Esc 取消",
+        ),
+        (
+            "下拉/多选",
+            "Up/Down 移动 · 输入筛选 · Enter 确认/勾选 · Space 勾选 · Esc 关闭",
+        ),
+        (
+            "供应商比较",
+            "Space 选择/取消 · A 全选 · Enter 应用所选 · N 添加全部新对象 · C 导出 CSV",
+        ),
+        (
+            "类型页 Enter",
+            "确认全部需复核的数据类型；右键可清除人工确认",
+        ),
+        ("单位右键", "合并到其他单位（更新所有引用并删除当前单位）"),
         ("Esc", "关闭最上层浮层 / 退出时确认保存"),
         ("拖放文件", "把 ARXML / DBC 拖入窗口并导入矩阵"),
-        ("--web", "启动旧的浏览器工作台（迁移期间保留）"),
+        (
+            "Ctrl+K",
+            "命令面板同时搜索命令、页面与全部矩阵/生成模型对象",
+        ),
     ];
     let rows = items
         .iter()
@@ -1267,25 +1523,602 @@ fn help() -> TableData {
     }
 }
 
-fn pending(page: Page) -> TableData {
-    let detail = match page {
-        Page::Visualization => {
-            "位布局与 FlexRay slot × cycle 调度表仍在迁移；旧浏览器界面可通过 --web 使用。"
-        }
-        Page::Traffic => "网络流量图仍在迁移；旧浏览器界面可通过 --web 使用。",
-        Page::Ethernet => {
-            "SoAd / SocketAddress / Bundle 编辑器仍在迁移；旧浏览器界面可通过 --web 使用。"
-        }
-        Page::SomeIp => "SOME/IP 服务编辑器仍在迁移；旧浏览器界面可通过 --web 使用。",
-        Page::Gateways => "网关路由编辑器仍在迁移；旧浏览器界面可通过 --web 使用。",
-        _ => "迁移中。",
+fn ethernet(project: &Project) -> TableData {
+    let comm = &project.comm;
+    let ecu_name = |id: Option<crate::model::EcuId>| {
+        id.and_then(|id| comm.ecu(id))
+            .map(|ecu| ecu.name.clone())
+            .unwrap_or_else(|| "—".into())
     };
-    TableData {
-        columns: vec![column("状态", 12), column("说明", 92)],
-        rows: vec![row(
+    let network_name = |id: Option<crate::model::NetworkId>| {
+        id.and_then(|id| comm.network(id))
+            .map(|network| network.name.clone())
+            .unwrap_or_else(|| "—".into())
+    };
+    let mut rows = vec![];
+    for socket in &comm.socket_addresses {
+        let address = match &socket.ip_address {
+            Some(ip) => {
+                let mut value = ip.clone();
+                if let Some(mask) = &socket.network_mask {
+                    value.push_str(&format!(" / {mask}"));
+                }
+                value
+            }
+            None => "—".into(),
+        };
+        let mut services = String::new();
+        for service in &socket.provided_services {
+            if !services.is_empty() {
+                services.push_str(", ");
+            }
+            services.push_str("P ");
+            services.push_str(service);
+        }
+        for service in &socket.consumed_services {
+            if !services.is_empty() {
+                services.push_str(", ");
+            }
+            services.push_str("C ");
+            services.push_str(service);
+        }
+        let endpoint = socket.endpoint.clone().unwrap_or_default();
+        rows.push(target_row(
+            RowTarget::Socket(socket.id.get()),
+            vec![
+                Cell::new("SocketAddress").tone(Tone::Accent),
+                Cell::new(socket.name.clone()),
+                Cell::muted(ecu_name(socket.ecu)),
+                Cell::muted(format!(
+                    "{}{}",
+                    network_name(socket.network),
+                    socket
+                        .vlan_id
+                        .map(|vlan| format!(" · VLAN {vlan}"))
+                        .unwrap_or_default()
+                )),
+                Cell::new(address).detail(if endpoint.is_empty() {
+                    String::new()
+                } else {
+                    endpoint
+                }),
+                Cell::new(format!(
+                    "{}{}",
+                    socket.transport,
+                    socket
+                        .port
+                        .map(|port| format!(":{port}"))
+                        .unwrap_or_default()
+                )),
+                Cell::muted(if services.is_empty() {
+                    "—".into()
+                } else {
+                    services
+                }),
+            ],
+        ));
+    }
+    for bundle in &comm.soad_bundles {
+        let client = bundle
+            .client
+            .and_then(|id| comm.socket_addresses.iter().find(|socket| socket.id == id))
+            .map(|socket| socket.name.clone())
+            .unwrap_or_else(|| "—".into());
+        let server = bundle
+            .server
+            .and_then(|id| comm.socket_addresses.iter().find(|socket| socket.id == id))
+            .map(|socket| socket.name.clone())
+            .unwrap_or_else(|| "—".into());
+        let routes = bundle
+            .pdus
+            .iter()
+            .map(|route| {
+                let pdu = comm
+                    .pdu(route.pdu)
+                    .map(|pdu| pdu.name.clone())
+                    .unwrap_or_else(|| format!("PDU {}", route.pdu.get()));
+                let mut text = pdu;
+                if let Some(header_id) = route.header_id {
+                    text.push_str(&format!(" · 报头 {header_id}"));
+                }
+                if !route.routing_groups.is_empty() {
+                    text.push_str(&format!(" · {}", route.routing_groups.join(", ")));
+                }
+                text
+            })
+            .collect::<Vec<_>>();
+        rows.push(target_row(
+            RowTarget::Bundle(bundle.id.get()),
+            vec![
+                Cell::new("SoAd Bundle").tone(Tone::Accent),
+                Cell::new(bundle.name.clone()),
+                Cell::muted(format!("{client} → {server}")),
+                Cell::muted(format!(
+                    "{}{}",
+                    network_name(bundle.network),
+                    bundle
+                        .vlan_id
+                        .map(|vlan| format!(" · VLAN {vlan}"))
+                        .unwrap_or_default()
+                )),
+                Cell::muted(if routes.is_empty() {
+                    "—".into()
+                } else {
+                    routes.join("; ")
+                }),
+                Cell::muted(bundle.pdus.len().to_string()),
+                Cell::muted(""),
+            ],
+        ));
+    }
+    let mut groups: BTreeMap<String, (usize, BTreeSet<String>)> = BTreeMap::new();
+    for bundle in &comm.soad_bundles {
+        for route in &bundle.pdus {
+            for reference in &route.routing_groups {
+                let name = reference
+                    .split('/')
+                    .filter(|part| !part.is_empty())
+                    .next_back()
+                    .unwrap_or(reference)
+                    .to_string();
+                let entry = groups.entry(name).or_default();
+                entry.0 += 1;
+                entry.1.insert(reference.clone());
+            }
+        }
+    }
+    for (name, (routes, references)) in groups {
+        rows.push(target_row(
+            RowTarget::RoutingGroup(name.clone()),
+            vec![
+                Cell::new("RoutingGroup").tone(Tone::Accent),
+                Cell::new(name),
+                Cell::muted(format!("{routes} 条路由引用")),
+                Cell::muted(""),
+                Cell::muted(references.into_iter().collect::<Vec<_>>().join(", ")),
+                Cell::muted(""),
+                Cell::muted(""),
+            ],
+        ));
+    }
+    if rows.is_empty() {
+        rows.push(row(
             None,
-            vec![Cell::new("待迁移").tone(Tone::Warning), Cell::new(detail)],
-        )],
+            vec![
+                Cell::new("空").tone(Tone::Muted),
+                Cell::new("没有 SocketAddress 或 SoAd 连接束"),
+                Cell::muted(""),
+                Cell::muted(""),
+                Cell::muted(""),
+                Cell::muted(""),
+                Cell::muted(""),
+            ],
+        ));
+    }
+    TableData {
+        columns: vec![
+            column("类型", 14),
+            column("名称", 24),
+            column("ECU / 端", 22),
+            column("网络 / VLAN", 20),
+            column("IPv4 / 路由", 34),
+            column("传输 / 数量", 14),
+            column("服务 / 引用", 44),
+        ],
+        rows,
+    }
+}
+
+fn someip(project: &Project) -> TableData {
+    let comm = &project.comm;
+    let rows = comm
+        .someip_services
+        .iter()
+        .map(|service| {
+            let provider = service
+                .provider
+                .and_then(|id| comm.ecu(id))
+                .map(|ecu| ecu.name.clone())
+                .unwrap_or_else(|| "—".into());
+            let network = service
+                .network
+                .and_then(|id| comm.network(id))
+                .map(|network| network.name.clone())
+                .unwrap_or_else(|| "—".into());
+            let events: usize = service
+                .event_groups
+                .iter()
+                .map(|group| group.events.len())
+                .sum();
+            let methods = service.methods.len();
+            let arguments: usize = service
+                .methods
+                .iter()
+                .map(|method| method.arguments.len())
+                .sum();
+            let consumers = service
+                .consumers
+                .iter()
+                .map(|consumer| {
+                    let ecu = comm
+                        .ecu(consumer.ecu)
+                        .map(|ecu| ecu.name.clone())
+                        .unwrap_or_else(|| format!("ECU {}", consumer.ecu.get()));
+                    let socket = consumer
+                        .socket
+                        .and_then(|id| comm.socket_addresses.iter().find(|item| item.id == id))
+                        .map(|socket| format!(" · {}", socket.name))
+                        .unwrap_or_default();
+                    format!("{ecu}{socket}")
+                })
+                .collect::<Vec<_>>();
+            target_row(
+                RowTarget::SomeIp(service.id.get()),
+                vec![
+                    Cell::new(service.name.clone()),
+                    Cell::new(format!(
+                        "0x{:04X} · #{} · v{}.{}",
+                        service.service_id,
+                        service.instance_id,
+                        service.major_version,
+                        service.minor_version
+                    )),
+                    Cell::new(provider),
+                    Cell::new(network),
+                    Cell::muted(format!(
+                        "事件组 {} / 事件 {events} / 字段 {}",
+                        service.event_groups.len(),
+                        service.fields.len()
+                    )),
+                    Cell::muted(format!("方法 {methods} / 参数 {arguments}")),
+                    Cell::muted(if consumers.is_empty() {
+                        "—".into()
+                    } else {
+                        consumers.join("; ")
+                    }),
+                ],
+            )
+        })
+        .collect();
+    TableData {
+        columns: vec![
+            column("服务", 24),
+            column("ID / 实例 / 版本", 26),
+            column("提供方", 18),
+            column("网络", 14),
+            column("契约", 30),
+            column("方法", 16),
+            column("消费方", 38),
+        ],
+        rows,
+    }
+}
+
+fn root_pdu_id(comm: &Comm, pdu_id: crate::model::PduId) -> crate::model::PduId {
+    let mut current = pdu_id;
+    for _ in 0..comm.pdus.len() {
+        let Some(pdu) = comm.pdu(current) else {
+            break;
+        };
+        let parent = comm
+            .pdu_container(pdu.id)
+            .or_else(|| comm.multiplexed_parent(pdu.id))
+            .or_else(|| comm.secured_parent(pdu.id));
+        let Some(parent) = parent else {
+            break;
+        };
+        current = parent;
+    }
+    current
+}
+
+fn cycle_on(
+    comm: &Comm,
+    pdu_id: crate::model::PduId,
+    network: crate::model::NetworkId,
+) -> Option<u32> {
+    let root = root_pdu_id(comm, pdu_id);
+    comm.frames
+        .iter()
+        .find(|frame| frame.network == network && comm.frame_pdu_id(frame.id) == Some(root))
+        .and_then(|frame| frame.cycle_ms)
+}
+
+fn gateways(project: &Project) -> TableData {
+    let comm = &project.comm;
+    let rows = comm
+        .gateway_routes
+        .iter()
+        .map(|route| {
+            let gateway = comm
+                .ecu(route.gateway)
+                .map(|ecu| ecu.name.clone())
+                .unwrap_or_else(|| "—".into());
+            let network_name = |id| {
+                comm.network(id)
+                    .map(|network| network.name.clone())
+                    .unwrap_or_else(|| "—".into())
+            };
+            let pdu_name = |id| {
+                comm.pdu(id)
+                    .map(|pdu| pdu.name.clone())
+                    .unwrap_or_else(|| "—".into())
+            };
+            let source_cycle = cycle_on(comm, route.source_pdu, route.source_network);
+            let target_cycle = cycle_on(comm, route.target_pdu, route.target_network);
+            let cycle = match (source_cycle, target_cycle) {
+                (None, None) => "—".into(),
+                (source, target) => format!(
+                    "{} → {} ms",
+                    source
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "—".into()),
+                    target
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "—".into())
+                ),
+            };
+            let mappings = route
+                .signal_mappings
+                .iter()
+                .map(|mapping| {
+                    let source = comm
+                        .signal(mapping.source)
+                        .map(|signal| signal.name.clone())
+                        .unwrap_or_else(|| "—".into());
+                    let target = comm
+                        .signal(mapping.target)
+                        .map(|signal| signal.name.clone())
+                        .unwrap_or_else(|| "—".into());
+                    format!(
+                        "{source} → {target} (×{} +{})",
+                        fmt_num(mapping.factor),
+                        fmt_num(mapping.offset)
+                    )
+                })
+                .collect::<Vec<_>>();
+            target_row(
+                RowTarget::Gateway(route.id.get()),
+                vec![
+                    Cell::new(gateway),
+                    Cell::new(network_name(route.source_network)),
+                    Cell::new(pdu_name(route.source_pdu)),
+                    Cell::muted(cycle),
+                    Cell::new(network_name(route.target_network)),
+                    Cell::new(pdu_name(route.target_pdu)),
+                    Cell::muted(if mappings.is_empty() {
+                        "—".into()
+                    } else {
+                        mappings.join("; ")
+                    }),
+                ],
+            )
+        })
+        .collect();
+    TableData {
+        columns: vec![
+            column("网关", 18),
+            column("源网络", 14),
+            column("源 PDU", 20),
+            column("周期", 14),
+            column("目标网络", 14),
+            column("目标 PDU", 20),
+            column("信号映射", 54),
+        ],
+        rows,
+    }
+}
+
+fn traffic_status_label(status: crate::model::TrafficStatus) -> (&'static str, Tone) {
+    match status {
+        crate::model::TrafficStatus::Ok => ("正常", Tone::Success),
+        crate::model::TrafficStatus::High => ("偏高", Tone::Warning),
+        crate::model::TrafficStatus::Over => ("超载", Tone::Danger),
+        crate::model::TrafficStatus::Unknown => ("未知", Tone::Muted),
+    }
+}
+
+fn fmt_opt(value: Option<f64>, suffix: &str) -> String {
+    value
+        .map(|value| format!("{}{suffix}", fmt_num(value)))
+        .unwrap_or_else(|| "—".into())
+}
+
+fn traffic(project: &Project) -> TableData {
+    let report = crate::model::plan_traffic(project);
+    let mut rows = vec![];
+    for network in report.networks {
+        let (status, tone) = traffic_status_label(network.status);
+        rows.push(row(
+            Some(Key::new(Kind::Network, network.key.id)),
+            vec![
+                Cell::new(network.name.clone()),
+                Cell::new("网络合计").tone(Tone::Accent),
+                Cell::muted(format!(
+                    "{} 帧 · {} 周期 / {} 事件",
+                    network.frame_count, network.cyclic_frames, network.event_frames
+                )),
+                Cell::muted(format!("{} 条说明", network.notes.len()))
+                    .title(network.notes.join(" · ")),
+                Cell::new(status).tone(tone),
+                Cell::new(fmt_num(network.payload_bytes_per_second)).right(),
+                Cell::new(fmt_opt(network.utilization_percent, "%")).right(),
+                Cell::new(fmt_opt(network.estimated_bus_load_percent, "%")).right(),
+            ],
+        ));
+        for frame in network.frames {
+            rows.push(row(
+                Some(frame.key),
+                vec![
+                    Cell::new(network.name.clone()),
+                    Cell::new(frame.name.clone()),
+                    Cell::muted(format!("{} B", frame.length)),
+                    Cell::muted(
+                        frame
+                            .cycle_ms
+                            .map(|cycle| format!("{cycle} ms"))
+                            .unwrap_or_else(|| "事件".into()),
+                    ),
+                    Cell::muted(if frame.periodic {
+                        format!("{:.2}", frame.frames_per_second)
+                    } else {
+                        "—".into()
+                    }),
+                    Cell::new(format!("{:.2}", frame.bytes_per_second)).right(),
+                    Cell::new(fmt_opt(frame.share_percent, "%")).right(),
+                    Cell::new(fmt_opt(frame.bus_share_percent, "%")).right(),
+                ],
+            ));
+        }
+    }
+    for gateway in report.gateways {
+        rows.push(row(
+            None,
+            vec![
+                Cell::new(gateway.name.clone()),
+                Cell::new("网关转发").tone(Tone::Accent),
+                Cell::muted(gateway.networks.join(" ↔ ")),
+                Cell::muted(format!(
+                    "发送 {} 帧 / 接收 {} 帧",
+                    gateway.sent_frames, gateway.received_frames
+                )),
+                Cell::muted(""),
+                Cell::muted(""),
+                Cell::muted(""),
+                Cell::muted(""),
+            ],
+        ));
+    }
+    if !report.notes.is_empty() {
+        rows.push(row(
+            None,
+            vec![
+                Cell::new("说明"),
+                Cell::muted(report.notes.join(" · ")),
+                Cell::muted(""),
+                Cell::muted(""),
+                Cell::muted(""),
+                Cell::muted(""),
+                Cell::muted(""),
+                Cell::muted(""),
+            ],
+        ));
+    }
+    TableData {
+        columns: vec![
+            column("网络", 14),
+            column("对象", 22),
+            column("长度 / 统计", 24),
+            column("周期 / 说明", 20),
+            column("状态 / 频率", 12),
+            right_column("载荷 B/s", 12),
+            right_column("份额 %", 10),
+            right_column("总线负载 %", 11),
+        ],
+        rows,
+    }
+}
+
+fn frame_layout_text(comm: &Comm, frame: &crate::model::Frame) -> String {
+    let Some(pdu_id) = comm.frame_pdu_id(frame.id) else {
+        return "—".into();
+    };
+    let mut signals: Vec<_> = comm
+        .pdu_signal_ids(pdu_id)
+        .into_iter()
+        .filter_map(|id| comm.signal(id))
+        .collect();
+    signals.sort_by_key(|signal| {
+        (
+            comm.signal_start_bit(signal.id).unwrap_or(u32::MAX),
+            signal.id,
+        )
+    });
+    if signals.is_empty() {
+        return format!(
+            "{} · 无直接信号",
+            comm.pdu(pdu_id)
+                .map(|pdu| pdu.name.clone())
+                .unwrap_or_else(|| "—".into())
+        );
+    }
+    signals
+        .into_iter()
+        .map(|signal| {
+            let start = comm.signal_start_bit(signal.id).unwrap_or(0);
+            format!(
+                "[{}..{}) {} ({}b {})",
+                start,
+                start + signal.length,
+                signal.name,
+                signal.length,
+                comm.signal_byte_order(signal.id)
+                    .map(|order| match order {
+                        ByteOrder::MostSignificantFirst => "M",
+                        ByteOrder::LeastSignificantFirst => "I",
+                    })
+                    .unwrap_or("?")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
+fn visualization(project: &Project) -> TableData {
+    let comm = &project.comm;
+    let rows = comm
+        .frames
+        .iter()
+        .map(|frame| {
+            let network = comm.network(frame.network);
+            let schedule = if let Some(schedule) = &frame.flexray {
+                format!(
+                    "FlexRay Slot {} · base {} · repetition {} · {}",
+                    schedule.slot_id,
+                    schedule.base_cycle,
+                    schedule.cycle_repetition,
+                    schedule.channel.label()
+                )
+            } else if frame.ethernet.is_some()
+                || network.is_some_and(|network| network.medium.eq_ignore_ascii_case("Ethernet"))
+            {
+                match frame.vlan_id {
+                    Some(vlan) => format!("Ethernet · VLAN {vlan}"),
+                    None => "Ethernet · untagged".into(),
+                }
+            } else {
+                format!(
+                    "CAN 0x{:X}{}{}",
+                    frame.can_id,
+                    if frame.extended { " 扩展" } else { "" },
+                    if frame.can_fd { " · FD" } else { "" }
+                )
+            };
+            row(
+                Some(Key::new(Kind::Frame, frame.id.get())),
+                vec![
+                    Cell::new(frame.name.clone()),
+                    Cell::muted(
+                        network
+                            .map(|network| network.name.clone())
+                            .unwrap_or_else(|| "—".into()),
+                    ),
+                    Cell::new(schedule),
+                    Cell::new(format!("{} B", frame.length)),
+                    Cell::new(frame_layout_text(comm, frame)),
+                ],
+            )
+        })
+        .collect();
+    TableData {
+        columns: vec![
+            column("帧", 22),
+            column("网络", 14),
+            column("地址 / 调度", 34),
+            right_column("长度", 8),
+            column("信号位布局", 110),
+        ],
+        rows,
     }
 }
 

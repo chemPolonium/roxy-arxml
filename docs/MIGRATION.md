@@ -1,53 +1,82 @@
 # roxy-arxml → canvat 原生 GUI 迁移
 
 迁移目标：把浏览器工作台（Preact + TypeScript + Vite，经 Axum 本地 HTTP 服务提供）
-迁到 `canvat` 原生窗口。旧浏览器界面在迁移期间保留，通过 `roxy-arxml --web` 启动；
-默认启动改为 canvat 原生窗口。
+完整迁到 `canvat` 原生窗口。**迁移已完成**：默认且唯一的 GUI 是 canvat 原生窗口；
+旧 Preact 前端、Axum 运行服务、`web/` 目录和 `rust-embed` 静态资源已从发布程序中移除。
+`src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
 依赖固定为 crates.io 上的 `canvat = "0.2.0-alpha.7"`，只启用 `window` 特性：
-Direct2D / DirectWrite 原生窗口、覆盖层、菜单、虚拟表格、文件对话框、窗口生命周期和
-后台重绘唤醒都来自该版本。`Cargo.lock` 记录 crates.io 版本与校验和；项目级
-`.cargo/config.toml` 暂把本机全局配置里的 `mirror` 别名指到已同步 alpha.7 的
+Direct2D / DirectWrite 原生窗口、覆盖层、菜单、虚拟表格、下拉/多选控件、文件对话框、
+窗口生命周期和后台重绘唤醒都来自该版本。`Cargo.lock` 记录 crates.io 版本与校验和；
+项目级 `.cargo/config.toml` 暂把本机全局配置里的 `mirror` 别名指到已同步 alpha.7 的
 crates.io 镜像（rsproxy），待清华稀疏索引同步后可删除，不影响其他环境直连 crates.io。
 
-## 已完成（第一阶段）
+## 已完成
+
+### 原生外壳与基础交互
 
 - 原生三栏工作台外壳：顶部菜单栏、筛选输入、页面列表、虚拟化表格、属性 Inspector、
   报告/校验/导出标签、底部帮助与状态栏；支持窗口尺寸变化和最小尺寸提示。
-- 页面与表格：
-  - 概览、通信矩阵（ECU 链路表）、网络、ECU、帧、PDU、信号、信号组；
-  - 接口、数据元素、数据类型、基础类型、单位、计算方法；
-  - 导出预览（导出计划、排除项、阻断项）、映射规则（规则选项与当前值）、帮助。
-- 交互基础设施：
-  - 菜单栏下拉菜单、右键上下文菜单、`Ctrl+K` 命令面板；
-  - `LayerStack` 浮层栈、模态暗化、外部点击/Esc 关闭、关闭后焦点恢复；
-  - `TableState` 虚拟化、列宽拖拽、排序、横向/纵向滚动、键盘与鼠标选择；
-  - 搜索过滤与表格单元格筛选；
-  - Windows 原生打开/保存文件对话框、文件拖放；
-  - 动态标题、关闭确认（有未保存修改时保存/放弃/取消）、应用图标；
-  - 后台线程生成/校验 + `RepaintHandle` 主动唤醒重绘，不依赖高频 Tick。
-- 已接通的工程命令：
-  - 加载示例、导入矩阵（ARXML/DBC）、追加 ARXML、打开/保存 `.roxyproj`；
-  - 生成接口、校验、撤销/重做、切换 AUTOSAR schema（R21-11 / R23-11 / 4.3.1）；
-  - 导出接口 ARXML、导出矩阵 ARXML、导出 DBC、导出 FIBEX、导出当前表 CSV、
-    导出选中 ECU 的矩阵抽取 ARXML。
-- 同步会话层 `native/session.rs` 直接调用共享领域模型与写出器，不经过 HTTP。
+- 菜单栏下拉菜单、动态右键上下文菜单、`Ctrl+K` 命令面板（命令、全部页面和全局对象搜索）。
+- `LayerStack` 浮层栈、模态暗化、外部点击/Esc 关闭、关闭后焦点恢复、嵌套下拉/多选弹层。
+- `TableState` 虚拟化、列宽拖拽、排序、横向/纵向滚动、键盘与鼠标选择、右键菜单。
+- 搜索过滤与范围筛选：按网络 / ECU / 收发方向过滤帧、PDU、信号组和信号（网络与 ECU
+  右键菜单设置，上下文菜单或命令可清除），状态栏显示范围。
+- Windows 原生打开/保存文件对话框、文件拖放；动态标题、关闭确认（保存/放弃/取消）、
+  应用图标；后台线程生成/校验 + `RepaintHandle` 主动唤醒重绘。
+- 同步会话层 `native/session.rs` 直接调用共享领域模型与写出器，不经过 HTTP；
+  所有修改可撤销/重做，失败编辑不污染撤销栈。
 
-## 待迁移
+### 页面（22 个全部原生）
 
-- 复杂编辑器与表单：矩阵对象编辑器（Frame/PDU/Signal/ECU/Network 创建与修改）、
-  目录编辑器（Unit / CompuMethod）、SoAd / SOME/IP / Gateway 编辑器、接口/元素/类型编辑器。
-- 页面内专用控件：通信矩阵 ECU × ECU 网格与消息详情、位布局/FlexRay 调度可视化、
-  网络流量图、ECU/网络范围筛选、规则编辑、导出预览范围与基线操作。
-- 供应商对比/字段级合并与导入报告、接口/SWC 对比、基线报告、结构化类型提示。
-- 页面占位（当前显示“待迁移”）：可视化、网络流量、以太网、SOME/IP 服务、网关。
-- 迁移完成后移除 Axum 服务、`web/` 前端和 `rust-embed` 静态资源。
+- 概览、通信矩阵（ECU 链路表）、网络流量（网络/帧负载与网关转发）、
+  信号 / 槽位布局（位布局与 FlexRay 调度表）。
+- 以太网（SocketAddress / SoAd Bundle / RoutingGroup）、SOME/IP 服务、网关。
+- 网络、ECU、帧、PDU、信号组、信号。
+- 接口、数据元素、数据类型、基础类型、单位、计算方法。
+- 导出预览（导出计划、ECU 端口、SOME/IP 服务、网关、多路复用、排除项、阻断项、
+  基线摘要与变更）、映射规则（动态选项与结果预览）、帮助。
+
+### 编辑器与命令
+
+- 通用模态表单框架 `native/form.rs`：可滚动字段、文本/数字输入、复选框、可搜索单选
+  下拉、多选清单、提示行、错误行、删除按钮、嵌套弹层与键盘/鼠标操作。
+- 矩阵对象编辑器：ECU（网络、MAC、以太网 VLAN 成员/默认 VLAN）、网络（CAN/CAN FD、
+  Ethernet VLAN/PHY、FlexRay 簇参数）、帧（CAN/FlexRay/Ethernet、PDU 列表、发送/接收方）、
+  PDU（Signal / Container / Multiplexed / Secured 全部字段）、信号（布局、编码、量程、
+  目录关联、文本表、发送方）、信号组。
+- 目录与生成模型编辑器：Unit（含合并到其他单位）、CompuMethod（线性/文本表/线性+文本表）、
+  Interface、DataElement、DataType；类型复核确认与清除人工确认。
+- 以太网/SoAd 编辑器：SocketAddress、SoAd Bundle（PDU 路由与路由组）。
+- SOME/IP 服务编辑器（事件组/事件/方法/参数/字段/消费方/SD 配置）。
+- 网关路由编辑器（ECU、源/目标网络与 PDU、信号级映射）。
+- 对象说明 DESC、重命名、路由组重命名、删除（可撤销）、新建。
+- 规则编辑器：接口前缀、包路径、分组、命名、类型映射、两开关、类型共享、参与生成的
+  PDU；规则页选项行 Enter 即可应用。
+- 供应商文件对比与合并：只读差异、新增/已更改选择、全选、添加全部新对象、应用所选
+  （Changed 应用全部可合并字段）、导出差异 CSV。
+- 接口 ARXML drift 对比、SWC 端口 ARXML 检查、基线设置与基线变更 CSV、可追溯性 CSV。
+- 导出：接口 ARXML、矩阵 ARXML、按网络范围矩阵 ARXML、DBC（可选择网络）、FIBEX
+  （可选择网络）、选中 ECU ARXML 抽取、按 ECU 导出 DBC（可选择 ECU/网络）、当前表 CSV、
+  接口/矩阵/ECU 导出结果报告。
+- 工程命令：新建、加载示例、导入 ARXML/DBC、追加 ARXML、打开/保存/另存 `.roxyproj`、
+  导出 ECU 范围、撤销/重做、schema 切换（R21-11 / R23-11 / AUTOSAR 4.3.1）。
+
+## 已移除
+
+- `--web` 启动入口与 Axum 监听服务。
+- Preact/TypeScript/Vite 前端 `web/`（包括静态资源和前端构建配置）。
+- `rust-embed` 与 `mime_guess` 运行依赖、`build.rs` 的前端资源重建钩子。
+- 运行时的 JSON HTTP API；`src/server/` 与 `axum`/`tokio`/`tower` 等只在测试期编译，
+  用于保留既有领域命令契约回归。运行依赖仅保留核心领域、DBC/ARXML 解析与 canvat。
 
 ## 验证
 
 ```powershell
 cargo test --all-targets
+cargo check --all-targets
 ```
 
-原生侧测试会把所有页面在示例矩阵上绘制到 `canvat::Buffer`，确保表格构建、布局和
-绘制不会 panic；领域模型的既有测试与 XSD/语义校验继续运行。
+原生侧测试会把所有页面在示例矩阵上绘制到 `canvat::Buffer`，确保表格构建、布局和绘制
+不会 panic；还会构建、渲染并提交全部原生编辑器表单。领域模型的既有测试、历史 JSON
+契约测试与 XSD/语义校验继续运行。

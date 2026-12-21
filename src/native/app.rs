@@ -5,6 +5,7 @@
 //! menus, palette, native file dialogs, drag/drop, close confirmation and
 //! background generate/validate tasks.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -13,17 +14,20 @@ use canvat::{
     ControlStyle, CursorShape, Event, Key, LayerId, LayerStack, Line, ListState, MenuBarOutcome,
     MenuBarState, MenuItem, MenuOutcome, MenuState, MouseButton, MouseEvent, MouseKind,
     OverlayKind, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome, PointerShape,
-    PopupPlacement, PopupStyle, ProgressOptions, ProgressState, Rect, RepaintHandle, Style,
-    TableColumn, TableEvent, TableState, TableStyle, TabsState, TextInputOptions, TextInputState,
-    View, text_width,
+    PopupPlacement, PopupStyle, ProgressOptions, ProgressState, Rect, RepaintHandle,
+    SelectPopupLayout, Style, TableColumn, TableEvent, TableState, TableStyle, TabsState,
+    TextInputOptions, TextInputState, View, text_width,
 };
 #[cfg(windows)]
 use canvat::{FileDialogFilter, OpenFileDialog, SaveFileDialog};
 
-use crate::model::{Key as ObjectKey, Kind, Project, SchemaVersion, Stage};
+use crate::model::{Key as ObjectKey, Kind, PduKind, Project, SchemaVersion, Stage};
+use crate::native::editors::{self, FormPurpose};
+use crate::native::form::{FormAction, FormModal};
 use crate::native::pages::{ALL_PAGES, Page};
 use crate::native::session::Session;
-use crate::native::tables::{self, TableData, TableRow, Tone};
+use crate::native::tables::{self, RowTarget, TableData, TableRow, Tone};
+use crate::supplier_diff::{SupplierDiff, SupplierDiffStatus};
 
 // ---------------------------------------------------------------------------
 // Palette
@@ -76,6 +80,7 @@ enum Focus {
     Table,
     ReportTabs,
     Palette,
+    Modal,
     ConfirmSave,
     ConfirmDiscard,
     ConfirmCancel,
@@ -94,12 +99,114 @@ enum Command {
     Validate,
     ExportInterface,
     ExportMatrix,
+    ExportScoped,
     ExportCsv,
+    ExportDbc,
+    ExportFibex,
+    ExportEcus,
+    ExportEcuDbc,
+    ExportTraceability,
+    CompareSupplier,
+    CompareInterface,
+    CompareSwc,
+    SetBaseline,
+    NewObject,
+    EditSelected,
+    DeleteSelected,
+    RenameSelected,
+    Description,
     Undo,
     Redo,
     Help,
     Quit,
     Page(Page),
+    Object(ObjectKey),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScopeDirection {
+    Either,
+    Sent,
+    Received,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Scope {
+    network: Option<u32>,
+    ecu: Option<u32>,
+    direction: ScopeDirection,
+}
+
+impl Default for ScopeDirection {
+    fn default() -> Self {
+        Self::Either
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ContextAction {
+    Noop,
+    Edit,
+    Rename,
+    Delete,
+    CopyName,
+    Description,
+    ExportCsv,
+    Generate,
+    Validate,
+    ShowObject(ObjectKey),
+    FilterNetwork(u32, u8),
+    FilterEcu(u32, ScopeDirection, u8),
+    ShowFiltered(Page, String),
+    Visualize(u32, bool),
+    ClearScope,
+    EditRules,
+    RuleOption(String, String),
+    NewObject(Kind),
+    EditSocket(Option<u32>),
+    EditBundle(Option<u32>),
+    EditSomeIp(Option<u32>),
+    EditGateway(Option<u32>),
+    RenameRoutingGroup(String),
+    DeleteRoutingGroup(String),
+    ExportNetworkDbc(u32),
+    ExportNetworkFibex(u32),
+    ExportEcuExtract(u32),
+    ExportEcuDbc(u32),
+    ExportEcus,
+    ExportScoped,
+    OpenDbcPick,
+    OpenFibexPick,
+    SetBaseline,
+    ExportTraceability,
+    CompareSupplier,
+    CompareInterface,
+    CompareSwc,
+    ConfirmTypes,
+    ClearTypeConfirmation(String),
+    MergeUnit(u32),
+}
+
+struct ModalState {
+    purpose: FormPurpose,
+    form: FormModal,
+}
+
+struct ModalPopup {
+    layer: LayerId,
+    field: usize,
+    layout: SelectPopupLayout,
+}
+
+struct DiffState {
+    report: SupplierDiff,
+    paths: Vec<PathBuf>,
+    selected: HashSet<String>,
+    list: ListState,
+}
+
+fn diff_key(kind: &str, name: &str) -> String {
+    format!("{kind}\u{0}{name}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +334,13 @@ pub struct NativeApp {
     confirm_save: ButtonState,
     confirm_discard: ButtonState,
     confirm_cancel: ButtonState,
+    modal: Option<ModalState>,
+    modal_layer: Option<LayerId>,
+    modal_popup: Option<ModalPopup>,
+    diff: Option<DiffState>,
+    diff_layer: Option<LayerId>,
+    context_actions: Vec<ContextAction>,
+    scope: Scope,
     ticks: u64,
     wake: Option<RepaintHandle>,
     task_rx: Option<Receiver<TaskMessage>>,
@@ -258,7 +372,7 @@ impl NativeApp {
         ]);
         context_menu.close();
 
-        let (palette, palette_commands) = build_palette();
+        let (palette, palette_commands) = build_palette(session.project());
         let mut app = Self {
             session,
             page: Page::Overview,
@@ -281,6 +395,13 @@ impl NativeApp {
             confirm_save: ButtonState::new(),
             confirm_discard: ButtonState::new(),
             confirm_cancel: ButtonState::new(),
+            modal: None,
+            modal_layer: None,
+            modal_popup: None,
+            diff: None,
+            diff_layer: None,
+            context_actions: Vec::new(),
+            scope: Scope::default(),
             ticks: 0,
             wake: None,
             task_rx: None,
@@ -363,12 +484,15 @@ impl NativeApp {
 
     fn rebuild_display(&mut self) {
         let query = self.filter_input.text().trim().to_lowercase();
+        let scope = self.scope;
         let mut display: Vec<usize> = self
             .data
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| tables::row_matches(row, &query))
+            .filter(|(_, row)| {
+                tables::row_matches(row, &query) && row_in_scope(self.session.project(), row, scope)
+            })
             .map(|(index, _)| index)
             .collect();
         if let Some(sort) = self.table.sort() {
@@ -423,6 +547,24 @@ impl NativeApp {
         }
     }
 
+    fn select_key(&mut self, key: ObjectKey) {
+        if let Some(row) = self
+            .display
+            .iter()
+            .position(|&index| self.data.rows.get(index).and_then(|row| row.key) == Some(key))
+        {
+            self.table.select_row(row);
+        }
+    }
+
+    fn reload_and_select(&mut self, key: Option<ObjectKey>, ctx: &mut Context) {
+        self.reload_table();
+        if let Some(key) = key {
+            self.select_key(key);
+        }
+        self.sync_title(ctx);
+    }
+
     fn cycle_focus(&mut self, reverse: bool) {
         let idx = BASE_FOCUS
             .iter()
@@ -467,6 +609,7 @@ impl NativeApp {
             1 => vec![
                 MenuItem::action("导入 ARXML / DBC…"),
                 MenuItem::action("追加 ARXML…"),
+                MenuItem::action("对比供应商文件…"),
                 MenuItem::separator(),
                 MenuItem::action("生成接口 Generate").hint("Ctrl+G"),
                 MenuItem::action("校验模型 Validate").hint("Ctrl+R"),
@@ -499,12 +642,18 @@ impl NativeApp {
             2 => vec![
                 MenuItem::action("导出接口 ARXML…").hint("Ctrl+E"),
                 MenuItem::action("导出矩阵 ARXML…").hint("Ctrl+Shift+E"),
+                MenuItem::action("按网络导出矩阵 ARXML…"),
                 MenuItem::action("导出当前表 CSV…"),
                 MenuItem::separator(),
                 MenuItem::action("导出 DBC…"),
                 MenuItem::action("导出 FIBEX…"),
                 MenuItem::separator(),
                 MenuItem::action("导出选中 ECU ARXML…"),
+                MenuItem::action("按 ECU 导出 DBC…"),
+                MenuItem::separator(),
+                MenuItem::action("导出 ECU 范围…"),
+                MenuItem::action("导出可追溯性 CSV…"),
+                MenuItem::action("打开导出预览页"),
             ],
             _ => vec![
                 MenuItem::action("快捷键与帮助"),
@@ -541,16 +690,556 @@ impl NativeApp {
         if let Some(old) = self.context_layer.take() {
             let _ = self.layers.close(old);
         }
-        self.context_menu.open();
-        let rect = self
-            .context_menu
-            .layout(anchor, bounds, 32, 10, PopupPlacement::Below, 0);
+        let (mut menu, actions) = self.build_context_menu();
+        menu.open();
+        let rect = menu.layout(anchor, bounds, 36, 18, PopupPlacement::Below, 0);
         let layer = self.layers.open(
             bounds,
             OverlaySpec::popup(anchor, (rect.w, rect.h), PopupPlacement::Below),
             Some(self.focus),
         );
+        self.context_menu = menu;
+        self.context_actions = actions;
         self.context_layer = Some(layer);
+    }
+
+    fn build_context_menu(&self) -> (MenuState, Vec<ContextAction>) {
+        let project = self.session.project();
+        let mut items: Vec<MenuItem> = Vec::new();
+        let mut actions: Vec<ContextAction> = Vec::new();
+        macro_rules! push {
+            ($item:expr, $action:expr $(,)?) => {{
+                items.push($item);
+                actions.push($action);
+            }};
+        }
+        let selected_key = self.selected_key();
+        let selected_target = self.selected_row().and_then(|row| row.target.clone());
+        let has_target = selected_target.is_some();
+        if let Some(key) = selected_key {
+            let editable = matches!(
+                key.kind,
+                Kind::Ecu
+                    | Kind::Network
+                    | Kind::Frame
+                    | Kind::Pdu
+                    | Kind::Signal
+                    | Kind::SignalGroup
+                    | Kind::Unit
+                    | Kind::CompuMethod
+                    | Kind::Interface
+                    | Kind::DataElement
+                    | Kind::DataType
+                    | Kind::Rule
+            );
+            if editable {
+                push!(MenuItem::action("编辑").hint("Enter"), ContextAction::Edit);
+            }
+            if key.kind.is_matrix() {
+                push!(MenuItem::action("重命名").hint("F2"), ContextAction::Rename,);
+            }
+            if key.kind != Kind::Rule {
+                push!(
+                    MenuItem::action("编辑说明 DESC").hint("Ctrl+D"),
+                    ContextAction::Description,
+                );
+            }
+            if let Some(name) = project.describe(key) {
+                push!(MenuItem::action("复制名称"), ContextAction::CopyName,);
+                let _ = name;
+            }
+            let mut nav: Vec<(MenuItem, ContextAction)> = vec![];
+            match key.kind {
+                Kind::Frame => {
+                    if let Some(frame) = project.comm.frame(crate::model::FrameId(key.id)) {
+                        if let Some(pdu) = project.comm.frame_pdu_id(frame.id)
+                            && let Some(pdu) = project.comm.pdu(pdu)
+                        {
+                            nav.push((
+                                MenuItem::action("打开 PDU").hint(pdu.name.clone()),
+                                ContextAction::ShowObject(ObjectKey::new(Kind::Pdu, pdu.id.get())),
+                            ));
+                        }
+                        nav.push((
+                            MenuItem::action("在信号布局中打开").hint(frame.name.clone()),
+                            ContextAction::Visualize(frame.id.get(), false),
+                        ));
+                        if frame.flexray.is_some() {
+                            nav.push((
+                                MenuItem::action("查看 FlexRay 槽位").hint(format!(
+                                    "slot {}",
+                                    frame.flexray.as_ref().map(|f| f.slot_id).unwrap_or(0)
+                                )),
+                                ContextAction::Visualize(frame.id.get(), true),
+                            ));
+                        }
+                    }
+                    if self.page != Page::Communication {
+                        nav.push((
+                            MenuItem::action("在通信矩阵中打开"),
+                            ContextAction::ShowFiltered(
+                                Page::Communication,
+                                project.describe(key).unwrap_or_default(),
+                            ),
+                        ));
+                    }
+                }
+                Kind::Pdu => {
+                    if let Some(pdu) = project.comm.pdu(crate::model::PduId(key.id)) {
+                        if let Some(frame) = project.comm.pdu_frame(pdu.id)
+                            && let Some(frame) = project.comm.frame(frame)
+                        {
+                            nav.push((
+                                MenuItem::action("打开帧").hint(frame.name.clone()),
+                                ContextAction::ShowObject(ObjectKey::new(
+                                    Kind::Frame,
+                                    frame.id.get(),
+                                )),
+                            ));
+                        }
+                        if let Some(parent) = project.comm.pdu_container(pdu.id)
+                            && let Some(parent) = project.comm.pdu(parent)
+                        {
+                            nav.push((
+                                MenuItem::action("打开容器").hint(parent.name.clone()),
+                                ContextAction::ShowObject(ObjectKey::new(
+                                    Kind::Pdu,
+                                    parent.id.get(),
+                                )),
+                            ));
+                        }
+                        if let Some(parent) = project.comm.multiplexed_parent(pdu.id)
+                            && let Some(parent) = project.comm.pdu(parent)
+                        {
+                            nav.push((
+                                MenuItem::action("打开多路复用 PDU").hint(parent.name.clone()),
+                                ContextAction::ShowObject(ObjectKey::new(
+                                    Kind::Pdu,
+                                    parent.id.get(),
+                                )),
+                            ));
+                        }
+                        if let Some(parent) = project.comm.secured_parent(pdu.id)
+                            && let Some(parent) = project.comm.pdu(parent)
+                        {
+                            nav.push((
+                                MenuItem::action("打开安全 PDU").hint(parent.name.clone()),
+                                ContextAction::ShowObject(ObjectKey::new(
+                                    Kind::Pdu,
+                                    parent.id.get(),
+                                )),
+                            ));
+                        }
+                        if let Some(payload) = project.comm.secured_payload(pdu.id)
+                            && let Some(payload) = project.comm.pdu(payload)
+                        {
+                            nav.push((
+                                MenuItem::action("打开载荷").hint(payload.name.clone()),
+                                ContextAction::ShowObject(ObjectKey::new(
+                                    Kind::Pdu,
+                                    payload.id.get(),
+                                )),
+                            ));
+                        }
+                        let signal_pdu = if pdu.kind == PduKind::Signal {
+                            Some(pdu)
+                        } else if pdu.kind == PduKind::Secured
+                            && !pdu
+                                .secured
+                                .as_ref()
+                                .is_some_and(|s| s.use_as_cryptographic_ipdu)
+                        {
+                            project
+                                .comm
+                                .secured_payload(pdu.id)
+                                .and_then(|id| project.comm.pdu(id))
+                        } else {
+                            None
+                        };
+                        if let Some(signal_pdu) = signal_pdu
+                            && !project.comm.pdu_direct_signal_ids(signal_pdu.id).is_empty()
+                        {
+                            nav.push((
+                                MenuItem::action("显示信号").hint(signal_pdu.name.clone()),
+                                ContextAction::ShowFiltered(Page::Signals, signal_pdu.name.clone()),
+                            ));
+                        }
+                    }
+                }
+                Kind::Signal => {
+                    if let Some(pdu) = project.comm.signal_pdu_id(crate::model::IsignalId(key.id))
+                        && let Some(pdu) = project.comm.pdu(pdu)
+                    {
+                        nav.push((
+                            MenuItem::action("打开 PDU").hint(pdu.name.clone()),
+                            ContextAction::ShowObject(ObjectKey::new(Kind::Pdu, pdu.id.get())),
+                        ));
+                    }
+                    if let Some(element) =
+                        project.model.elements.iter().find(|element| {
+                            element.source_signal.map(|id| id.get()) == Some(key.id)
+                        })
+                    {
+                        nav.push((
+                            MenuItem::action("打开数据元素").hint(element.name.clone()),
+                            ContextAction::ShowObject(ObjectKey::new(
+                                Kind::DataElement,
+                                element.id.get(),
+                            )),
+                        ));
+                    }
+                }
+                Kind::Network => {
+                    if let Some(network) = project.comm.network(crate::model::NetworkId(key.id)) {
+                        nav.push((
+                            MenuItem::action("显示此网络上的帧").hint(network.name.clone()),
+                            ContextAction::FilterNetwork(network.id.get(), 0),
+                        ));
+                        nav.push((
+                            MenuItem::action("显示此网络上的 PDU").hint(network.name.clone()),
+                            ContextAction::FilterNetwork(network.id.get(), 1),
+                        ));
+                        nav.push((
+                            MenuItem::action("显示此网络上的 ECU"),
+                            ContextAction::ShowFiltered(Page::Ecus, network.name.clone()),
+                        ));
+                        if network.medium.eq_ignore_ascii_case("CAN") {
+                            nav.push((
+                                MenuItem::action("导出此网络 DBC…"),
+                                ContextAction::ExportNetworkDbc(network.id.get()),
+                            ));
+                        }
+                        if network.medium.eq_ignore_ascii_case("FlexRay") {
+                            nav.push((
+                                MenuItem::action("导出此网络 FIBEX…"),
+                                ContextAction::ExportNetworkFibex(network.id.get()),
+                            ));
+                        }
+                    }
+                }
+                Kind::Ecu => {
+                    if let Some(ecu) = project.comm.ecu(crate::model::EcuId(key.id)) {
+                        nav.push((
+                            MenuItem::action("显示发送的帧").hint(ecu.name.clone()),
+                            ContextAction::FilterEcu(ecu.id.get(), ScopeDirection::Sent, 0),
+                        ));
+                        nav.push((
+                            MenuItem::action("显示接收的帧").hint(ecu.name.clone()),
+                            ContextAction::FilterEcu(ecu.id.get(), ScopeDirection::Received, 0),
+                        ));
+                        nav.push((
+                            MenuItem::action("显示发送的信号").hint(ecu.name.clone()),
+                            ContextAction::FilterEcu(ecu.id.get(), ScopeDirection::Sent, 1),
+                        ));
+                        nav.push((
+                            MenuItem::action("显示接收的信号").hint(ecu.name.clone()),
+                            ContextAction::FilterEcu(ecu.id.get(), ScopeDirection::Received, 1),
+                        ));
+                        nav.push((
+                            MenuItem::action("显示所属网络"),
+                            ContextAction::ShowFiltered(Page::Networks, ecu.name.clone()),
+                        ));
+                        nav.push((
+                            MenuItem::action("导出 ECU 抽取 ARXML…"),
+                            ContextAction::ExportEcuExtract(ecu.id.get()),
+                        ));
+                        nav.push((
+                            MenuItem::action("导出 ECU DBC…"),
+                            ContextAction::ExportEcuDbc(ecu.id.get()),
+                        ));
+                    }
+                }
+                Kind::Interface => {
+                    if let Some(iface) = project.model.interface(key.id) {
+                        nav.push((
+                            MenuItem::action("显示数据元素").hint(iface.name.clone()),
+                            ContextAction::ShowFiltered(Page::Elements, iface.name.clone()),
+                        ));
+                    }
+                }
+                Kind::DataElement => {
+                    if let Some(element) = project.model.element(key.id) {
+                        if let Some(signal) = element.source_signal
+                            && let Some(signal) = project.comm.signal(signal)
+                        {
+                            nav.push((
+                                MenuItem::action("打开源信号").hint(signal.name.clone()),
+                                ContextAction::ShowObject(ObjectKey::new(
+                                    Kind::Signal,
+                                    signal.id.get(),
+                                )),
+                            ));
+                        }
+                        if let Some(data_type) = element.data_type
+                            && let Some(data_type) = project.model.data_type(data_type)
+                        {
+                            nav.push((
+                                MenuItem::action("打开数据类型").hint(data_type.name.clone()),
+                                ContextAction::ShowObject(ObjectKey::new(
+                                    Kind::DataType,
+                                    data_type.id.get(),
+                                )),
+                            ));
+                        }
+                        if let Some(iface) = project.model.interface(element.interface_id) {
+                            nav.push((
+                                MenuItem::action("打开接口").hint(iface.name.clone()),
+                                ContextAction::ShowObject(ObjectKey::new(
+                                    Kind::Interface,
+                                    iface.id.get(),
+                                )),
+                            ));
+                        }
+                    }
+                }
+                Kind::DataType => {
+                    if let Some(data_type) = project.model.data_type(key.id) {
+                        nav.push((
+                            MenuItem::action("显示使用它的数据元素").hint(data_type.name.clone()),
+                            ContextAction::ShowFiltered(Page::Elements, data_type.name.clone()),
+                        ));
+                    }
+                }
+                Kind::Unit => {
+                    if let Some(unit) = project
+                        .comm
+                        .units
+                        .iter()
+                        .find(|unit| unit.id.get() == key.id)
+                    {
+                        nav.push((
+                            MenuItem::action("显示使用此单位的信号")
+                                .hint(unit.display_name.clone()),
+                            ContextAction::ShowFiltered(Page::Signals, unit.display_name.clone()),
+                        ));
+                    }
+                }
+                Kind::BaseType => {
+                    if let Some(base) = project
+                        .comm
+                        .base_types
+                        .iter()
+                        .find(|base| base.id.get() == key.id)
+                    {
+                        nav.push((
+                            MenuItem::action("显示使用此类型的信号").hint(base.name.clone()),
+                            ContextAction::ShowFiltered(Page::Signals, base.name.clone()),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+            if key.kind == Kind::Unit {
+                nav.push((
+                    MenuItem::action("合并到其他单位…"),
+                    ContextAction::MergeUnit(key.id),
+                ));
+            }
+            if key.kind == Kind::DataType {
+                nav.push((
+                    MenuItem::action("清除人工确认"),
+                    ContextAction::ClearTypeConfirmation(project.describe(key).unwrap_or_default()),
+                ));
+            }
+            for (index, (item, action)) in nav.into_iter().enumerate() {
+                if index == 0 {
+                    push!(MenuItem::separator(), ContextAction::Noop);
+                }
+                push!(item, action);
+            }
+            if matches!(
+                key.kind,
+                Kind::Ecu
+                    | Kind::Network
+                    | Kind::Frame
+                    | Kind::Pdu
+                    | Kind::Signal
+                    | Kind::SignalGroup
+                    | Kind::Unit
+                    | Kind::CompuMethod
+            ) {
+                push!(MenuItem::separator(), ContextAction::Noop);
+                push!(MenuItem::action("删除").danger(), ContextAction::Delete);
+            }
+        } else if let Some(target) = selected_target {
+            match target {
+                RowTarget::Socket(id) => {
+                    push!(
+                        MenuItem::action("编辑套接字地址"),
+                        ContextAction::EditSocket(Some(id))
+                    );
+                    push!(
+                        MenuItem::action("删除套接字地址").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::Bundle(id) => {
+                    push!(
+                        MenuItem::action("编辑 SoAd 连接束"),
+                        ContextAction::EditBundle(Some(id))
+                    );
+                    push!(
+                        MenuItem::action("删除 SoAd 连接束").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::SomeIp(id) => {
+                    push!(
+                        MenuItem::action("编辑 SOME/IP 服务"),
+                        ContextAction::EditSomeIp(Some(id))
+                    );
+                    push!(
+                        MenuItem::action("删除 SOME/IP 服务").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::Gateway(id) => {
+                    push!(
+                        MenuItem::action("编辑网关路由"),
+                        ContextAction::EditGateway(Some(id))
+                    );
+                    push!(
+                        MenuItem::action("删除网关路由").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::RoutingGroup(name) => {
+                    push!(
+                        MenuItem::action("重命名路由组"),
+                        ContextAction::RenameRoutingGroup(name.clone()),
+                    );
+                    push!(
+                        MenuItem::action("删除路由组").danger(),
+                        ContextAction::DeleteRoutingGroup(name),
+                    );
+                }
+                RowTarget::RuleOption { section, option } => {
+                    push!(
+                        MenuItem::action(format!("应用：{option}")),
+                        ContextAction::RuleOption(section, option),
+                    );
+                }
+            }
+        }
+        if self.page == Page::Rules {
+            push!(MenuItem::action("编辑规则…"), ContextAction::EditRules);
+        }
+        if self.page == Page::Types {
+            let review = project
+                .model
+                .types
+                .iter()
+                .filter(|data_type| data_type.needs_review)
+                .count();
+            if review > 0 {
+                push!(
+                    MenuItem::action(format!("确认 {review} 个数据类型")),
+                    ContextAction::ConfirmTypes,
+                );
+            }
+        }
+        if selected_key.is_none() && !has_target {
+            match self.page {
+                Page::Overview | Page::Export => {
+                    push!(
+                        MenuItem::action("按网络导出矩阵 ARXML…"),
+                        ContextAction::ExportScoped,
+                    );
+                    push!(MenuItem::action("导出 DBC…"), ContextAction::OpenDbcPick);
+                    push!(
+                        MenuItem::action("导出 FIBEX…"),
+                        ContextAction::OpenFibexPick
+                    );
+                    push!(
+                        MenuItem::action("导出 ECU 范围…"),
+                        ContextAction::ExportEcus
+                    );
+                    push!(
+                        MenuItem::action("导出可追溯性 CSV…"),
+                        ContextAction::ExportTraceability,
+                    );
+                    push!(
+                        MenuItem::action("对比供应商文件…"),
+                        ContextAction::CompareSupplier,
+                    );
+                    if self.page == Page::Export {
+                        push!(MenuItem::action("设为基线"), ContextAction::SetBaseline,);
+                        push!(
+                            MenuItem::action("比较接口 ARXML…"),
+                            ContextAction::CompareInterface,
+                        );
+                        push!(
+                            MenuItem::action("检查 SWC 端口 ARXML…"),
+                            ContextAction::CompareSwc,
+                        );
+                    }
+                    if self.scope.network.is_some() || self.scope.ecu.is_some() {
+                        push!(MenuItem::separator(), ContextAction::Noop);
+                        push!(MenuItem::action("清除范围筛选"), ContextAction::ClearScope);
+                    }
+                    push!(MenuItem::separator(), ContextAction::Noop);
+                }
+                Page::Ethernet => {
+                    push!(
+                        MenuItem::action("新建套接字地址…"),
+                        ContextAction::EditSocket(None),
+                    );
+                    push!(
+                        MenuItem::action("新建 SoAd 连接束…"),
+                        ContextAction::EditBundle(None),
+                    );
+                }
+                Page::SomeIp => {
+                    push!(
+                        MenuItem::action("新建 SOME/IP 服务…"),
+                        ContextAction::EditSomeIp(None),
+                    );
+                }
+                Page::Gateways => {
+                    push!(
+                        MenuItem::action("新建网关路由…"),
+                        ContextAction::EditGateway(None),
+                    );
+                }
+                Page::Rules => {}
+                page => {
+                    if let Some(kind) = page.kind()
+                        && matches!(
+                            kind,
+                            Kind::Ecu
+                                | Kind::Network
+                                | Kind::Frame
+                                | Kind::Pdu
+                                | Kind::Signal
+                                | Kind::SignalGroup
+                                | Kind::Unit
+                                | Kind::CompuMethod
+                        )
+                    {
+                        push!(
+                            MenuItem::action(format!("新建{}", kind_label(kind))),
+                            ContextAction::NewObject(kind),
+                        );
+                    }
+                }
+            }
+        }
+        if !actions.is_empty() {
+            push!(MenuItem::separator(), ContextAction::Noop);
+        }
+        push!(
+            MenuItem::action("导出当前表 CSV…"),
+            ContextAction::ExportCsv,
+        );
+        push!(MenuItem::action("生成接口"), ContextAction::Generate);
+        push!(MenuItem::action("校验模型"), ContextAction::Validate);
+        if self.scope.network.is_some() || self.scope.ecu.is_some() {
+            push!(MenuItem::separator(), ContextAction::Noop);
+            push!(MenuItem::action("清除范围筛选"), ContextAction::ClearScope);
+        }
+        let mut menu = MenuState::new(items);
+        menu.close();
+        (menu, actions)
     }
 
     fn open_palette(&mut self, ctx: &mut Context) {
@@ -572,8 +1261,21 @@ impl NativeApp {
         );
         self.palette_layer = Some(layer);
         self.set_focus(Focus::Palette);
+        let (palette, commands) = build_palette(self.session.project());
+        self.palette = palette;
+        self.palette_commands = commands;
         self.palette.input_mut().set_text("");
         self.palette.set_query("");
+    }
+
+    fn reveal_key(&mut self, key: ObjectKey, ctx: &mut Context) {
+        let kind = key.kind;
+        if let Some(target) = ALL_PAGES.iter().position(|page| page.kind() == Some(kind)) {
+            self.filter_input.set_text("");
+            self.scope = Scope::default();
+            self.switch_page_index(target, ctx);
+            self.select_key(key);
+        }
     }
 
     fn open_confirm(&mut self, ctx: &mut Context) {
@@ -598,6 +1300,381 @@ impl NativeApp {
         self.set_focus(Focus::ConfirmSave);
     }
 
+    // -----------------------------------------------------------------------
+    // Modal forms and editors
+    // -----------------------------------------------------------------------
+
+    fn open_form(&mut self, ctx: &mut Context, purpose: FormPurpose) {
+        if self.modal.is_some() {
+            return;
+        }
+        let Some(form) = editors::build(&purpose, self.session.project()) else {
+            self.last_action = "该对象已不在模型中".into();
+            return;
+        };
+        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+        let w = if ctx.width > 120 {
+            116
+        } else {
+            ctx.width.saturating_sub(4).max(20)
+        };
+        let h = if ctx.height > 42 {
+            38
+        } else {
+            ctx.height.saturating_sub(2).max(10)
+        };
+        let restore = if matches!(self.focus, Focus::MenuBar | Focus::Palette) {
+            Focus::Table
+        } else {
+            self.focus
+        };
+        let layer = self
+            .layers
+            .open(bounds, OverlaySpec::modal((w, h)), Some(restore));
+        self.modal = Some(ModalState { purpose, form });
+        self.modal_layer = Some(layer);
+        self.modal_popup = None;
+        self.set_focus(Focus::Modal);
+    }
+
+    fn close_modal(&mut self) {
+        if let Some(popup) = self.modal_popup.as_ref().map(|popup| popup.layer)
+            && let Some(closed) = self.layers.close(popup)
+        {
+            self.handle_closed(closed);
+        }
+        if let Some(layer) = self.modal_layer
+            && let Some(closed) = self.layers.close(layer)
+        {
+            self.handle_closed(closed);
+        }
+    }
+
+    fn open_modal_popup(&mut self, ctx: &Context, field_index: usize) {
+        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+        let Some(modal_rect) = self
+            .modal_layer
+            .and_then(|id| self.layers.get(id))
+            .map(|layer| layer.rect)
+        else {
+            return;
+        };
+        let Some(modal) = self.modal.as_mut() else {
+            return;
+        };
+        let Some(anchor) = modal.form.field_input_rect(modal_rect, field_index) else {
+            return;
+        };
+        let Some(layout) = modal.form.popup_layout(
+            modal_rect,
+            field_index,
+            bounds,
+            10,
+            PopupPlacement::Below,
+            0,
+        ) else {
+            return;
+        };
+        if let Some(old) = self.modal_popup.take()
+            && let Some(closed) = self.layers.close(old.layer)
+        {
+            // Keep the field state; only the popup layer closes.
+            self.modal_popup = None;
+            self.handle_closed(closed);
+            if let Some(modal) = self.modal.as_mut() {
+                modal.form.close_popup();
+            }
+        }
+        let layer = self.layers.open(
+            bounds,
+            OverlaySpec::popup(
+                anchor,
+                (layout.rect.w, layout.rect.h),
+                PopupPlacement::Below,
+            ),
+            None,
+        );
+        self.modal_popup = Some(ModalPopup {
+            layer,
+            field: field_index,
+            layout,
+        });
+    }
+
+    fn submit_modal(&mut self, ctx: &mut Context) {
+        let Some(modal) = self.modal.as_ref() else {
+            return;
+        };
+        let purpose = modal.purpose.clone();
+        match &purpose {
+            FormPurpose::ExportScope => {
+                let networks = modal.form.checked_ids("networks").unwrap_or_default();
+                if networks.is_empty() {
+                    if let Some(modal) = self.modal.as_mut() {
+                        modal.form.set_error(Some("请至少选择一个网络。".into()));
+                    }
+                    return;
+                }
+                self.close_modal();
+                self.action_export_scope(ctx, &networks);
+                return;
+            }
+            FormPurpose::PickDbcNetwork | FormPurpose::PickFibexNetwork => {
+                let Some(network) = modal.form.selected_id("network").flatten() else {
+                    if let Some(modal) = self.modal.as_mut() {
+                        modal.form.set_error(Some("请选择一个网络。".into()));
+                    }
+                    return;
+                };
+                self.close_modal();
+                if purpose == FormPurpose::PickDbcNetwork {
+                    self.action_export_dbc_network(ctx, Some(crate::model::NetworkId(network)));
+                } else {
+                    self.action_export_fibex_network(ctx, Some(crate::model::NetworkId(network)));
+                }
+                return;
+            }
+            FormPurpose::PickEcuDbc { .. } => {
+                let Some(ecu) = modal.form.selected_id("ecu").flatten() else {
+                    if let Some(modal) = self.modal.as_mut() {
+                        modal.form.set_error(Some("请选择一个 ECU。".into()));
+                    }
+                    return;
+                };
+                let network = modal.form.selected_id("network").flatten();
+                self.close_modal();
+                self.action_export_ecu_dbc(ctx, ecu, network);
+                return;
+            }
+            FormPurpose::Info { .. } => {
+                self.close_modal();
+                return;
+            }
+            _ => {}
+        }
+        let result = editors::apply(&purpose, &modal.form, &mut self.session);
+        match result {
+            Ok(saved) => {
+                self.close_modal();
+                self.last_action = saved.message;
+                self.reload_and_select(saved.select, ctx);
+            }
+            Err(error) => {
+                if let Some(modal) = self.modal.as_mut() {
+                    modal.form.set_error(Some(error.clone()));
+                }
+                self.last_action = format!("保存失败：{error}");
+            }
+        }
+    }
+
+    fn open_editor_for_key(&mut self, ctx: &mut Context, key: ObjectKey) {
+        match key.kind {
+            Kind::Ecu
+            | Kind::Network
+            | Kind::Frame
+            | Kind::Pdu
+            | Kind::Signal
+            | Kind::SignalGroup => {
+                self.open_form(
+                    ctx,
+                    FormPurpose::Matrix {
+                        kind: key.kind,
+                        id: Some(key.id),
+                    },
+                );
+            }
+            Kind::Unit => self.open_form(ctx, FormPurpose::Unit { id: Some(key.id) }),
+            Kind::CompuMethod => self.open_form(ctx, FormPurpose::CompuMethod { id: Some(key.id) }),
+            Kind::Interface => self.open_form(ctx, FormPurpose::Interface { id: key.id }),
+            Kind::DataElement => self.open_form(ctx, FormPurpose::Element { id: key.id }),
+            Kind::DataType => self.open_form(ctx, FormPurpose::DataType { id: key.id }),
+            Kind::Rule => self.open_form(ctx, FormPurpose::Rules),
+            _ => {
+                self.last_action = format!("{} 没有原生编辑器", kind_label(key.kind));
+            }
+        }
+    }
+
+    fn new_object_for_current_page(&mut self, ctx: &mut Context) {
+        match self.page {
+            Page::Ethernet => self.open_form(ctx, FormPurpose::Socket { id: None }),
+            Page::SomeIp => self.open_form(ctx, FormPurpose::SomeIp { id: None }),
+            Page::Gateways => self.open_form(ctx, FormPurpose::Gateway { id: None }),
+            Page::Rules => self.open_form(ctx, FormPurpose::Rules),
+            page => match page.kind() {
+                Some(Kind::Unit) => self.open_form(ctx, FormPurpose::Unit { id: None }),
+                Some(Kind::CompuMethod) => {
+                    self.open_form(ctx, FormPurpose::CompuMethod { id: None })
+                }
+                Some(
+                    kind @ (Kind::Ecu
+                    | Kind::Network
+                    | Kind::Frame
+                    | Kind::Pdu
+                    | Kind::Signal
+                    | Kind::SignalGroup),
+                ) => {
+                    self.open_form(ctx, FormPurpose::Matrix { kind, id: None });
+                }
+                Some(Kind::BaseType) => {
+                    self.last_action = "基础类型由矩阵/系统目录提供，没有新建编辑器".into();
+                }
+                Some(kind) => {
+                    self.last_action = format!("{} 由生成器创建，不能手动新建", kind_label(kind));
+                }
+                None => self.last_action = "当前页面不能新建对象".into(),
+            },
+        }
+    }
+
+    fn delete_selected(&mut self, ctx: &mut Context) {
+        let target = self.selected_row().and_then(|row| row.target.clone());
+        if let Some(target) = target {
+            match target {
+                RowTarget::Socket(id) => {
+                    self.session.delete_socket(id);
+                    self.last_action = format!("已删除套接字地址 #{id}（可撤销）");
+                }
+                RowTarget::Bundle(id) => {
+                    self.session.delete_bundle(id);
+                    self.last_action = format!("已删除 SoAd 连接束 #{id}（可撤销）");
+                }
+                RowTarget::SomeIp(id) => {
+                    self.session.delete_service(id);
+                    self.last_action = format!("已删除 SOME/IP 服务 #{id}（可撤销）");
+                }
+                RowTarget::Gateway(id) => {
+                    self.session.delete_gateway(id);
+                    self.last_action = format!("已删除网关路由 #{id}（可撤销）");
+                }
+                RowTarget::RoutingGroup(name) => match self.session.delete_routing_group(&name) {
+                    Ok(count) => {
+                        self.last_action = format!("已删除路由组 {name}（{count} 条路由可撤销）")
+                    }
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                RowTarget::RuleOption { .. } => self.last_action = "规则选项不能删除".into(),
+            }
+            self.reload_and_select(None, ctx);
+            return;
+        }
+        let Some(key) = self.selected_key() else {
+            self.last_action = "先在表格中选中一个对象".into();
+            return;
+        };
+        match key.kind {
+            Kind::Unit => match self.session.delete_unit(key.id) {
+                Ok(()) => {
+                    self.last_action = "已删除单位（可撤销）".into();
+                    self.reload_and_select(None, ctx);
+                }
+                Err(error) => self.last_action = format!("删除失败：{error}"),
+            },
+            Kind::CompuMethod => match self.session.delete_compu_method(key.id) {
+                Ok(()) => {
+                    self.last_action = "已删除计算方法（可撤销）".into();
+                    self.reload_and_select(None, ctx);
+                }
+                Err(error) => self.last_action = format!("删除失败：{error}"),
+            },
+            Kind::Ecu
+            | Kind::Network
+            | Kind::Frame
+            | Kind::Pdu
+            | Kind::Signal
+            | Kind::SignalGroup => {
+                self.last_action = self.session.delete_object(key);
+                self.reload_and_select(None, ctx);
+            }
+            _ => self.last_action = "该对象不能删除".into(),
+        }
+    }
+
+    fn activate_selected(&mut self, ctx: &mut Context) {
+        if self.page == Page::Types {
+            let review = self
+                .session
+                .project()
+                .model
+                .types
+                .iter()
+                .filter(|data_type| data_type.needs_review)
+                .count();
+            if review > 0 {
+                let message = self.session.confirm_types(&[]);
+                self.last_action = message;
+                self.reload_table();
+                self.sync_title(ctx);
+                return;
+            }
+        }
+        if self.page == Page::Rules {
+            if let Some(RowTarget::RuleOption { section, option }) =
+                self.selected_row().and_then(|row| row.target.clone())
+            {
+                match self.session.apply_rule_choice(&section, &option) {
+                    Ok(()) => {
+                        self.last_action = format!("规则已应用：{section} → {option}");
+                        self.reload_table();
+                        self.sync_title(ctx);
+                    }
+                    Err(error) => self.last_action = format!("规则应用失败：{error}"),
+                }
+            } else {
+                self.open_form(ctx, FormPurpose::Rules);
+            }
+            return;
+        }
+        if let Some(target) = self.selected_row().and_then(|row| row.target.clone()) {
+            match target {
+                RowTarget::Socket(id) => {
+                    self.open_form(ctx, FormPurpose::Socket { id: Some(id) });
+                }
+                RowTarget::Bundle(id) => {
+                    self.open_form(ctx, FormPurpose::Bundle { id: Some(id) });
+                }
+                RowTarget::SomeIp(id) => {
+                    self.open_form(ctx, FormPurpose::SomeIp { id: Some(id) });
+                }
+                RowTarget::Gateway(id) => {
+                    self.open_form(ctx, FormPurpose::Gateway { id: Some(id) });
+                }
+                RowTarget::RoutingGroup(name) => {
+                    self.open_form(ctx, FormPurpose::RoutingGroup { name });
+                }
+                RowTarget::RuleOption { .. } => {}
+            }
+            return;
+        }
+        let Some(key) = self.selected_key() else {
+            return;
+        };
+        if key.kind == Kind::Rule {
+            self.open_form(ctx, FormPurpose::Rules);
+            return;
+        }
+        if key.kind == Kind::Frame {
+            let name = self
+                .selected_row()
+                .and_then(|row| row.cells.first())
+                .map(|cell| cell.text.clone())
+                .unwrap_or_default();
+            if let Some(index) = ALL_PAGES
+                .iter()
+                .position(|page| *page == Page::Visualization)
+            {
+                self.switch_page_index(index, ctx);
+                self.filter_input.set_text(name.clone());
+                self.rebuild_display();
+                self.select_key(key);
+                self.last_action = format!("信号布局：{name}");
+            }
+            return;
+        }
+        self.open_editor_for_key(ctx, key);
+    }
+
     fn close_layer(&mut self, id: LayerId) {
         if let Some(closed) = self.layers.close(id) {
             self.handle_closed(closed);
@@ -618,6 +1695,26 @@ impl NativeApp {
             self.palette_layer = None;
         } else if self.confirm_layer == Some(id) {
             self.confirm_layer = None;
+        } else if self
+            .modal_popup
+            .as_ref()
+            .is_some_and(|popup| popup.layer == id)
+        {
+            self.modal_popup = None;
+            if let Some(modal) = self.modal.as_mut() {
+                modal.form.close_popup();
+            }
+        } else if self.modal_layer == Some(id) {
+            self.modal = None;
+            self.modal_layer = None;
+            if let Some(popup) = self.modal_popup.take()
+                && let Some(closed) = self.layers.close(popup.layer)
+            {
+                self.handle_closed(closed);
+            }
+        } else if self.diff_layer == Some(id) {
+            self.diff_layer = None;
+            self.diff = None;
         }
         if let Some(token) = closed.restore_focus {
             self.set_focus(token);
@@ -947,6 +2044,480 @@ impl NativeApp {
         );
     }
 
+    fn action_export_dbc_network(
+        &mut self,
+        ctx: &mut Context,
+        network: Option<crate::model::NetworkId>,
+    ) {
+        let comm = &self.session.project().comm;
+        let selected = match network {
+            Some(id) => comm.network(id),
+            None => match self.selected_key() {
+                Some(key) if key.kind == Kind::Network => comm.network(key.id),
+                _ => None,
+            },
+        };
+        let network = selected
+            .filter(|network| network.medium.eq_ignore_ascii_case("CAN"))
+            .or_else(|| {
+                comm.networks
+                    .iter()
+                    .find(|network| network.medium.eq_ignore_ascii_case("CAN"))
+            });
+        let Some(network) = network else {
+            self.last_action = "没有可导出的 CAN / CAN FD 网络".into();
+            return;
+        };
+        let file = self.session.export_dbc(Some(network.id));
+        if file.content.is_empty() {
+            self.last_action = format!("DBC 未写出：{}", file.report.headline());
+            return;
+        }
+        if self.write_file(
+            ctx,
+            "导出 DBC / Export DBC",
+            &file.filename,
+            "dbc",
+            "DBC (*.dbc)",
+            &file.content,
+        ) {
+            self.last_action = format!("{} · {}", self.last_action, file.report.headline());
+        }
+    }
+
+    fn action_export_fibex_network(
+        &mut self,
+        ctx: &mut Context,
+        network: Option<crate::model::NetworkId>,
+    ) {
+        let comm = &self.session.project().comm;
+        let selected = match network {
+            Some(id) => comm.network(id),
+            None => match self.selected_key() {
+                Some(key) if key.kind == Kind::Network => comm.network(key.id),
+                _ => None,
+            },
+        };
+        let network = selected
+            .filter(|network| network.medium.eq_ignore_ascii_case("FlexRay"))
+            .or_else(|| {
+                comm.networks
+                    .iter()
+                    .find(|network| network.medium.eq_ignore_ascii_case("FlexRay"))
+            });
+        let Some(network) = network else {
+            self.last_action = "没有可导出的 FlexRay 网络".into();
+            return;
+        };
+        let file = self.session.export_fibex(Some(network.id));
+        if file.content.is_empty() {
+            self.last_action = format!("FIBEX 未写出：{}", file.report.headline());
+            return;
+        }
+        if self.write_file(
+            ctx,
+            "导出 FIBEX / Export FIBEX",
+            &file.filename,
+            "fibex",
+            "FIBEX (*.fibex)",
+            &file.content,
+        ) {
+            self.last_action = format!("{} · {}", self.last_action, file.report.headline());
+        }
+    }
+
+    fn action_export_scope(&mut self, ctx: &mut Context, networks: &[u32]) {
+        match self.session.export_matrix_scope(networks) {
+            Ok(file) => {
+                let headline = file.report.headline();
+                self.reload_table();
+                self.report_tabs.select(2);
+                self.sync_title(ctx);
+                if file.content.is_empty() {
+                    self.last_action = format!("按范围导出矩阵停止：{headline}");
+                    return;
+                }
+                if self.write_file(
+                    ctx,
+                    "按网络导出矩阵 ARXML / Export Scoped Matrix",
+                    &file.filename,
+                    "arxml",
+                    "ARXML (*.arxml)",
+                    &file.content,
+                ) {
+                    self.last_action = format!("{} · {headline}", self.last_action);
+                }
+            }
+            Err(error) => self.last_action = format!("按范围导出矩阵失败：{error}"),
+        }
+    }
+
+    fn action_export_ecu_dbc(&mut self, ctx: &mut Context, ecu: u32, network: Option<u32>) {
+        match self.session.export_ecu_dbc(
+            crate::model::EcuId(ecu),
+            network.map(crate::model::NetworkId),
+        ) {
+            Ok(file) => {
+                if file.content.is_empty() {
+                    self.last_action = format!("ECU DBC 未写出：{}", file.report.headline());
+                    return;
+                }
+                if self.write_file(
+                    ctx,
+                    "导出 ECU DBC / Export ECU DBC",
+                    &file.filename,
+                    "dbc",
+                    "DBC (*.dbc)",
+                    &file.content,
+                ) {
+                    self.last_action = format!("{} · {}", self.last_action, file.report.headline());
+                }
+            }
+            Err(error) => self.last_action = format!("ECU DBC 导出失败：{error}"),
+        }
+    }
+
+    fn action_export_traceability(&mut self, ctx: &mut Context) {
+        let rows = self.session.traceability_rows();
+        let mut text = String::from(
+            "Signal,PDU,Frame,Network,Senders,Receivers,Interface,DataElement,DataType,Status,Exported\r\n",
+        );
+        for row in rows {
+            let fields = [
+                row.signal_name,
+                row.pdu.unwrap_or_default(),
+                row.frame.unwrap_or_default(),
+                row.network.unwrap_or_default(),
+                row.senders.join("; "),
+                row.receivers.join("; "),
+                row.interface_name.unwrap_or_default(),
+                row.element_name.unwrap_or_default(),
+                row.data_type_name.unwrap_or_default(),
+                row.status,
+                if row.exported {
+                    "yes".into()
+                } else {
+                    "no".into()
+                },
+            ];
+            let line = fields
+                .iter()
+                .map(|field| csv_escape(field))
+                .collect::<Vec<_>>()
+                .join(",");
+            text.push_str(&line);
+            text.push_str("\r\n");
+        }
+        self.write_file(
+            ctx,
+            "导出可追溯性 CSV / Traceability CSV",
+            "traceability.csv",
+            "csv",
+            "CSV (*.csv)",
+            &text,
+        );
+    }
+
+    fn action_set_baseline(&mut self, ctx: &mut Context) {
+        let diff = self.session.set_baseline();
+        self.last_action = format!(
+            "基线已更新：{} 个接口未更改 · {} 已更改 · {} 新增 · {} 移除 · 基线 {}",
+            diff.unchanged, diff.changed, diff.added, diff.removed, diff.stamp
+        );
+        self.reload_table();
+        self.sync_title(ctx);
+    }
+
+    fn action_compare_supplier(&mut self, ctx: &mut Context) {
+        if self.session.project().is_empty() {
+            self.last_action = "请先导入主矩阵，再对比供应商文件".into();
+            return;
+        }
+        let Some(paths) = self.open_files(
+            ctx,
+            "对比供应商文件 / Compare Supplier Files",
+            vec![
+                ("ARXML / DBC (*.arxml, *.xml, *.dbc)", "*.arxml;*.xml;*.dbc"),
+                ("所有文件 All files", "*.*"),
+            ],
+            true,
+        ) else {
+            return;
+        };
+        if paths.is_empty() {
+            return;
+        }
+        match self.session.compare_supplier_paths(&paths) {
+            Ok((report, _)) => {
+                let mut list = ListState::new(report.rows.len());
+                if !report.rows.is_empty() {
+                    list.select(0);
+                }
+                let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+                let w = if ctx.width > 120 {
+                    116
+                } else {
+                    ctx.width.saturating_sub(4).max(20)
+                };
+                let h = if ctx.height > 42 {
+                    36
+                } else {
+                    ctx.height.saturating_sub(2).max(10)
+                };
+                let restore = self.focus;
+                let layer = self
+                    .layers
+                    .open(bounds, OverlaySpec::modal((w, h)), Some(restore));
+                self.diff = Some(DiffState {
+                    report,
+                    paths,
+                    selected: HashSet::new(),
+                    list,
+                });
+                self.diff_layer = Some(layer);
+                self.set_focus(Focus::Modal);
+            }
+            Err(error) => self.last_action = format!("对比失败：{error}"),
+        }
+    }
+
+    fn read_single_text(
+        &mut self,
+        ctx: &Context,
+        title: &str,
+        filters: Vec<(&str, &str)>,
+    ) -> Option<(String, String)> {
+        let paths = self.open_files(ctx, title, filters, false)?;
+        let path = paths.first()?;
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        match std::fs::read_to_string(path) {
+            Ok(text) => Some((name, text)),
+            Err(error) => {
+                self.last_action = format!("读取失败：{error}");
+                None
+            }
+        }
+    }
+
+    fn action_compare_interface(&mut self, ctx: &mut Context) {
+        let Some((name, text)) = self.read_single_text(
+            ctx,
+            "比较接口 ARXML / Compare Interface",
+            vec![
+                ("ARXML (*.arxml, *.xml)", "*.arxml;*.xml"),
+                ("所有文件 All files", "*.*"),
+            ],
+        ) else {
+            return;
+        };
+        match crate::arxml::interface_diff::compare(&text, self.session.project(), &name) {
+            Ok(diff) => {
+                let mut lines = vec![format!(
+                    "文件 {}：{} 个一致 · {} 个已更改 · {} 个文件中缺失 · {} 个仅存在于文件",
+                    diff.file_name, diff.matching, diff.changed, diff.missing, diff.extra
+                )];
+                for entry in diff.entries.iter().filter(|entry| {
+                    !matches!(
+                        entry.status,
+                        crate::arxml::interface_diff::DiffStatus::Match
+                    )
+                }) {
+                    let mut line = format!(
+                        "{} [{}] 模型 {} / 文件 {}：{}",
+                        entry.name,
+                        match entry.kind {
+                            crate::arxml::interface_diff::InterfaceKind::SenderReceiver =>
+                                "发送方-接收方",
+                            crate::arxml::interface_diff::InterfaceKind::ClientServer =>
+                                "客户端-服务器",
+                        },
+                        entry.model_elements,
+                        entry.file_elements,
+                        format!("{:?}", entry.status)
+                    );
+                    let changed: Vec<String> = entry
+                        .elements
+                        .iter()
+                        .filter(|element| {
+                            !matches!(
+                                element.status,
+                                crate::arxml::interface_diff::ElementStatus::Match
+                            )
+                        })
+                        .take(4)
+                        .map(|element| format!("{} ({:?})", element.name, element.status))
+                        .collect();
+                    if !changed.is_empty() {
+                        line.push_str(" — ");
+                        line.push_str(&changed.join(", "));
+                    }
+                    lines.push(line);
+                }
+                if lines.len() == 1 {
+                    lines.push("差异检查通过。".into());
+                }
+                self.open_form(
+                    ctx,
+                    FormPurpose::Info {
+                        title: "接口差异检查 / Interface Drift".into(),
+                        lines,
+                    },
+                );
+            }
+            Err(error) => self.last_action = format!("接口比较失败：{error}"),
+        }
+    }
+
+    fn action_compare_swc(&mut self, ctx: &mut Context) {
+        let Some((name, text)) = self.read_single_text(
+            ctx,
+            "检查 SWC 端口 ARXML / Check SWC Ports",
+            vec![
+                ("ARXML (*.arxml, *.xml)", "*.arxml;*.xml"),
+                ("所有文件 All files", "*.*"),
+            ],
+        ) else {
+            return;
+        };
+        match crate::arxml::swc_diff::compare(&text, self.session.project(), &name) {
+            Ok(diff) => {
+                let mut lines = vec![format!(
+                    "文件 {}：{} 个一致 · {} 个已更改 · {} 个文件中缺失 · {} 个仅存在于文件 · {} 个未解析",
+                    diff.file_name,
+                    diff.matching,
+                    diff.changed,
+                    diff.missing,
+                    diff.extra,
+                    diff.unresolved
+                )];
+                for entry in diff.entries.iter().filter(|entry| {
+                    !matches!(entry.status, crate::arxml::swc_diff::PortStatus::Match)
+                }) {
+                    let mut line = format!(
+                        "{} {} {}：{:?}",
+                        entry.ecu, entry.direction, entry.interface, entry.status
+                    );
+                    if let Some(detail) = &entry.detail {
+                        line.push_str(" — ");
+                        line.push_str(detail);
+                    }
+                    lines.push(line);
+                }
+                if lines.len() == 1 {
+                    lines.push("SWC 端口检查通过。".into());
+                }
+                self.open_form(
+                    ctx,
+                    FormPurpose::Info {
+                        title: "SWC 端口检查 / SWC Port Check".into(),
+                        lines,
+                    },
+                );
+            }
+            Err(error) => self.last_action = format!("SWC 检查失败：{error}"),
+        }
+    }
+
+    fn close_diff(&mut self) {
+        if let Some(layer) = self.diff_layer
+            && let Some(closed) = self.layers.close(layer)
+        {
+            self.handle_closed(closed);
+        }
+    }
+
+    fn apply_diff(&mut self, ctx: &mut Context, add_all: bool) {
+        let Some(diff) = self.diff.as_ref() else {
+            return;
+        };
+        let paths = diff.paths.clone();
+        let mut targets = vec![];
+        if !add_all {
+            for row in &diff.report.rows {
+                let key = diff_key(&row.kind, &row.name);
+                if !diff.selected.contains(&key) {
+                    continue;
+                }
+                match row.status {
+                    SupplierDiffStatus::Added => {
+                        targets.push(crate::supplier_merge::MergeTarget {
+                            kind: row.kind.clone(),
+                            name: row.name.clone(),
+                            fields: None,
+                        });
+                    }
+                    SupplierDiffStatus::Changed => {
+                        let fields: Vec<String> = row
+                            .fields
+                            .iter()
+                            .filter(|field| field.mergeable)
+                            .map(|field| field.label.clone())
+                            .collect();
+                        if fields.is_empty() {
+                            self.last_action = format!(
+                                "{} {}：没有可单独合并的字段，请整对象处理或取消选择",
+                                row.kind, row.name
+                            );
+                            return;
+                        }
+                        targets.push(crate::supplier_merge::MergeTarget {
+                            kind: row.kind.clone(),
+                            name: row.name.clone(),
+                            fields: Some(fields),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            if targets.is_empty() {
+                self.last_action = "请先用 Space 选择至少一个新增或已更改的对象".into();
+                return;
+            }
+        }
+        match self.session.merge_supplier_paths(&paths, targets, add_all) {
+            Ok(message) => {
+                self.close_diff();
+                self.last_action = message;
+                self.reload_table();
+                self.report_tabs.select(1);
+                self.sync_title(ctx);
+            }
+            Err(error) => self.last_action = format!("合并失败：{error}"),
+        }
+    }
+
+    fn diff_csv(&mut self, ctx: &mut Context) {
+        let Some(diff) = self.diff.as_ref() else {
+            return;
+        };
+        let mut text = String::from("Kind,Name,Status,Changes\r\n");
+        for row in &diff.report.rows {
+            let line = [
+                row.kind.clone(),
+                row.name.clone(),
+                format!("{:?}", row.status),
+                row.changes.join("; "),
+            ]
+            .iter()
+            .map(|field| csv_escape(field))
+            .collect::<Vec<_>>()
+            .join(",");
+            text.push_str(&line);
+            text.push_str("\r\n");
+        }
+        self.write_file(
+            ctx,
+            "导出供应商差异 CSV / Supplier Diff CSV",
+            "supplier-diff.csv",
+            "csv",
+            "CSV (*.csv)",
+            &text,
+        );
+    }
+
     fn action_export_selected_ecu_arxml(&mut self, ctx: &mut Context) {
         let Some(key) = self.selected_key() else {
             self.last_action = "先在 ECU 页面选中一个 ECU".into();
@@ -1161,17 +2732,23 @@ impl NativeApp {
             (0, 11) => self.request_quit(ctx),
             (1, 0) => self.action_import(ctx, false),
             (1, 1) => self.action_import(ctx, true),
-            (1, 3) => self.start_project_task(ctx, TaskKind::Generate),
-            (1, 4) => self.start_project_task(ctx, TaskKind::Validate),
-            (1, 6) => self.action_schema(SchemaVersion::R21_11, ctx),
-            (1, 7) => self.action_schema(SchemaVersion::R23_11, ctx),
-            (1, 8) => self.action_schema(SchemaVersion::R4_3_1, ctx),
+            (1, 2) => self.action_compare_supplier(ctx),
+            (1, 4) => self.start_project_task(ctx, TaskKind::Generate),
+            (1, 5) => self.start_project_task(ctx, TaskKind::Validate),
+            (1, 7) => self.action_schema(SchemaVersion::R21_11, ctx),
+            (1, 8) => self.action_schema(SchemaVersion::R23_11, ctx),
+            (1, 9) => self.action_schema(SchemaVersion::R4_3_1, ctx),
             (2, 0) => self.action_export_interface(ctx),
             (2, 1) => self.action_export_matrix(ctx),
-            (2, 2) => self.action_export_csv(ctx),
-            (2, 4) => self.action_export_dbc(ctx),
-            (2, 5) => self.action_export_fibex(ctx),
-            (2, 7) => self.action_export_selected_ecu_arxml(ctx),
+            (2, 2) => self.open_form(ctx, FormPurpose::ExportScope),
+            (2, 3) => self.action_export_csv(ctx),
+            (2, 5) => self.open_form(ctx, FormPurpose::PickDbcNetwork),
+            (2, 6) => self.open_form(ctx, FormPurpose::PickFibexNetwork),
+            (2, 8) => self.action_export_selected_ecu_arxml(ctx),
+            (2, 9) => self.open_form(ctx, FormPurpose::PickEcuDbc { ecu: None }),
+            (2, 11) => self.open_form(ctx, FormPurpose::ExportEcus),
+            (2, 12) => self.action_export_traceability(ctx),
+            (2, 13) => self.action_page(Page::Export, ctx),
             (3, 0) => self.action_page(Page::Help, ctx),
             (3, 1) => {
                 self.last_action =
@@ -1184,24 +2761,217 @@ impl NativeApp {
     }
 
     fn run_context_action(&mut self, item_idx: usize, ctx: &mut Context) {
-        match item_idx {
-            0 => {
+        let Some(action) = self.context_actions.get(item_idx).cloned() else {
+            return;
+        };
+        match action {
+            ContextAction::Noop => {}
+            ContextAction::Edit => {
                 if let Some(key) = self.selected_key() {
-                    self.last_action = format!("已选择 {} #{}", kind_label(key.kind), key.id);
+                    self.open_editor_for_key(ctx, key);
+                } else {
+                    self.activate_selected(ctx);
                 }
             }
-            1 => {
-                if let Some(row) = self.selected_row()
-                    && let Some(cell) = row.cells.first()
+            ContextAction::Rename => {
+                if let Some(key) = self.selected_key() {
+                    self.open_form(ctx, FormPurpose::Rename { key });
+                }
+            }
+            ContextAction::Delete => self.delete_selected(ctx),
+            ContextAction::CopyName => {
+                if let Some(row) = self.selected_row() {
+                    let text = row
+                        .cells
+                        .first()
+                        .map(|cell| cell.text.clone())
+                        .unwrap_or_default();
+                    if !text.is_empty() {
+                        ctx.set_clipboard(text.clone());
+                        self.last_action = format!("已复制名称：{text}");
+                    }
+                }
+            }
+            ContextAction::Description => {
+                if let Some(key) = self.selected_key() {
+                    self.open_form(ctx, FormPurpose::Description { key });
+                }
+            }
+            ContextAction::ExportCsv => self.action_export_csv(ctx),
+            ContextAction::Generate => self.start_project_task(ctx, TaskKind::Generate),
+            ContextAction::Validate => self.start_project_task(ctx, TaskKind::Validate),
+            ContextAction::ShowObject(key) => self.reveal_key(key, ctx),
+            ContextAction::FilterNetwork(id, which) => {
+                self.scope = Scope {
+                    network: Some(id),
+                    ecu: None,
+                    direction: ScopeDirection::Either,
+                };
+                let page = if which == 0 { Page::Frames } else { Page::Pdus };
+                self.action_page(page, ctx);
+                self.reload_table();
+            }
+            ContextAction::FilterEcu(id, direction, which) => {
+                self.scope = Scope {
+                    network: None,
+                    ecu: Some(id),
+                    direction,
+                };
+                let page = if which == 0 {
+                    Page::Frames
+                } else {
+                    Page::Signals
+                };
+                self.action_page(page, ctx);
+                self.reload_table();
+            }
+            ContextAction::ShowFiltered(page, text) => {
+                self.scope = Scope::default();
+                self.action_page(page, ctx);
+                self.filter_input.set_text(text.clone());
+                self.rebuild_display();
+                self.last_action = format!("筛选：{text}");
+            }
+            ContextAction::Visualize(frame_id, schedule) => {
+                self.filter_input.set_text(format!("{}", frame_id));
+                if let Some(index) = ALL_PAGES
+                    .iter()
+                    .position(|page| *page == Page::Visualization)
                 {
-                    ctx.set_clipboard(cell.text.clone());
-                    self.last_action = format!("已复制名称：{}", cell.text);
+                    self.filter_input.set_text("");
+                    self.switch_page_index(index, ctx);
+                    if let Some(frame) = self
+                        .session
+                        .project()
+                        .comm
+                        .frame(crate::model::FrameId(frame_id))
+                    {
+                        self.filter_input.set_text(frame.name.clone());
+                        self.rebuild_display();
+                        self.select_key(ObjectKey::new(Kind::Frame, frame_id));
+                    }
+                    self.last_action = if schedule {
+                        "FlexRay 槽位调度".into()
+                    } else {
+                        "信号位布局".into()
+                    };
                 }
             }
-            3 => self.action_export_csv(ctx),
-            4 => self.start_project_task(ctx, TaskKind::Generate),
-            5 => self.start_project_task(ctx, TaskKind::Validate),
-            _ => {}
+            ContextAction::ClearScope => {
+                self.scope = Scope::default();
+                self.reload_table();
+                self.last_action = "已清除范围筛选".into();
+            }
+            ContextAction::EditRules => {
+                self.open_form(ctx, FormPurpose::Rules);
+            }
+            ContextAction::RuleOption(section, option) => {
+                match self.session.apply_rule_choice(&section, &option) {
+                    Ok(()) => {
+                        self.last_action = format!("规则已应用：{section} → {option}");
+                        self.reload_table();
+                        self.sync_title(ctx);
+                    }
+                    Err(error) => self.last_action = format!("规则应用失败：{error}"),
+                }
+            }
+            ContextAction::NewObject(kind) => {
+                self.open_form(ctx, FormPurpose::Matrix { kind, id: None });
+            }
+            ContextAction::EditSocket(id) => {
+                self.open_form(ctx, FormPurpose::Socket { id });
+            }
+            ContextAction::EditBundle(id) => {
+                self.open_form(ctx, FormPurpose::Bundle { id });
+            }
+            ContextAction::EditSomeIp(id) => {
+                self.open_form(ctx, FormPurpose::SomeIp { id });
+            }
+            ContextAction::EditGateway(id) => {
+                self.open_form(ctx, FormPurpose::Gateway { id });
+            }
+            ContextAction::RenameRoutingGroup(name) => {
+                self.open_form(ctx, FormPurpose::RoutingGroup { name });
+            }
+            ContextAction::DeleteRoutingGroup(name) => {
+                match self.session.delete_routing_group(&name) {
+                    Ok(count) => {
+                        self.last_action = format!("已删除路由组 {name}（{count} 条路由可撤销）");
+                        self.reload_table();
+                        self.sync_title(ctx);
+                    }
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                }
+            }
+            ContextAction::ExportNetworkDbc(id) => {
+                self.action_export_dbc_network(ctx, Some(crate::model::NetworkId(id)));
+            }
+            ContextAction::ExportNetworkFibex(id) => {
+                self.action_export_fibex_network(ctx, Some(crate::model::NetworkId(id)));
+            }
+            ContextAction::ExportEcuExtract(id) => {
+                match self.session.export_matrix_ecu(crate::model::EcuId(id)) {
+                    Ok(file) => {
+                        self.reload_table();
+                        self.report_tabs.select(2);
+                        self.sync_title(ctx);
+                        if file.content.is_empty() {
+                            self.last_action =
+                                format!("ECU 抽取未写出：{}", file.report.headline());
+                        } else if self.write_file(
+                            ctx,
+                            "导出 ECU 抽取 ARXML / Export ECU Extract",
+                            &file.filename,
+                            "arxml",
+                            "ARXML (*.arxml)",
+                            &file.content,
+                        ) {
+                            self.last_action =
+                                format!("{} · {}", self.last_action, file.report.headline());
+                        }
+                    }
+                    Err(error) => self.last_action = format!("ECU 抽取失败：{error}"),
+                }
+            }
+            ContextAction::ExportEcuDbc(id) => {
+                self.open_form(ctx, FormPurpose::PickEcuDbc { ecu: Some(id) });
+            }
+            ContextAction::ExportEcus => {
+                self.open_form(ctx, FormPurpose::ExportEcus);
+            }
+            ContextAction::ExportScoped => {
+                self.open_form(ctx, FormPurpose::ExportScope);
+            }
+            ContextAction::OpenDbcPick => {
+                self.open_form(ctx, FormPurpose::PickDbcNetwork);
+            }
+            ContextAction::OpenFibexPick => {
+                self.open_form(ctx, FormPurpose::PickFibexNetwork);
+            }
+            ContextAction::SetBaseline => self.action_set_baseline(ctx),
+            ContextAction::ExportTraceability => self.action_export_traceability(ctx),
+            ContextAction::CompareSupplier => self.action_compare_supplier(ctx),
+            ContextAction::CompareInterface => self.action_compare_interface(ctx),
+            ContextAction::CompareSwc => self.action_compare_swc(ctx),
+            ContextAction::ConfirmTypes => {
+                let message = self.session.confirm_types(&[]);
+                self.last_action = message;
+                self.reload_table();
+                self.sync_title(ctx);
+            }
+            ContextAction::ClearTypeConfirmation(name) => {
+                match self.session.clear_type_confirmation(&name) {
+                    Ok(()) => {
+                        self.last_action = format!("已清除 {name} 的人工确认");
+                        self.reload_table();
+                        self.sync_title(ctx);
+                    }
+                    Err(error) => self.last_action = format!("清除失败：{error}"),
+                }
+            }
+            ContextAction::MergeUnit(source) => {
+                self.open_form(ctx, FormPurpose::UnitMerge { source });
+            }
         }
     }
 
@@ -1221,12 +2991,40 @@ impl NativeApp {
             Command::Validate => self.start_project_task(ctx, TaskKind::Validate),
             Command::ExportInterface => self.action_export_interface(ctx),
             Command::ExportMatrix => self.action_export_matrix(ctx),
+            Command::ExportScoped => self.open_form(ctx, FormPurpose::ExportScope),
             Command::ExportCsv => self.action_export_csv(ctx),
+            Command::ExportDbc => self.open_form(ctx, FormPurpose::PickDbcNetwork),
+            Command::ExportFibex => self.open_form(ctx, FormPurpose::PickFibexNetwork),
+            Command::ExportEcus => self.open_form(ctx, FormPurpose::ExportEcus),
+            Command::ExportEcuDbc => self.open_form(ctx, FormPurpose::PickEcuDbc { ecu: None }),
+            Command::ExportTraceability => self.action_export_traceability(ctx),
+            Command::CompareSupplier => self.action_compare_supplier(ctx),
+            Command::CompareInterface => self.action_compare_interface(ctx),
+            Command::CompareSwc => self.action_compare_swc(ctx),
+            Command::SetBaseline => self.action_set_baseline(ctx),
+            Command::NewObject => self.new_object_for_current_page(ctx),
+            Command::EditSelected => self.activate_selected(ctx),
+            Command::DeleteSelected => self.delete_selected(ctx),
+            Command::RenameSelected => {
+                if let Some(key) = self.selected_key() {
+                    self.open_form(ctx, FormPurpose::Rename { key });
+                } else {
+                    self.last_action = "先在表格中选中一个对象".into();
+                }
+            }
+            Command::Description => {
+                if let Some(key) = self.selected_key() {
+                    self.open_form(ctx, FormPurpose::Description { key });
+                } else {
+                    self.last_action = "先在表格中选中一个对象".into();
+                }
+            }
             Command::Undo => self.action_undo(ctx),
             Command::Redo => self.action_redo(ctx),
             Command::Help => self.action_page(Page::Help, ctx),
             Command::Quit => self.request_quit(ctx),
             Command::Page(page) => self.action_page(page, ctx),
+            Command::Object(key) => self.reveal_key(key, ctx),
         }
     }
 
@@ -1236,6 +3034,107 @@ impl NativeApp {
 
     fn handle_layer_key(&mut self, id: LayerId, ev: canvat::KeyEvent, ctx: &mut Context) {
         let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+        if self
+            .modal_popup
+            .as_ref()
+            .is_some_and(|popup| popup.layer == id)
+        {
+            let keep = self
+                .modal
+                .as_mut()
+                .map(|modal| modal.form.handle_popup_key(ev.key))
+                .unwrap_or(false);
+            if !keep {
+                self.close_layer(id);
+            }
+            return;
+        }
+        if self.modal_layer == Some(id) {
+            let Some(modal) = self.modal.as_mut() else {
+                return;
+            };
+            let result = modal.form.handle_key(ev, ctx.ticks);
+            let open_popup = result.open_popup;
+            let popup_field = modal.form.open_popup_field();
+            match result.action {
+                Some(FormAction::Save) => self.submit_modal(ctx),
+                Some(FormAction::Cancel) => self.close_modal(),
+                Some(FormAction::Delete) => {
+                    self.close_modal();
+                    self.delete_selected(ctx);
+                }
+                None => {
+                    if open_popup && let Some(field) = popup_field {
+                        self.open_modal_popup(ctx, field);
+                    }
+                }
+            }
+            return;
+        }
+        if self.diff_layer == Some(id) {
+            match ev.key {
+                Key::Esc => self.close_diff(),
+                Key::Up | Key::Down | Key::Home | Key::End | Key::PageUp | Key::PageDown => {
+                    if let Some(diff) = self.diff.as_mut() {
+                        let viewport = self
+                            .diff_layer
+                            .and_then(|layer| self.layers.get(layer))
+                            .map(|layer| layer.rect.h.saturating_sub(10))
+                            .unwrap_or(10);
+                        diff.list.set_viewport(viewport);
+                        diff.list.handle_key(ev.key, false);
+                    }
+                }
+                Key::Char(' ') => {
+                    let index = self.diff.as_ref().map(|diff| diff.list.selected());
+                    if let (Some(diff), Some(index)) = (self.diff.as_mut(), index) {
+                        if let Some(row) = diff.report.rows.get(index)
+                            && matches!(
+                                row.status,
+                                SupplierDiffStatus::Added | SupplierDiffStatus::Changed
+                            )
+                        {
+                            let key = diff_key(&row.kind, &row.name);
+                            if !diff.selected.remove(&key) {
+                                diff.selected.insert(key);
+                            }
+                        }
+                    }
+                }
+                Key::Enter if ev.ctrl => self.apply_diff(ctx, false),
+                Key::Enter => self.apply_diff(ctx, false),
+                Key::Char('a') | Key::Char('A') if !ev.ctrl && !ev.alt => {
+                    if let Some(diff) = self.diff.as_mut() {
+                        let keys: Vec<String> = diff
+                            .report
+                            .rows
+                            .iter()
+                            .filter(|row| {
+                                matches!(
+                                    row.status,
+                                    SupplierDiffStatus::Added | SupplierDiffStatus::Changed
+                                )
+                            })
+                            .map(|row| diff_key(&row.kind, &row.name))
+                            .collect();
+                        diff.selected = keys.into_iter().collect();
+                    }
+                }
+                Key::Char('n') | Key::Char('N') => {
+                    let added = self
+                        .diff
+                        .as_ref()
+                        .map(|diff| diff.report.added)
+                        .unwrap_or(0);
+                    if added > 0 {
+                        self.apply_diff(ctx, true);
+                    }
+                }
+                Key::Char('c') | Key::Char('C') if !ev.ctrl => self.diff_csv(ctx),
+                _ => {}
+            }
+            return;
+        }
         if let Some((mid, idx, menu)) = self.menu_open.as_mut()
             && *mid == id
         {
@@ -1303,6 +3202,70 @@ impl NativeApp {
         let Some(rect) = self.layers.get(id).map(|layer| layer.rect) else {
             return;
         };
+        if let Some(popup) = self
+            .modal_popup
+            .as_ref()
+            .filter(|popup| popup.layer == id)
+            .map(|popup| (popup.field, popup.layout))
+        {
+            let (field, layout) = popup;
+            let keep = self
+                .modal
+                .as_mut()
+                .map(|modal| modal.form.handle_popup_mouse(field, &layout, m))
+                .unwrap_or(false);
+            if !keep {
+                self.close_layer(id);
+            }
+            return;
+        }
+        if self.modal_layer == Some(id) {
+            let outcome = self
+                .modal
+                .as_mut()
+                .map(|modal| modal.form.handle_mouse(rect, m, ctx.ticks));
+            let Some(outcome) = outcome else {
+                return;
+            };
+            match outcome.action {
+                Some(FormAction::Save) => self.submit_modal(ctx),
+                Some(FormAction::Cancel) => self.close_modal(),
+                Some(FormAction::Delete) => {
+                    self.close_modal();
+                    self.delete_selected(ctx);
+                }
+                None => {
+                    if let Some(field) = outcome.open_popup {
+                        self.open_modal_popup(ctx, field);
+                    }
+                }
+            }
+            return;
+        }
+        if self.diff_layer == Some(id) {
+            let down = matches!(m.kind, MouseKind::Down(MouseButton::Left));
+            let list = diff_list_rect(rect);
+            if down && list.contains(m.x, m.y) {
+                let viewport = list.h;
+                if let Some(diff) = self.diff.as_mut() {
+                    diff.list.set_viewport(viewport);
+                    let row = diff.list.offset() + (m.y - list.y) as usize;
+                    if let Some(entry) = diff.report.rows.get(row) {
+                        let status = entry.status;
+                        let key = diff_key(&entry.kind, &entry.name);
+                        let eligible = matches!(
+                            status,
+                            SupplierDiffStatus::Added | SupplierDiffStatus::Changed
+                        );
+                        diff.list.select(row);
+                        if eligible && !diff.selected.remove(&key) {
+                            diff.selected.insert(key);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if let Some((mid, idx, menu)) = self.menu_open.as_mut()
             && *mid == id
         {
@@ -1413,6 +3376,40 @@ impl NativeApp {
                 }
                 return;
             }
+            if ev.is_ctrl('d') {
+                if let Some(key) = self.selected_key() {
+                    self.open_form(ctx, FormPurpose::Description { key });
+                } else {
+                    self.last_action = "先在表格中选中一个对象".into();
+                }
+                return;
+            }
+        }
+        if !ev.ctrl && !ev.alt && matches!(ev.key, Key::Insert) {
+            self.new_object_for_current_page(ctx);
+            return;
+        }
+        if self.focus == Focus::Table && !ev.ctrl && !ev.alt && matches!(ev.key, Key::Delete) {
+            self.delete_selected(ctx);
+            return;
+        }
+        if self.focus == Focus::Table && matches!(ev.key, Key::F(2)) {
+            if let Some(key) = self.selected_key()
+                && matches!(
+                    key.kind,
+                    Kind::Ecu
+                        | Kind::Network
+                        | Kind::Frame
+                        | Kind::Pdu
+                        | Kind::Signal
+                        | Kind::SignalGroup
+                )
+            {
+                self.open_form(ctx, FormPurpose::Rename { key });
+            } else {
+                self.last_action = "当前选中对象不能重命名".into();
+            }
+            return;
         }
         if !ev.ctrl && !ev.alt && matches!(ev.key, Key::Tab) {
             self.cycle_focus(ev.shift);
@@ -1452,11 +3449,7 @@ impl NativeApp {
             }
             Focus::Table => match self.table.handle_key(ev.key) {
                 Some(TableEvent::ActivateCell { .. }) => {
-                    if let Some(row) = self.selected_row()
-                        && let Some(cell) = row.cells.first()
-                    {
-                        self.last_action = format!("已激活：{}", cell.text);
-                    }
+                    self.activate_selected(ctx);
                 }
                 Some(TableEvent::Cancel) => self.set_focus(Focus::Pages),
                 Some(TableEvent::SortChanged { col, ascending }) => {
@@ -1563,11 +3556,7 @@ impl NativeApp {
                     }
                     TableEvent::ActivateCell { .. } => {
                         self.set_focus(Focus::Table);
-                        if let Some(row) = self.selected_row()
-                            && let Some(cell) = row.cells.first()
-                        {
-                            self.last_action = format!("已激活：{}", cell.text);
-                        }
+                        self.activate_selected(ctx);
                     }
                     TableEvent::ContextMenu { .. } => {
                         self.set_focus(Focus::Table);
@@ -1635,7 +3624,17 @@ impl App for NativeApp {
                 }
             }
             Event::Paste(text) => {
-                if self.palette_layer.is_some() {
+                if self.modal_popup.is_some() {
+                    if let Some(modal) = self.modal.as_mut() {
+                        for ch in text.chars() {
+                            modal.form.handle_popup_key(Key::Char(ch));
+                        }
+                    }
+                } else if self.modal_layer.is_some() {
+                    if let Some(modal) = self.modal.as_mut() {
+                        modal.form.handle_paste(&text, ctx.ticks);
+                    }
+                } else if self.palette_layer.is_some() {
                     self.palette.input_mut().paste(&text);
                     let query = self.palette.input().text().to_string();
                     self.palette.set_query(&query);
@@ -1646,11 +3645,15 @@ impl App for NativeApp {
                 }
             }
             Event::Composition(text) => {
-                if self.palette_layer.is_some() {
+                if self.modal_popup.is_none() && self.modal_layer.is_some() {
+                    if let Some(modal) = self.modal.as_mut() {
+                        modal.form.handle_composition(text);
+                    }
+                } else if self.modal_popup.is_none() && self.palette_layer.is_some() {
                     self.palette
                         .input_mut()
                         .set_composition(text.unwrap_or_default());
-                } else if self.focus == Focus::Filter {
+                } else if self.modal_popup.is_none() && self.focus == Focus::Filter {
                     self.filter_input.set_composition(text.unwrap_or_default());
                     self.filter_input.touch(ctx.ticks);
                 }
@@ -1789,18 +3792,33 @@ fn pick_save_file(
 // Palette/command helpers
 // ---------------------------------------------------------------------------
 
-fn build_palette() -> (CommandPaletteState, Vec<Command>) {
+fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
     let mut commands = vec![
         Command::LoadSample,
         Command::OpenProject,
         Command::SaveProject,
         Command::Import,
         Command::Append,
+        Command::CompareSupplier,
         Command::Generate,
         Command::Validate,
         Command::ExportInterface,
         Command::ExportMatrix,
+        Command::ExportScoped,
         Command::ExportCsv,
+        Command::ExportDbc,
+        Command::ExportFibex,
+        Command::ExportEcus,
+        Command::ExportEcuDbc,
+        Command::ExportTraceability,
+        Command::CompareInterface,
+        Command::CompareSwc,
+        Command::SetBaseline,
+        Command::NewObject,
+        Command::EditSelected,
+        Command::RenameSelected,
+        Command::DeleteSelected,
+        Command::Description,
         Command::Undo,
         Command::Redo,
         Command::Help,
@@ -1812,11 +3830,26 @@ fn build_palette() -> (CommandPaletteState, Vec<Command>) {
         CommandItem::new("保存工程 / Save").group("工程"),
         CommandItem::new("导入矩阵… / Import matrix").group("导入"),
         CommandItem::new("追加 ARXML… / Append ARXML").group("导入"),
+        CommandItem::new("对比供应商文件… / Compare supplier").group("导入"),
         CommandItem::new("生成接口 / Generate").group("生成"),
         CommandItem::new("校验模型 / Validate").group("生成"),
         CommandItem::new("导出接口 ARXML… / Export interface").group("导出"),
         CommandItem::new("导出矩阵 ARXML… / Export matrix").group("导出"),
+        CommandItem::new("按网络导出矩阵 ARXML… / Export scoped matrix").group("导出"),
         CommandItem::new("导出当前表 CSV… / Export CSV").group("导出"),
+        CommandItem::new("导出 DBC… / Export DBC").group("导出"),
+        CommandItem::new("导出 FIBEX… / Export FIBEX").group("导出"),
+        CommandItem::new("导出 ECU 范围… / Export ECUs").group("导出"),
+        CommandItem::new("按 ECU 导出 DBC… / Export ECU DBC").group("导出"),
+        CommandItem::new("导出可追溯性 CSV… / Traceability CSV").group("导出"),
+        CommandItem::new("比较接口 ARXML… / Compare interface").group("检查"),
+        CommandItem::new("检查 SWC 端口 ARXML… / Check SWC ports").group("检查"),
+        CommandItem::new("设置映射基线 / Set baseline").group("检查"),
+        CommandItem::new("新建当前页对象 / New object").group("编辑"),
+        CommandItem::new("编辑选中对象 / Edit selected").group("编辑"),
+        CommandItem::new("重命名选中对象 / Rename selected").group("编辑"),
+        CommandItem::new("删除选中对象 / Delete selected").group("编辑"),
+        CommandItem::new("编辑选中对象说明 DESC / Description").group("编辑"),
         CommandItem::new("撤销 / Undo").group("编辑"),
         CommandItem::new("重做 / Redo").group("编辑"),
         CommandItem::new("快捷键与帮助 / Help").group("帮助"),
@@ -1825,6 +3858,81 @@ fn build_palette() -> (CommandPaletteState, Vec<Command>) {
     for page in ALL_PAGES {
         commands.push(Command::Page(page));
         items.push(CommandItem::new(format!("页面：{}", page.title())).group("页面"));
+    }
+    let comm = &project.comm;
+    for ecu in &comm.ecus {
+        commands.push(Command::Object(ObjectKey::new(Kind::Ecu, ecu.id.get())));
+        items.push(
+            CommandItem::new(format!("ECU · {}", ecu.name))
+                .group("对象")
+                .hint("ECU"),
+        );
+    }
+    for network in &comm.networks {
+        commands.push(Command::Object(ObjectKey::new(
+            Kind::Network,
+            network.id.get(),
+        )));
+        items.push(
+            CommandItem::new(format!("网络 · {}", network.name))
+                .group("对象")
+                .hint(network.medium.clone()),
+        );
+    }
+    for frame in &comm.frames {
+        commands.push(Command::Object(ObjectKey::new(Kind::Frame, frame.id.get())));
+        items.push(
+            CommandItem::new(format!("帧 · {}", frame.name))
+                .group("对象")
+                .hint(frame.id.get().to_string()),
+        );
+    }
+    for pdu in &comm.pdus {
+        commands.push(Command::Object(ObjectKey::new(Kind::Pdu, pdu.id.get())));
+        items.push(
+            CommandItem::new(format!("PDU · {}", pdu.name))
+                .group("对象")
+                .hint(format!("{:?}", pdu.kind)),
+        );
+    }
+    for group in &comm.groups {
+        commands.push(Command::Object(ObjectKey::new(
+            Kind::SignalGroup,
+            group.id.get(),
+        )));
+        items.push(CommandItem::new(format!("信号组 · {}", group.name)).group("对象"));
+    }
+    for signal in &comm.signals {
+        commands.push(Command::Object(ObjectKey::new(
+            Kind::Signal,
+            signal.id.get(),
+        )));
+        items.push(
+            CommandItem::new(format!("信号 · {}", signal.name))
+                .group("对象")
+                .hint(format!("{} bit", signal.length)),
+        );
+    }
+    for interface in &project.model.interfaces {
+        commands.push(Command::Object(ObjectKey::new(
+            Kind::Interface,
+            interface.id.get(),
+        )));
+        items.push(CommandItem::new(format!("接口 · {}", interface.name)).group("对象"));
+    }
+    for element in &project.model.elements {
+        commands.push(Command::Object(ObjectKey::new(
+            Kind::DataElement,
+            element.id.get(),
+        )));
+        items.push(CommandItem::new(format!("数据元素 · {}", element.name)).group("对象"));
+    }
+    for data_type in &project.model.types {
+        commands.push(Command::Object(ObjectKey::new(
+            Kind::DataType,
+            data_type.id.get(),
+        )));
+        items.push(CommandItem::new(format!("数据类型 · {}", data_type.name)).group("对象"));
     }
     (CommandPaletteState::new(items), commands)
 }
@@ -1847,7 +3955,131 @@ fn csv_escape(text: &str) -> String {
     }
 }
 
-fn kind_label(kind: Kind) -> &'static str {
+fn root_pdu_id(comm: &crate::model::Comm, mut pdu_id: crate::model::PduId) -> crate::model::PduId {
+    for _ in 0..comm.pdus.len() {
+        let Some(pdu) = comm.pdu(pdu_id) else {
+            break;
+        };
+        let parent = comm
+            .pdu_container(pdu.id)
+            .or_else(|| comm.multiplexed_parent(pdu.id))
+            .or_else(|| comm.secured_parent(pdu.id));
+        let Some(parent) = parent else {
+            break;
+        };
+        if parent == pdu_id {
+            break;
+        }
+        pdu_id = parent;
+    }
+    pdu_id
+}
+
+fn pdu_network(comm: &crate::model::Comm, pdu_id: crate::model::PduId) -> Option<u32> {
+    let root = root_pdu_id(comm, pdu_id);
+    comm.pdu_frame(root)
+        .and_then(|frame| comm.frame(frame))
+        .map(|frame| frame.network.get())
+}
+
+fn scope_ok(
+    scope: Scope,
+    networks: &[u32],
+    senders: &[crate::model::EcuId],
+    receivers: &[crate::model::EcuId],
+) -> bool {
+    if let Some(network) = scope.network
+        && !networks.contains(&network)
+    {
+        return false;
+    }
+    if let Some(ecu) = scope.ecu {
+        let sent = senders.iter().any(|id| id.get() == ecu);
+        let received = receivers.iter().any(|id| id.get() == ecu);
+        match scope.direction {
+            ScopeDirection::Sent if !sent => return false,
+            ScopeDirection::Received if !received => return false,
+            ScopeDirection::Either if !sent && !received => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+fn row_in_scope(project: &Project, row: &TableRow, scope: Scope) -> bool {
+    if scope.network.is_none() && scope.ecu.is_none() {
+        return true;
+    }
+    let Some(key) = row.key else {
+        return true;
+    };
+    let comm = &project.comm;
+    match key.kind {
+        Kind::Frame => {
+            let Some(frame) = comm.frame(crate::model::FrameId(key.id)) else {
+                return true;
+            };
+            let senders = comm.frame_senders(frame.id);
+            let receivers = comm.frame_receivers(frame.id);
+            scope_ok(scope, &[frame.network.get()], &senders, &receivers)
+        }
+        Kind::Pdu => {
+            let pdu = crate::model::PduId(key.id);
+            let network = pdu_network(comm, pdu);
+            let senders = comm.pdu_senders(pdu);
+            let receivers = comm.pdu_receivers(pdu);
+            scope_ok(
+                scope,
+                &network.map(|id| vec![id]).unwrap_or_default(),
+                &senders,
+                &receivers,
+            )
+        }
+        Kind::Signal => {
+            let signal = crate::model::IsignalId(key.id);
+            let network = comm
+                .signal_pdu_id(signal)
+                .and_then(|pdu| pdu_network(comm, pdu));
+            let senders = comm.signal_senders(signal);
+            let receivers = comm.signal_receivers(signal);
+            scope_ok(
+                scope,
+                &network.map(|id| vec![id]).unwrap_or_default(),
+                &senders,
+                &receivers,
+            )
+        }
+        Kind::SignalGroup => {
+            let group = crate::model::SignalGroupId(key.id);
+            let members = comm.group_members(group);
+            let mut networks = vec![];
+            let mut senders = vec![];
+            let mut receivers = vec![];
+            for member in members {
+                if let Some(pdu) = comm.signal_pdu_id(member)
+                    && let Some(network) = pdu_network(comm, pdu)
+                    && !networks.contains(&network)
+                {
+                    networks.push(network);
+                }
+                for ecu in comm.signal_senders(member) {
+                    if !senders.contains(&ecu) {
+                        senders.push(ecu);
+                    }
+                }
+                for ecu in comm.signal_receivers(member) {
+                    if !receivers.contains(&ecu) {
+                        receivers.push(ecu);
+                    }
+                }
+            }
+            scope_ok(scope, &networks, &senders, &receivers)
+        }
+        _ => true,
+    }
+}
+
+pub fn kind_label(kind: Kind) -> &'static str {
     match kind {
         Kind::Ecu => "ECU",
         Kind::Network => "网络",
@@ -1873,6 +4105,7 @@ fn focus_name(focus: Focus) -> &'static str {
         Focus::Table => "表格",
         Focus::ReportTabs => "报告标签",
         Focus::Palette => "命令面板",
+        Focus::Modal => "编辑器",
         Focus::ConfirmSave => "保存并退出",
         Focus::ConfirmDiscard => "放弃并退出",
         Focus::ConfirmCancel => "取消",
@@ -2078,6 +4311,12 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
 
     // Footer help and status line.
     view.fill_char(layout.footer, ' ', Style::new().bg(FOOTER_BG));
+    let scope_text = match (app.scope.network, app.scope.ecu) {
+        (Some(network), Some(ecu)) => format!(" [范围 网络#{network} · ECU#{ecu}]"),
+        (Some(network), None) => format!(" [范围 网络#{network}]"),
+        (None, Some(ecu)) => format!(" [范围 ECU#{ecu}]"),
+        (None, None) => String::new(),
+    };
     let action = format!(" {} ", app.last_action);
     view.print_spans(
         1,
@@ -2085,9 +4324,10 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
         &[
             (action.as_str(), st(AMBER).bold()),
             (
-                "  Tab 切换焦点  Enter 激活  Ctrl+K 命令面板  右键 菜单  Ctrl+G 生成  Ctrl+R 校验  Esc 关闭/退出",
+                "  Tab 焦点  Enter 打开  Insert 新建  Del 删除  F2 重命名  Ctrl+K 命令  Ctrl+G 生成  Ctrl+R 校验",
                 st(MUTED),
             ),
+            (scope_text.as_str(), st(CYAN)),
         ],
     );
     view.fill_char(layout.status, ' ', Style::new().bg(STATUS_BG));
@@ -2392,6 +4632,161 @@ fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
     }
 }
 
+fn diff_list_rect(rect: Rect) -> Rect {
+    Rect::new(
+        rect.x + 2,
+        rect.y + 6,
+        rect.w.saturating_sub(4),
+        rect.h.saturating_sub(10),
+    )
+}
+
+fn draw_diff_modal(
+    app: &mut NativeApp,
+    view: &mut View<'_>,
+    rect: Rect,
+    _button_style: &ControlStyle,
+) {
+    view.fill_char(rect, ' ', Style::new().bg(DIALOG_BG));
+    view.outline(rect, Line::medium(AMBER));
+    let Some(diff) = app.diff.as_mut() else {
+        return;
+    };
+    view.print_clipped(
+        rect.x + 2,
+        rect.y + 1,
+        rect.w.saturating_sub(4),
+        "供应商文件比较 / Supplier Diff",
+        st(AMBER).bold(),
+    );
+    let summary = format!(
+        "{} 新增 · {} 已更改 · {} 冲突 · {} 缺失 · {} 未更改",
+        diff.report.added,
+        diff.report.changed,
+        diff.report.conflicts,
+        diff.report.missing,
+        diff.report.unchanged
+    );
+    view.print_clipped(
+        rect.x + 2,
+        rect.y + 2,
+        rect.w.saturating_sub(4),
+        &format!("{} — {summary}", diff.report.file),
+        st(TEXT),
+    );
+    view.print_clipped(
+        rect.x + 2,
+        rect.y + 3,
+        rect.w.saturating_sub(4),
+        "Space 选择/取消 · A 全选可应用项 · Enter 应用所选 · N 添加所有新对象 · C 导出 CSV · Esc 关闭",
+        st(MUTED),
+    );
+    let list = diff_list_rect(rect);
+    view.print_clipped(
+        list.x,
+        rect.y + 5,
+        rect.w.saturating_sub(4),
+        "   状态      种类           名称                       变更",
+        st(DIM).bold(),
+    );
+    diff.list.set_viewport(list.h);
+    let offset = diff.list.offset();
+    let visible: Vec<usize> = diff.list.visible_range().collect();
+    let selected_row = diff.list.selected();
+    for index in visible {
+        let Some(row) = diff.report.rows.get(index) else {
+            break;
+        };
+        let y = list.y + (index.saturating_sub(offset)) as u16;
+        if y >= list.bottom() {
+            break;
+        }
+        let key = diff_key(&row.kind, &row.name);
+        let checked = diff.selected.contains(&key);
+        let eligible = matches!(
+            row.status,
+            SupplierDiffStatus::Added | SupplierDiffStatus::Changed
+        );
+        let row_bg = if index == selected_row {
+            ROW_SEL
+        } else if index % 2 == 1 {
+            PANEL_ALT
+        } else {
+            DIALOG_BG
+        };
+        view.fill_char(
+            Rect::new(list.x, y, list.w, 1),
+            ' ',
+            Style::new().bg(row_bg),
+        );
+        let marker = if eligible {
+            if checked { "[x]" } else { "[ ]" }
+        } else {
+            "   "
+        };
+        let status = match row.status {
+            SupplierDiffStatus::Added => ("新增", GREEN),
+            SupplierDiffStatus::Changed => ("已更改", AMBER),
+            SupplierDiffStatus::Conflict => ("冲突", RED),
+            SupplierDiffStatus::Missing => ("缺失", RED),
+        };
+        view.print_clipped(
+            list.x,
+            y,
+            5,
+            marker,
+            st(if checked { CYAN } else { MUTED }).bold(),
+        );
+        view.print_clipped(list.x + 5, y, 10, status.0, st(status.1).bold());
+        view.print_clipped(list.x + 15, y, 14, &row.kind, st(TEXT));
+        view.print_clipped(list.x + 30, y, 26, &row.name, st(BRIGHT));
+        let changes = if row.changes.is_empty() {
+            "—".to_string()
+        } else {
+            row.changes.join("; ")
+        };
+        let field_note = if row.fields.is_empty() {
+            String::new()
+        } else {
+            format!(" [{} 字段]", row.fields.len())
+        };
+        view.print_clipped(
+            list.x + 57,
+            y,
+            list.w.saturating_sub(57),
+            &format!("{changes}{field_note}"),
+            st(if row.status == SupplierDiffStatus::Conflict {
+                RED
+            } else {
+                MUTED
+            }),
+        );
+    }
+    diff.list.draw_scrollbar(
+        view,
+        Rect::new(list.right().saturating_sub(1), list.y, 1, list.h),
+        Style::new().fg(DIM),
+        Style::new().fg(CYAN).bold(),
+    );
+    let selected_count = diff.selected.len();
+    view.print_clipped(
+        rect.x + 2,
+        rect.bottom().saturating_sub(3),
+        rect.w.saturating_sub(4),
+        &format!(
+            "已选 {selected_count} 个对象 · 仅新增/已更改可应用；已更改对象应用全部可合并字段"
+        ),
+        st(DIM),
+    );
+    view.print_clipped(
+        rect.x + 2,
+        rect.bottom().saturating_sub(2),
+        rect.w.saturating_sub(4),
+        "Enter 应用所选 · N 添加所有新对象 · C 导出差异 CSV · Esc 关闭",
+        st(MUTED),
+    );
+}
+
 fn draw_layer(
     app: &mut NativeApp,
     view: &mut View<'_>,
@@ -2403,6 +4798,34 @@ fn draw_layer(
 ) {
     let id = layer.id;
     let rect = layer.rect;
+    if app
+        .modal_popup
+        .as_ref()
+        .is_some_and(|popup| popup.layer == id)
+    {
+        let field = app
+            .modal_popup
+            .as_ref()
+            .map(|popup| popup.field)
+            .unwrap_or(0);
+        if let Some(modal) = app.modal.as_mut() {
+            modal.form.render_popup(view, field, rect, popup_style);
+        }
+        return;
+    }
+    if app.modal_layer == Some(id) {
+        let ticks = app.ticks;
+        if let Some(modal) = app.modal.as_mut() {
+            modal
+                .form
+                .render(view, rect, ticks, field_style, button_style);
+        }
+        return;
+    }
+    if app.diff_layer == Some(id) {
+        draw_diff_modal(app, view, rect, button_style);
+        return;
+    }
     if let Some((mid, _, menu)) = app.menu_open.as_mut()
         && *mid == id
     {
@@ -2501,10 +4924,105 @@ mod tests {
     }
 
     #[test]
+    fn native_modal_forms_and_select_popups_draw_over_the_workbench() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        let project = app.session.project().clone();
+        let mut purposes = vec![
+            FormPurpose::Rules,
+            FormPurpose::ExportEcus,
+            FormPurpose::ExportScope,
+            FormPurpose::PickEcuDbc { ecu: None },
+            FormPurpose::Info {
+                title: "信息".into(),
+                lines: vec!["第一行".into(), "!第二行".into()],
+            },
+        ];
+        if let Some(frame) = project.comm.frames.first() {
+            purposes.push(FormPurpose::Matrix {
+                kind: Kind::Frame,
+                id: Some(frame.id.get()),
+            });
+        }
+        if let Some(pdu) = project.comm.pdus.first() {
+            purposes.push(FormPurpose::Matrix {
+                kind: Kind::Pdu,
+                id: Some(pdu.id.get()),
+            });
+        }
+        if let Some(signal) = project.comm.signals.first() {
+            purposes.push(FormPurpose::Matrix {
+                kind: Kind::Signal,
+                id: Some(signal.id.get()),
+            });
+        }
+        if let Some(socket) = project.comm.socket_addresses.first() {
+            purposes.push(FormPurpose::Socket {
+                id: Some(socket.id.get()),
+            });
+        }
+        if let Some(route) = project.comm.gateway_routes.first() {
+            purposes.push(FormPurpose::Gateway {
+                id: Some(route.id.get()),
+            });
+        }
+        let bounds = Rect::new(0, 0, DEFAULT_W, DEFAULT_H);
+        let modal_rect = Rect::new(12, 2, 116, 36);
+        for purpose in purposes {
+            let form = editors::build(&purpose, &project).expect("modal form");
+            let select_field = form.fields().iter().position(|field| {
+                matches!(field.kind, crate::native::form::FieldKind::Select { .. })
+            });
+            let layer = app.layers.open(
+                bounds,
+                OverlaySpec::modal((modal_rect.w, modal_rect.h)),
+                Some(Focus::Table),
+            );
+            let actual_rect = app
+                .layers
+                .get(layer)
+                .map(|layer| layer.rect)
+                .unwrap_or(modal_rect);
+            app.modal = Some(ModalState { purpose, form });
+            app.modal_layer = Some(layer);
+            app.focus = Focus::Modal;
+            let layout = app
+                .modal
+                .as_mut()
+                .zip(select_field)
+                .and_then(|(modal, field)| {
+                    modal
+                        .form
+                        .popup_layout(actual_rect, field, bounds, 8, PopupPlacement::Below, 0)
+                        .map(|layout| (field, layout))
+                });
+            if let Some((field, layout)) = layout {
+                let popup_layer = app.layers.open(
+                    bounds,
+                    OverlaySpec::modal((layout.rect.w, layout.rect.h)),
+                    None,
+                );
+                app.modal_popup = Some(ModalPopup {
+                    layer: popup_layer,
+                    field,
+                    layout,
+                });
+            }
+            let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
+            {
+                let mut view = buffer.view();
+                app.draw(&mut view);
+            }
+            app.close_modal();
+            assert!(app.modal.is_none());
+        }
+    }
+
+    #[test]
     fn filter_and_palette_commands_are_consistent() {
         let app = NativeApp::new();
         assert_eq!(app.palette_commands.len(), app.palette.items().len());
-        assert_eq!(app.palette_commands.len(), 14 + ALL_PAGES.len());
+        assert_eq!(app.palette_commands.len(), 29 + ALL_PAGES.len());
     }
 
     #[test]
