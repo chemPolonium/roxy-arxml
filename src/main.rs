@@ -32,6 +32,8 @@ mod project;
 #[cfg(test)]
 mod schema_tests;
 mod scope;
+#[cfg(test)]
+mod semantic_tests;
 mod server;
 mod supplier_add;
 #[cfg(test)]

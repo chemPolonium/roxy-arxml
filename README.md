@@ -1068,8 +1068,13 @@ pnpm run build
 
 测试期使用 dev-dependency `autosar-data-specification` 按文件声明的 XSD 版本校验
 `samples/*.arxml`、生成的 interface ARXML 和 matrix ARXML：元素/属性是否在对应版本允许、
-重数与 choice 冲突、必填属性、枚举/正则/字符数据约束、`SHORT-NAME` 是否存在等。它只覆盖
-XSD 结构，不替代单位的 `CONSTR_2508` 检查、路径解析和业务语义校验。
+重数与 choice 冲突、必填属性、枚举/正则/字符数据约束、`SHORT-NAME` 是否存在等。另使用
+dev-dependency `autosar-data` 与 `autosar-data-abstraction` 严格加载同一组文件，断言无
+加载 warning、无断引用、无版本不兼容，并用类型化 API 对照 CAN/FlexRay 簇与调度、帧/PDU/
+信号映射、应用与实现数据类型、CompuMethod/单位、接口/服务及 ECU；`ETHERNET-FRAME` 不在
+抽象的 `Frame` 内、样例生成矩阵中 9 个原始 `I-SIGNAL-GROUP` 归一化为 5 个逻辑组这两处差异也
+显式断言。它们只覆盖测试期结构/语义，不进入运行时依赖或发布二进制体积，也不替代单位的
+`CONSTR_2508` 检查、路径解析和业务语义校验。
 
 结构化接口夹具（数组/record）的 MATLAB 验收：
 

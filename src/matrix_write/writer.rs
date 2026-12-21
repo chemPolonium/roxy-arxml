@@ -1858,11 +1858,7 @@ impl<'a> MatrixWriter<'a> {
                 channel_xml.push_str("          </COMM-CONNECTORS>\n");
             }
             let channel_short = format!("{short}Channel{channel}");
-            let cluster_path = if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
-                "/Matrix/Clusters"
-            } else {
-                "/Cluster"
-            };
+            let cluster_path = "/Matrix/Clusters";
             let mut channel_pdus = BTreeSet::new();
             let mut channel_signals = BTreeSet::new();
             for frame in self
@@ -2881,7 +2877,7 @@ impl<'a> MatrixWriter<'a> {
             } else {
                 "CAN-CLUSTER"
             };
-            let cluster_pkg = if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
+            let cluster_pkg = if network.medium.eq_ignore_ascii_case("FlexRay") {
                 "/Matrix/Clusters"
             } else {
                 "/Cluster"
@@ -3085,11 +3081,7 @@ impl<'a> MatrixWriter<'a> {
         };
         if flexray {
             let flexray_frame = frame.flexray.clone().unwrap_or_default();
-            let repetition = if self.project.schema == crate::model::SchemaVersion::R4_3_1 {
-                format!("CYCLE-REPETITION-{}", flexray_frame.cycle_repetition)
-            } else {
-                flexray_frame.cycle_repetition.to_string()
-            };
+            let repetition = format!("CYCLE-REPETITION-{}", flexray_frame.cycle_repetition);
             let _ = write!(
                 xml,
                 "  <FRAME-REF DEST=\"FLEXRAY-FRAME\">{frame_path}</FRAME-REF>\n{pdu_trigger_refs}  <ABSOLUTELY-SCHEDULED-TIMINGS>\n    <FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>\n      <COMMUNICATION-CYCLE>\n        <CYCLE-REPETITION>\n          <BASE-CYCLE>{}</BASE-CYCLE>\n          <CYCLE-REPETITION>{repetition}</CYCLE-REPETITION>\n        </CYCLE-REPETITION>\n      </COMMUNICATION-CYCLE>\n      <SLOT-ID>{}</SLOT-ID>\n    </FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING>\n  </ABSOLUTELY-SCHEDULED-TIMINGS>\n",

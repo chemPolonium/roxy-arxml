@@ -21,6 +21,8 @@ tower-http = { version = "0.6", features = ["cors", "trace"] }
 embed-resource = "3.0"
 
 [dev-dependencies]
+autosar-data = "0.24.1"
+autosar-data-abstraction = "0.12.0"
 autosar-data-specification = "0.24.1"
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }

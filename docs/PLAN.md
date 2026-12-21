@@ -137,7 +137,7 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
   `2b49bb9` AUTOSAR 4.3.1 输出模式。
 - **定位**：工具链改为 roxy-arxml → System Composer → Simulink → DaVinci Configurator，
   三条职责规则见第 1 节；G3/G5 的取舍按新规则重排。
-- **验证**：`cargo test --all-targets` **332 passed / 0 failed**；`npx tsc --noEmit` 通过；
+- **验证**：`cargo test --all-targets` **343 passed / 0 failed**；`npx tsc --noEmit` 通过；
   `vite build` 通过。
 - **已完成**：G1、G2；G6 的字段级合并；G7 的工程保存/打开；7.0 的工具栏菜单与中文化、
   应用图标（exe + favicon）、单位短名冲突检查与合并；7.1 的 FlexRay 调度校验、CANoe GUI
@@ -172,6 +172,7 @@ FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 M
 | 应用图标 | 已完成 | 根目录 `roxy-arxml.ico` 由 `build.rs` + `embed-resource` 写入 Windows 可执行文件；同一图标作为 `favicon.ico` 随 `web/public` 构建，浏览器标签页与 exe 使用同一图形 |
 | 单位短名冲突与合并 | 已完成 | 导出按 CONSTR_2508 忽略大小写保证单位短名唯一（`RXA-3214`）；`校验` 面板提前报告 `RXA-2110`；单位编辑器提供“合并到另一个单位”，转移 Compu Method、Signal 和数据类型引用后删除源单位，SI 换算不同时拒绝合并 |
 | AUTOSAR schema 测试期校验 | 已完成 | 测试引入 `autosar-data-specification` dev-dependency，按文件声明的 XSD 版本校验 `samples/*.arxml` 与生成的 interface/matrix ARXML 的元素、属性、重数、枚举/模式和 `SHORT-NAME`；据此修正了合成矩阵中 `AR-PACKAGE` 与 `CAN-FRAME-TRIGGERING` 的层次 |
+| AUTOSAR 语义测试期校验 | 已完成 | 测试引入 `autosar-data` / `autosar-data-abstraction` dev-dependency，严格加载样本与生成的 interface/matrix ARXML，检查加载 warning、断引用和版本兼容性，并用类型化 API 对照集群/帧/PDU/信号/数据类型/单位/接口/服务/ECU；显式断言 Ethernet Frame 不在抽象 `Frame` 内、样例生成矩阵中 9 个原始 `I-SIGNAL-GROUP` 归一化为 5 个逻辑组，同时修正了 CAN/Ethernet cluster 的 SYSTEM 引用路径与 FlexRay 的 `CYCLE-REPETITION` 枚举名 |
 
 下一步的起点仍是 7.1 的 **FlexRay controller 参数展开**；7.1 完成后按新定位转向 7.2 的
 **数组/record 透传（G3）** 和 **E2E/NM/PNC、SOME/IP SD 补齐（G5）**，再到 7.3 的工程化项。
