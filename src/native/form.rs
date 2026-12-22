@@ -439,14 +439,14 @@ impl FormModal {
         button_style: &ControlStyle,
     ) {
         let line = Self::layout(rect);
-        view.fill_char(rect, ' ', Style::new().bg(palette().dialog_bg));
-        view.outline(rect, canvat::Line::medium(palette().cyan));
+        view.fill_char(rect, ' ', Style::new().bg(palette().panel));
+        view.outline(rect, canvat::Line::medium(palette().accent));
         view.print_clipped(
             line.title.x,
             line.title.y,
             line.title.w,
             &self.title,
-            Style::new().fg(palette().cyan).bold(),
+            Style::new().fg(palette().accent).bold(),
         );
         view.print_clipped(
             line.title.x,
@@ -468,7 +468,7 @@ impl FormModal {
                     _ => "",
                 };
                 let style = if text.starts_with('!') {
-                    Style::new().fg(palette().amber).bold()
+                    Style::new().fg(palette().warning).bold()
                 } else {
                     Style::new().fg(palette().muted).dim()
                 };
@@ -483,10 +483,10 @@ impl FormModal {
                 continue;
             }
             if focused {
-                view.fill_bg(field_rect, palette().row_sel);
+                view.fill_bg(field_rect, palette().selection_row);
             }
             let label_style = if focused {
-                Style::new().fg(palette().amber).bold()
+                Style::new().fg(palette().warning).bold()
             } else {
                 Style::new().fg(palette().muted)
             };
@@ -505,20 +505,26 @@ impl FormModal {
                         .styles(
                             Style::new().fg(palette().text).bold(),
                             Style::new()
-                                .fg(palette().bright)
-                                .bg(palette().select_bg)
+                                .fg(palette().strong)
+                                .bg(palette().accent_bg)
                                 .bold(),
                             Style::new().fg(palette().dim),
                             if focused {
-                                Style::new().fg(palette().ink).bg(palette().cyan_bg).bold()
+                                Style::new()
+                                    .fg(palette().background)
+                                    .bg(palette().accent)
+                                    .bold()
                             } else {
-                                Style::new().fg(palette().bg_top).bg(palette().muted).bold()
+                                Style::new()
+                                    .fg(palette().background)
+                                    .bg(palette().muted)
+                                    .bold()
                             },
                         )
                         .placeholder(placeholder.as_str())
                         .cursor_shape(CursorShape::Block)
                         .blink_half_period(5)
-                        .background(Style::new().bg(palette().input_bg));
+                        .background(Style::new().bg(palette().input));
                     let _ = input.render(view, input_rect, ticks, &options);
                 }
                 FieldKind::Bool { checkbox } => {
@@ -548,7 +554,7 @@ impl FormModal {
             view,
             Rect::new(rect.right().saturating_sub(1), line.body.y, 1, line.body.h),
             Style::new().fg(palette().dim),
-            Style::new().fg(palette().cyan).bold(),
+            Style::new().fg(palette().accent).bold(),
         );
         self.save_button
             .render(view, line.save, "保存 Save", button_style);
@@ -564,7 +570,7 @@ impl FormModal {
                 rect.bottom().saturating_sub(3),
                 line.title.w,
                 &format!("! {error}"),
-                Style::new().fg(palette().red).bold(),
+                Style::new().fg(palette().error).bold(),
             );
         }
     }

@@ -5,17 +5,18 @@
 旧 Preact 前端、Axum 运行服务、`web/` 目录和 `rust-embed` 静态资源已从发布程序中移除。
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
-依赖固定为 crates.io 上的 `canvat = "0.9.0"`，只启用 `window` 特性：
+依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
+`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "93c25c5a044effd7bd5984f0661c810257cdceb3", default-features = false, features = ["window"] }`（v0.10.1）。
 Direct2D / DirectWrite 原生窗口、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
 交替行底色（`TableStyle::row_style` / `row_alt_style` 与 `render_rows`）、精准触控板滚轮与
-横向滚轮、矢量滚动条、覆盖层、图层局部不透明 backdrop、菜单、下拉/多选控件、可拖拽分栏、
-tooltip、确认对话框、主题预设、Markdown 富文本渲染、窗口位置/尺寸/最大化状态持久化、
-文件对话框、窗口生命周期和后台重绘唤醒都来自该版本。
-`roxy-arxml` 不使用 0.7–0.9 中与本应用无关的新能力：BigText 大字号层、像素定位文字层、
-离屏 PNG 导出、代码编辑器与自定义 BarStyle 进度条均未接入；BigText 留给其他应用。
-`Cargo.lock` 记录 crates.io 版本与校验和；项目级 `.cargo/config.toml` 暂把本机全局配置
-里的 `mirror` 别名指到已同步 0.9.0 的 crates.io 镜像（rsproxy），待清华稀疏索引同步后
-可删除，不影响其他环境直连 crates.io。
+横向滚轮、矢量滚动条与 `BarStyle` 进度条、覆盖层、图层局部不透明 backdrop、菜单、
+下拉/多选控件、可拖拽分栏、tooltip、确认对话框、`Theme` / `ThemePalette` 深色与浅色
+预设、Markdown 富文本渲染、窗口位置/尺寸/最大化状态持久化、文件对话框、窗口生命周期
+和后台重绘唤醒都来自该版本。
+`roxy-arxml` 不使用 0.7–0.10 中与本应用无关的新能力：BigText 大字号层、像素定位文字层、
+离屏 PNG 导出与代码编辑器均未接入；BigText 留给其他应用。
+`Cargo.lock` 记录 git 提交与依赖解析结果；项目级 `.cargo/config.toml` 仅用于其余
+crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 
 ## 已完成
 
@@ -38,10 +39,11 @@ tooltip、确认对话框、主题预设、Markdown 富文本渲染、窗口位�
   `可滚列总宽 - 可滚视口宽`，滚动条拖动、Shift+滚轮、键盘滚动与左右边缘列裁剪口径一致，
   不会再整列跳屏或滚到只剩最后一列。
 - 深色/浅色主题切换：顶部 `视图` 菜单可选择深色或浅色主题，命令面板提供
-  “深色主题 / 浅色主题”，`Ctrl+T` 直接切换；所有页面、表格、属性栏、报告栏、
-  模态表单、确认框、弹出菜单和 tooltip 共用 `native/theme.rs` 的调色板同步切换。
-  roxy 继续使用应用自有配色而不是 canvat 的 `Theme` 预设；主题为当前运行期设置，
-  默认深色。
+  “深色主题 / 浅色主题”，`Ctrl+T` 直接切换；0.10.0 的 `canvat::Theme` /
+  `ThemePalette` 已接入，`native/theme.rs` 只负责选择 `Theme::dark()` / `Theme::light()`
+  并暴露框架样式，删除应用侧手写的 hex 调色板与按钮/表格/弹窗/菜单样式构造；所有页面、
+  表格、属性栏、报告栏、模态表单、确认框、弹出菜单和 tooltip 共用同一套调色板 token。
+  主题为当前运行期设置，默认深色。
 - 表头排序三态：0.6.0 的 `TableState` 原生按“不排序 → 升序 → 降序 → 不排序”循环，
   第三次点击发出 `TableEvent::SortCleared { col }`；roxy 在收到 `SortChanged` /
   `SortCleared` 后重建显示顺序并恢复原始数据顺序，表头箭头由 canvat 绘制。
@@ -58,8 +60,10 @@ tooltip、确认对话框、主题预设、Markdown 富文本渲染、窗口位�
   `Shift+滚轮` 与横向滚轮交给 canvat `TableState` 处理。
 - 0.8.0 的表格交替行底色已接入：`TableStyle` 配置 `row_style` / `row_alt_style`，
   `draw_table` 改由 `TableState::render_rows` 绘制整行底色（选中行仍由
-  `selected_row_style` 覆盖），删除应用层手写的逐行 `fill_bg` 循环。0.9.0 的内置滚动条
-  委托 `BarStyle` 后现有滚动条渲染不变。
+  `selected_row_style` 覆盖），删除应用层手写的逐行 `fill_bg` 循环。
+- 0.9.0 的内置滚动条委托 `BarStyle`，0.9.0 的 `ProgressState::render_vector` 已用于
+  后台生成/校验进度条；0.10.x 的菜单连续整行高亮与分组/分隔线样式由 `Theme.popup`
+  直接提供，`PopupStyle` 不再在应用层手写。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`
