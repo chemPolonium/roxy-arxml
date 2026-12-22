@@ -5,14 +5,16 @@
 旧 Preact 前端、Axum 运行服务、`web/` 目录和 `rust-embed` 静态资源已从发布程序中移除。
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
-依赖固定为 crates.io 上的 `canvat = "0.6.0"`，只启用 `window` 特性：
+依赖固定为 crates.io 上的 `canvat = "0.9.0"`，只启用 `window` 特性：
 Direct2D / DirectWrite 原生窗口、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
-精准触控板滚轮与横向滚轮、矢量滚动条、覆盖层、图层局部不透明 backdrop、菜单、
-下拉/多选控件、可拖拽分栏、tooltip、确认对话框、主题预设、Markdown 富文本渲染、
-窗口位置/尺寸/最大化状态持久化、文件对话框、窗口生命周期和后台重绘唤醒都来自该版本。
-`roxy-arxml` 不使用 0.6.0 的 BigText 大字号矢量层，该能力留给其他应用。
+交替行底色（`TableStyle::row_style` / `row_alt_style` 与 `render_rows`）、精准触控板滚轮与
+横向滚轮、矢量滚动条、覆盖层、图层局部不透明 backdrop、菜单、下拉/多选控件、可拖拽分栏、
+tooltip、确认对话框、主题预设、Markdown 富文本渲染、窗口位置/尺寸/最大化状态持久化、
+文件对话框、窗口生命周期和后台重绘唤醒都来自该版本。
+`roxy-arxml` 不使用 0.7–0.9 中与本应用无关的新能力：BigText 大字号层、像素定位文字层、
+离屏 PNG 导出、代码编辑器与自定义 BarStyle 进度条均未接入；BigText 留给其他应用。
 `Cargo.lock` 记录 crates.io 版本与校验和；项目级 `.cargo/config.toml` 暂把本机全局配置
-里的 `mirror` 别名指到已同步 0.6.0 的 crates.io 镜像（rsproxy），待清华稀疏索引同步后
+里的 `mirror` 别名指到已同步 0.9.0 的 crates.io 镜像（rsproxy），待清华稀疏索引同步后
 可删除，不影响其他环境直连 crates.io。
 
 ## 已完成
@@ -54,6 +56,10 @@ Direct2D / DirectWrite 原生窗口、连续横向滚动的虚拟表格、三态
   `APPDATA` 或应用目录），启动时恢复并夹取到屏幕工作区。
 - 0.6.0 的精准触控板滚轮累积与横向滚轮已接入：表格纵向滚轮仍由 roxy 按整档滚动 3 行，
   `Shift+滚轮` 与横向滚轮交给 canvat `TableState` 处理。
+- 0.8.0 的表格交替行底色已接入：`TableStyle` 配置 `row_style` / `row_alt_style`，
+  `draw_table` 改由 `TableState::render_rows` 绘制整行底色（选中行仍由
+  `selected_row_style` 覆盖），删除应用层手写的逐行 `fill_bg` 循环。0.9.0 的内置滚动条
+  委托 `BarStyle` 后现有滚动条渲染不变。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`

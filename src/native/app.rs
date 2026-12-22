@@ -4738,6 +4738,8 @@ fn table_style() -> TableStyle {
             .bg(palette().header_bg)
             .bold(),
         header_sort_style: Style::new().fg(palette().ink).bg(palette().amber_bg).bold(),
+        row_style: Style::new().bg(palette().table_bg),
+        row_alt_style: Style::new().bg(palette().panel),
         selected_row_style: Style::new().fg(palette().bright).bg(palette().row_sel),
         selected_cell_style: Style::new()
             .fg(palette().amber)
@@ -5067,18 +5069,7 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
 fn draw_table(app: &mut NativeApp, view: &mut View<'_>, rect: Rect, style: &TableStyle) {
     view.fill_bg(rect, palette().table_bg);
     let layout = app.table.layout(rect);
-    for row in app.table.visible_rows() {
-        if let Some(rr) = app.table.row_rect(&layout, row) {
-            let bg = if app.table.is_row_selected(row) {
-                palette().row_sel
-            } else if row % 2 == 1 {
-                palette().panel
-            } else {
-                palette().table_bg
-            };
-            view.fill_bg(rr, bg);
-        }
-    }
+    app.table.render_rows(view, &layout, style);
     let columns = app.table.columns().to_vec();
     let visible_cols = app.table.visible_columns(&layout);
     for row in app.table.visible_rows() {
