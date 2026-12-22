@@ -6,7 +6,7 @@
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
 依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
-`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "ceb3f429c9c30e7cb0e2f237190cb999d06e3292", default-features = false, features = ["window"] }`（v0.10.8）。
+`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "3c2c04cd9a38398fca552884387fe35ea7d45bb6", default-features = false, features = ["window"] }`（v0.10.12）。
 Direct2D / DirectWrite 原生窗口、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
 交替行底色与表头/表体列分隔线、统一 3 行/列滚轮步进、精准触控板滚轮与横向滚轮、
 `ListState` 鼠标滚轮/点击控制、表格 resize 指针辅助、矢量滚动条与 `BarStyle` 进度条、
@@ -41,8 +41,10 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 - 深色/浅色主题切换：顶部 `视图` 菜单可选择深色或浅色主题，命令面板提供
   “深色主题 / 浅色主题”，`Ctrl+T` 直接切换；0.10.0 的 `canvat::Theme` /
   `ThemePalette` 已接入，`native/theme.rs` 只负责选择 `Theme::dark()` / `Theme::light()`
-  并暴露框架样式，删除应用侧手写的 hex 调色板与按钮/表格/弹窗/菜单样式构造；所有页面、
-  表格、属性栏、报告栏、模态表单、确认框、弹出菜单和 tooltip 共用同一套调色板 token。
+  并暴露框架样式，应用侧删除手写 hex 调色板与按钮/表格/弹窗/菜单/tooltip 样式构造；
+  所有页面、表格、属性栏、报告栏、模态表单、确认框、弹出菜单和 tooltip 共用同一套
+  调色板 token。表单标签/输入/帮助/错误、命令面板输入、筛选框和确认框分别复用
+  `Theme.field` / `Theme.dialog` 原生样式，自绘面板/文本仅引用 `ThemePalette` token。
   主题为当前运行期设置，默认深色。
 - 表头排序三态：0.6.0 的 `TableState` 原生按“不排序 → 升序 → 降序 → 不排序”循环，
   第三次点击发出 `TableEvent::SortCleared { col }`；roxy 在收到 `SortChanged` /
@@ -69,7 +71,8 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 - 0.10.6 的 `TableState::pointer_shape_at` / `cancel_drag` 已接入表头列宽拖拽指针与
   失焦时取消拖动，替代应用层手动 `TableHit::HeaderResize` 判断；0.10.8 的
   `WindowConfig::background` / `Context::set_background_color` 已接入，窗口边缘/离屏
-  留白随深浅主题切换同步更新。
+  留白随深浅主题切换同步更新。0.10.9–0.10.12 的滚动保持修复、菜单 hover 清理和
+  `SelectState` placeholder 背景修复随依赖更新自动生效。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`

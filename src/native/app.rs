@@ -4708,13 +4708,15 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     }
 
     // Toolbar.
-    view.fill_char(layout.toolbar, ' ', Style::new().bg(palette().panel_alt));
-    view.print(1, 1, "筛选", st(palette().muted));
+    view.fill_char(
+        layout.toolbar,
+        ' ',
+        theme::theme().palette.panel_alt_style(),
+    );
+    let field = theme::theme().field;
+    view.print(1, 1, "筛选", field.label);
     let cursor_style = if app.focus == Focus::Filter {
-        Style::new()
-            .fg(palette().background)
-            .bg(palette().accent)
-            .bold()
+        field.cursor
     } else {
         Style::new()
             .fg(palette().background)
@@ -4723,18 +4725,15 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     };
     let filter_opts = TextInputOptions::default()
         .styles(
-            st(palette().text).bold(),
-            Style::new()
-                .fg(palette().strong)
-                .bg(palette().accent_bg)
-                .bold(),
-            st(palette().dim),
+            field.text.bold(),
+            field.selection,
+            field.placeholder,
             cursor_style,
         )
         .placeholder("按名称 / 类型 / 属性过滤…")
         .cursor_shape(CursorShape::Block)
         .blink_half_period(5)
-        .background(Style::new().bg(palette().input));
+        .background(field.field);
     app.filter_input
         .render(view, layout.filter, app.ticks, &filter_opts);
     let schema_text = format!("Schema {}", app.session.snapshot().schema.label());
@@ -5325,8 +5324,9 @@ fn draw_diff_modal(
     rect: Rect,
     _button_style: &ControlStyle,
 ) {
-    view.fill_char(rect, ' ', Style::new().bg(palette().panel));
-    view.outline(rect, Line::medium(palette().warning));
+    let t = theme::theme();
+    view.fill_char(rect, ' ', t.dialog.background);
+    view.outline(rect, t.dialog.border);
     let Some(diff) = app.diff.as_mut() else {
         return;
     };
@@ -5335,7 +5335,7 @@ fn draw_diff_modal(
         rect.y + 1,
         rect.w.saturating_sub(4),
         "供应商文件比较 / Supplier Diff",
-        st(palette().warning).bold(),
+        t.dialog.title,
     );
     let summary = format!(
         "{} 新增 · {} 已更改 · {} 冲突 · {} 缺失 · {} 未更改",
@@ -5531,31 +5531,27 @@ fn draw_layer(
     }
     if app.palette_layer == Some(id) {
         let (input_rect, list_rect) = palette_layout(rect);
-        view.fill_char(rect, ' ', Style::new().bg(palette().panel));
-        view.outline(rect, Line::medium(palette().accent));
+        let t = theme::theme();
+        let field = t.field;
+        view.fill_char(rect, ' ', t.dialog.background);
+        view.outline(rect, t.dialog.border);
         view.print(
             rect.x + 2,
             rect.y + 1,
             "命令面板 / Command Palette",
-            st(palette().accent).bold(),
+            t.dialog.title,
         );
         let options = TextInputOptions::default()
             .styles(
-                st(palette().text).bold(),
-                Style::new()
-                    .fg(palette().strong)
-                    .bg(palette().accent_bg)
-                    .bold(),
-                st(palette().dim),
-                Style::new()
-                    .fg(palette().background)
-                    .bg(palette().accent)
-                    .bold(),
+                field.text.bold(),
+                field.selection,
+                field.placeholder,
+                field.cursor,
             )
             .placeholder("输入命令名称… / Type a command…")
             .cursor_shape(CursorShape::Block)
             .blink_half_period(5)
-            .background(Style::new().bg(palette().input));
+            .background(field.field);
         let _ = app
             .palette
             .input_mut()
@@ -5565,27 +5561,28 @@ fn draw_layer(
         return;
     }
     if app.confirm_layer == Some(id) {
-        view.fill_char(rect, ' ', Style::new().bg(palette().panel));
-        view.outline(rect, Line::medium(palette().warning));
+        let t = theme::theme();
+        view.fill_char(rect, ' ', t.dialog.background);
+        view.outline(rect, t.dialog.border);
         view.print(
             rect.x + 2,
             rect.y + 1,
             "未保存的更改 / Unsaved changes",
-            st(palette().warning).bold(),
+            t.dialog.title,
         );
         view.print_clipped(
             rect.x + 3,
             rect.y + 3,
             rect.w.saturating_sub(6),
             "工程有未保存的修改，退出前要保存吗？",
-            st(palette().text),
+            t.dialog.message,
         );
         view.print_clipped(
             rect.x + 3,
             rect.y + 4,
             rect.w.saturating_sub(6),
             "Save changes before quitting?",
-            st(palette().muted),
+            t.field.help,
         );
         let (save, discard, cancel) = confirm_layout(rect);
         app.confirm_save
