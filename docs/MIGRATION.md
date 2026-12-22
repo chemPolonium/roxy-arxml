@@ -6,15 +6,15 @@
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
 依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
-`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "93c25c5a044effd7bd5984f0661c810257cdceb3", default-features = false, features = ["window"] }`（v0.10.1）。
+`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "ceb3f429c9c30e7cb0e2f237190cb999d06e3292", default-features = false, features = ["window"] }`（v0.10.8）。
 Direct2D / DirectWrite 原生窗口、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
-交替行底色（`TableStyle::row_style` / `row_alt_style` 与 `render_rows`）、精准触控板滚轮与
-横向滚轮、矢量滚动条与 `BarStyle` 进度条、覆盖层、图层局部不透明 backdrop、菜单、
-下拉/多选控件、可拖拽分栏、tooltip、确认对话框、`Theme` / `ThemePalette` 深色与浅色
-预设、Markdown 富文本渲染、窗口位置/尺寸/最大化状态持久化、文件对话框、窗口生命周期
-和后台重绘唤醒都来自该版本。
+交替行底色与表头/表体列分隔线、统一 3 行/列滚轮步进、精准触控板滚轮与横向滚轮、
+`ListState` 鼠标滚轮/点击控制、表格 resize 指针辅助、矢量滚动条与 `BarStyle` 进度条、
+覆盖层、图层局部不透明 backdrop、可配置窗口背景色、菜单、下拉/多选控件、可拖拽分栏、
+tooltip、确认对话框、`Theme` / `ThemePalette` 深色与浅色预设、Markdown 富文本渲染、
+窗口位置/尺寸/最大化状态持久化、文件对话框、窗口生命周期和后台重绘唤醒都来自该版本。
 `roxy-arxml` 不使用 0.7–0.10 中与本应用无关的新能力：BigText 大字号层、像素定位文字层、
-离屏 PNG 导出与代码编辑器均未接入；BigText 留给其他应用。
+离屏 PNG 导出、代码编辑器与文件夹选择对话框均未接入；BigText 留给其他应用。
 `Cargo.lock` 记录 git 提交与依赖解析结果；项目级 `.cargo/config.toml` 仅用于其余
 crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 
@@ -56,14 +56,20 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 - 0.6.0 的窗口几何持久化已接入：`WindowConfig::state_path` 把窗口位置、尺寸和最大化
   状态保存到 `%LOCALAPPDATA%\roxy-arxml\window.state`（无 `LOCALAPPDATA` 时回退到
   `APPDATA` 或应用目录），启动时恢复并夹取到屏幕工作区。
-- 0.6.0 的精准触控板滚轮累积与横向滚轮已接入：表格纵向滚轮仍由 roxy 按整档滚动 3 行，
-  `Shift+滚轮` 与横向滚轮交给 canvat `TableState` 处理。
+- 0.6.0 的精准触控板滚轮累积与横向滚轮已接入：0.10.3 起 `TableState` 原生统一按
+  3 行/3 列步进处理纵向、`Shift+滚轮` 与横向滚轮，删除 roxy 之前手写的表格滚轮拦截；
+  左侧页面列表改用 `ListState::handle_mouse` / `handle_wheel` 原生点击、双击与 3 行滚轮。
 - 0.8.0 的表格交替行底色已接入：`TableStyle` 配置 `row_style` / `row_alt_style`，
   `draw_table` 改由 `TableState::render_rows` 绘制整行底色（选中行仍由
-  `selected_row_style` 覆盖），删除应用层手写的逐行 `fill_bg` 循环。
+  `selected_row_style` 覆盖），删除应用层手写的逐行 `fill_bg` 循环；0.10.5/0.10.7
+  的表头/表体列分隔线字段由 `Theme.table` 提供。
 - 0.9.0 的内置滚动条委托 `BarStyle`，0.9.0 的 `ProgressState::render_vector` 已用于
   后台生成/校验进度条；0.10.x 的菜单连续整行高亮与分组/分隔线样式由 `Theme.popup`
   直接提供，`PopupStyle` 不再在应用层手写。
+- 0.10.6 的 `TableState::pointer_shape_at` / `cancel_drag` 已接入表头列宽拖拽指针与
+  失焦时取消拖动，替代应用层手动 `TableHit::HeaderResize` 判断；0.10.8 的
+  `WindowConfig::background` / `Context::set_background_color` 已接入，窗口边缘/离屏
+  留白随深浅主题切换同步更新。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`

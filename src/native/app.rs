@@ -14,12 +14,12 @@ use canvat::OverlayKind;
 use canvat::{
     Align, App, Backdrop, BarOrientation, BarStyle, ButtonState, ClosedLayer, Color, CommandItem,
     CommandPaletteState, ConfirmDialog, Context, ControlStyle, CursorShape, Event, Key, LayerId,
-    LayerStack, Line, ListState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome, MenuState,
-    MouseButton, MouseEvent, MouseKind, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome,
-    PointerShape, PopupPlacement, PopupStyle, ProgressState, Rect, RepaintHandle, ScrollState,
-    SelectPopupLayout, SplitEvent, SplitLayout, SplitState, Style, TableColumn, TableEvent,
-    TableHit, TableState, TableStyle, TabsState, TextInputOptions, TextInputState, TooltipState,
-    View, text_width,
+    LayerStack, Line, ListEvent, ListState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome,
+    MenuState, MouseButton, MouseEvent, MouseKind, OverlayPolicy, OverlayRoute, OverlaySpec,
+    PaletteOutcome, PointerShape, PopupPlacement, PopupStyle, ProgressState, Rect, RepaintHandle,
+    ScrollState, SelectPopupLayout, SplitEvent, SplitLayout, SplitState, Style, TableColumn,
+    TableEvent, TableHit, TableState, TableStyle, TabsState, TextInputOptions, TextInputState,
+    TooltipState, View, text_width,
 };
 #[cfg(windows)]
 use canvat::{FileDialogFilter, OpenFileDialog, SaveFileDialog};
@@ -2961,13 +2961,15 @@ impl NativeApp {
         self.last_action.starts_with("校验完成")
     }
 
-    fn apply_theme(&mut self, theme: UiTheme) {
+    fn apply_theme(&mut self, theme: UiTheme, ctx: &mut Context) {
         theme::set_theme(theme);
+        ctx.set_background_color(palette().background);
         self.last_action = format!("主题：{}", theme.label());
     }
 
-    fn toggle_theme(&mut self) {
+    fn toggle_theme(&mut self, ctx: &mut Context) {
         let theme = theme::toggle_theme();
+        ctx.set_background_color(palette().background);
         self.last_action = format!("主题：{}", theme.label());
     }
 
@@ -3011,9 +3013,9 @@ impl NativeApp {
             (2, 11) => self.open_form(ctx, FormPurpose::ExportEcus),
             (2, 12) => self.action_export_traceability(ctx),
             (2, 13) => self.action_page(Page::Export, ctx),
-            (3, 0) => self.apply_theme(UiTheme::Dark),
-            (3, 1) => self.apply_theme(UiTheme::Light),
-            (3, 3) => self.toggle_theme(),
+            (3, 0) => self.apply_theme(UiTheme::Dark, ctx),
+            (3, 1) => self.apply_theme(UiTheme::Light, ctx),
+            (3, 3) => self.toggle_theme(ctx),
             (4, 0) => self.action_page(Page::Help, ctx),
             (4, 1) => {
                 self.last_action =
@@ -3287,7 +3289,7 @@ impl NativeApp {
             Command::Undo => self.action_undo(ctx),
             Command::Redo => self.action_redo(ctx),
             Command::Help => self.action_page(Page::Help, ctx),
-            Command::Theme(theme) => self.apply_theme(theme),
+            Command::Theme(theme) => self.apply_theme(theme, ctx),
             Command::Quit => self.request_quit(ctx),
             Command::Page(page) => self.action_page(page, ctx),
             Command::Object(key) => self.reveal_key(key, ctx),
@@ -3710,7 +3712,7 @@ impl NativeApp {
                 return;
             }
             if ev.is_ctrl('t') {
-                self.toggle_theme();
+                self.toggle_theme(ctx);
                 return;
             }
         }
@@ -3861,14 +3863,11 @@ impl NativeApp {
             !layout.right_split.divider.is_empty() && layout.right_split.divider.contains(m.x, m.y);
         let on_bottom = !layout.bottom_split.divider.is_empty()
             && layout.bottom_split.divider.contains(m.x, m.y);
-        let over_table_resize = if layout.table.contains(m.x, m.y) {
-            let table_layout = self.table.layout(layout.table);
-            matches!(
-                self.table.hit(&table_layout, m.x, m.y),
-                Some(TableHit::HeaderResize { .. })
-            )
-        } else {
+        let over_table_resize = if layout.table.is_empty() {
             false
+        } else {
+            let table_layout = self.table.layout(layout.table);
+            self.table.pointer_shape_at(&table_layout, m.x, m.y) == PointerShape::ResizeHorizontal
         };
         if on_left
             || on_right
@@ -3975,12 +3974,8 @@ impl NativeApp {
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
             && layout.left.contains(m.x, m.y)
         {
-            let key = if matches!(m.kind, MouseKind::ScrollUp) {
-                Key::Up
-            } else {
-                Key::Down
-            };
-            if self.pages.handle_key(key, false) {
+            self.pages.set_viewport(layout.pages.h);
+            if self.pages.handle_wheel(m) {
                 self.switch_page_index(self.pages.selected(), ctx);
             }
             return;
@@ -3989,8 +3984,9 @@ impl NativeApp {
         if down && layout.pages.contains(m.x, m.y) {
             self.set_focus(Focus::Pages);
             self.pages.set_viewport(layout.pages.h);
-            if let Some(idx) = self.pages.hit(layout.pages, m.x, m.y) {
-                self.pages.select(idx);
+            if let Some(ListEvent::Selected(idx) | ListEvent::Activated(idx)) =
+                self.pages.handle_mouse(layout.pages, m)
+            {
                 self.switch_page_index(idx, ctx);
                 return;
             }
@@ -4020,22 +4016,6 @@ impl NativeApp {
         }
     }
 
-    fn handle_table_wheel(&mut self, area: Rect, m: MouseEvent) -> bool {
-        if m.shift || !area.contains(m.x, m.y) {
-            return false;
-        }
-        let delta = match m.kind {
-            MouseKind::ScrollUp => -3,
-            MouseKind::ScrollDown => 3,
-            _ => return false,
-        };
-        let _ = self.table.layout(area);
-        if self.table.scroll_rows_by(delta) {
-            self.tooltip.clear();
-        }
-        true
-    }
-
     fn drag_capture(&self) -> Option<DragCapture> {
         if self.table.is_dragging() {
             Some(DragCapture::Table)
@@ -4047,9 +4027,6 @@ impl NativeApp {
     }
 
     fn handle_table_mouse(&mut self, area: Rect, m: MouseEvent, ctx: &mut Context) {
-        if self.handle_table_wheel(area, m) {
-            return;
-        }
         if let Some(event) = self.table.handle_mouse(area, m) {
             match event {
                 TableEvent::SelectCell { .. } => {
@@ -4211,6 +4188,9 @@ impl NativeApp {
                 }
             }
             Event::Blur => {
+                self.table.cancel_drag();
+                self.inspector_scroll_drag = false;
+                ctx.reset_cursor();
                 let closed = self.layers.on_blur();
                 for layer in closed {
                     self.handle_closed(layer);
@@ -6122,7 +6102,7 @@ mod tests {
     }
 
     #[test]
-    fn table_wheel_scrolls_three_rows_per_notch() {
+    fn table_wheel_uses_canvat_three_row_step() {
         let mut app = NativeApp::new();
         app.session.load_sample();
         app.page = Page::Signals;
@@ -6143,12 +6123,25 @@ mod tests {
             alt: false,
             shift,
         };
-        assert!(app.handle_table_wheel(layout.table, wheel(MouseKind::ScrollDown, false)));
+        // canvat 0.10.3 handles the 3-row vertical step and 3-column
+        // horizontal step natively inside TableState.
+        assert!(
+            app.table
+                .handle_mouse(layout.table, wheel(MouseKind::ScrollDown, false))
+                .is_some()
+        );
         assert_eq!(app.table.row_offset(), 3);
-        assert!(app.handle_table_wheel(layout.table, wheel(MouseKind::ScrollUp, false)));
+        assert!(
+            app.table
+                .handle_mouse(layout.table, wheel(MouseKind::ScrollUp, false))
+                .is_some()
+        );
         assert_eq!(app.table.row_offset(), 0);
-        // Shift+wheel remains horizontal scrolling handled by canvat.
-        assert!(!app.handle_table_wheel(layout.table, wheel(MouseKind::ScrollDown, true)));
+        let before_h = app.table.h_scroll();
+        let _ = app
+            .table
+            .handle_mouse(layout.table, wheel(MouseKind::ScrollDown, true));
+        assert!(app.table.h_scroll() > before_h);
     }
 
     #[test]

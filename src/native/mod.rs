@@ -33,6 +33,7 @@ pub fn run() -> Result<(), String> {
             .min_size(96, 28)
             .icon_path(icon)
             .state_path(window_state_path())
+            .background(theme::palette().background)
             // Background work wakes the loop through RepaintHandle; avoid a
             // periodic tick repaint when the window is idle.
             .tick_rate(Duration::from_secs(3600));
