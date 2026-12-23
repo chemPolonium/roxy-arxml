@@ -3909,21 +3909,36 @@ impl NativeApp {
             self.inspector_hover = inspector_link;
         }
 
-        // Let each SplitState perform its own hover/drag/reset hit testing
-        // (including fractional near-boundary hits for overlay dividers).
+        // Overlay dividers share their boundary with adjacent content rows
+        // and columns. Offer the event to clickable content first so the
+        // divider's near-boundary hit band never steals clicks or hover from
+        // tabs, table cells/headers/scrollbars, page rows or inspector links.
+        let content_claimed = self.pointer_claims_content(&layout, m, inspector_link);
         let split_was_dragging = self.splits.dragging();
         let mut split_event = None;
-        if let Some(event) = self.splits.left.handle_mouse(layout.body, m) {
+        if let Some(event) =
+            self.splits
+                .left
+                .handle_mouse_low_priority(layout.body, m, content_claimed)
+        {
             split_event = Some(("页面栏", event));
         }
         if !self.splits.left.is_dragging()
-            && let Some(event) = self.splits.right.handle_mouse(layout.bottom_split.first, m)
+            && let Some(event) = self.splits.right.handle_mouse_low_priority(
+                layout.bottom_split.first,
+                m,
+                content_claimed,
+            )
         {
             split_event = Some(("属性栏", event));
         }
         if !self.splits.left.is_dragging()
             && !self.splits.right.is_dragging()
-            && let Some(event) = self.splits.bottom.handle_mouse(layout.left_split.second, m)
+            && let Some(event) = self.splits.bottom.handle_mouse_low_priority(
+                layout.left_split.second,
+                m,
+                content_claimed,
+            )
         {
             split_event = Some(("报告栏", event));
         }
@@ -3949,7 +3964,7 @@ impl NativeApp {
             false
         } else {
             let table_layout = self.table.layout(layout.table);
-            self.table.pointer_shape_at(&table_layout, m.x, m.y) == PointerShape::ResizeHorizontal
+            self.table.pointer_shape_at_mouse(&table_layout, m) == PointerShape::ResizeHorizontal
         };
         if on_left
             || on_right
@@ -4086,6 +4101,32 @@ impl NativeApp {
         {
             self.handle_table_mouse(layout.table, m, ctx);
         }
+    }
+
+    fn pointer_claims_content(
+        &mut self,
+        layout: &BaseLayout,
+        m: MouseEvent,
+        inspector_link: Option<ObjectKey>,
+    ) -> bool {
+        if layout.filter.contains(m.x, m.y)
+            || self.pages.hit(layout.pages, m.x, m.y).is_some()
+            || self.report_tabs.hit(layout.report_tabs, m.x, m.y).is_some()
+            || inspector_link.is_some()
+        {
+            return true;
+        }
+        if layout.inspector.contains(m.x, m.y) {
+            let lane = inspector_scroll_lane(layout.inspector);
+            if lane.contains(m.x, m.y) && self.inspector_scroll.can_scroll_y() {
+                return true;
+            }
+        }
+        if !layout.table.is_empty() {
+            let table_layout = self.table.layout(layout.table);
+            return self.table.hit_mouse(&table_layout, m).is_some();
+        }
+        false
     }
 
     fn drag_capture(&self) -> Option<DragCapture> {
@@ -6156,6 +6197,39 @@ mod tests {
         );
         assert_ne!(buffer.cell(layout.left.x, layout.left.y).ch, '▌');
         assert_ne!(buffer.cell(layout.inspector.x, layout.inspector.y).ch, '▌');
+    }
+
+    #[test]
+    fn report_tabs_claim_clicks_over_the_overlay_divider_band() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        let layout = base_layout(DEFAULT_W, DEFAULT_H, &app.splits);
+        let tabs = layout.report_tabs;
+        assert_eq!(tabs.y, layout.bottom_split.divider.y);
+        let event = MouseEvent {
+            x: tabs.x + 2,
+            y: tabs.y,
+            x_frac: 0,
+            y_frac: 16,
+            wheel_x: 0,
+            wheel_y: 0,
+            kind: MouseKind::Down(MouseButton::Left),
+            clicks: 1,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        assert!(app.report_tabs.hit(tabs, event.x, event.y).is_some());
+        let claimed = app.pointer_claims_content(&layout, event, None);
+        assert!(claimed);
+        assert_eq!(
+            app.splits
+                .bottom
+                .handle_mouse_low_priority(layout.left_split.second, event, claimed),
+            None
+        );
+        assert!(!app.splits.bottom.is_dragging());
+        assert!(!app.splits.bottom.is_hovered());
     }
 
     #[test]
