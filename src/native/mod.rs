@@ -27,6 +27,14 @@ fn window_state_path() -> PathBuf {
 pub fn run() -> Result<(), String> {
     #[cfg(windows)]
     {
+        let state_path = window_state_path();
+        // Restore the theme before constructing/drawing the app so the first
+        // frame already uses the persisted light/dark mode; the same
+        // window.state file also carries the window placement.
+        let persisted = canvat::PersistedState::load(&state_path);
+        if let Some(value) = persisted.value(theme::THEME_STATE_KEY) {
+            theme::restore_theme(value);
+        }
         let app = app::NativeApp::new();
         let icon = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roxy-arxml.ico");
         let config = canvat::WindowConfig::new(TITLE, 140, 40)
@@ -34,7 +42,7 @@ pub fn run() -> Result<(), String> {
             .borderless(true)
             .borderless_chrome(canvat::BorderlessChrome::Integrated)
             .icon_path(icon)
-            .state_path(window_state_path())
+            .state_path(state_path)
             .background(theme::palette().background)
             // Background work wakes the loop through RepaintHandle; avoid a
             // periodic tick repaint when the window is idle.

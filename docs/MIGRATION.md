@@ -6,7 +6,7 @@
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
 依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
-`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "675398d0dce89c8f385ffe1dbe4a4ffbf341147c", default-features = false, features = ["window"] }`（v0.10.13 线最新提交）。
+`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "b821af55d3e5fcf536a808bf124222b71f3b236b", default-features = false, features = ["window"] }`（v0.10.13 线最新提交）。
 Direct2D / DirectWrite 原生窗口、集成无边框窗口 chrome 与原生贴靠/最大化动画、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
 交替行底色与表头/表体列分隔线、统一 3 行/列滚轮步进、精准触控板滚轮与横向滚轮、
 `ListState` 鼠标滚轮/点击控制、表格 resize 指针辅助、矢量滚动条与 `BarStyle` 进度条、
@@ -47,7 +47,9 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
   所有页面、表格、属性栏、报告栏、模态表单、确认框、弹出菜单和 tooltip 共用同一套
   调色板 token。表单标签/输入/帮助/错误、命令面板输入、筛选框和确认框分别复用
   `Theme.field` / `Theme.dialog` 原生样式，自绘面板/文本仅引用 `ThemePalette` token。
-  主题为当前运行期设置，默认深色。
+  主题写入 canvat 共享状态文件（`theme=dark/light`），启动前通过
+  `PersistedState::load` 恢复并在切换时通过 `Context::set_state_value` 持久化，
+  默认深色。
 - 表头排序三态：0.6.0 的 `TableState` 原生按“不排序 → 升序 → 降序 → 不排序”循环，
   第三次点击发出 `TableEvent::SortCleared { col }`；roxy 在收到 `SortChanged` /
   `SortCleared` 后重建显示顺序并恢复原始数据顺序，表头箭头由 canvat 绘制。
@@ -82,6 +84,9 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 - 菜单新交互已接入：菜单打开时调用 `MenuState::clear_highlight()` 避免首项预高亮；
   宿主转发 Move/Drag/Up 以支持按下-拖动-释放选择、拖出菜单清除高亮和菜单外释放取消，
   同时保留点击菜单标题松开后菜单保持打开的行为。
+- 最新已接入共享状态持久化：`canvat::PersistedState` 与 `Context::set_state_value`
+  让主题选择（`theme=dark/light`）和窗口几何共用同一个 `window.state` 文件，启动前
+  恢复主题避免首帧闪烁；无边框窗口最大化时的客户区裁剪修复随版本自动生效。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`

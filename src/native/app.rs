@@ -2977,12 +2977,14 @@ impl NativeApp {
     fn apply_theme(&mut self, theme: UiTheme, ctx: &mut Context) {
         theme::set_theme(theme);
         ctx.set_background_color(palette().background);
+        theme::persist_theme(ctx);
         self.last_action = format!("主题：{}", theme.label());
     }
 
     fn toggle_theme(&mut self, ctx: &mut Context) {
         let theme = theme::toggle_theme();
         ctx.set_background_color(palette().background);
+        theme::persist_theme(ctx);
         self.last_action = format!("主题：{}", theme.label());
     }
 

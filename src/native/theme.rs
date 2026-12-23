@@ -20,11 +20,31 @@ pub enum UiTheme {
     Light,
 }
 
+pub const THEME_STATE_KEY: &str = "theme";
+
 impl UiTheme {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Dark => "深色 Dark",
             Self::Light => "浅色 Light",
+        }
+    }
+
+    pub const fn state_value(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
+    fn from_state_value(value: &str) -> Option<Self> {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("dark") {
+            Some(Self::Dark)
+        } else if value.eq_ignore_ascii_case("light") {
+            Some(Self::Light)
+        } else {
+            None
         }
     }
 
@@ -74,6 +94,22 @@ pub fn toggle_theme() -> UiTheme {
     };
     set_theme(next);
     next
+}
+
+pub fn restore_theme(value: &str) -> bool {
+    match UiTheme::from_state_value(value) {
+        Some(theme) => {
+            set_theme(theme);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Save the active theme in canvat's shared window state file, persisted on
+/// normal window exit together with the window placement.
+pub fn persist_theme(ctx: &mut canvat::Context) {
+    ctx.set_state_value(THEME_STATE_KEY, active_theme().state_value());
 }
 
 pub fn st(fg: Color) -> Style {
@@ -140,6 +176,12 @@ mod tests {
         assert_eq!(next, UiTheme::Light);
         assert_ne!(palette().background, dark);
         assert_eq!(table_style(), Theme::light().table);
+        assert!(restore_theme(" LIGHT "));
+        assert_eq!(active_theme(), UiTheme::Light);
+        assert!(restore_theme("dark"));
+        assert_eq!(active_theme(), UiTheme::Dark);
+        assert!(!restore_theme("sepia"));
+        assert_eq!(active_theme(), UiTheme::Dark);
         set_theme(UiTheme::Dark);
         assert_eq!(active_theme(), UiTheme::Dark);
     }
