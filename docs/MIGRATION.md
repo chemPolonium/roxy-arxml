@@ -57,8 +57,10 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
   通过 `Backdrop::OpaqueLocal` / `apply_for_layer` 清空并覆盖底层单元格、边界规则和
   矢量片段，模态弹窗窗口自身完全不透明，底层文字/线条/滚动条不会透出来；窗口外界面
   保持原颜色与内容不变（不压暗、不全屏覆盖）。弹出菜单、下拉和 tooltip 同样只在不透明
-  矩形内显示。`MarkdownDocument` 等富文本原语已可选用，当前页面/报告仍按自有表格与
-  文本布局绘制；0.6.0 的 BigText 大字号功能未使用。
+  矩形内显示。底部报告栏的标签页使用 `TabsState`，报告/校验/导出三个页签的内容由
+  `MarkdownDocument::parse` + `MarkdownDocument::render` 按 `Theme.markdown` 原生渲染
+  （标题、列表、加粗与引用块），删除应用层手写逐行 `print_clipped` 布局；0.6.0 的
+  BigText 大字号功能未使用。
 - 0.6.0 的窗口几何持久化已接入：`WindowConfig::state_path` 把窗口位置、尺寸和最大化
   状态保存到 `%LOCALAPPDATA%\roxy-arxml\window.state`（无 `LOCALAPPDATA` 时回退到
   `APPDATA` 或应用目录），启动时恢复并夹取到屏幕工作区。

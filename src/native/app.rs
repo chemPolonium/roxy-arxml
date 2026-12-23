@@ -14,12 +14,12 @@ use canvat::OverlayKind;
 use canvat::{
     Align, App, Backdrop, BarOrientation, BarStyle, ClosedLayer, Color, CommandItem,
     CommandPaletteState, ConfirmDialog, Context, ControlStyle, CursorShape, Event, Key, LayerId,
-    LayerStack, Line, ListEvent, ListState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome,
-    MenuState, MouseButton, MouseEvent, MouseKind, OverlayPolicy, OverlayRoute, OverlaySpec,
-    PaletteOutcome, PointerShape, PopupPlacement, PopupStyle, ProgressState, Rect, RepaintHandle,
-    ScrollAreaState, SelectPopupLayout, SplitEvent, SplitLayout, SplitState, Style, TableColumn,
-    TableEvent, TableHit, TableState, TableStyle, TabsState, TextInputOptions, TextInputState,
-    TooltipState, View, WHEEL_STEP, text_width,
+    LayerStack, Line, ListEvent, ListState, MarkdownDocument, MenuBarOutcome, MenuBarState,
+    MenuItem, MenuOutcome, MenuState, MouseButton, MouseEvent, MouseKind, OverlayPolicy,
+    OverlayRoute, OverlaySpec, PaletteOutcome, PointerShape, PopupPlacement, PopupStyle,
+    ProgressState, Rect, RepaintHandle, ScrollAreaState, SelectPopupLayout, SplitEvent,
+    SplitLayout, SplitState, Style, TableColumn, TableEvent, TableHit, TableState, TableStyle,
+    TabsState, TextInputOptions, TextInputState, TooltipState, View, WHEEL_STEP, text_width,
 };
 #[cfg(windows)]
 use canvat::{FileDialogFilter, OpenFileDialog, SaveFileDialog};
@@ -5272,37 +5272,27 @@ fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
     view.outline(rect, Line::thin(palette().border_soft));
 }
 
-fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
-    if body.is_empty() {
-        return;
-    }
-    let project = app.session.project();
-    let mut y = body.y;
-    let bottom = body.bottom();
-    let line = |view: &mut View<'_>, y: &mut u16, text: &str, style: Style| {
-        if *y < bottom {
-            view.print_clipped(body.x, *y, body.w, text, style);
-            *y += 1;
+fn md_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_ascii_punctuation() {
+            out.push('\\');
         }
-    };
+        out.push(ch);
+    }
+    out
+}
+
+fn report_markdown(app: &NativeApp) -> String {
+    let project = app.session.project();
+    let mut md = String::new();
     match app.report_tabs.selected() {
         0 => {
             if let Some(generation) = &project.generation {
-                line(
-                    view,
-                    &mut y,
-                    &generation.headline(),
-                    st(palette().success).bold(),
-                );
+                md.push_str("### ");
+                md.push_str(&md_escape(&generation.headline()));
+                md.push('\n');
                 for report_line in &generation.lines {
-                    if y >= bottom {
-                        break;
-                    }
-                    let style = match report_line.severity() {
-                        crate::model::Severity::Error => st(palette().error),
-                        crate::model::Severity::Warning => st(palette().warning),
-                        crate::model::Severity::Info => st(palette().muted),
-                    };
                     let text = format!(
                         "{} {} · {} — {}",
                         report_line.kind.label(),
@@ -5310,63 +5300,50 @@ fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
                         report_line.subject,
                         report_line.reason
                     );
-                    line(view, &mut y, &text, style);
+                    md.push_str("- ");
+                    md.push_str(&md_escape(&text));
+                    md.push('\n');
                 }
             } else {
-                line(
-                    view,
-                    &mut y,
-                    "尚无生成报告；按 Ctrl+G 生成接口。",
-                    st(palette().muted),
-                );
+                md.push_str("尚无生成报告；按 Ctrl+G 生成接口。\n");
             }
-            for log in project.logs.iter().rev().take(3) {
-                if y >= bottom {
-                    break;
+            if !project.logs.is_empty() {
+                md.push_str("\n**最近日志**\n");
+                for log in project.logs.iter().rev().take(3) {
+                    md.push_str("- ");
+                    md.push_str(&md_escape(&log.text));
+                    md.push('\n');
                 }
-                line(view, &mut y, &log.text, st(palette().dim));
             }
         }
         1 => {
             let (errors, warnings) = project.problem_counts();
             let diagnostics = &app.session.snapshot().diagnostics;
-            line(
-                view,
-                &mut y,
-                &format!("校验：{errors} 个错误 · {warnings} 个警告 · 来自矩阵、生成与导出"),
-                if errors > 0 {
-                    st(palette().error).bold()
-                } else if warnings > 0 {
-                    st(palette().warning).bold()
-                } else {
-                    st(palette().success).bold()
-                },
-            );
+            md.push_str(&format!(
+                "### 校验：{errors} 个错误 · {warnings} 个警告 · 来自矩阵、生成与导出\n"
+            ));
             for diagnostic in diagnostics {
-                if y >= bottom {
-                    break;
-                }
-                let style = match diagnostic.severity {
-                    crate::model::Severity::Error => st(palette().error),
-                    crate::model::Severity::Warning => st(palette().warning),
-                    crate::model::Severity::Info => st(palette().muted),
-                };
-                let mut text = format!(
-                    "{} {} · {}",
-                    diagnostic.severity.label(),
-                    diagnostic.code,
-                    diagnostic.message
+                let mut rest = format!(
+                    "{} · {}",
+                    md_escape(&diagnostic.code),
+                    md_escape(&diagnostic.message)
                 );
                 if let Some(action) = &diagnostic.suggested_action {
-                    text.push_str(" → ");
-                    text.push_str(action);
+                    rest.push_str(" → ");
+                    rest.push_str(&md_escape(action));
                 }
-                line(view, &mut y, &text, style);
+                md.push_str("- **");
+                md.push_str(diagnostic.severity.label());
+                md.push_str("** ");
+                md.push_str(&rest);
+                md.push('\n');
             }
         }
         _ => {
             if let Some(report) = &project.export_report {
-                line(view, &mut y, &report.headline(), st(palette().text).bold());
+                md.push_str("### ");
+                md.push_str(&md_escape(&report.headline()));
+                md.push('\n');
                 for report_line in report.lines.iter().take(3) {
                     let text = format!(
                         "{} {} · {} — {}",
@@ -5375,26 +5352,33 @@ fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
                         report_line.subject,
                         report_line.reason
                     );
-                    line(view, &mut y, &text, st(palette().muted));
+                    md.push_str("- ");
+                    md.push_str(&md_escape(&text));
+                    md.push('\n');
                 }
             } else {
-                line(view, &mut y, "尚未导出接口 ARXML。", st(palette().muted));
+                md.push_str("尚未导出接口 ARXML。\n");
             }
             if let Some(report) = &project.matrix_report {
-                line(view, &mut y, &report.headline(), st(palette().text).bold());
+                md.push_str("\n### ");
+                md.push_str(&md_escape(&report.headline()));
+                md.push('\n');
             } else {
-                line(view, &mut y, "尚未导出矩阵 ARXML。", st(palette().dim));
+                md.push_str("\n尚未导出矩阵 ARXML。\n");
             }
-            if y < bottom {
-                line(
-                    view,
-                    &mut y,
-                    "顶部 导出 菜单使用 Windows 原生保存对话框；取消不会留下状态。",
-                    st(palette().dim),
-                );
-            }
+            md.push_str("\n> 顶部 导出 菜单使用 Windows 原生保存对话框；取消不会留下状态。\n");
         }
     }
+    md
+}
+
+fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
+    if body.is_empty() {
+        return;
+    }
+    let source = report_markdown(app);
+    let document = MarkdownDocument::parse(&source);
+    document.render(view, body, &theme::theme().markdown);
 }
 
 fn diff_table_rect(rect: Rect) -> Rect {
