@@ -361,6 +361,8 @@ pub struct NativeApp {
     layers: LayerStack<Focus>,
     menu_bar: MenuBarState,
     menu_open: Option<(LayerId, usize, MenuState)>,
+    menu_trigger: Option<Rect>,
+    menu_drag_in: bool,
     context_menu: MenuState,
     context_layer: Option<LayerId>,
     palette: CommandPaletteState,
@@ -432,6 +434,8 @@ impl NativeApp {
             layers: LayerStack::new(),
             menu_bar: MenuBarState::new(["工程", "导入", "导出", "视图", "帮助"]),
             menu_open: None,
+            menu_trigger: None,
+            menu_drag_in: false,
             context_menu,
             context_layer: None,
             palette,
@@ -740,16 +744,21 @@ impl NativeApp {
         menu
     }
 
-    fn open_top_menu(&mut self, idx: usize, bounds: Rect, restore: Focus) {
+    fn open_top_menu(&mut self, idx: usize, bounds: Rect, restore: Focus, trigger: Option<Rect>) {
         if let Some((old_id, _, _)) = self.menu_open.take() {
             let _ = self.layers.close(old_id);
         }
+        self.menu_trigger = None;
+        self.menu_drag_in = false;
         let _ = self.menu_bar.open(idx);
         let menu_rect = Rect::new(0, 0, bounds.w, 1);
         let Some(anchor) = self.menu_bar.item_rect(menu_rect, idx) else {
             return;
         };
         let mut menu = self.build_menu(idx);
+        // Opening a top menu should not pre-highlight its first row until the
+        // pointer enters the dropdown or the keyboard moves the highlight.
+        menu.clear_highlight();
         let rect = menu.layout(anchor, bounds, 42, 14, PopupPlacement::Below, 0);
         let layer = self.layers.open(
             bounds,
@@ -757,6 +766,7 @@ impl NativeApp {
             Some(restore),
         );
         self.menu_open = Some((layer, idx, menu));
+        self.menu_trigger = trigger;
         self.focus = Focus::MenuBar;
         self.apply_focus();
     }
@@ -767,6 +777,7 @@ impl NativeApp {
         }
         let (mut menu, actions) = self.build_context_menu();
         menu.open();
+        menu.clear_highlight();
         let rect = menu.layout(anchor, bounds, 36, 18, PopupPlacement::Below, 0);
         let layer = self.layers.open(
             bounds,
@@ -1933,6 +1944,8 @@ impl NativeApp {
             && mid == id
         {
             self.menu_open = None;
+            self.menu_trigger = None;
+            self.menu_drag_in = false;
             self.menu_bar.close();
         } else if self.context_layer == Some(id) {
             self.context_layer = None;
@@ -3801,6 +3814,97 @@ impl NativeApp {
         let _ = bounds;
     }
 
+    fn route_open_menu_mouse(&mut self, m: MouseEvent, ctx: &mut Context) -> bool {
+        if let Some((id, idx, _)) = self.menu_open.as_ref().map(|(id, idx, _)| (*id, *idx, ())) {
+            let Some(rect) = self.layers.get(id).map(|layer| layer.rect) else {
+                return false;
+            };
+            let inside = rect.contains(m.x, m.y);
+            match m.kind {
+                MouseKind::Move => {
+                    if !inside && let Some((_, _, menu)) = self.menu_open.as_mut() {
+                        menu.handle_mouse(rect, m);
+                    }
+                    return false;
+                }
+                MouseKind::Drag(MouseButton::Left) => {
+                    if inside {
+                        self.menu_drag_in = true;
+                    }
+                    let outcome = self
+                        .menu_open
+                        .as_mut()
+                        .map(|(_, _, menu)| menu.handle_mouse(rect, m))
+                        .unwrap_or(MenuOutcome::Ignored);
+                    match outcome {
+                        MenuOutcome::Close => self.close_layer(id),
+                        MenuOutcome::Activate(item) => {
+                            self.close_layer(id);
+                            self.run_menu_action(idx, item, ctx);
+                        }
+                        _ => {}
+                    }
+                    return true;
+                }
+                MouseKind::Up(MouseButton::Left) => {
+                    let plain_trigger = self
+                        .menu_trigger
+                        .is_some_and(|trigger| trigger.contains(m.x, m.y))
+                        && !self.menu_drag_in;
+                    self.menu_trigger = None;
+                    self.menu_drag_in = false;
+                    if plain_trigger {
+                        return true;
+                    }
+                    let outcome = self
+                        .menu_open
+                        .as_mut()
+                        .map(|(_, _, menu)| menu.handle_mouse(rect, m))
+                        .unwrap_or(MenuOutcome::Ignored);
+                    match outcome {
+                        MenuOutcome::Close => self.close_layer(id),
+                        MenuOutcome::Activate(item) => {
+                            self.close_layer(id);
+                            self.run_menu_action(idx, item, ctx);
+                        }
+                        _ => {}
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+            return false;
+        }
+        if let Some(id) = self.context_layer {
+            let Some(rect) = self.layers.get(id).map(|layer| layer.rect) else {
+                return false;
+            };
+            let inside = rect.contains(m.x, m.y);
+            match m.kind {
+                MouseKind::Move => {
+                    if !inside {
+                        let _ = self.context_menu.handle_mouse(rect, m);
+                    }
+                    return false;
+                }
+                MouseKind::Drag(MouseButton::Left) | MouseKind::Up(MouseButton::Left) => {
+                    let outcome = self.context_menu.handle_mouse(rect, m);
+                    match outcome {
+                        MenuOutcome::Close => self.close_layer(id),
+                        MenuOutcome::Activate(item) => {
+                            self.close_layer(id);
+                            self.run_context_action(item, ctx);
+                        }
+                        _ => {}
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn handle_base_mouse(&mut self, m: MouseEvent, ctx: &mut Context) {
         let layout = base_layout(ctx.width, ctx.height, &self.splits);
         if layout.menu.is_empty() {
@@ -3950,7 +4054,10 @@ impl NativeApp {
                 } else {
                     self.focus
                 };
-                self.open_top_menu(idx, bounds, restore);
+                let trigger = matches!(m.kind, MouseKind::Down(MouseButton::Left))
+                    .then(|| self.menu_bar.item_rect(layout.menu, idx))
+                    .flatten();
+                self.open_top_menu(idx, bounds, restore, trigger);
                 return;
             }
             MenuBarOutcome::Switch(idx) => {
@@ -3959,7 +4066,7 @@ impl NativeApp {
                     .as_ref()
                     .and_then(|_| Some(Focus::Table))
                     .unwrap_or(Focus::Table);
-                self.open_top_menu(idx, bounds, restore);
+                self.open_top_menu(idx, bounds, restore, None);
                 return;
             }
             MenuBarOutcome::Close => {
@@ -4095,6 +4202,9 @@ impl NativeApp {
                 self.handle_base_key(ev, ctx);
             }
             Event::Mouse(m) => {
+                if self.route_open_menu_mouse(m, ctx) {
+                    return;
+                }
                 loop {
                     if self.layers.is_empty() {
                         break;
@@ -4703,8 +4813,27 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     app.menu_bar.render(view, layout.menu, &menu_style);
     let brand = " Roxy ARXML · 通信矩阵工作台";
     let bw = text_width(brand);
-    if w > bw + 46 {
-        view.print(w - bw - 1, 0, brand, st(palette().strong).bold());
+    // Integrated borderless chrome reserves the rightmost part of row 0 for
+    // the native minimize / maximize-restore / close buttons.
+    let content_right = view.window_controls_rect().map_or(w, |rect| rect.x.min(w));
+    if content_right > bw + 46 {
+        view.print(
+            content_right - bw - 1,
+            0,
+            brand,
+            st(palette().strong).bold(),
+        );
+    }
+    let menu_end = app
+        .menu_bar
+        .titles()
+        .iter()
+        .map(|title| (text_width(title) + 2) as u16)
+        .sum::<u16>();
+    let drag_x = menu_end.saturating_add(1).min(content_right);
+    let drag_w = content_right.saturating_sub(drag_x);
+    if drag_w > 0 {
+        view.add_window_drag_rect(Rect::new(drag_x, 0, drag_w, 1));
     }
 
     // Toolbar.
@@ -5599,6 +5728,39 @@ fn draw_layer(
 mod tests {
     use super::*;
     use canvat::{App, Buffer};
+
+    #[test]
+    fn borderless_caption_drag_region_stays_clear_of_menu_titles() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        let bounds = Rect::new(0, 0, DEFAULT_W, DEFAULT_H);
+        app.open_top_menu(0, bounds, Focus::Table, None);
+        assert_eq!(
+            app.menu_open
+                .as_ref()
+                .and_then(|(_, _, menu)| menu.highlighted()),
+            None,
+            "opening a top menu must not pre-highlight the first item"
+        );
+        let layout = base_layout(DEFAULT_W, DEFAULT_H, &app.splits);
+        let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
+        {
+            let mut view = buffer.view();
+            app.draw(&mut view);
+        }
+        let drags = buffer.window_drag_rects();
+        assert_eq!(drags.len(), 1, "{drags:?}");
+        let drag = drags[0];
+        assert_eq!((drag.y, drag.h), (0, 1));
+        for index in 0..app.menu_bar.len() {
+            if let Some(title) = app.menu_bar.item_rect(layout.menu, index) {
+                assert!(
+                    drag.x >= title.right(),
+                    "drag region {drag:?} overlaps menu title {title:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn third_header_sort_click_restores_original_order() {

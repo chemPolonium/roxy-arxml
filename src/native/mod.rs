@@ -31,6 +31,8 @@ pub fn run() -> Result<(), String> {
         let icon = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roxy-arxml.ico");
         let config = canvat::WindowConfig::new(TITLE, 140, 40)
             .min_size(96, 28)
+            .borderless(true)
+            .borderless_chrome(canvat::BorderlessChrome::Integrated)
             .icon_path(icon)
             .state_path(window_state_path())
             .background(theme::palette().background)

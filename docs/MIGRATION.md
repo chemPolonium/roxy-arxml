@@ -6,15 +6,17 @@
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
 依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
-`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "3c2c04cd9a38398fca552884387fe35ea7d45bb6", default-features = false, features = ["window"] }`（v0.10.12）。
-Direct2D / DirectWrite 原生窗口、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
+`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "675398d0dce89c8f385ffe1dbe4a4ffbf341147c", default-features = false, features = ["window"] }`（v0.10.13 线最新提交）。
+Direct2D / DirectWrite 原生窗口、集成无边框窗口 chrome 与原生贴靠/最大化动画、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
 交替行底色与表头/表体列分隔线、统一 3 行/列滚轮步进、精准触控板滚轮与横向滚轮、
 `ListState` 鼠标滚轮/点击控制、表格 resize 指针辅助、矢量滚动条与 `BarStyle` 进度条、
-覆盖层、图层局部不透明 backdrop、可配置窗口背景色、菜单、下拉/多选控件、可拖拽分栏、
-tooltip、确认对话框、`Theme` / `ThemePalette` 深色与浅色预设、Markdown 富文本渲染、
-窗口位置/尺寸/最大化状态持久化、文件对话框、窗口生命周期和后台重绘唤醒都来自该版本。
-`roxy-arxml` 不使用 0.7–0.10 中与本应用无关的新能力：BigText 大字号层、像素定位文字层、
-离屏 PNG 导出、代码编辑器与文件夹选择对话框均未接入；BigText 留给其他应用。
+覆盖层、图层局部不透明 backdrop、可配置窗口背景色、菜单（按下-拖动-释放选择、连续整行高亮、
+分组/分隔线）、下拉/多选控件、可拖拽分栏、tooltip、确认对话框、`Theme` / `ThemePalette`
+深色与浅色预设、Markdown 富文本渲染、窗口位置/尺寸/最大化状态持久化、文件对话框、
+窗口生命周期和后台重绘唤醒都来自该版本。
+`roxy-arxml` 不使用与本应用无关的新能力：BigText 大字号层、像素定位文字层、
+离屏 PNG 导出、代码编辑器、文件夹选择对话框与 `TreeState` 树形控件均未接入；
+BigText 留给其他应用。
 `Cargo.lock` 记录 git 提交与依赖解析结果；项目级 `.cargo/config.toml` 仅用于其余
 crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 
@@ -73,6 +75,13 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
   `WindowConfig::background` / `Context::set_background_color` 已接入，窗口边缘/离屏
   留白随深浅主题切换同步更新。0.10.9–0.10.12 的滚动保持修复、菜单 hover 清理和
   `SelectState` placeholder 背景修复随依赖更新自动生效。
+- 最新无边框窗口支持已接入：`WindowConfig::borderless(true)` +
+  `BorderlessChrome::Integrated`，第 0 行菜单栏右侧为原生最小化/最大化/关闭按钮预留
+  `View::window_controls_rect()`，品牌文字避开控制区，菜单标题右侧空白注册为
+  `View::add_window_drag_rect` 标题栏拖动区（支持原生拖动、贴靠、双击最大化/还原和圆角阴影）。
+- 菜单新交互已接入：菜单打开时调用 `MenuState::clear_highlight()` 避免首项预高亮；
+  宿主转发 Move/Drag/Up 以支持按下-拖动-释放选择、拖出菜单清除高亮和菜单外释放取消，
+  同时保留点击菜单标题松开后菜单保持打开的行为。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`
