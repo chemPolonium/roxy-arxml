@@ -6,7 +6,7 @@
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
 依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
-`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "b821af55d3e5fcf536a808bf124222b71f3b236b", default-features = false, features = ["window"] }`（v0.10.13 线最新提交）。
+`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "65b26b3ce719406a29b3e29a0937e16e40c7486e", default-features = false, features = ["window"] }`（v0.10.13 发布线最新提交）。
 Direct2D / DirectWrite 原生窗口、集成无边框窗口 chrome 与原生贴靠/最大化动画、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
 交替行底色与表头/表体列分隔线、统一 3 行/列滚轮步进、精准触控板滚轮与横向滚轮、
 `ListState` 鼠标滚轮/点击控制、表格 resize 指针辅助、矢量滚动条与 `BarStyle` 进度条、
@@ -87,6 +87,8 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 - 最新已接入共享状态持久化：`canvat::PersistedState` 与 `Context::set_state_value`
   让主题选择（`theme=dark/light`）和窗口几何共用同一个 `window.state` 文件，启动前
   恢复主题避免首帧闪烁；无边框窗口最大化时的客户区裁剪修复随版本自动生效。
+  新版可选控件未接入：`DropdownButton` 下拉菜单按钮与 `SplitState::overlay_divider`
+  零格矢量分隔线保持不使用（roxy 继续使用自绘菜单栏/菜单和 1 格带边框分栏）。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`
