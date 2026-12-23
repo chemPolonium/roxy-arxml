@@ -68,7 +68,9 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 - 0.8.0 的表格交替行底色已接入：`TableStyle` 配置 `row_style` / `row_alt_style`，
   `draw_table` 改由 `TableState::render_rows` 绘制整行底色（选中行仍由
   `selected_row_style` 覆盖），删除应用层手写的逐行 `fill_bg` 循环；0.10.5/0.10.7
-  的表头/表体列分隔线字段由 `Theme.table` 提供。
+  的表头/表体列分隔线字段由 `Theme.table` 提供。供应商文件比较弹窗的差异列表也改用
+  `TableState`：列定义、表头、交替行/选中行底色、纵向滚动、滚轮与选中/激活事件均由
+  canvat 原生处理，删除应用层手写的列表行背景与列偏移绘制。
 - 0.9.0 的内置滚动条委托 `BarStyle`，0.9.0 的 `ProgressState::render_vector` 已用于
   后台生成/校验进度条；0.10.x 的菜单连续整行高亮与分组/分隔线样式由 `Theme.popup`
   直接提供，`PopupStyle` 不再在应用层手写。
@@ -87,18 +89,22 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 - 最新已接入共享状态持久化：`canvat::PersistedState` 与 `Context::set_state_value`
   让主题选择（`theme=dark/light`）和窗口几何共用同一个 `window.state` 文件，启动前
   恢复主题避免首帧闪烁；无边框窗口最大化时的客户区裁剪修复随版本自动生效。
-  新版可选控件未接入：`DropdownButton` 下拉菜单按钮与 `SplitState::overlay_divider`
-  零格矢量分隔线保持不使用（roxy 继续使用自绘菜单栏/菜单和 1 格带边框分栏）。
+  `SplitState::overlay_divider` 零格矢量分隔线已接入三栏分栏：分隔条不再占用字符
+  行列，改为边界上的 1px 矢量线，拖动/悬停/双击重置和 0.5 格容差命中均由 canvat
+  原生处理；`DropdownButton` 下拉按钮仍不使用（roxy 顶部菜单栏与右键菜单继续使用
+  `MenuBarState` + `MenuState`）。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`
   提示（被截断的单元格也会显示完整内容）。
-- 删除对象、套接字、连接束、SOME/IP 服务、网关路由和路由组前使用 `ConfirmDialog`
-  确认（危险按钮、可取消、可键盘/鼠标操作）。
+- 删除对象、套接字、连接束、SOME/IP 服务、网关路由和路由组前，以及未保存修改退出
+  前使用 `ConfirmDialog` 确认（危险按钮、可取消、可键盘/鼠标操作，由 canvat 原生渲染
+  与处理焦点/按键/点击）；退出确认按钮为“保存 / 放弃 / 取消”。
 - 右侧 Inspector 中的对象引用（`Value::Ref` / `Value::Refs`）绘制为青色下划线超链接，
   悬停高亮并切换手形指针；点击后跳转到对应页面并选中目标对象。
-- 右侧 Inspector 使用 `ScrollState` 管理属性行（含自动换行后的物理行）：内容超出时显示
-  矢量滚动条，支持鼠标滚轮和拖动滚动条滚动；切换选中对象时自动回到顶部。
+- 右侧 Inspector 使用 `ScrollAreaState` 管理属性行（含自动换行后的物理行）：内容超出时
+  显示矢量滚动条，鼠标滚轮、滚动条点击/拖动和捕获拖动均由 canvat 原生处理；切换选中
+  对象时自动回到顶部。
 - 搜索过滤与范围筛选：按网络 / ECU / 收发方向过滤帧、PDU、信号组和信号（网络与 ECU
   右键菜单设置，上下文菜单或命令可清除），状态栏显示范围。
 - Windows 原生打开/保存文件对话框、文件拖放；动态标题、关闭确认（保存/放弃/取消）、

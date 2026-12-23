@@ -12,14 +12,14 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 #[cfg(test)]
 use canvat::OverlayKind;
 use canvat::{
-    Align, App, Backdrop, BarOrientation, BarStyle, ButtonState, ClosedLayer, Color, CommandItem,
+    Align, App, Backdrop, BarOrientation, BarStyle, ClosedLayer, Color, CommandItem,
     CommandPaletteState, ConfirmDialog, Context, ControlStyle, CursorShape, Event, Key, LayerId,
     LayerStack, Line, ListEvent, ListState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome,
     MenuState, MouseButton, MouseEvent, MouseKind, OverlayPolicy, OverlayRoute, OverlaySpec,
     PaletteOutcome, PointerShape, PopupPlacement, PopupStyle, ProgressState, Rect, RepaintHandle,
-    ScrollState, SelectPopupLayout, SplitEvent, SplitLayout, SplitState, Style, TableColumn,
+    ScrollAreaState, SelectPopupLayout, SplitEvent, SplitLayout, SplitState, Style, TableColumn,
     TableEvent, TableHit, TableState, TableStyle, TabsState, TextInputOptions, TextInputState,
-    TooltipState, View, text_width,
+    TooltipState, View, WHEEL_STEP, text_width,
 };
 #[cfg(windows)]
 use canvat::{FileDialogFilter, OpenFileDialog, SaveFileDialog};
@@ -62,9 +62,6 @@ enum Focus {
     ReportTabs,
     Palette,
     Modal,
-    ConfirmSave,
-    ConfirmDiscard,
-    ConfirmCancel,
 }
 
 const BASE_FOCUS: [Focus; 4] = [Focus::Pages, Focus::Filter, Focus::Table, Focus::ReportTabs];
@@ -196,7 +193,26 @@ struct DiffState {
     report: SupplierDiff,
     paths: Vec<PathBuf>,
     selected: HashSet<String>,
-    list: ListState,
+    table: TableState,
+}
+
+fn diff_columns() -> Vec<TableColumn> {
+    vec![
+        TableColumn::new("选", 4)
+            .align(Align::Center)
+            .sortable(false)
+            .resizable(false),
+        TableColumn::new("状态", 8).sortable(false).resizable(false),
+        TableColumn::new("种类", 12)
+            .sortable(false)
+            .resizable(false),
+        TableColumn::new("名称", 24)
+            .sortable(false)
+            .resizable(false),
+        TableColumn::new("变更", 60)
+            .sortable(false)
+            .resizable(false),
+    ]
 }
 
 fn diff_key(kind: &str, name: &str) -> String {
@@ -234,15 +250,18 @@ impl Splits {
             left: SplitState::horizontal(25)
                 .min_size(16)
                 .max_size(40)
-                .min_other(44),
+                .min_other(44)
+                .overlay_divider(true),
             right: SplitState::horizontal_end(42)
                 .min_size(24)
                 .max_size(64)
-                .min_other(20),
+                .min_other(20)
+                .overlay_divider(true),
             bottom: SplitState::vertical_end(9)
                 .min_size(4)
                 .max_size(24)
-                .min_other(8),
+                .min_other(8)
+                .overlay_divider(true),
         }
     }
 
@@ -331,19 +350,6 @@ fn palette_layout(rect: Rect) -> (Rect, Rect) {
     (input, list)
 }
 
-fn confirm_layout(rect: Rect) -> (Rect, Rect, Rect) {
-    let button_w = 13u16;
-    let gap = 2u16;
-    let total = button_w * 3 + gap * 2;
-    let x = rect.x + rect.w.saturating_sub(total) / 2;
-    let y = rect.bottom().saturating_sub(3);
-    (
-        Rect::new(x, y, button_w, 1),
-        Rect::new(x + button_w + gap, y, button_w, 1),
-        Rect::new(x + (button_w + gap) * 2, y, button_w, 1),
-    )
-}
-
 // ---------------------------------------------------------------------------
 // Native application
 // ---------------------------------------------------------------------------
@@ -369,9 +375,7 @@ pub struct NativeApp {
     palette_commands: Vec<Command>,
     palette_layer: Option<LayerId>,
     confirm_layer: Option<LayerId>,
-    confirm_save: ButtonState,
-    confirm_discard: ButtonState,
-    confirm_cancel: ButtonState,
+    confirm_dialog: Option<ConfirmDialog>,
     modal: Option<ModalState>,
     modal_layer: Option<LayerId>,
     modal_popup: Option<ModalPopup>,
@@ -382,9 +386,8 @@ pub struct NativeApp {
     tooltip: TooltipState,
     inspector_links: Vec<(Rect, ObjectKey)>,
     inspector_hover: Option<ObjectKey>,
-    inspector_scroll: ScrollState,
+    inspector_scroll: ScrollAreaState,
     inspector_scroll_key: Option<ObjectKey>,
-    inspector_scroll_drag: bool,
     dialog: Option<ConfirmDialog>,
     dialog_layer: Option<LayerId>,
     pending_delete: Option<PendingDelete>,
@@ -442,9 +445,7 @@ impl NativeApp {
             palette_commands,
             palette_layer: None,
             confirm_layer: None,
-            confirm_save: ButtonState::new(),
-            confirm_discard: ButtonState::new(),
-            confirm_cancel: ButtonState::new(),
+            confirm_dialog: None,
             modal: None,
             modal_layer: None,
             modal_popup: None,
@@ -459,9 +460,8 @@ impl NativeApp {
                 .gap(1),
             inspector_links: Vec::new(),
             inspector_hover: None,
-            inspector_scroll: ScrollState::new(),
+            inspector_scroll: ScrollAreaState::new(),
             inspector_scroll_key: None,
-            inspector_scroll_drag: false,
             dialog: None,
             dialog_layer: None,
             pending_delete: None,
@@ -485,12 +485,6 @@ impl NativeApp {
     fn apply_focus(&mut self) {
         self.report_tabs
             .set_focused(self.focus == Focus::ReportTabs);
-        self.confirm_save
-            .set_focused(self.focus == Focus::ConfirmSave);
-        self.confirm_discard
-            .set_focused(self.focus == Focus::ConfirmDiscard);
-        self.confirm_cancel
-            .set_focused(self.focus == Focus::ConfirmCancel);
     }
 
     fn set_focus(&mut self, focus: Focus) {
@@ -1369,11 +1363,14 @@ impl NativeApp {
             return;
         }
         let bounds = Rect::new(0, 0, ctx.width, ctx.height);
-        self.confirm_save = ButtonState::new();
-        self.confirm_discard = ButtonState::new();
-        self.confirm_cancel = ButtonState::new();
-        let w = ctx.width.clamp(48, 60);
-        let h = 8.min(ctx.height);
+        let dialog = ConfirmDialog::new(
+            "未保存的更改 / Unsaved changes",
+            "工程有未保存的修改，退出前要保存吗？\nSave changes before quitting?",
+        )
+        .buttons(["保存 Save", "放弃 Discard", "取消 Cancel"])
+        .danger(1)
+        .max_width(60);
+        let (w, h) = dialog.size(bounds);
         let restore = if self.focus == Focus::MenuBar {
             Focus::Table
         } else {
@@ -1384,8 +1381,9 @@ impl NativeApp {
             OverlaySpec::modal((w, h)).policy(modal_policy()),
             Some(restore),
         );
+        self.confirm_dialog = Some(dialog);
         self.confirm_layer = Some(layer);
-        self.set_focus(Focus::ConfirmSave);
+        self.set_focus(Focus::Modal);
     }
 
     fn update_table_tooltip(&mut self, layout: &BaseLayout, m: MouseEvent, ctx: &Context) {
@@ -1403,17 +1401,6 @@ impl NativeApp {
             }
         }
         self.tooltip.clear();
-    }
-
-    fn scroll_inspector_to(&mut self, lane: Rect, y: u16) {
-        if lane.h == 0 {
-            return;
-        }
-        let track = lane.h.saturating_sub(1).max(1) as f32;
-        let rel = y.saturating_sub(lane.y).min(lane.h.saturating_sub(1)) as f32;
-        let max = self.inspector_scroll.max_offset();
-        let target = ((rel / track) * max as f32).round() as usize;
-        self.inspector_scroll.scroll_to(target);
     }
 
     // -----------------------------------------------------------------------
@@ -1954,6 +1941,7 @@ impl NativeApp {
             self.palette_layer = None;
         } else if self.confirm_layer == Some(id) {
             self.confirm_layer = None;
+            self.confirm_dialog = None;
         } else if self
             .modal_popup
             .as_ref()
@@ -1984,21 +1972,6 @@ impl NativeApp {
         } else if self.focus == Focus::MenuBar {
             self.set_focus(Focus::Table);
         }
-    }
-
-    fn cycle_confirm_focus(&mut self, reverse: bool) {
-        let order = [
-            Focus::ConfirmSave,
-            Focus::ConfirmDiscard,
-            Focus::ConfirmCancel,
-        ];
-        let idx = order
-            .iter()
-            .position(|&focus| focus == self.focus)
-            .unwrap_or(0) as i32;
-        let n = order.len() as i32;
-        let next = (idx + if reverse { -1 } else { 1 }).rem_euclid(n) as usize;
-        self.set_focus(order[next]);
     }
 
     fn request_quit(&mut self, ctx: &mut Context) {
@@ -2512,9 +2485,10 @@ impl NativeApp {
         }
         match self.session.compare_supplier_paths(&paths) {
             Ok((report, _)) => {
-                let mut list = ListState::new(report.rows.len());
+                let mut table = TableState::new(diff_columns());
+                table.set_row_count(report.rows.len());
                 if !report.rows.is_empty() {
-                    list.select(0);
+                    table.select_row(0);
                 }
                 let bounds = Rect::new(0, 0, ctx.width, ctx.height);
                 let w = if ctx.width > 120 {
@@ -2537,7 +2511,7 @@ impl NativeApp {
                     report,
                     paths,
                     selected: HashSet::new(),
-                    list,
+                    table,
                 });
                 self.diff_layer = Some(layer);
                 self.set_focus(Focus::Modal);
@@ -3316,7 +3290,6 @@ impl NativeApp {
     // -----------------------------------------------------------------------
 
     fn handle_layer_key(&mut self, id: LayerId, ev: canvat::KeyEvent, ctx: &mut Context) {
-        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
         if self.dialog_layer == Some(id) {
             let outcome = self
                 .dialog
@@ -3367,18 +3340,21 @@ impl NativeApp {
             match ev.key {
                 Key::Esc => self.close_diff(),
                 Key::Up | Key::Down | Key::Home | Key::End | Key::PageUp | Key::PageDown => {
-                    if let Some(diff) = self.diff.as_mut() {
-                        let viewport = self
-                            .diff_layer
-                            .and_then(|layer| self.layers.get(layer))
-                            .map(|layer| layer.rect.h.saturating_sub(10))
-                            .unwrap_or(10);
-                        diff.list.set_viewport(viewport);
-                        diff.list.handle_key(ev.key, false);
+                    let rect = self
+                        .diff_layer
+                        .and_then(|layer| self.layers.get(layer))
+                        .map(|layer| layer.rect);
+                    if let (Some(diff), Some(rect)) = (self.diff.as_mut(), rect) {
+                        let area = diff_table_rect(rect);
+                        diff.table.layout(area);
+                        diff.table.handle_key(ev.key);
                     }
                 }
                 Key::Char(' ') => {
-                    let index = self.diff.as_ref().map(|diff| diff.list.selected());
+                    let index = self
+                        .diff
+                        .as_ref()
+                        .and_then(|diff| diff.table.selected_row());
                     if let (Some(diff), Some(index)) = (self.diff.as_mut(), index) {
                         if let Some(row) = diff.report.rows.get(index)
                             && matches!(
@@ -3467,30 +3443,17 @@ impl NativeApp {
             return;
         }
         if self.confirm_layer == Some(id) {
-            match ev.key {
-                Key::Tab => self.cycle_confirm_focus(ev.shift),
-                Key::BackTab => self.cycle_confirm_focus(true),
-                Key::Left => self.cycle_confirm_focus(true),
-                Key::Right => self.cycle_confirm_focus(false),
-                Key::Enter | Key::Char(' ') => match self.focus {
-                    Focus::ConfirmSave => {
-                        if self.action_save_project(ctx, false) {
-                            ctx.quit();
-                        }
-                    }
-                    Focus::ConfirmDiscard => ctx.quit(),
-                    Focus::ConfirmCancel => self.close_layer(id),
-                    _ => {}
-                },
-                Key::Esc => self.close_layer(id),
-                _ => {}
-            }
-            let _ = bounds;
+            let outcome = self
+                .confirm_dialog
+                .as_mut()
+                .map(|dialog| dialog.handle_key(ev))
+                .unwrap_or(canvat::DialogOutcome::Ignored);
+            self.handle_confirm_outcome(id, outcome, ctx);
+            return;
         }
     }
 
     fn handle_layer_mouse(&mut self, id: LayerId, m: MouseEvent, ctx: &mut Context) {
-        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
         let Some(rect) = self.layers.get(id).map(|layer| layer.rect) else {
             return;
         };
@@ -3553,25 +3516,27 @@ impl NativeApp {
             return;
         }
         if self.diff_layer == Some(id) {
-            let down = matches!(m.kind, MouseKind::Down(MouseButton::Left));
-            let list = diff_list_rect(rect);
-            if down && list.contains(m.x, m.y) {
-                let viewport = list.h;
-                if let Some(diff) = self.diff.as_mut() {
-                    diff.list.set_viewport(viewport);
-                    let row = diff.list.offset() + (m.y - list.y) as usize;
-                    if let Some(entry) = diff.report.rows.get(row) {
-                        let status = entry.status;
-                        let key = diff_key(&entry.kind, &entry.name);
-                        let eligible = matches!(
-                            status,
-                            SupplierDiffStatus::Added | SupplierDiffStatus::Changed
-                        );
-                        diff.list.select(row);
-                        if eligible && !diff.selected.remove(&key) {
-                            diff.selected.insert(key);
-                        }
+            let area = diff_table_rect(rect);
+            let toggled = self.diff.as_mut().and_then(|diff| {
+                diff.table.layout(area);
+                match diff.table.handle_mouse(area, m)? {
+                    TableEvent::SelectCell { row, .. } | TableEvent::ActivateCell { row, .. } => {
+                        Some(row)
                     }
+                    _ => None,
+                }
+            });
+            if let (Some(index), Some(diff)) = (toggled, self.diff.as_mut())
+                && let Some(entry) = diff.report.rows.get(index)
+            {
+                let status = entry.status;
+                let key = diff_key(&entry.kind, &entry.name);
+                let eligible = matches!(
+                    status,
+                    SupplierDiffStatus::Added | SupplierDiffStatus::Changed
+                );
+                if eligible && !diff.selected.remove(&key) {
+                    diff.selected.insert(key);
                 }
             }
             return;
@@ -3617,30 +3582,33 @@ impl NativeApp {
             return;
         }
         if self.confirm_layer == Some(id) {
-            let (save, discard, cancel) = confirm_layout(rect);
-            let inside = |r: Rect| r.contains(m.x, m.y);
-            let down = matches!(m.kind, MouseKind::Down(MouseButton::Left));
-            if down && inside(save) {
-                self.set_focus(Focus::ConfirmSave);
-            } else if down && inside(discard) {
-                self.set_focus(Focus::ConfirmDiscard);
-            } else if down && inside(cancel) {
-                self.set_focus(Focus::ConfirmCancel);
-            }
-            let clicked_save = self.confirm_save.handle_mouse(save, m);
-            let clicked_discard = self.confirm_discard.handle_mouse(discard, m);
-            let clicked_cancel = self.confirm_cancel.handle_mouse(cancel, m);
-            if clicked_save {
+            let outcome = self
+                .confirm_dialog
+                .as_mut()
+                .map(|dialog| dialog.handle_mouse(rect, m))
+                .unwrap_or(canvat::DialogOutcome::Ignored);
+            self.handle_confirm_outcome(id, outcome, ctx);
+            return;
+        }
+    }
+
+    fn handle_confirm_outcome(
+        &mut self,
+        id: LayerId,
+        outcome: canvat::DialogOutcome,
+        ctx: &mut Context,
+    ) {
+        match outcome {
+            canvat::DialogOutcome::Changed | canvat::DialogOutcome::Ignored => {}
+            canvat::DialogOutcome::Dismissed => self.close_layer(id),
+            canvat::DialogOutcome::Selected(0) => {
                 if self.action_save_project(ctx, false) {
                     ctx.quit();
                 }
-            } else if clicked_discard {
-                ctx.quit();
-            } else if clicked_cancel {
-                self.close_layer(id);
             }
+            canvat::DialogOutcome::Selected(1) => ctx.quit(),
+            canvat::DialogOutcome::Selected(_) => self.close_layer(id),
         }
-        let _ = bounds;
     }
 
     // -----------------------------------------------------------------------
@@ -3924,15 +3892,7 @@ impl NativeApp {
                 DragCapture::Table => self.handle_table_mouse(layout.table, m, ctx),
                 DragCapture::Inspector => {
                     let scroll_lane = inspector_scroll_lane(layout.inspector);
-                    match m.kind {
-                        MouseKind::Drag(MouseButton::Left) => {
-                            self.scroll_inspector_to(scroll_lane, m.y);
-                        }
-                        MouseKind::Up(MouseButton::Left) => {
-                            self.inspector_scroll_drag = false;
-                        }
-                        _ => {}
-                    }
+                    self.inspector_scroll.handle_mouse(scroll_lane, m);
                 }
             }
             return;
@@ -3949,6 +3909,29 @@ impl NativeApp {
             self.inspector_hover = inspector_link;
         }
 
+        // Let each SplitState perform its own hover/drag/reset hit testing
+        // (including fractional near-boundary hits for overlay dividers).
+        let split_was_dragging = self.splits.dragging();
+        let mut split_event = None;
+        if let Some(event) = self.splits.left.handle_mouse(layout.body, m) {
+            split_event = Some(("页面栏", event));
+        }
+        if !self.splits.left.is_dragging()
+            && let Some(event) = self.splits.right.handle_mouse(layout.bottom_split.first, m)
+        {
+            split_event = Some(("属性栏", event));
+        }
+        if !self.splits.left.is_dragging()
+            && !self.splits.right.is_dragging()
+            && let Some(event) = self.splits.bottom.handle_mouse(layout.left_split.second, m)
+        {
+            split_event = Some(("报告栏", event));
+        }
+        let split_dragging = self.splits.dragging();
+        let on_left = self.splits.left.is_hovered();
+        let on_right = self.splits.right.is_hovered();
+        let on_bottom = self.splits.bottom.is_hovered();
+
         if layout.filter.contains(m.x, m.y) {
             ctx.set_cursor(PointerShape::IBeam);
         } else if layout.menu.contains(m.x, m.y)
@@ -3962,13 +3945,6 @@ impl NativeApp {
             ctx.set_cursor(PointerShape::Arrow);
         }
 
-        let dragging = self.splits.dragging();
-        let on_left =
-            !layout.left_split.divider.is_empty() && layout.left_split.divider.contains(m.x, m.y);
-        let on_right =
-            !layout.right_split.divider.is_empty() && layout.right_split.divider.contains(m.x, m.y);
-        let on_bottom = !layout.bottom_split.divider.is_empty()
-            && layout.bottom_split.divider.contains(m.x, m.y);
         let over_table_resize = if layout.table.is_empty() {
             false
         } else {
@@ -3985,32 +3961,28 @@ impl NativeApp {
         } else if on_bottom || self.splits.bottom.is_dragging() {
             ctx.set_cursor(PointerShape::ResizeVertical);
         }
-        if dragging || on_left || on_right || on_bottom {
-            let mut event = None;
-            if let Some(resized) = self.splits.left.handle_mouse(layout.body, m) {
-                event = Some(("页面栏", resized));
-            }
-            if let Some(resized) = self.splits.right.handle_mouse(layout.bottom_split.first, m) {
-                event = Some(("属性栏", resized));
-            }
-            if let Some(resized) = self.splits.bottom.handle_mouse(layout.left_split.second, m) {
-                event = Some(("报告栏", resized));
-            }
+        if split_was_dragging
+            || split_dragging
+            || on_left
+            || on_right
+            || on_bottom
+            || split_event.is_some()
+        {
             self.tooltip.clear();
-            if let Some((panel, SplitEvent::Reset)) = event {
-                self.last_action = format!("{panel}分隔条已重置");
-            } else if let Some((panel, SplitEvent::Resized)) = event {
-                self.last_action = format!("已调整{panel}大小");
-            } else if let Some((panel, SplitEvent::Collapsed(collapsed))) = event {
-                self.last_action = if collapsed {
-                    format!("{panel}已折叠")
-                } else {
-                    format!("{panel}已展开")
-                };
+            if let Some((panel, event)) = split_event {
+                match event {
+                    SplitEvent::Reset => self.last_action = format!("{panel}分隔条已重置"),
+                    SplitEvent::Resized => self.last_action = format!("已调整{panel}大小"),
+                    SplitEvent::Collapsed(collapsed) => {
+                        self.last_action = if collapsed {
+                            format!("{panel}已折叠")
+                        } else {
+                            format!("{panel}已展开")
+                        };
+                    }
+                }
             }
-            if dragging || on_left || on_right || on_bottom {
-                return;
-            }
+            return;
         }
 
         if matches!(m.kind, MouseKind::Move) {
@@ -4029,22 +4001,13 @@ impl NativeApp {
         }
 
         let scroll_lane = inspector_scroll_lane(layout.inspector);
-        if down && scroll_lane.contains(m.x, m.y) && self.inspector_scroll.can_scroll() {
-            self.inspector_scroll_drag = true;
-            self.scroll_inspector_to(scroll_lane, m.y);
+        if self.inspector_scroll.handle_mouse(scroll_lane, m) {
             self.tooltip.clear();
             return;
         }
-
-        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
-            && layout.inspector.contains(m.x, m.y)
+        if layout.inspector.contains(m.x, m.y)
+            && self.inspector_scroll.handle_wheel(m, WHEEL_STEP as u16)
         {
-            let delta = if matches!(m.kind, MouseKind::ScrollUp) {
-                -3
-            } else {
-                3
-            };
-            self.inspector_scroll.scroll_by(delta);
             self.tooltip.clear();
             return;
         }
@@ -4128,7 +4091,7 @@ impl NativeApp {
     fn drag_capture(&self) -> Option<DragCapture> {
         if self.table.is_dragging() {
             Some(DragCapture::Table)
-        } else if self.inspector_scroll_drag {
+        } else if self.inspector_scroll.is_dragging() {
             Some(DragCapture::Inspector)
         } else {
             None
@@ -4301,7 +4264,6 @@ impl NativeApp {
             }
             Event::Blur => {
                 self.table.cancel_drag();
-                self.inspector_scroll_drag = false;
                 ctx.reset_cursor();
                 let closed = self.layers.on_blur();
                 for layer in closed {
@@ -4734,9 +4696,6 @@ fn focus_name(focus: Focus) -> &'static str {
         Focus::ReportTabs => "报告标签",
         Focus::Palette => "命令面板",
         Focus::Modal => "编辑器",
-        Focus::ConfirmSave => "保存并退出",
-        Focus::ConfirmDiscard => "放弃并退出",
-        Focus::ConfirmCancel => "取消",
     }
 }
 
@@ -5226,9 +5185,8 @@ fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
     view.fill_bg(rect, palette().panel);
     section_title(view, rect.x + 1, rect.y, "属性", "INSPECTOR");
     let Some(key) = app.selected_key() else {
-        app.inspector_scroll.set_len(0);
+        app.inspector_scroll.set_content(1, 0);
         app.inspector_scroll_key = None;
-        app.inspector_scroll_drag = false;
         view.print_clipped(
             rect.x + 2,
             rect.y + 3,
@@ -5254,8 +5212,7 @@ fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
     );
     if app.inspector_scroll_key != Some(key) {
         app.inspector_scroll_key = Some(key);
-        app.inspector_scroll.scroll_to(0);
-        app.inspector_scroll_drag = false;
+        app.inspector_scroll.scroll_to(0, 0);
     }
     let content_top = rect.y.saturating_add(4);
     let content_bottom = rect.bottom().saturating_sub(1);
@@ -5264,9 +5221,10 @@ fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
     let body_w = rect.w.saturating_sub(6).max(1);
     let body_right = body_x.saturating_add(body_w);
     let lines = build_inspector_lines(groups, body_w);
-    app.inspector_scroll.set_len(lines.len());
-    app.inspector_scroll.set_viewport(viewport_h);
-    let offset = app.inspector_scroll.offset();
+    let lane = inspector_scroll_lane(rect);
+    app.inspector_scroll.set_content(1, lines.len() as u32);
+    app.inspector_scroll.set_viewport(1, lane.h);
+    let offset = app.inspector_scroll.offset_y() as usize;
     let hovered = app.inspector_hover;
     let mut links = Vec::new();
     for (visible_row, line) in lines
@@ -5307,10 +5265,9 @@ fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
         }
     }
     app.inspector_links = links;
-    if lines.len() > viewport_h as usize && viewport_h > 0 {
-        let lane = inspector_scroll_lane(rect);
+    if app.inspector_scroll.can_scroll_y() {
         app.inspector_scroll
-            .draw_scrollbar(view, lane, st(palette().dim), st(palette().accent));
+            .draw_v_scrollbar(view, lane, st(palette().dim), st(palette().accent));
     }
     view.outline(rect, Line::thin(palette().border_soft));
 }
@@ -5440,12 +5397,12 @@ fn draw_report(app: &NativeApp, view: &mut View<'_>, body: Rect) {
     }
 }
 
-fn diff_list_rect(rect: Rect) -> Rect {
+fn diff_table_rect(rect: Rect) -> Rect {
     Rect::new(
         rect.x + 2,
-        rect.y + 6,
+        rect.y + 5,
         rect.w.saturating_sub(4),
-        rect.h.saturating_sub(10),
+        rect.h.saturating_sub(9),
     )
 }
 
@@ -5456,6 +5413,7 @@ fn draw_diff_modal(
     _button_style: &ControlStyle,
 ) {
     let t = theme::theme();
+    let table_style = theme::table_style();
     view.fill_char(rect, ' ', t.dialog.background);
     view.outline(rect, t.dialog.border);
     let Some(diff) = app.diff.as_mut() else {
@@ -5490,70 +5448,32 @@ fn draw_diff_modal(
         "Space 选择/取消 · A 全选可应用项 · Enter 应用所选 · N 添加所有新对象 · C 导出 CSV · Esc 关闭",
         st(palette().muted),
     );
-    let list = diff_list_rect(rect);
-    view.print_clipped(
-        list.x,
-        rect.y + 5,
-        rect.w.saturating_sub(4),
-        "   状态      种类           名称                       变更",
-        st(palette().dim).bold(),
-    );
-    diff.list.set_viewport(list.h);
-    let offset = diff.list.offset();
-    let visible: Vec<usize> = diff.list.visible_range().collect();
-    let selected_row = diff.list.selected();
-    for index in visible {
+    let area = diff_table_rect(rect);
+    let layout = diff.table.layout(area);
+    diff.table.render_rows(view, &layout, &table_style);
+    let columns = diff.table.columns().to_vec();
+    let visible_cols = diff.table.visible_columns(&layout);
+    for index in diff.table.visible_rows() {
         let Some(row) = diff.report.rows.get(index) else {
             break;
         };
-        let y = list.y + (index.saturating_sub(offset)) as u16;
-        if y >= list.bottom() {
-            break;
-        }
         let key = diff_key(&row.kind, &row.name);
         let checked = diff.selected.contains(&key);
         let eligible = matches!(
             row.status,
             SupplierDiffStatus::Added | SupplierDiffStatus::Changed
         );
-        let row_bg = if index == selected_row {
-            palette().selection_row
-        } else if index % 2 == 1 {
-            palette().panel_alt
-        } else {
-            palette().panel
-        };
-        view.fill_char(
-            Rect::new(list.x, y, list.w, 1),
-            ' ',
-            Style::new().bg(row_bg),
-        );
-        let marker = if eligible {
-            if checked { "[x]" } else { "[ ]" }
-        } else {
-            "   "
-        };
         let status = match row.status {
             SupplierDiffStatus::Added => ("新增", palette().success),
             SupplierDiffStatus::Changed => ("已更改", palette().warning),
             SupplierDiffStatus::Conflict => ("冲突", palette().error),
             SupplierDiffStatus::Missing => ("缺失", palette().error),
         };
-        view.print_clipped(
-            list.x,
-            y,
-            5,
-            marker,
-            st(if checked {
-                palette().accent
-            } else {
-                palette().muted
-            })
-            .bold(),
-        );
-        view.print_clipped(list.x + 5, y, 10, status.0, st(status.1).bold());
-        view.print_clipped(list.x + 15, y, 14, &row.kind, st(palette().text));
-        view.print_clipped(list.x + 30, y, 26, &row.name, st(palette().strong));
+        let marker = if eligible {
+            if checked { "[x]" } else { "[ ]" }
+        } else {
+            "   "
+        };
         let changes = if row.changes.is_empty() {
             "—".to_string()
         } else {
@@ -5564,24 +5484,43 @@ fn draw_diff_modal(
         } else {
             format!(" [{} 字段]", row.fields.len())
         };
-        view.print_clipped(
-            list.x + 57,
-            y,
-            list.w.saturating_sub(57),
-            &format!("{changes}{field_note}"),
-            st(if row.status == SupplierDiffStatus::Conflict {
-                palette().error
-            } else {
-                palette().muted
-            }),
-        );
+        for &col in &visible_cols {
+            let Some(rect) = diff.table.cell_rect(&layout, index, col) else {
+                continue;
+            };
+            let (text, base) = match col {
+                0 => (
+                    marker.to_string(),
+                    st(if checked {
+                        palette().accent
+                    } else {
+                        palette().muted
+                    })
+                    .bold(),
+                ),
+                1 => (status.0.to_string(), st(status.1).bold()),
+                2 => (row.kind.clone(), st(palette().text)),
+                3 => (row.name.clone(), st(palette().strong)),
+                _ => (
+                    format!("{changes}{field_note}"),
+                    st(if row.status == SupplierDiffStatus::Conflict {
+                        palette().error
+                    } else {
+                        palette().muted
+                    }),
+                ),
+            };
+            let text = TableState::clip_text(&format!(" {text} "), rect.w);
+            let align = columns
+                .get(col)
+                .map(|column| column.align)
+                .unwrap_or(Align::Left);
+            let style = diff.table.cell_style(index, col, base, &table_style);
+            view.print_aligned(rect.x, rect.y, rect.w, &text, align, style);
+        }
     }
-    diff.list.draw_scrollbar(
-        view,
-        Rect::new(list.right().saturating_sub(1), list.y, 1, list.h),
-        Style::new().fg(palette().dim),
-        Style::new().fg(palette().accent).bold(),
-    );
+    diff.table.render_header(view, &layout, &table_style);
+    diff.table.render_scrollbars(view, &layout, &table_style);
     let selected_count = diff.selected.len();
     view.print_clipped(
         rect.x + 2,
@@ -5692,37 +5631,10 @@ fn draw_layer(
         return;
     }
     if app.confirm_layer == Some(id) {
-        let t = theme::theme();
-        view.fill_char(rect, ' ', t.dialog.background);
-        view.outline(rect, t.dialog.border);
-        view.print(
-            rect.x + 2,
-            rect.y + 1,
-            "未保存的更改 / Unsaved changes",
-            t.dialog.title,
-        );
-        view.print_clipped(
-            rect.x + 3,
-            rect.y + 3,
-            rect.w.saturating_sub(6),
-            "工程有未保存的修改，退出前要保存吗？",
-            t.dialog.message,
-        );
-        view.print_clipped(
-            rect.x + 3,
-            rect.y + 4,
-            rect.w.saturating_sub(6),
-            "Save changes before quitting?",
-            t.field.help,
-        );
-        let (save, discard, cancel) = confirm_layout(rect);
-        app.confirm_save
-            .render(view, save, "保存 Save", button_style);
-        app.confirm_discard
-            .render(view, discard, "放弃 Discard", button_style);
-        app.confirm_cancel
-            .render(view, cancel, "取消 Cancel", button_style);
-        let _ = (bounds, field_style);
+        if let Some(dialog) = app.confirm_dialog.as_mut() {
+            dialog.render(view, rect, &dialog_style());
+        }
+        let _ = (bounds, button_style, field_style);
     }
 }
 
@@ -6091,18 +6003,18 @@ mod tests {
         );
 
         // The signal inspector overflows its viewport and scrolls vertically.
-        assert!(app.inspector_scroll.can_scroll());
-        let thumb = app.inspector_scroll.scrollbar_thumb_frac();
+        assert!(app.inspector_scroll.can_scroll_y());
+        let thumb = app.inspector_scroll.v_scrollbar_thumb_frac();
         assert!(thumb.is_some());
         let first_links = app.inspector_links.clone();
-        assert!(app.inspector_scroll.scroll_by(4));
-        assert!(app.inspector_scroll.offset() > 0);
+        assert!(app.inspector_scroll.scroll_by(0, 4));
+        assert!(app.inspector_scroll.offset_y() > 0);
         {
             let mut view = buffer.view();
             app.draw(&mut view);
         }
         assert_ne!(app.inspector_links, first_links);
-        app.inspector_scroll.scroll_to(0);
+        app.inspector_scroll.scroll_to(0, 0);
 
         // Hovering a link switches its drawing to the highlighted style.
         let (rect, target) = app.inspector_links[0];
@@ -6319,7 +6231,10 @@ mod tests {
         );
         let hbar = table_layout.hbar;
         let divider = layout.bottom_split.divider;
-        assert!(!divider.is_empty(), "report split divider should exist");
+        assert!(
+            divider.y > layout.table.y,
+            "report split boundary should exist"
+        );
         let mouse = |x, y, kind| MouseEvent {
             x,
             y,
@@ -6355,7 +6270,6 @@ mod tests {
             divider.y,
             MouseKind::Drag(MouseButton::Left),
         );
-        assert!(divider.contains(drag.x, drag.y));
         app.table.handle_mouse(layout.table, drag);
         assert!(app.table.is_dragging());
         assert_eq!(app.drag_capture(), Some(DragCapture::Table));
