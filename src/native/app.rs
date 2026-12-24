@@ -251,17 +251,20 @@ impl Splits {
                 .min_size(16)
                 .max_size(40)
                 .min_other(44)
-                .overlay_divider(true),
+                .overlay_divider(true)
+                .resize_grip(true),
             right: SplitState::horizontal_end(42)
                 .min_size(24)
                 .max_size(64)
                 .min_other(20)
-                .overlay_divider(true),
+                .overlay_divider(true)
+                .resize_grip(true),
             bottom: SplitState::vertical_end(9)
                 .min_size(4)
                 .max_size(24)
                 .min_other(8)
-                .overlay_divider(true),
+                .overlay_divider(true)
+                .resize_grip(true),
         }
     }
 
@@ -3995,6 +3998,7 @@ impl NativeApp {
                             format!("{panel}已展开")
                         };
                     }
+                    SplitEvent::GripMenuAction(_) => {}
                 }
             }
             return;
@@ -5876,7 +5880,11 @@ mod tests {
         // Drag the left split divider, reset it with a double click, and draw
         // both the expanded and collapsed layouts.
         let layout = base_layout(DEFAULT_W, DEFAULT_H, &app.splits);
-        let divider = layout.left_split.divider;
+        let grip = app
+            .splits
+            .left
+            .grip_rect(&layout.left_split)
+            .expect("left split grip");
         let mouse = |x, y, kind, clicks| MouseEvent {
             x,
             y,
@@ -5893,19 +5901,14 @@ mod tests {
         assert_eq!(
             app.splits.left.handle_mouse(
                 layout.body,
-                mouse(divider.x, divider.y, MouseKind::Down(MouseButton::Left), 1)
+                mouse(grip.x, grip.y, MouseKind::Down(MouseButton::Left), 1)
             ),
             None
         );
         assert_eq!(
             app.splits.left.handle_mouse(
                 layout.body,
-                mouse(
-                    divider.x + 5,
-                    divider.y,
-                    MouseKind::Drag(MouseButton::Left),
-                    0
-                )
+                mouse(grip.x + 5, grip.y, MouseKind::Drag(MouseButton::Left), 0)
             ),
             Some(SplitEvent::Resized)
         );
@@ -5913,12 +5916,7 @@ mod tests {
         assert_eq!(
             app.splits.left.handle_mouse(
                 layout.body,
-                mouse(
-                    divider.x + 5,
-                    divider.y,
-                    MouseKind::Down(MouseButton::Left),
-                    2
-                )
+                mouse(grip.x + 5, grip.y, MouseKind::Down(MouseButton::Left), 2)
             ),
             Some(SplitEvent::Reset)
         );
@@ -6200,13 +6198,23 @@ mod tests {
     }
 
     #[test]
-    fn report_tabs_claim_clicks_over_the_overlay_divider_band() {
+    fn report_tabs_and_overlay_split_grips_do_not_conflict() {
         let mut app = NativeApp::new();
         app.session.load_sample();
         let layout = base_layout(DEFAULT_W, DEFAULT_H, &app.splits);
         let tabs = layout.report_tabs;
-        assert_eq!(tabs.y, layout.bottom_split.divider.y);
-        let event = MouseEvent {
+        let grip = app
+            .splits
+            .bottom
+            .grip_rect(&layout.bottom_split)
+            .expect("report split grip");
+        assert_eq!(grip.y, tabs.y);
+        assert!(
+            app.report_tabs.hit(tabs, grip.x, grip.y).is_none(),
+            "split grip sits outside the tab hit cells"
+        );
+
+        let tab_event = MouseEvent {
             x: tabs.x + 2,
             y: tabs.y,
             x_frac: 0,
@@ -6219,17 +6227,45 @@ mod tests {
             alt: false,
             shift: false,
         };
-        assert!(app.report_tabs.hit(tabs, event.x, event.y).is_some());
-        let claimed = app.pointer_claims_content(&layout, event, None);
+        assert!(
+            app.report_tabs
+                .hit(tabs, tab_event.x, tab_event.y)
+                .is_some()
+        );
+        let claimed = app.pointer_claims_content(&layout, tab_event, None);
         assert!(claimed);
         assert_eq!(
-            app.splits
-                .bottom
-                .handle_mouse_low_priority(layout.left_split.second, event, claimed),
+            app.splits.bottom.handle_mouse_low_priority(
+                layout.left_split.second,
+                tab_event,
+                claimed
+            ),
             None
         );
         assert!(!app.splits.bottom.is_dragging());
         assert!(!app.splits.bottom.is_hovered());
+
+        let grip_event = MouseEvent {
+            x: grip.x,
+            y: grip.y,
+            kind: MouseKind::Down(MouseButton::Left),
+            clicks: 1,
+            ..tab_event
+        };
+        assert!(app.splits.bottom.hit_grip(&layout.bottom_split, grip_event));
+        assert_eq!(
+            app.splits.bottom.handle_mouse_low_priority(
+                layout.left_split.second,
+                MouseEvent {
+                    x: grip.x,
+                    y: grip.y,
+                    ..grip_event
+                },
+                true
+            ),
+            None
+        );
+        assert!(app.splits.bottom.is_dragging());
     }
 
     #[test]
