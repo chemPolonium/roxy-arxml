@@ -3572,7 +3572,21 @@ impl NativeApp {
             return;
         }
         if self.palette_layer == Some(id) {
-            let (_, list_rect) = palette_layout(rect);
+            let (input_rect, list_rect) = palette_layout(rect);
+            let was_dragging = self.palette.input().is_mouse_dragging();
+            let over_input = input_rect.contains(m.x, m.y);
+            if over_input || was_dragging {
+                ctx.set_cursor(PointerShape::IBeam);
+            }
+            if over_input || was_dragging {
+                let handled = self
+                    .palette
+                    .input_mut()
+                    .handle_mouse(input_rect, m, ctx.ticks);
+                if handled || was_dragging || self.palette.input().is_mouse_dragging() {
+                    return;
+                }
+            }
             let outcome = self.palette.handle_mouse(list_rect, m);
             match outcome {
                 PaletteOutcome::Close => self.close_layer(id),
@@ -3885,6 +3899,14 @@ impl NativeApp {
         }
         let bounds = Rect::new(0, 0, ctx.width, ctx.height);
         let down = matches!(m.kind, MouseKind::Down(MouseButton::Left));
+        // Text selection drags in inputs keep receiving events after the
+        // pointer leaves the input rectangle, just like canvat's own examples.
+        if self.filter_input.is_mouse_dragging() {
+            self.tooltip.clear();
+            ctx.set_cursor(PointerShape::IBeam);
+            self.filter_input.handle_mouse(layout.filter, m, ctx.ticks);
+            return;
+        }
         // An active pointer drag owns all mouse events until release. In
         // particular, dragging a table scrollbar across the bottom split
         // divider must keep scrolling and keep its cursor instead of letting
@@ -4083,9 +4105,13 @@ impl NativeApp {
             }
         }
 
-        if down && layout.filter.contains(m.x, m.y) {
-            self.set_focus(Focus::Filter);
-            self.filter_input.touch(ctx.ticks);
+        if layout.filter.contains(m.x, m.y) {
+            if down {
+                self.set_focus(Focus::Filter);
+            }
+            ctx.set_cursor(PointerShape::IBeam);
+            self.filter_input.handle_mouse(layout.filter, m, ctx.ticks);
+            return;
         }
 
         if down && layout.report_tabs.contains(m.x, m.y) {

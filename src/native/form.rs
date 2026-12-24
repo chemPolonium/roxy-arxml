@@ -751,6 +751,7 @@ impl FormModal {
                     if inside_row && down {
                         input.touch(ticks);
                     }
+                    input.handle_mouse(input_rect, m, ticks);
                 }
                 FieldKind::Bool { checkbox } => {
                     checkbox.handle_mouse(input_rect, m);
@@ -921,6 +922,36 @@ mod tests {
             FieldKind::Bool { checkbox } => checkbox.is_hovered(),
             _ => false,
         }
+    }
+
+    #[test]
+    fn text_fields_support_canvat_mouse_selection() {
+        let mut form = FormModal::new(
+            "selection",
+            vec![FormField::text("name", "Name", "hello world")],
+        );
+        let rect = Rect::new(0, 0, 60, 12);
+        let input = form.field_input_rect(rect, 0).expect("text input");
+        form.handle_mouse(
+            rect,
+            mouse(input.x + 1, input.y, MouseKind::Down(MouseButton::Left)),
+            0,
+        );
+        form.handle_mouse(
+            rect,
+            mouse(input.x + 6, input.y, MouseKind::Drag(MouseButton::Left)),
+            0,
+        );
+        form.handle_mouse(
+            rect,
+            mouse(input.x + 6, input.y, MouseKind::Up(MouseButton::Left)),
+            0,
+        );
+        let FieldKind::Text { input: state, .. } = &form.field("name").unwrap().kind else {
+            panic!("text field");
+        };
+        assert!(state.selection().is_some());
+        assert_eq!(state.selected_text(), Some("ello "));
     }
 
     #[test]

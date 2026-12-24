@@ -6,7 +6,7 @@
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
 依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
-`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "14739fb376f6a4e123dffb0ae70c8a5ecf79be95", default-features = false, features = ["window"] }`（v0.10.13 发布线最新提交）。
+`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "a5b9d1db1a90cab694c4133b7de289b94b2be6ca", default-features = false, features = ["window"] }`（v0.12.0）。
 Direct2D / DirectWrite 原生窗口、集成无边框窗口 chrome 与原生贴靠/最大化动画、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
 交替行底色与表头/表体列分隔线、统一 3 行/列滚轮步进、精准触控板滚轮与横向滚轮、
 `ListState` 鼠标滚轮/点击控制、表格 resize 指针辅助、矢量滚动条与 `BarStyle` 进度条、
@@ -98,7 +98,9 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
   优先于表头等控件，握柄之外内容优先于分隔条，报告标签页位于同一行时不再被边界命中带
   干扰。表头列宽指针改用 `TableState::pointer_shape_at_mouse` 的亚格精度判定。
   `DropdownButton` 下拉按钮仍不使用（roxy 顶部菜单栏与右键菜单继续使用 `MenuBarState`
-  + `MenuState`）。
+  + `MenuState`）。v0.12.0 的 `TextInputState` 鼠标选择（点击定位光标、拖动选区、
+  双击选词/三击全选、块光标保留底层字形）已接入筛选框、命令面板输入框与模态表单
+  文本框，宿主转发拖动期间事件并显示 IBeam 光标。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`
