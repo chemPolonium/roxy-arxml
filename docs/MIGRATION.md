@@ -6,7 +6,7 @@
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
 依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
-`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "7e87d6ec4285b90d32063691b1adeaa3f0dedf6c", default-features = false, features = ["window"] }`（v0.12.0）。
+`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "9e99f6402ba61839b7da16b61d74b9ca5e1ac92c", default-features = false, features = ["window"] }`（v0.12.0）。
 Direct2D / DirectWrite 原生窗口、集成无边框窗口 chrome 与原生贴靠/最大化动画、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
 交替行底色与表头/表体列分隔线、统一 3 行/列滚轮步进、精准触控板滚轮与横向滚轮、
 `ListState` 鼠标滚轮/点击控制、表格 resize 指针辅助、矢量滚动条与 `BarStyle` 进度条、
@@ -49,7 +49,7 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
   `Theme.field` / `Theme.dialog` 原生样式，自绘面板/文本仅引用 `ThemePalette` token。
   主题写入 canvat 共享状态文件（`theme=dark/light`），启动前通过
   `PersistedState::load` 恢复并在切换时通过 `Context::set_state_value` 持久化，
-  默认深色。
+  默认浅色（canvat Claude 配色 `Theme::light()`）。
 - 表头排序三态：0.6.0 的 `TableState` 原生按“不排序 → 升序 → 降序 → 不排序”循环，
   第三次点击发出 `TableEvent::SortCleared { col }`；roxy 在收到 `SortChanged` /
   `SortCleared` 后重建显示顺序并恢复原始数据顺序，表头箭头由 canvat 绘制。

@@ -10,8 +10,11 @@ use canvat::{
 };
 use std::cell::Cell;
 
+/// Default UI theme before any persisted preference is restored.
+pub const DEFAULT_THEME: UiTheme = UiTheme::Light;
+
 thread_local! {
-    static ACTIVE: Cell<u8> = const { Cell::new(0) };
+    static ACTIVE: Cell<u8> = const { Cell::new(DEFAULT_THEME.code()) };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,8 +60,8 @@ impl UiTheme {
 
     const fn from_code(code: u8) -> Self {
         match code {
-            1 => Self::Light,
-            _ => Self::Dark,
+            0 => Self::Dark,
+            _ => Self::Light,
         }
     }
 }
@@ -166,6 +169,7 @@ mod tests {
 
     #[test]
     fn shell_theme_delegates_to_canvat_palette() {
+        assert_eq!(active_theme(), UiTheme::Light);
         set_theme(UiTheme::Dark);
         let dark = palette().background;
         assert_eq!(table_style(), theme().table);

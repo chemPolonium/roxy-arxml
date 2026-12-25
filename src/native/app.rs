@@ -5761,10 +5761,12 @@ mod tests {
     fn light_theme_switches_palette_and_draws_all_pages() {
         let mut app = NativeApp::new();
         app.session.load_sample();
-        let dark_bg = palette().background;
-        theme::set_theme(UiTheme::Light);
         assert_eq!(theme::active_theme(), UiTheme::Light);
-        assert_ne!(palette().background, dark_bg);
+        let light_bg = palette().background;
+        theme::set_theme(UiTheme::Dark);
+        assert_ne!(palette().background, light_bg);
+        theme::set_theme(UiTheme::Light);
+        assert_eq!(palette().background, light_bg);
         for page in ALL_PAGES {
             app.page = page;
             app.filter_input.set_text("");
@@ -5780,7 +5782,8 @@ mod tests {
         let menu = app.build_menu(3);
         assert_eq!(menu.items().len(), 4);
         assert_eq!(theme::toggle_theme(), UiTheme::Dark);
-        assert_eq!(palette().background, dark_bg);
+        assert_eq!(theme::toggle_theme(), UiTheme::Light);
+        assert_eq!(palette().background, light_bg);
     }
 
     #[test]
