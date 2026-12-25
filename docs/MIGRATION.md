@@ -6,7 +6,7 @@
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
 依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
-`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "a5b9d1db1a90cab694c4133b7de289b94b2be6ca", default-features = false, features = ["window"] }`（v0.12.0）。
+`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "7e87d6ec4285b90d32063691b1adeaa3f0dedf6c", default-features = false, features = ["window"] }`（v0.12.0）。
 Direct2D / DirectWrite 原生窗口、集成无边框窗口 chrome 与原生贴靠/最大化动画、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
 交替行底色与表头/表体列分隔线、统一 3 行/列滚轮步进、精准触控板滚轮与横向滚轮、
 `ListState` 鼠标滚轮/点击控制、表格 resize 指针辅助、矢量滚动条与 `BarStyle` 进度条、
