@@ -5,8 +5,8 @@
 //! exposes the style helpers used by the shell and custom-drawn panels.
 
 use canvat::{
-    Color, ControlStyle, DialogStyle, PopupStyle, SplitStyle, Style, TableStyle, Theme,
-    ThemePalette, TooltipStyle,
+    Color, ControlStyle, DialogStyle, PopupStyle, ScrollbarStyle, SplitStyle, Style, TableStyle,
+    Theme, ThemePalette, TooltipStyle,
 };
 use std::cell::Cell;
 
@@ -69,7 +69,7 @@ impl UiTheme {
 pub type Palette = ThemePalette;
 
 const DARK_THEME: Theme = Theme::dark();
-const LIGHT_THEME: Theme = Theme::light();
+const LIGHT_THEME: Theme = Theme::roxy();
 
 pub fn theme() -> &'static Theme {
     match active_theme() {
@@ -139,6 +139,10 @@ pub fn dialog_style() -> DialogStyle {
     theme().dialog
 }
 
+pub fn scrollbar_style() -> ScrollbarStyle {
+    theme().scrollbar_style()
+}
+
 pub fn menu_bar_style() -> ControlStyle {
     let p = palette();
     ControlStyle {
@@ -179,7 +183,7 @@ mod tests {
         let next = toggle_theme();
         assert_eq!(next, UiTheme::Light);
         assert_ne!(palette().background, dark);
-        assert_eq!(table_style(), Theme::light().table);
+        assert_eq!(table_style(), Theme::roxy().table);
         assert!(restore_theme(" LIGHT "));
         assert_eq!(active_theme(), UiTheme::Light);
         assert!(restore_theme("dark"));

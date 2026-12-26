@@ -31,8 +31,8 @@ use crate::native::pages::{ALL_PAGES, Page};
 use crate::native::session::Session;
 use crate::native::tables::{self, RowTarget, TableData, TableRow, Tone};
 use crate::native::theme::{
-    self, UiTheme, dialog_style, menu_bar_style, palette, popup_style, split_style, table_style,
-    tooltip_style,
+    self, UiTheme, dialog_style, menu_bar_style, palette, popup_style, scrollbar_style,
+    split_style, table_style, tooltip_style,
 };
 use crate::supplier_diff::{SupplierDiff, SupplierDiffStatus};
 
@@ -488,6 +488,7 @@ impl NativeApp {
     fn apply_focus(&mut self) {
         self.report_tabs
             .set_focused(self.focus == Focus::ReportTabs);
+        self.filter_input.set_focused(self.focus == Focus::Filter);
     }
 
     fn set_focus(&mut self, focus: Focus) {
@@ -1348,6 +1349,7 @@ impl NativeApp {
         self.palette = palette;
         self.palette_commands = commands;
         self.palette.input_mut().set_text("");
+        self.palette.input_mut().set_focused(true);
         self.palette.set_query("");
     }
 
@@ -1942,6 +1944,7 @@ impl NativeApp {
             self.context_menu.close();
         } else if self.palette_layer == Some(id) {
             self.palette_layer = None;
+            self.palette.input_mut().set_focused(false);
         } else if self.confirm_layer == Some(id) {
             self.confirm_layer = None;
             self.confirm_dialog = None;
@@ -4876,20 +4879,12 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     );
     let field = theme::theme().field;
     view.print(1, 1, "筛选", field.label);
-    let cursor_style = if app.focus == Focus::Filter {
-        field.cursor
-    } else {
-        Style::new()
-            .fg(palette().background)
-            .bg(palette().muted)
-            .bold()
-    };
     let filter_opts = TextInputOptions::default()
         .styles(
             field.text.bold(),
             field.selection,
             field.placeholder,
-            cursor_style,
+            field.cursor,
         )
         .placeholder("按名称 / 类型 / 属性过滤…")
         .cursor_shape(CursorShape::Block)
@@ -5338,7 +5333,7 @@ fn draw_inspector(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
     app.inspector_links = links;
     if app.inspector_scroll.can_scroll_y() {
         app.inspector_scroll
-            .draw_v_scrollbar(view, lane, st(palette().dim), st(palette().accent));
+            .draw_v_scrollbar(view, lane, &scrollbar_style());
     }
     view.outline(rect, Line::thin(palette().border_soft));
 }

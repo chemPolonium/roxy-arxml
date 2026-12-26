@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 can-dbc = "10.0"
-canvat = { git = "https://github.com/chemPolonium/canvat", rev = "9e99f6402ba61839b7da16b61d74b9ca5e1ac92c", default-features = false, features = ["window"] }
+canvat = { git = "https://github.com/chemPolonium/canvat", rev = "dc96b290d8daaab487ca18ba969826f354e65a3e", default-features = false, features = ["window"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 encoding_rs = "0.8"
 roxmltree = "0.21"

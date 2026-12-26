@@ -9,7 +9,7 @@ use crate::native::theme;
 use canvat::{
     ButtonState, CheckboxState, ControlStyle, CursorShape, Key, KeyEvent, MouseButton, MouseEvent,
     MouseKind, MultiSelectState, PopupPlacement, PopupStyle, Rect, ScrollState, SelectPopupLayout,
-    SelectState, Style, TextInputOptions, TextInputState, View,
+    SelectState, TextInputOptions, TextInputState, View,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -349,7 +349,8 @@ impl FormModal {
         for (index, field) in self.fields.iter_mut().enumerate() {
             let active = index == focus;
             match &mut field.kind {
-                FieldKind::Text { .. } | FieldKind::Note(_) => {}
+                FieldKind::Text { input, .. } => input.set_focused(active),
+                FieldKind::Note(_) => {}
                 FieldKind::Bool { checkbox } => checkbox.set_focused(active),
                 FieldKind::Select { state, .. } => state.set_focused(active),
                 FieldKind::Multi { state, .. } => state.set_focused(active),
@@ -441,7 +442,6 @@ impl FormModal {
         let line = Self::layout(rect);
         let t = theme::theme();
         let field = t.field;
-        let p = &t.palette;
         view.fill_char(rect, ' ', t.dialog.background);
         view.outline(rect, t.dialog.border);
         view.print_clipped(
@@ -509,11 +509,7 @@ impl FormModal {
                             field.text.bold(),
                             field.selection,
                             field.placeholder,
-                            if focused {
-                                field.cursor
-                            } else {
-                                Style::new().fg(p.background).bg(p.muted).bold()
-                            },
+                            field.cursor,
                         )
                         .placeholder(placeholder.as_str())
                         .cursor_shape(CursorShape::Block)
@@ -547,8 +543,7 @@ impl FormModal {
         self.scroll.draw_scrollbar(
             view,
             Rect::new(rect.right().saturating_sub(1), line.body.y, 1, line.body.h),
-            Style::new().fg(p.dim),
-            Style::new().fg(p.accent).bold(),
+            &theme::scrollbar_style(),
         );
         self.save_button
             .render(view, line.save, "保存 Save", button_style);
