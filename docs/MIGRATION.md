@@ -12,7 +12,7 @@ Direct2D / DirectWrite 原生窗口、集成无边框窗口 chrome 与原生贴�
 `ListState` 鼠标滚轮/点击控制、表格 resize 指针辅助、矢量滚动条与 `BarStyle` 进度条、
 覆盖层、图层局部不透明 backdrop、可配置窗口背景色、菜单（按下-拖动-释放选择、连续整行高亮、
 分组/分隔线）、下拉/多选控件、可拖拽分栏、tooltip、确认对话框、`Theme` / `ThemePalette`
-深色与浅色预设、Markdown 富文本渲染、窗口位置/尺寸/最大化状态持久化、文件对话框、
+Dark / Orange / Roxy 预设、Markdown 富文本渲染、窗口位置/尺寸/最大化状态持久化、文件对话框、
 窗口生命周期和后台重绘唤醒都来自该版本。
 `roxy-arxml` 不使用与本应用无关的新能力：BigText 大字号层、像素定位文字层、
 离屏 PNG 导出、代码编辑器、文件夹选择对话框与 `TreeState` 树形控件均未接入；
@@ -40,16 +40,16 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 - 0.4.0 的 `TableState` 横向滚动按连续字符格偏移工作：最大偏移严格等于
   `可滚列总宽 - 可滚视口宽`，滚动条拖动、Shift+滚轮、键盘滚动与左右边缘列裁剪口径一致，
   不会再整列跳屏或滚到只剩最后一列。
-- 深色/浅色主题切换：顶部 `视图` 菜单可选择深色或浅色主题，命令面板提供
-  “深色主题 / 浅色主题”，`Ctrl+T` 直接切换；0.10.0 的 `canvat::Theme` /
-  `ThemePalette` 已接入，`native/theme.rs` 只负责选择 `Theme::dark()` / `Theme::light()`
-  并暴露框架样式，应用侧删除手写 hex 调色板与按钮/表格/弹窗/菜单/tooltip 样式构造；
+- 主题切换：顶部 `视图` 菜单可选择 `Roxy主题` / `Orange主题` / `Dark主题`，命令面板
+  提供对应主题命令，`Ctrl+T` 在 Roxy → Orange → Dark 间循环切换；`canvat::Theme` /
+  `ThemePalette` 已接入，`native/theme.rs` 只负责选择 `Theme::roxy()` / `Theme::orange()` /
+  `Theme::dark()` 并暴露框架样式，应用侧删除手写 hex 调色板与按钮/表格/弹窗/菜单/tooltip 样式构造；
   所有页面、表格、属性栏、报告栏、模态表单、确认框、弹出菜单和 tooltip 共用同一套
   调色板 token。表单标签/输入/帮助/错误、命令面板输入、筛选框和确认框分别复用
   `Theme.field` / `Theme.dialog` 原生样式，自绘面板/文本仅引用 `ThemePalette` token。
-  主题写入 canvat 共享状态文件（`theme=dark/light`），启动前通过
+  主题写入 canvat 共享状态文件（`theme=roxy/orange/dark`，旧 `light` 兼容读取为 Roxy），启动前通过
   `PersistedState::load` 恢复并在切换时通过 `Context::set_state_value` 持久化，
-  默认浅色（canvat `Theme::roxy()` 冷蓝浅色预设；`Theme::light()` 已更名为 `Theme::orange()`）。
+  默认 `Roxy主题`（`Theme::roxy()`）。
 - 表头排序三态：0.6.0 的 `TableState` 原生按“不排序 → 升序 → 降序 → 不排序”循环，
   第三次点击发出 `TableEvent::SortCleared { col }`；roxy 在收到 `SortChanged` /
   `SortCleared` 后重建显示顺序并恢复原始数据顺序，表头箭头由 canvat 绘制。
@@ -89,7 +89,7 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
   宿主转发 Move/Drag/Up 以支持按下-拖动-释放选择、拖出菜单清除高亮和菜单外释放取消，
   同时保留点击菜单标题松开后菜单保持打开的行为。
 - 最新已接入共享状态持久化：`canvat::PersistedState` 与 `Context::set_state_value`
-  让主题选择（`theme=dark/light`）和窗口几何共用同一个 `window.state` 文件，启动前
+  让主题选择（`theme=roxy/orange/dark`）和窗口几何共用同一个 `window.state` 文件，启动前
   恢复主题避免首帧闪烁；无边框窗口最大化时的客户区裁剪修复随版本自动生效。
   `SplitState::overlay_divider` 零格矢量分隔线与 `resize_grip(true)` 已接入三栏分栏：
   分隔线不占用字符行列，改为边界上的 1px 矢量线且只负责显示；交互改为各分栏右上角

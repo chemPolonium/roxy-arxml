@@ -721,12 +721,16 @@ impl NativeApp {
                 let theme = theme::active_theme();
                 vec![
                     MenuItem::action(format!(
-                        "{}深色主题 Dark",
-                        if theme == UiTheme::Dark { "● " } else { "" }
+                        "{}Roxy主题",
+                        if theme == UiTheme::Roxy { "● " } else { "" }
                     )),
                     MenuItem::action(format!(
-                        "{}浅色主题 Light",
-                        if theme == UiTheme::Light { "● " } else { "" }
+                        "{}Orange主题",
+                        if theme == UiTheme::Orange { "● " } else { "" }
+                    )),
+                    MenuItem::action(format!(
+                        "{}Dark主题",
+                        if theme == UiTheme::Dark { "● " } else { "" }
                     )),
                     MenuItem::separator(),
                     MenuItem::action("切换主题 Toggle theme").hint("Ctrl+T"),
@@ -3008,9 +3012,10 @@ impl NativeApp {
             (2, 11) => self.open_form(ctx, FormPurpose::ExportEcus),
             (2, 12) => self.action_export_traceability(ctx),
             (2, 13) => self.action_page(Page::Export, ctx),
-            (3, 0) => self.apply_theme(UiTheme::Dark, ctx),
-            (3, 1) => self.apply_theme(UiTheme::Light, ctx),
-            (3, 3) => self.toggle_theme(ctx),
+            (3, 0) => self.apply_theme(UiTheme::Roxy, ctx),
+            (3, 1) => self.apply_theme(UiTheme::Orange, ctx),
+            (3, 2) => self.apply_theme(UiTheme::Dark, ctx),
+            (3, 4) => self.toggle_theme(ctx),
             (4, 0) => self.action_page(Page::Help, ctx),
             (4, 1) => {
                 self.last_action =
@@ -4482,8 +4487,9 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         Command::Undo,
         Command::Redo,
         Command::Help,
+        Command::Theme(UiTheme::Roxy),
+        Command::Theme(UiTheme::Orange),
         Command::Theme(UiTheme::Dark),
-        Command::Theme(UiTheme::Light),
         Command::Quit,
     ];
     let mut items = vec![
@@ -4515,8 +4521,9 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         CommandItem::new("撤销 / Undo").group("编辑"),
         CommandItem::new("重做 / Redo").group("编辑"),
         CommandItem::new("快捷键与帮助 / Help").group("帮助"),
-        CommandItem::new("深色主题 / Dark theme").group("视图"),
-        CommandItem::new("浅色主题 / Light theme").group("视图"),
+        CommandItem::new("Roxy主题 / Roxy theme").group("视图"),
+        CommandItem::new("Orange主题 / Orange theme").group("视图"),
+        CommandItem::new("Dark主题 / Dark theme").group("视图"),
         CommandItem::new("退出 / Quit").group("应用"),
     ];
     for page in ALL_PAGES {
@@ -5753,15 +5760,17 @@ mod tests {
     }
 
     #[test]
-    fn light_theme_switches_palette_and_draws_all_pages() {
+    fn themes_switch_palette_and_draw_all_pages() {
         let mut app = NativeApp::new();
         app.session.load_sample();
-        assert_eq!(theme::active_theme(), UiTheme::Light);
-        let light_bg = palette().background;
+        assert_eq!(theme::active_theme(), UiTheme::Roxy);
+        let roxy_bg = palette().background;
+        theme::set_theme(UiTheme::Orange);
+        assert_ne!(palette().background, roxy_bg);
         theme::set_theme(UiTheme::Dark);
-        assert_ne!(palette().background, light_bg);
-        theme::set_theme(UiTheme::Light);
-        assert_eq!(palette().background, light_bg);
+        assert_ne!(palette().background, roxy_bg);
+        theme::set_theme(UiTheme::Roxy);
+        assert_eq!(palette().background, roxy_bg);
         for page in ALL_PAGES {
             app.page = page;
             app.filter_input.set_text("");
@@ -5775,10 +5784,11 @@ mod tests {
             }
         }
         let menu = app.build_menu(3);
-        assert_eq!(menu.items().len(), 4);
+        assert_eq!(menu.items().len(), 5);
+        assert_eq!(theme::toggle_theme(), UiTheme::Orange);
         assert_eq!(theme::toggle_theme(), UiTheme::Dark);
-        assert_eq!(theme::toggle_theme(), UiTheme::Light);
-        assert_eq!(palette().background, light_bg);
+        assert_eq!(theme::toggle_theme(), UiTheme::Roxy);
+        assert_eq!(palette().background, roxy_bg);
     }
 
     #[test]
@@ -6130,7 +6140,7 @@ mod tests {
     fn filter_and_palette_commands_are_consistent() {
         let app = NativeApp::new();
         assert_eq!(app.palette_commands.len(), app.palette.items().len());
-        assert_eq!(app.palette_commands.len(), 31 + ALL_PAGES.len());
+        assert_eq!(app.palette_commands.len(), 32 + ALL_PAGES.len());
     }
 
     #[test]
