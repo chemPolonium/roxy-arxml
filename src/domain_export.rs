@@ -1,0 +1,1591 @@
+//! ARXML writer for the independent data dictionary and basic SWC model.
+//!
+//! This writer is additive to the existing matrix/interface exporters: it writes
+//! dictionary types/interfaces/configurations and the SWC types/ports designed
+//! in `Project::domains`.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use crate::arxml::package_tree::PackageTree;
+use crate::export::{base_type_shape, check_references, escape, identifier_ok, number};
+use crate::model::dictionary::{
+    DataTypeCategory, DataTypeRole, DictionaryCompuMethodCategory, DictionaryDataType,
+    DictionaryInterface, DictionaryInterfaceKind, DictionaryState, DictionaryTypeRef,
+};
+use crate::model::software::{SoftwareState, SwcComponent, SwcKind, SwcPort, SwcPortDirection};
+use crate::model::{Key, Kind, Project, ReportKind, ReportLine};
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct DomainExportReport {
+    pub stamp: String,
+    pub path: Option<String>,
+    pub types: usize,
+    pub interfaces: usize,
+    pub components: usize,
+    pub ports: usize,
+    pub lines: Vec<ReportLine>,
+}
+
+impl DomainExportReport {
+    pub fn headline(&self) -> String {
+        if let Some(line) = self
+            .lines
+            .iter()
+            .find(|line| line.kind == ReportKind::Blocked)
+        {
+            return format!(
+                "Export stopped: {} {}. Nothing was written.",
+                line.code, line.reason
+            );
+        }
+        format!(
+            "Wrote {} dictionary types, {} dictionary interfaces, {} components, {} ports",
+            self.types, self.interfaces, self.components, self.ports
+        )
+    }
+
+    pub fn blocked(&self) -> bool {
+        self.lines
+            .iter()
+            .any(|line| line.kind == ReportKind::Blocked)
+    }
+}
+
+pub fn default_name(project: &str) -> String {
+    format!("{project}_Domains.arxml")
+}
+
+fn normalize_package(package: &str, fallback: &str) -> String {
+    let trimmed = package.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        format!("/{trimmed}")
+    }
+}
+
+fn type_path(data_type: &DictionaryDataType) -> String {
+    format!(
+        "{}/{}",
+        normalize_package(&data_type.package, "DataDictionary/Types"),
+        data_type.name
+    )
+}
+
+fn interface_path(interface: &DictionaryInterface) -> String {
+    format!(
+        "{}/{}",
+        normalize_package(&interface.package, "DataDictionary/Interfaces"),
+        interface.name
+    )
+}
+
+fn component_path(component: &SwcComponent) -> String {
+    format!(
+        "{}/{}",
+        normalize_package(&component.package, "SoftwareComponents"),
+        component.name
+    )
+}
+
+fn type_desc(data_type: &DictionaryDataType) -> &'static str {
+    match data_type.role {
+        DataTypeRole::Application => match data_type.category {
+            DataTypeCategory::Primitive
+            | DataTypeCategory::Enumeration
+            | DataTypeCategory::FixedPoint => "APPLICATION-PRIMITIVE-DATA-TYPE",
+            DataTypeCategory::FixedArray => "APPLICATION-ARRAY-DATA-TYPE",
+            DataTypeCategory::Record => "APPLICATION-RECORD-DATA-TYPE",
+        },
+        DataTypeRole::Implementation => "IMPLEMENTATION-DATA-TYPE",
+    }
+}
+
+fn ref_dest(dictionary: &DictionaryState, reference: &DictionaryTypeRef) -> &'static str {
+    match reference {
+        DictionaryTypeRef::Base(_) => "SW-BASE-TYPE",
+        DictionaryTypeRef::Type(id) => dictionary
+            .data_type(*id)
+            .map(type_desc)
+            .unwrap_or("IMPLEMENTATION-DATA-TYPE"),
+    }
+}
+
+fn ref_path(dictionary: &DictionaryState, reference: &DictionaryTypeRef) -> String {
+    dictionary.type_ref_path(reference)
+}
+
+fn impl_ref_path(dictionary: &DictionaryState, reference: &DictionaryTypeRef) -> String {
+    match reference {
+        DictionaryTypeRef::Type(id) => dictionary
+            .data_type(*id)
+            .map(type_path)
+            .unwrap_or_else(|| "#missing".into()),
+        DictionaryTypeRef::Base(name) => {
+            format!("/AUTOSAR_Platform/ImplementationDataTypes/{name}")
+        }
+    }
+}
+
+fn description_xml(text: Option<&str>, indent: &str) -> String {
+    text.map(|text| {
+        format!(
+            "{indent}<DESC>\n{indent}  <L-2 L=\"FOR-ALL\">{}</L-2>\n{indent}</DESC>\n",
+            escape(text)
+        )
+    })
+    .unwrap_or_default()
+}
+
+fn compu_method_body(
+    name: &str,
+    category: DictionaryCompuMethodCategory,
+    factor: f64,
+    offset: f64,
+    values: &[(i64, String)],
+    unit_ref: Option<&str>,
+) -> String {
+    let mut scales = String::new();
+    if matches!(
+        category,
+        DictionaryCompuMethodCategory::TextTable
+            | DictionaryCompuMethodCategory::ScaleLinearAndTextTable
+    ) {
+        let mut labels = BTreeSet::new();
+        for (value, text) in values {
+            let label = crate::export::enum_label(text, *value, &mut labels);
+            let _ = write!(
+                scales,
+                "            <COMPU-SCALE>\n              <SHORT-LABEL>{label}</SHORT-LABEL>\n              <SYMBOL>{label}</SYMBOL>\n              <LOWER-LIMIT>{value}</LOWER-LIMIT>\n              <UPPER-LIMIT>{value}</UPPER-LIMIT>\n              <COMPU-CONST>\n                <VT>{}</VT>\n              </COMPU-CONST>\n            </COMPU-SCALE>\n",
+                escape(text)
+            );
+        }
+    }
+    if !matches!(category, DictionaryCompuMethodCategory::TextTable) {
+        let _ = write!(
+            scales,
+            "            <COMPU-SCALE>\n              <LOWER-LIMIT>-INF</LOWER-LIMIT>\n              <UPPER-LIMIT>INF</UPPER-LIMIT>\n              <COMPU-RATIONAL-COEFFS>\n                <COMPU-NUMERATOR>\n                  <V>{}</V>\n                  <V>{}</V>\n                </COMPU-NUMERATOR>\n                <COMPU-DENOMINATOR>\n                  <V>1</V>\n                </COMPU-DENOMINATOR>\n              </COMPU-RATIONAL-COEFFS>\n            </COMPU-SCALE>\n",
+            number(offset),
+            number(factor)
+        );
+    }
+    let unit = unit_ref
+        .map(|path| {
+            format!(
+                "        <UNIT-REF DEST=\"UNIT\">{}</UNIT-REF>\n",
+                escape(path)
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "      <COMPU-METHOD>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>{}</CATEGORY>\n{}        <COMPU-INTERNAL-TO-PHYS>\n          <COMPU-SCALES>\n{}          </COMPU-SCALES>\n        </COMPU-INTERNAL-TO-PHYS>\n      </COMPU-METHOD>",
+        escape(name),
+        category.label(),
+        unit,
+        scales
+    )
+}
+
+fn data_constraint_body(
+    name: &str,
+    min: Option<f64>,
+    max: Option<f64>,
+    unit_ref: Option<&str>,
+) -> String {
+    let lower = min.map_or_else(
+        || "<LOWER-LIMIT>-INF</LOWER-LIMIT>".to_string(),
+        |value| {
+            format!(
+                "<LOWER-LIMIT INTERVAL-TYPE=\"CLOSED\">{}</LOWER-LIMIT>",
+                number(value)
+            )
+        },
+    );
+    let upper = max.map_or_else(
+        || "<UPPER-LIMIT>INF</UPPER-LIMIT>".to_string(),
+        |value| {
+            format!(
+                "<UPPER-LIMIT INTERVAL-TYPE=\"CLOSED\">{}</UPPER-LIMIT>",
+                number(value)
+            )
+        },
+    );
+    let unit = unit_ref
+        .map(|path| {
+            format!(
+                "\n              <UNIT-REF DEST=\"UNIT\">{}</UNIT-REF>",
+                escape(path)
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "      <DATA-CONSTR>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <DATA-CONSTR-RULES>\n          <DATA-CONSTR-RULE>\n            <PHYS-CONSTRS>\n              {lower}\n              {upper}{unit}\n            </PHYS-CONSTRS>\n          </DATA-CONSTR-RULE>\n        </DATA-CONSTR-RULES>\n      </DATA-CONSTR>",
+        escape(name)
+    )
+}
+
+fn unit_ref_path(
+    dictionary: &DictionaryState,
+    unit: Option<crate::model::DictionaryUnitId>,
+) -> Option<String> {
+    unit.and_then(|id| dictionary.unit(id))
+        .map(|unit| format!("/DataDictionary/Units/{}", unit.name))
+}
+
+struct Writer<'a> {
+    dictionary: &'a DictionaryState,
+    software: &'a SoftwareState,
+    tree: PackageTree,
+    compu_names: BTreeSet<String>,
+    constraint_names: BTreeSet<String>,
+    base_types: BTreeSet<String>,
+    lines: Vec<ReportLine>,
+}
+
+impl<'a> Writer<'a> {
+    fn new(project: &'a Project) -> Self {
+        let mut base_types = BTreeSet::new();
+        for data_type in &project.domains.dictionary.data_types {
+            if !data_type.base_type.is_empty() {
+                base_types.insert(data_type.base_type.clone());
+            }
+            if let Some(DictionaryTypeRef::Base(name)) = &data_type.element_type {
+                base_types.insert(name.clone());
+            }
+            for field in &data_type.fields {
+                if let DictionaryTypeRef::Base(name) = &field.ty {
+                    base_types.insert(name.clone());
+                }
+            }
+        }
+        for interface in &project.domains.dictionary.interfaces {
+            for element in &interface.elements {
+                if let Some(DictionaryTypeRef::Base(name)) = &element.ty {
+                    base_types.insert(name.clone());
+                }
+            }
+            for operation in &interface.operations {
+                if let Some(DictionaryTypeRef::Base(name)) = &operation.return_type {
+                    base_types.insert(name.clone());
+                }
+                for argument in &operation.arguments {
+                    if let Some(DictionaryTypeRef::Base(name)) = &argument.ty {
+                        base_types.insert(name.clone());
+                    }
+                }
+            }
+        }
+        for constant in &project.domains.dictionary.constants {
+            if let Some(DictionaryTypeRef::Base(name)) = &constant.ty {
+                base_types.insert(name.clone());
+            }
+        }
+        for parameter in &project.domains.dictionary.parameters {
+            if let Some(DictionaryTypeRef::Base(name)) = &parameter.ty {
+                base_types.insert(name.clone());
+            }
+        }
+        Self {
+            dictionary: &project.domains.dictionary,
+            software: &project.domains.software,
+            tree: PackageTree::default(),
+            compu_names: BTreeSet::new(),
+            constraint_names: BTreeSet::new(),
+            base_types,
+            lines: vec![],
+        }
+    }
+
+    fn ensure_unique(names: &mut BTreeSet<String>, base: &str) -> String {
+        let mut candidate = base.to_string();
+        let mut suffix = 2;
+        while names.contains(&candidate.to_ascii_lowercase()) {
+            candidate = format!("{base}{suffix}");
+            suffix += 1;
+        }
+        names.insert(candidate.to_ascii_lowercase());
+        candidate
+    }
+
+    fn emit_platform(&mut self) {
+        if self.base_types.is_empty() {
+            return;
+        }
+        let mut base_body = String::new();
+        let mut impl_body = String::new();
+        for name in &self.base_types {
+            let (size, encoding) = base_type_shape(name);
+            let _ = write!(
+                base_body,
+                "      <SW-BASE-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>FIXED_LENGTH</CATEGORY>\n        <BASE-TYPE-SIZE>{}</BASE-TYPE-SIZE>\n        <BASE-TYPE-ENCODING>{}</BASE-TYPE-ENCODING>\n        <NATIVE-DECLARATION>{}</NATIVE-DECLARATION>\n      </SW-BASE-TYPE>\n",
+                escape(name),
+                size,
+                encoding,
+                escape(name)
+            );
+            let _ = write!(
+                impl_body,
+                "      <IMPLEMENTATION-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n        <CATEGORY>VALUE</CATEGORY>\n        <SW-DATA-DEF-PROPS>\n          <SW-DATA-DEF-PROPS-VARIANTS>\n            <SW-DATA-DEF-PROPS-CONDITIONAL>\n              <BASE-TYPE-REF DEST=\"SW-BASE-TYPE\">/AUTOSAR_Platform/BaseTypes/{}</BASE-TYPE-REF>\n            </SW-DATA-DEF-PROPS-CONDITIONAL>\n          </SW-DATA-DEF-PROPS-VARIANTS>\n        </SW-DATA-DEF-PROPS>\n      </IMPLEMENTATION-DATA-TYPE>\n",
+                escape(name),
+                escape(name)
+            );
+        }
+        self.tree.push("/AUTOSAR_Platform/BaseTypes", base_body);
+        self.tree
+            .push("/AUTOSAR_Platform/ImplementationDataTypes", impl_body);
+    }
+
+    fn emit_units(&mut self) {
+        if self.dictionary.units.is_empty() {
+            return;
+        }
+        let mut body = String::new();
+        for unit in &self.dictionary.units {
+            let _ = write!(
+                body,
+                "      <UNIT>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <DISPLAY-NAME>{}</DISPLAY-NAME>\n        <FACTOR-SI-TO-UNIT>{}</FACTOR-SI-TO-UNIT>\n        <OFFSET-SI-TO-UNIT>{}</OFFSET-SI-TO-UNIT>\n      </UNIT>\n",
+                escape(&unit.name),
+                description_xml(unit.description.as_deref(), "        "),
+                escape(&unit.display_name),
+                number(unit.factor_si_to_unit),
+                number(unit.offset_si_to_unit)
+            );
+        }
+        self.tree.push("/DataDictionary/Units", body);
+    }
+
+    fn emit_compu_methods(&mut self) {
+        let mut body = String::new();
+        for method in &self.dictionary.compu_methods {
+            let unit = unit_ref_path(self.dictionary, method.unit);
+            let xml = compu_method_body(
+                &method.name,
+                method.category,
+                method.factor,
+                method.offset,
+                &method.values,
+                unit.as_deref(),
+            );
+            self.compu_names.insert(method.name.to_ascii_lowercase());
+            let _ = writeln!(body, "{xml}");
+        }
+        if !body.is_empty() {
+            self.tree.push("/DataDictionary/CompuMethods", body);
+        }
+    }
+
+    fn emit_constraints(&mut self) {
+        let mut body = String::new();
+        for constraint in &self.dictionary.constraints {
+            let unit = unit_ref_path(self.dictionary, constraint.unit);
+            let xml = data_constraint_body(
+                &constraint.name,
+                constraint.min,
+                constraint.max,
+                unit.as_deref(),
+            );
+            self.constraint_names
+                .insert(constraint.name.to_ascii_lowercase());
+            let _ = writeln!(body, "{xml}");
+        }
+        if !body.is_empty() {
+            self.tree.push("/DataDictionary/DataConstraints", body);
+        }
+    }
+
+    fn emit_types(&mut self) {
+        let types = self.dictionary.data_types.clone();
+        for data_type in &types {
+            let package = normalize_package(&data_type.package, "DataDictionary/Types");
+            let path = type_path(data_type);
+            let mut compu_ref: Option<String> = None;
+            let mut constraint_ref: Option<String> = None;
+            let unit_path = unit_ref_path(self.dictionary, data_type.unit);
+            if !data_type.enum_values.is_empty()
+                || data_type.factor.is_some()
+                || data_type.offset.is_some()
+            {
+                let values: Vec<(i64, String)> = data_type
+                    .enum_values
+                    .iter()
+                    .map(|entry| (entry.value, entry.name.clone()))
+                    .collect();
+                let factor = data_type.factor.unwrap_or(1.0);
+                let offset = data_type.offset.unwrap_or(0.0);
+                let category = if !values.is_empty() && (factor != 1.0 || offset != 0.0) {
+                    DictionaryCompuMethodCategory::ScaleLinearAndTextTable
+                } else if !values.is_empty() {
+                    DictionaryCompuMethodCategory::TextTable
+                } else {
+                    DictionaryCompuMethodCategory::Linear
+                };
+                let name =
+                    Self::ensure_unique(&mut self.compu_names, &format!("{}Compu", data_type.name));
+                let xml = compu_method_body(
+                    &name,
+                    category,
+                    factor,
+                    offset,
+                    &values,
+                    unit_path.as_deref(),
+                );
+                self.tree.push("/DataDictionary/CompuMethods", xml);
+                compu_ref = Some(format!("/DataDictionary/CompuMethods/{name}"));
+            }
+            if data_type.min.is_some() || data_type.max.is_some() {
+                let name = Self::ensure_unique(
+                    &mut self.constraint_names,
+                    &format!("{}Constr", data_type.name),
+                );
+                let xml =
+                    data_constraint_body(&name, data_type.min, data_type.max, unit_path.as_deref());
+                self.tree.push("/DataDictionary/DataConstraints", xml);
+                constraint_ref = Some(format!("/DataDictionary/DataConstraints/{name}"));
+            }
+            let desc = description_xml(data_type.description.as_deref(), "        ");
+            let body = match data_type.role {
+                DataTypeRole::Application => match data_type.category {
+                    DataTypeCategory::Primitive
+                    | DataTypeCategory::Enumeration
+                    | DataTypeCategory::FixedPoint => {
+                        let base = if data_type.base_type.is_empty() {
+                            "uint8"
+                        } else {
+                            &data_type.base_type
+                        };
+                        let compu = compu_ref
+                            .map(|path| {
+                                format!(
+                                    "\n              <COMPU-METHOD-REF DEST=\"COMPU-METHOD\">{}</COMPU-METHOD-REF>",
+                                    escape(&path)
+                                )
+                            })
+                            .unwrap_or_default();
+                        let constraint = constraint_ref
+                            .map(|path| {
+                                format!(
+                                    "\n              <DATA-CONSTR-REF DEST=\"DATA-CONSTR\">{}</DATA-CONSTR-REF>",
+                                    escape(&path)
+                                )
+                            })
+                            .unwrap_or_default();
+                        format!(
+                            "      <APPLICATION-PRIMITIVE-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <CATEGORY>VALUE</CATEGORY>\n        <SW-DATA-DEF-PROPS>\n          <SW-DATA-DEF-PROPS-VARIANTS>\n            <SW-DATA-DEF-PROPS-CONDITIONAL>\n              <BASE-TYPE-REF DEST=\"SW-BASE-TYPE\">/AUTOSAR_Platform/BaseTypes/{}</BASE-TYPE-REF>{compu}{constraint}\n            </SW-DATA-DEF-PROPS-CONDITIONAL>\n          </SW-DATA-DEF-PROPS-VARIANTS>\n        </SW-DATA-DEF-PROPS>\n      </APPLICATION-PRIMITIVE-DATA-TYPE>",
+                            escape(&data_type.name),
+                            desc,
+                            escape(base)
+                        )
+                    }
+                    DataTypeCategory::FixedArray => {
+                        let element = match &data_type.element_type {
+                            Some(reference) => format!(
+                                "        <ELEMENT>\n          <SHORT-NAME>Element</SHORT-NAME>\n          <TYPE-TREF DEST=\"{}\">{}</TYPE-TREF>\n          <ARRAY-SIZE-SEMANTICS>FIXED-SIZE</ARRAY-SIZE-SEMANTICS>\n          <MAX-NUMBER-OF-ELEMENTS>{}</MAX-NUMBER-OF-ELEMENTS>\n        </ELEMENT>",
+                                ref_dest(self.dictionary, reference),
+                                escape(&ref_path(self.dictionary, reference)),
+                                data_type.length.unwrap_or(1)
+                            ),
+                            None => String::new(),
+                        };
+                        format!(
+                            "      <APPLICATION-ARRAY-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <CATEGORY>ARRAY</CATEGORY>\n{element}\n      </APPLICATION-ARRAY-DATA-TYPE>",
+                            escape(&data_type.name),
+                            desc
+                        )
+                    }
+                    DataTypeCategory::Record => {
+                        let mut fields = String::new();
+                        for field in &data_type.fields {
+                            let _ = write!(
+                                fields,
+                                "          <APPLICATION-RECORD-ELEMENT>\n            <SHORT-NAME>{}</SHORT-NAME>\n            <TYPE-TREF DEST=\"{}\">{}</TYPE-TREF>\n          </APPLICATION-RECORD-ELEMENT>\n",
+                                escape(&field.name),
+                                ref_dest(self.dictionary, &field.ty),
+                                escape(&ref_path(self.dictionary, &field.ty))
+                            );
+                        }
+                        format!(
+                            "      <APPLICATION-RECORD-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <CATEGORY>STRUCTURE</CATEGORY>\n        <ELEMENTS>\n{}        </ELEMENTS>\n      </APPLICATION-RECORD-DATA-TYPE>",
+                            escape(&data_type.name),
+                            desc,
+                            fields
+                        )
+                    }
+                },
+                DataTypeRole::Implementation => match data_type.category {
+                    DataTypeCategory::FixedArray => {
+                        let element_ref = data_type
+                            .element_type
+                            .as_ref()
+                            .map(|reference| {
+                                format!(
+                                    "            <IMPLEMENTATION-DATA-TYPE-ELEMENT>\n              <SHORT-NAME>Element</SHORT-NAME>\n              <CATEGORY>TYPE_REFERENCE</CATEGORY>\n              <ARRAY-SIZE>{}</ARRAY-SIZE>\n              <ARRAY-SIZE-SEMANTICS>FIXED-SIZE</ARRAY-SIZE-SEMANTICS>\n              <SW-DATA-DEF-PROPS>\n                <SW-DATA-DEF-PROPS-VARIANTS>\n                  <SW-DATA-DEF-PROPS-CONDITIONAL>\n                    <IMPLEMENTATION-DATA-TYPE-REF DEST=\"IMPLEMENTATION-DATA-TYPE\">{}</IMPLEMENTATION-DATA-TYPE-REF>\n                  </SW-DATA-DEF-PROPS-CONDITIONAL>\n                </SW-DATA-DEF-PROPS-VARIANTS>\n              </SW-DATA-DEF-PROPS>\n            </IMPLEMENTATION-DATA-TYPE-ELEMENT>\n",
+                                    data_type.length.unwrap_or(1),
+                                    escape(&impl_ref_path(self.dictionary, reference))
+                                )
+                            })
+                            .unwrap_or_default();
+                        format!(
+                            "      <IMPLEMENTATION-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <CATEGORY>ARRAY</CATEGORY>\n        <SUB-ELEMENTS>\n{element_ref}        </SUB-ELEMENTS>\n      </IMPLEMENTATION-DATA-TYPE>",
+                            escape(&data_type.name),
+                            desc
+                        )
+                    }
+                    DataTypeCategory::Record => {
+                        let mut fields = String::new();
+                        for field in &data_type.fields {
+                            let _ = write!(
+                                fields,
+                                "          <IMPLEMENTATION-DATA-TYPE-ELEMENT>\n            <SHORT-NAME>{}</SHORT-NAME>\n            <CATEGORY>TYPE_REFERENCE</CATEGORY>\n            <SW-DATA-DEF-PROPS>\n              <SW-DATA-DEF-PROPS-VARIANTS>\n                <SW-DATA-DEF-PROPS-CONDITIONAL>\n                  <IMPLEMENTATION-DATA-TYPE-REF DEST=\"IMPLEMENTATION-DATA-TYPE\">{}</IMPLEMENTATION-DATA-TYPE-REF>\n                </SW-DATA-DEF-PROPS-CONDITIONAL>\n              </SW-DATA-DEF-PROPS-VARIANTS>\n            </SW-DATA-DEF-PROPS>\n          </IMPLEMENTATION-DATA-TYPE-ELEMENT>\n",
+                                escape(&field.name),
+                                escape(&impl_ref_path(self.dictionary, &field.ty))
+                            );
+                        }
+                        format!(
+                            "      <IMPLEMENTATION-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <CATEGORY>STRUCTURE</CATEGORY>\n        <SUB-ELEMENTS>\n{}        </SUB-ELEMENTS>\n      </IMPLEMENTATION-DATA-TYPE>",
+                            escape(&data_type.name),
+                            desc,
+                            fields
+                        )
+                    }
+                    _ => {
+                        let base = if data_type.base_type.is_empty() {
+                            "uint8"
+                        } else {
+                            &data_type.base_type
+                        };
+                        let compu = compu_ref
+                            .map(|path| {
+                                format!(
+                                    "\n              <COMPU-METHOD-REF DEST=\"COMPU-METHOD\">{}</COMPU-METHOD-REF>",
+                                    escape(&path)
+                                )
+                            })
+                            .unwrap_or_default();
+                        format!(
+                            "      <IMPLEMENTATION-DATA-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <CATEGORY>VALUE</CATEGORY>\n        <SW-DATA-DEF-PROPS>\n          <SW-DATA-DEF-PROPS-VARIANTS>\n            <SW-DATA-DEF-PROPS-CONDITIONAL>\n              <BASE-TYPE-REF DEST=\"SW-BASE-TYPE\">/AUTOSAR_Platform/BaseTypes/{}</BASE-TYPE-REF>{compu}\n            </SW-DATA-DEF-PROPS-CONDITIONAL>\n          </SW-DATA-DEF-PROPS-VARIANTS>\n        </SW-DATA-DEF-PROPS>\n      </IMPLEMENTATION-DATA-TYPE>",
+                            escape(&data_type.name),
+                            desc,
+                            escape(base)
+                        )
+                    }
+                },
+            };
+            self.tree.push(&package, body);
+            self.lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-4200",
+                Some(Key::new(Kind::DictionaryType, data_type.id.get())),
+                format!("Dictionary type {}", data_type.name),
+                format!(
+                    "Written as {} {} at {path}.",
+                    data_type.role.label(),
+                    data_type.category.label()
+                ),
+            ));
+        }
+    }
+
+    fn emit_interfaces(&mut self) {
+        for interface in &self.dictionary.interfaces {
+            let package = normalize_package(&interface.package, "DataDictionary/Interfaces");
+            let desc = description_xml(interface.description.as_deref(), "        ");
+            let body = match interface.kind {
+                DictionaryInterfaceKind::SenderReceiver => {
+                    let mut elements = String::new();
+                    for element in &interface.elements {
+                        let type_ref = element
+                            .ty
+                            .as_ref()
+                            .map(|reference| {
+                                format!(
+                                    "          <TYPE-TREF DEST=\"{}\">{}</TYPE-TREF>\n",
+                                    ref_dest(self.dictionary, reference),
+                                    escape(&ref_path(self.dictionary, reference))
+                                )
+                            })
+                            .unwrap_or_default();
+                        let _ = write!(
+                            elements,
+                            "        <VARIABLE-DATA-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <CATEGORY>VALUE</CATEGORY>\n{}        </VARIABLE-DATA-PROTOTYPE>\n",
+                            escape(&element.name),
+                            description_xml(element.description.as_deref(), "          "),
+                            type_ref
+                        );
+                    }
+                    format!(
+                        "      <SENDER-RECEIVER-INTERFACE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <IS-SERVICE>false</IS-SERVICE>\n        <DATA-ELEMENTS>\n{}        </DATA-ELEMENTS>\n      </SENDER-RECEIVER-INTERFACE>",
+                        escape(&interface.name),
+                        desc,
+                        elements
+                    )
+                }
+                DictionaryInterfaceKind::ClientServer => {
+                    let mut operations = String::new();
+                    for operation in &interface.operations {
+                        let mut arguments = String::new();
+                        for argument in &operation.arguments {
+                            let type_ref = argument
+                                .ty
+                                .as_ref()
+                                .map(|reference| {
+                                    format!(
+                                        "              <TYPE-TREF DEST=\"{}\">{}</TYPE-TREF>\n",
+                                        ref_dest(self.dictionary, reference),
+                                        escape(&ref_path(self.dictionary, reference))
+                                    )
+                                })
+                                .unwrap_or_default();
+                            let _ = write!(
+                                arguments,
+                                "            <ARGUMENT-DATA-PROTOTYPE>\n              <SHORT-NAME>{}</SHORT-NAME>\n{}              <DIRECTION>{}</DIRECTION>\n            </ARGUMENT-DATA-PROTOTYPE>\n",
+                                escape(&argument.name),
+                                type_ref,
+                                argument.direction.label()
+                            );
+                        }
+                        if let Some(return_type) = &operation.return_type {
+                            let name = if operation
+                                .arguments
+                                .iter()
+                                .any(|argument| argument.name.eq_ignore_ascii_case("Return"))
+                            {
+                                "ReturnValue"
+                            } else {
+                                "Return"
+                            };
+                            let _ = write!(
+                                arguments,
+                                "            <ARGUMENT-DATA-PROTOTYPE>\n              <SHORT-NAME>{name}</SHORT-NAME>\n              <TYPE-TREF DEST=\"{}\">{}</TYPE-TREF>\n              <DIRECTION>OUT</DIRECTION>\n            </ARGUMENT-DATA-PROTOTYPE>\n",
+                                ref_dest(self.dictionary, return_type),
+                                escape(&ref_path(self.dictionary, return_type))
+                            );
+                        }
+                        let _ = write!(
+                            operations,
+                            "        <CLIENT-SERVER-OPERATION>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <ARGUMENTS>\n{}          </ARGUMENTS>\n        </CLIENT-SERVER-OPERATION>\n",
+                            escape(&operation.name),
+                            description_xml(operation.description.as_deref(), "          "),
+                            arguments
+                        );
+                    }
+                    format!(
+                        "      <CLIENT-SERVER-INTERFACE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <IS-SERVICE>true</IS-SERVICE>\n        <OPERATIONS>\n{}        </OPERATIONS>\n      </CLIENT-SERVER-INTERFACE>",
+                        escape(&interface.name),
+                        desc,
+                        operations
+                    )
+                }
+            };
+            self.tree.push(&package, body);
+            self.lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-4202",
+                Some(Key::new(Kind::DictionaryInterface, interface.id.get())),
+                format!("Dictionary interface {}", interface.name),
+                format!(
+                    "Written as {} at {}.",
+                    interface.kind.label(),
+                    interface_path(interface)
+                ),
+            ));
+        }
+    }
+
+    fn emit_mapping_sets(&mut self) {
+        for set in &self.dictionary.mapping_sets {
+            let mut maps = String::new();
+            for map in &set.maps {
+                let Some(app) = self.dictionary.data_type(map.application) else {
+                    continue;
+                };
+                let Some(imp) = self.dictionary.data_type(map.implementation) else {
+                    continue;
+                };
+                let _ = write!(
+                    maps,
+                    "        <DATA-TYPE-MAP>\n          <APPLICATION-DATA-TYPE-REF DEST=\"{}\">{}</APPLICATION-DATA-TYPE-REF>\n          <IMPLEMENTATION-DATA-TYPE-REF DEST=\"IMPLEMENTATION-DATA-TYPE\">{}</IMPLEMENTATION-DATA-TYPE-REF>\n        </DATA-TYPE-MAP>\n",
+                    type_desc(app),
+                    escape(&type_path(app)),
+                    escape(&type_path(imp))
+                );
+            }
+            if maps.is_empty() {
+                continue;
+            }
+            let package = normalize_package(&set.package, "DataDictionary/Mappings");
+            let body = format!(
+                "      <DATA-TYPE-MAPPING-SET>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <DATA-TYPE-MAPS>\n{}        </DATA-TYPE-MAPS>\n      </DATA-TYPE-MAPPING-SET>",
+                escape(&set.name),
+                description_xml(set.description.as_deref(), "        "),
+                maps
+            );
+            self.tree.push(&package, body);
+            self.lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-4203",
+                Some(Key::new(Kind::DictionaryMappingSet, set.id.get())),
+                format!("Mapping set {}", set.name),
+                format!("Written with {} data type map(s).", set.maps.len()),
+            ));
+        }
+    }
+
+    fn emit_constants(&mut self) {
+        let mut body = String::new();
+        for constant in &self.dictionary.constants {
+            let value = if constant.value.parse::<f64>().is_ok() {
+                format!(
+                    "<NUMERICAL-VALUE-SPECIFICATION><VALUE>{}</VALUE></NUMERICAL-VALUE-SPECIFICATION>",
+                    escape(constant.value.trim())
+                )
+            } else {
+                format!(
+                    "<TEXT-VALUE-SPECIFICATION><VALUE>{}</VALUE></TEXT-VALUE-SPECIFICATION>",
+                    escape(&constant.value)
+                )
+            };
+            let _ = write!(
+                body,
+                "      <CONSTANT-SPECIFICATION>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <VALUE-SPEC>{}</VALUE-SPEC>\n      </CONSTANT-SPECIFICATION>\n",
+                escape(&constant.name),
+                description_xml(constant.description.as_deref(), "        "),
+                value
+            );
+            self.lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-4204",
+                Some(Key::new(Kind::DictionaryConstant, constant.id.get())),
+                format!("Constant {}", constant.name),
+                "Written as CONSTANT-SPECIFICATION.".to_string(),
+            ));
+        }
+        if !body.is_empty() {
+            self.tree.push("/DataDictionary/Constants", body);
+        }
+    }
+
+    fn emit_parameters(&mut self) {
+        if self.dictionary.parameters.is_empty() {
+            return;
+        }
+        let mut parameters = String::new();
+        for parameter in &self.dictionary.parameters {
+            let type_ref = parameter
+                .ty
+                .as_ref()
+                .map(|reference| {
+                    format!(
+                        "            <TYPE-TREF DEST=\"{}\">{}</TYPE-TREF>\n",
+                        ref_dest(self.dictionary, reference),
+                        escape(&ref_path(self.dictionary, reference))
+                    )
+                })
+                .unwrap_or_default();
+            let init = parameter
+                .init_value
+                .as_ref()
+                .map(|value| {
+                    format!(
+                        "            <INIT-VALUE><NUMERICAL-VALUE-SPECIFICATION><VALUE>{}</VALUE></NUMERICAL-VALUE-SPECIFICATION></INIT-VALUE>\n",
+                        escape(value)
+                    )
+                })
+                .unwrap_or_default();
+            let _ = write!(
+                parameters,
+                "        <PARAMETER-DATA-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <SW-DATA-DEF-PROPS>\n            <SW-DATA-DEF-PROPS-VARIANTS>\n              <SW-DATA-DEF-PROPS-CONDITIONAL>\n              </SW-DATA-DEF-PROPS-CONDITIONAL>\n            </SW-DATA-DEF-PROPS-VARIANTS>\n          </SW-DATA-DEF-PROPS>\n{}{}        </PARAMETER-DATA-PROTOTYPE>\n",
+                escape(&parameter.name),
+                description_xml(parameter.description.as_deref(), "          "),
+                type_ref,
+                init
+            );
+            self.lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-4205",
+                Some(Key::new(Kind::DictionaryParameter, parameter.id.get())),
+                format!("Parameter {}", parameter.name),
+                "Written in the DataDictionaryParameters PARAMETER-INTERFACE.".to_string(),
+            ));
+        }
+        let body = format!(
+            "      <PARAMETER-INTERFACE>\n        <SHORT-NAME>DataDictionaryParameters</SHORT-NAME>\n        <IS-SERVICE>false</IS-SERVICE>\n        <PARAMETERS>\n{}        </PARAMETERS>\n      </PARAMETER-INTERFACE>",
+            parameters
+        );
+        self.tree.push("/DataDictionary/Parameters", body);
+    }
+
+    fn emit_components(&mut self) {
+        for component in &self.software.components {
+            let mut ports = String::new();
+            let ports_for: Vec<&SwcPort> = self
+                .software
+                .ports
+                .iter()
+                .filter(|port| port.component == component.id)
+                .collect();
+            for port in &ports_for {
+                let body = self.port_xml(port);
+                ports.push_str(&body);
+                self.lines.push(ReportLine::new(
+                    ReportKind::Created,
+                    "RXA-4207",
+                    Some(Key::new(Kind::SoftwarePort, port.id.get())),
+                    format!("Port {} of {}", port.name, component.name),
+                    format!("Written as {}.", port.direction.label()),
+                ));
+            }
+            let tag = match component.kind {
+                SwcKind::Application => "APPLICATION-SW-COMPONENT-TYPE",
+                SwcKind::SensorActuator => "SENSOR-ACTUATOR-SW-COMPONENT-TYPE",
+                SwcKind::Service => "SERVICE-SW-COMPONENT-TYPE",
+            };
+            let body = format!(
+                "      <{tag}>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <PORTS>\n{}        </PORTS>\n      </{tag}>",
+                escape(&component.name),
+                description_xml(component.description.as_deref(), "        "),
+                ports
+            );
+            self.tree.push(&component_path(component), body);
+            self.lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-4206",
+                Some(Key::new(Kind::SoftwareComponent, component.id.get())),
+                format!("Software component {}", component.name),
+                format!("Written as {} at {}.", tag, component_path(component)),
+            ));
+        }
+    }
+
+    fn port_xml(&self, port: &SwcPort) -> String {
+        let desc = description_xml(port.description.as_deref(), "        ");
+        let interface = port.interface.and_then(|id| self.dictionary.interface(id));
+        let interface_kind = interface.map(|item| item.kind);
+        let interface_ref = interface.map(|item| {
+            (
+                match item.kind {
+                    DictionaryInterfaceKind::SenderReceiver => "SENDER-RECEIVER-INTERFACE",
+                    DictionaryInterfaceKind::ClientServer => "CLIENT-SERVER-INTERFACE",
+                },
+                interface_path(item),
+            )
+        });
+        let has_com_spec = interface_kind == Some(DictionaryInterfaceKind::SenderReceiver)
+            && (port.com_spec.init_value.is_some() || port.com_spec.is_queued);
+        let sender_com = if has_com_spec {
+            self.com_spec_xml(port, true)
+        } else {
+            String::new()
+        };
+        let receiver_com = if has_com_spec {
+            self.com_spec_xml(port, false)
+        } else {
+            String::new()
+        };
+        let provided = if sender_com.is_empty() {
+            String::new()
+        } else {
+            format!("        <PROVIDED-COM-SPECS>\n{sender_com}        </PROVIDED-COM-SPECS>\n")
+        };
+        let required = if receiver_com.is_empty() {
+            String::new()
+        } else {
+            format!("        <REQUIRED-COM-SPECS>\n{receiver_com}        </REQUIRED-COM-SPECS>\n")
+        };
+        match port.direction {
+            SwcPortDirection::Provide => {
+                let reference = interface_ref
+                    .map(|(dest, path)| {
+                        format!(
+                            "        <PROVIDED-INTERFACE-TREF DEST=\"{dest}\">{}</PROVIDED-INTERFACE-TREF>\n",
+                            escape(&path)
+                        )
+                    })
+                    .unwrap_or_default();
+                format!(
+                    "        <P-PORT-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}        </P-PORT-PROTOTYPE>\n",
+                    escape(&port.name),
+                    format_args!("{desc}{provided}{reference}")
+                )
+            }
+            SwcPortDirection::Require => {
+                let reference = interface_ref
+                    .map(|(dest, path)| {
+                        format!(
+                            "        <REQUIRED-INTERFACE-TREF DEST=\"{dest}\">{}</REQUIRED-INTERFACE-TREF>\n",
+                            escape(&path)
+                        )
+                    })
+                    .unwrap_or_default();
+                format!(
+                    "        <R-PORT-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}        </R-PORT-PROTOTYPE>\n",
+                    escape(&port.name),
+                    format_args!("{desc}{required}{reference}")
+                )
+            }
+            SwcPortDirection::ProvideRequire => {
+                let reference = interface_ref
+                    .map(|(dest, path)| {
+                        format!(
+                            "        <PROVIDED-REQUIRED-INTERFACE-TREF DEST=\"{dest}\">{}</PROVIDED-REQUIRED-INTERFACE-TREF>\n",
+                            escape(&path)
+                        )
+                    })
+                    .unwrap_or_default();
+                format!(
+                    "        <PR-PORT-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}        </PR-PORT-PROTOTYPE>\n",
+                    escape(&port.name),
+                    format_args!("{desc}{provided}{required}{reference}")
+                )
+            }
+        }
+    }
+
+    fn com_spec_xml(&self, port: &SwcPort, provided: bool) -> String {
+        let tag = match (provided, port.com_spec.is_queued) {
+            (true, false) => "NONQUEUED-SENDER-COM-SPEC",
+            (true, true) => "QUEUED-SENDER-COM-SPEC",
+            (false, false) => "NONQUEUED-RECEIVER-COM-SPEC",
+            (false, true) => "QUEUED-RECEIVER-COM-SPEC",
+        };
+        let init = if !port.com_spec.is_queued {
+            port.com_spec
+                .init_value
+                .map(|value| {
+                    format!(
+                        "            <INIT-VALUE><NUMERICAL-VALUE-SPECIFICATION><VALUE>{}</VALUE></NUMERICAL-VALUE-SPECIFICATION></INIT-VALUE>\n",
+                        number(value)
+                    )
+                })
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        format!(
+            "          <{tag}>\n            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>\n{init}          </{tag}>\n"
+        )
+    }
+}
+
+fn validate_names(project: &Project, lines: &mut Vec<ReportLine>) {
+    let dictionary = &project.domains.dictionary;
+    for data_type in &dictionary.data_types {
+        if !identifier_ok(&data_type.name) || !package_ok(&data_type.package) {
+            lines.push(
+                ReportLine::new(
+                    ReportKind::Blocked,
+                    "RXA-4210",
+                    Some(Key::new(Kind::DictionaryType, data_type.id.get())),
+                    format!("Dictionary type {}", data_type.name),
+                    "Its name or package is not a valid AUTOSAR short name/package path.",
+                )
+                .action("Rename the object or fix its package path, then export again."),
+            );
+        }
+    }
+    for interface in &dictionary.interfaces {
+        if !identifier_ok(&interface.name) || !package_ok(&interface.package) {
+            lines.push(ReportLine::new(
+                ReportKind::Blocked,
+                "RXA-4211",
+                Some(Key::new(Kind::DictionaryInterface, interface.id.get())),
+                format!("Dictionary interface {}", interface.name),
+                "Its name or package is not a valid AUTOSAR short name/package path.",
+            ));
+        }
+    }
+    for component in &project.domains.software.components {
+        if !identifier_ok(&component.name) || !package_ok(&component.package) {
+            lines.push(ReportLine::new(
+                ReportKind::Blocked,
+                "RXA-4212",
+                Some(Key::new(Kind::SoftwareComponent, component.id.get())),
+                format!("Software component {}", component.name),
+                "Its name or package is not a valid AUTOSAR short name/package path.",
+            ));
+        }
+    }
+}
+
+fn package_ok(package: &str) -> bool {
+    let mut segments = package.split('/').filter(|segment| !segment.is_empty());
+    let first = segments.next();
+    first.is_some()
+        && package.starts_with('/')
+        && segments.all(identifier_ok)
+        && first.is_some_and(identifier_ok)
+}
+
+pub fn arxml(project: &Project) -> (String, DomainExportReport) {
+    let mut lines = vec![];
+    validate_names(project, &mut lines);
+    for issue in project.domains.dictionary.validate() {
+        lines.push(ReportLine::new(
+            ReportKind::Blocked,
+            "RXA-4208",
+            None,
+            "Data dictionary",
+            issue,
+        ));
+    }
+    for issue in project
+        .domains
+        .software
+        .validate(&project.domains.dictionary)
+    {
+        lines.push(ReportLine::new(
+            ReportKind::Blocked,
+            "RXA-4209",
+            None,
+            "Software model",
+            issue,
+        ));
+    }
+    if project.domains.dictionary.data_types.is_empty()
+        && project.domains.dictionary.interfaces.is_empty()
+        && project.domains.software.components.is_empty()
+        && project.domains.dictionary.units.is_empty()
+        && project.domains.dictionary.compu_methods.is_empty()
+        && project.domains.dictionary.constraints.is_empty()
+        && project.domains.dictionary.constants.is_empty()
+        && project.domains.dictionary.parameters.is_empty()
+    {
+        lines.push(ReportLine::new(
+            ReportKind::Blocked,
+            "RXA-4201",
+            None,
+            "Data dictionary",
+            "There are no dictionary or software objects to write.",
+        ));
+    }
+    if lines.iter().any(|line| line.kind == ReportKind::Blocked) {
+        return (
+            String::new(),
+            DomainExportReport {
+                stamp: crate::stamp(),
+                path: None,
+                types: 0,
+                interfaces: 0,
+                components: 0,
+                ports: 0,
+                lines,
+            },
+        );
+    }
+    let mut writer = Writer::new(project);
+    writer.emit_platform();
+    writer.emit_units();
+    writer.emit_compu_methods();
+    writer.emit_constraints();
+    writer.emit_types();
+    writer.emit_interfaces();
+    writer.emit_mapping_sets();
+    writer.emit_constants();
+    writer.emit_parameters();
+    writer.emit_components();
+    let report_counts = (
+        project.domains.dictionary.data_types.len(),
+        project.domains.dictionary.interfaces.len(),
+        project.domains.software.components.len(),
+        project.domains.software.ports.len(),
+    );
+    let text = writer.tree.render(
+        project.schema,
+        "Written by Roxy ARXML from the data dictionary and software model.",
+    );
+    let mut lines = writer.lines;
+    lines.extend(validate_lines_placeholder(&text));
+    let blocked = lines.iter().any(|line| line.kind == ReportKind::Blocked);
+    let text = if blocked { String::new() } else { text };
+    (
+        text,
+        DomainExportReport {
+            stamp: crate::stamp(),
+            path: None,
+            types: report_counts.0,
+            interfaces: report_counts.1,
+            components: report_counts.2,
+            ports: report_counts.3,
+            lines,
+        },
+    )
+}
+
+fn validate_lines_placeholder(text: &str) -> Vec<ReportLine> {
+    check_references(text)
+        .into_iter()
+        .map(|problem| {
+            ReportLine::new(
+                ReportKind::Blocked,
+                "RXA-4213",
+                None,
+                "Written ARXML",
+                problem,
+            )
+        })
+        .collect()
+}
+
+pub fn write_to(project: &Project, path: &std::path::Path) -> Result<DomainExportReport, String> {
+    let (text, mut report) = arxml(project);
+    if report.blocked() || text.is_empty() {
+        return Ok(report);
+    }
+    std::fs::write(path, &text)
+        .map_err(|error| format!("Could not write {}: {error}", path.display()))?;
+    report.path = Some(path.display().to_string());
+    Ok(report)
+}
+
+#[cfg(test)]
+pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Project {
+    use crate::model::dictionary::{
+        ConstantSpecification, DataConstraint, DataTypeMap, DataTypeMappingSet, DictionaryArgument,
+        DictionaryArgumentDirection, DictionaryCompuMethod, DictionaryCompuMethodCategory,
+        DictionaryElement, DictionaryEnumEntry, DictionaryOperation, DictionaryParameter,
+        DictionaryRecordField, DictionaryUnit,
+    };
+    use crate::model::ownership::ObjectMetadata;
+    use crate::model::software::{SwcPortComSpec, SwcPortDirection};
+    use crate::model::{DictionaryInterfaceId, DictionaryTypeId, MappingSetId};
+
+    let mut project = crate::mock::sample(None);
+    project.schema = schema;
+    let meta = |id: &str| ObjectMetadata {
+        stable_id: crate::model::ownership::StableId::new(id),
+        ownership: crate::model::ownership::Ownership::manual(),
+    };
+    let dictionary = &mut project.domains.dictionary;
+    dictionary.units.push(DictionaryUnit {
+        id: crate::model::DictionaryUnitId(1),
+        metadata: meta("u1"),
+        name: "kmh".into(),
+        display_name: "km/h".into(),
+        factor_si_to_unit: 3.6,
+        offset_si_to_unit: 0.0,
+        description: Some("Speed".into()),
+    });
+    let push_type =
+        |id: u32, name: &str, role: DataTypeRole, category: DataTypeCategory, base_type: &str| {
+            DictionaryDataType {
+                id: DictionaryTypeId(id),
+                metadata: meta(&format!("t{id}")),
+                name: name.into(),
+                package: "/DataDictionary/Types".into(),
+                description: Some(format!("{name} type")),
+                role,
+                category,
+                base_type: base_type.into(),
+                enum_values: vec![],
+                factor: None,
+                offset: None,
+                unit: None,
+                min: None,
+                max: None,
+                element_type: None,
+                length: None,
+                fields: vec![],
+            }
+        };
+    dictionary.data_types.push(push_type(
+        1,
+        "Byte",
+        DataTypeRole::Application,
+        DataTypeCategory::Primitive,
+        "uint8",
+    ));
+    dictionary.data_types.push(push_type(
+        2,
+        "Speed",
+        DataTypeRole::Application,
+        DataTypeCategory::Primitive,
+        "uint16",
+    ));
+    let mut mode = push_type(
+        3,
+        "Mode",
+        DataTypeRole::Application,
+        DataTypeCategory::Enumeration,
+        "uint8",
+    );
+    mode.enum_values = vec![
+        DictionaryEnumEntry {
+            name: "Off".into(),
+            value: 0,
+        },
+        DictionaryEnumEntry {
+            name: "On".into(),
+            value: 1,
+        },
+    ];
+    dictionary.data_types.push(mode);
+    let mut temperature = push_type(
+        4,
+        "Temperature",
+        DataTypeRole::Application,
+        DataTypeCategory::FixedPoint,
+        "sint16",
+    );
+    temperature.factor = Some(0.1);
+    temperature.offset = Some(-40.0);
+    temperature.unit = Some(crate::model::DictionaryUnitId(1));
+    temperature.min = Some(-40.0);
+    temperature.max = Some(125.0);
+    dictionary.data_types.push(temperature);
+    let mut array = push_type(
+        5,
+        "ByteArray4",
+        DataTypeRole::Application,
+        DataTypeCategory::FixedArray,
+        "",
+    );
+    array.element_type = Some(DictionaryTypeRef::Type(DictionaryTypeId(1)));
+    array.length = Some(4);
+    dictionary.data_types.push(array);
+    let mut record = push_type(
+        6,
+        "SpeedRecord",
+        DataTypeRole::Application,
+        DataTypeCategory::Record,
+        "",
+    );
+    record.fields = vec![
+        DictionaryRecordField {
+            name: "Speed".into(),
+            ty: DictionaryTypeRef::Type(DictionaryTypeId(2)),
+        },
+        DictionaryRecordField {
+            name: "Bytes".into(),
+            ty: DictionaryTypeRef::Type(DictionaryTypeId(5)),
+        },
+    ];
+    dictionary.data_types.push(record);
+    dictionary.data_types.push(push_type(
+        7,
+        "ByteIdt",
+        DataTypeRole::Implementation,
+        DataTypeCategory::Primitive,
+        "uint8",
+    ));
+    dictionary.data_types.push(push_type(
+        8,
+        "SpeedIdt",
+        DataTypeRole::Implementation,
+        DataTypeCategory::Primitive,
+        "uint16",
+    ));
+    dictionary.data_types.push(push_type(
+        9,
+        "ModeIdt",
+        DataTypeRole::Implementation,
+        DataTypeCategory::Primitive,
+        "uint8",
+    ));
+    let mut array_idt = push_type(
+        10,
+        "ByteArray4Idt",
+        DataTypeRole::Implementation,
+        DataTypeCategory::FixedArray,
+        "",
+    );
+    array_idt.element_type = Some(DictionaryTypeRef::Type(DictionaryTypeId(7)));
+    array_idt.length = Some(4);
+    dictionary.data_types.push(array_idt);
+    let mut record_idt = push_type(
+        11,
+        "SpeedRecordIdt",
+        DataTypeRole::Implementation,
+        DataTypeCategory::Record,
+        "",
+    );
+    record_idt.fields = vec![
+        DictionaryRecordField {
+            name: "Speed".into(),
+            ty: DictionaryTypeRef::Type(DictionaryTypeId(8)),
+        },
+        DictionaryRecordField {
+            name: "Bytes".into(),
+            ty: DictionaryTypeRef::Type(DictionaryTypeId(10)),
+        },
+    ];
+    dictionary.data_types.push(record_idt);
+    dictionary.compu_methods.push(DictionaryCompuMethod {
+        id: crate::model::DictionaryCompuMethodId(1),
+        metadata: meta("cm1"),
+        name: "SpeedScale".into(),
+        description: None,
+        category: DictionaryCompuMethodCategory::Linear,
+        unit: Some(crate::model::DictionaryUnitId(1)),
+        factor: 0.1,
+        offset: 0.0,
+        values: vec![],
+    });
+    dictionary.constraints.push(DataConstraint {
+        id: crate::model::DataConstraintId(1),
+        metadata: meta("dc1"),
+        name: "SpeedRange".into(),
+        description: None,
+        min: Some(0.0),
+        max: Some(250.0),
+        unit: Some(crate::model::DictionaryUnitId(1)),
+    });
+    dictionary.constants.push(ConstantSpecification {
+        id: crate::model::ConstantSpecificationId(1),
+        metadata: meta("c1"),
+        name: "MaxSpeed".into(),
+        description: None,
+        ty: Some(DictionaryTypeRef::Type(DictionaryTypeId(2))),
+        value: "250".into(),
+    });
+    dictionary.parameters.push(DictionaryParameter {
+        id: crate::model::ParameterId(1),
+        metadata: meta("p1"),
+        name: "DefaultSpeed".into(),
+        description: None,
+        ty: Some(DictionaryTypeRef::Type(DictionaryTypeId(2))),
+        init_value: Some("0".into()),
+    });
+    dictionary.interfaces.push(DictionaryInterface {
+        id: DictionaryInterfaceId(1),
+        metadata: meta("i1"),
+        name: "SpeedInterface".into(),
+        package: "/DataDictionary/Interfaces".into(),
+        kind: DictionaryInterfaceKind::SenderReceiver,
+        description: Some("Speed signals".into()),
+        elements: vec![
+            DictionaryElement {
+                id: crate::model::DictionaryElementId(1),
+                name: "Speed".into(),
+                ty: Some(DictionaryTypeRef::Type(DictionaryTypeId(2))),
+                description: None,
+            },
+            DictionaryElement {
+                id: crate::model::DictionaryElementId(2),
+                name: "Record".into(),
+                ty: Some(DictionaryTypeRef::Type(DictionaryTypeId(6))),
+                description: None,
+            },
+            DictionaryElement {
+                id: crate::model::DictionaryElementId(3),
+                name: "Mode".into(),
+                ty: Some(DictionaryTypeRef::Type(DictionaryTypeId(3))),
+                description: None,
+            },
+            DictionaryElement {
+                id: crate::model::DictionaryElementId(4),
+                name: "Temperature".into(),
+                ty: Some(DictionaryTypeRef::Type(DictionaryTypeId(4))),
+                description: None,
+            },
+        ],
+        operations: vec![],
+    });
+    dictionary.interfaces.push(DictionaryInterface {
+        id: DictionaryInterfaceId(2),
+        metadata: meta("i2"),
+        name: "SpeedService".into(),
+        package: "/DataDictionary/Interfaces".into(),
+        kind: DictionaryInterfaceKind::ClientServer,
+        description: None,
+        elements: vec![],
+        operations: vec![DictionaryOperation {
+            name: "GetSpeed".into(),
+            return_type: Some(DictionaryTypeRef::Type(DictionaryTypeId(2))),
+            arguments: vec![DictionaryArgument {
+                name: "Request".into(),
+                direction: DictionaryArgumentDirection::In,
+                ty: Some(DictionaryTypeRef::Type(DictionaryTypeId(1))),
+            }],
+            description: None,
+        }],
+    });
+    dictionary.mapping_sets.push(DataTypeMappingSet {
+        id: MappingSetId(1),
+        metadata: meta("ms1"),
+        name: "SpeedMappings".into(),
+        package: "/DataDictionary/Mappings".into(),
+        description: None,
+        maps: vec![
+            DataTypeMap {
+                application: DictionaryTypeId(1),
+                implementation: DictionaryTypeId(7),
+            },
+            DataTypeMap {
+                application: DictionaryTypeId(2),
+                implementation: DictionaryTypeId(8),
+            },
+            DataTypeMap {
+                application: DictionaryTypeId(3),
+                implementation: DictionaryTypeId(9),
+            },
+            DataTypeMap {
+                application: DictionaryTypeId(5),
+                implementation: DictionaryTypeId(10),
+            },
+            DataTypeMap {
+                application: DictionaryTypeId(6),
+                implementation: DictionaryTypeId(11),
+            },
+        ],
+    });
+    let software = &mut project.domains.software;
+    for (id, name, kind) in [
+        (1, "Controller", SwcKind::Application),
+        (2, "SpeedSensor", SwcKind::SensorActuator),
+        (3, "SpeedServiceSwc", SwcKind::Service),
+    ] {
+        software.components.push(SwcComponent {
+            id: crate::model::SwcComponentId(id),
+            metadata: meta(&format!("sc{id}")),
+            name: name.into(),
+            package: "/SoftwareComponents".into(),
+            kind,
+            description: None,
+        });
+    }
+    software.ports.push(SwcPort {
+        id: crate::model::SwcPortId(1),
+        metadata: meta("sp1"),
+        component: crate::model::SwcComponentId(1),
+        name: "SpeedOut".into(),
+        direction: SwcPortDirection::Provide,
+        interface: Some(DictionaryInterfaceId(1)),
+        description: None,
+        com_spec: SwcPortComSpec {
+            init_value: Some(0.0),
+            is_queued: false,
+        },
+    });
+    software.ports.push(SwcPort {
+        id: crate::model::SwcPortId(2),
+        metadata: meta("sp2"),
+        component: crate::model::SwcComponentId(1),
+        name: "ServiceClient".into(),
+        direction: SwcPortDirection::Require,
+        interface: Some(DictionaryInterfaceId(2)),
+        description: None,
+        com_spec: SwcPortComSpec::default(),
+    });
+    software.ports.push(SwcPort {
+        id: crate::model::SwcPortId(3),
+        metadata: meta("sp3"),
+        component: crate::model::SwcComponentId(1),
+        name: "ModePort".into(),
+        direction: SwcPortDirection::ProvideRequire,
+        interface: Some(DictionaryInterfaceId(1)),
+        description: None,
+        com_spec: SwcPortComSpec {
+            init_value: Some(1.0),
+            is_queued: true,
+        },
+    });
+    project
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn domain_arxml_roundtrips_into_the_domain_model() {
+        let project = sample_domain_project(crate::model::SchemaVersion::R21_11);
+        let (text, report) = arxml(&project);
+        assert!(!text.is_empty(), "{}", report.headline());
+        let entries = vec![("domains.arxml".to_string(), text)];
+        let back = crate::arxml::domains::parse_entries(&entries);
+        assert_eq!(
+            back.dictionary.data_types.len(),
+            11,
+            "{:?}",
+            back.dictionary
+                .data_types
+                .iter()
+                .map(|item| (&item.name, &item.package))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(back.dictionary.interfaces.len(), 2);
+        assert_eq!(back.dictionary.units.len(), 1);
+        assert_eq!(back.dictionary.compu_methods.len(), 3);
+        assert_eq!(back.dictionary.constants.len(), 1);
+        assert_eq!(back.dictionary.parameters.len(), 1);
+        assert_eq!(back.dictionary.mapping_sets.len(), 1);
+        assert_eq!(back.software.components.len(), 3);
+        assert_eq!(back.software.ports.len(), 3);
+        let record = back
+            .dictionary
+            .data_types
+            .iter()
+            .find(|item| item.name == "SpeedRecord")
+            .expect("record");
+        assert_eq!(record.category, DataTypeCategory::Record);
+        let array = back
+            .dictionary
+            .data_types
+            .iter()
+            .find(|item| item.name == "ByteArray4")
+            .expect("array");
+        assert_eq!(array.category, DataTypeCategory::FixedArray);
+        assert_eq!(array.length, Some(4));
+        let mode = back
+            .dictionary
+            .data_types
+            .iter()
+            .find(|item| item.name == "Mode")
+            .expect("mode");
+        assert_eq!(mode.category, DataTypeCategory::Enumeration);
+        assert_eq!(mode.enum_values.len(), 2);
+        let component = back
+            .software
+            .components
+            .iter()
+            .find(|item| item.name == "Controller")
+            .expect("component");
+        let ports = back.software.ports_of(component.id);
+        assert_eq!(ports.len(), 3);
+        assert!(
+            ports
+                .iter()
+                .any(|port| port.name == "ModePort" && port.com_spec.is_queued)
+        );
+    }
+
+    #[test]
+    fn repository_dictionary_sample_parses_into_domains() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("samples")
+            .join("dictionary-swc.arxml");
+        let text = std::fs::read_to_string(path).expect("sample");
+        let domains =
+            crate::arxml::domains::parse_entries(&[("dictionary-swc.arxml".to_string(), text)]);
+        assert_eq!(domains.dictionary.data_types.len(), 11);
+        assert_eq!(domains.dictionary.interfaces.len(), 2);
+        assert_eq!(domains.dictionary.mapping_sets.len(), 1);
+        assert_eq!(domains.software.components.len(), 3);
+        assert_eq!(domains.software.ports.len(), 3);
+    }
+
+    #[test]
+    fn manual_domains_survive_project_save_and_reopen() {
+        let project = sample_domain_project(crate::model::SchemaVersion::R21_11);
+        let dir = std::env::temp_dir().join(format!("roxy-arxml-domains-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("domains.raproj");
+        crate::project::save(&file, &project).expect("save");
+        let loaded = crate::project::load(&file).expect("load");
+        assert_eq!(loaded.domains, project.domains);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn imported_domains_reach_the_main_import_result() {
+        let project = sample_domain_project(crate::model::SchemaVersion::R21_11);
+        let (text, report) = arxml(&project);
+        assert!(!text.is_empty(), "{}", report.headline());
+        let import = crate::import::parse_entries(&[("domains.arxml".to_string(), text)])
+            .expect("parse via the common import entry point");
+        assert_eq!(import.domains.dictionary.data_types.len(), 11);
+        assert_eq!(import.domains.dictionary.interfaces.len(), 2);
+        assert_eq!(import.domains.software.components.len(), 3);
+        assert_eq!(import.domains.software.ports.len(), 3);
+    }
+}

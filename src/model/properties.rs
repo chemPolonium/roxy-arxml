@@ -86,6 +86,16 @@ pub fn properties(project: &Project, key: Key) -> Vec<Group> {
         Kind::Unit => unit_properties(project, UnitId(key.id)),
         Kind::CompuMethod => compu_method_properties(project, CompuMethodId(key.id)),
         Kind::Rule => rules_properties(project),
+        Kind::DictionaryType
+        | Kind::DictionaryInterface
+        | Kind::DictionaryUnit
+        | Kind::DictionaryCompuMethod
+        | Kind::DictionaryConstraint
+        | Kind::DictionaryConstant
+        | Kind::DictionaryParameter
+        | Kind::DictionaryMappingSet
+        | Kind::SoftwareComponent
+        | Kind::SoftwarePort => dictionary_or_software_properties(project, key),
     };
     if description_kind(key.kind) {
         groups.insert(
@@ -121,7 +131,314 @@ fn description_kind(kind: Kind) -> bool {
             | Kind::Interface
             | Kind::DataElement
             | Kind::DataType
+            | Kind::DictionaryType
+            | Kind::DictionaryInterface
+            | Kind::DictionaryUnit
+            | Kind::DictionaryCompuMethod
+            | Kind::DictionaryConstraint
+            | Kind::DictionaryConstant
+            | Kind::DictionaryParameter
+            | Kind::DictionaryMappingSet
+            | Kind::SoftwareComponent
+            | Kind::SoftwarePort
     )
+}
+
+/// Inspector rows for the independent dictionary and software domains.
+fn dictionary_or_software_properties(project: &Project, key: Key) -> Vec<Group> {
+    let dictionary = &project.domains.dictionary;
+    let software = &project.domains.software;
+    match key.kind {
+        Kind::DictionaryType => {
+            let Some(data_type) = dictionary.data_type(key.id) else {
+                return vec![];
+            };
+            let mut rows = vec![
+                Row::new("Name", Value::Text(data_type.name.clone())),
+                Row::new("Package", Value::Text(data_type.package.clone())),
+                Row::new("Role", Value::Text(data_type.role.label().into())),
+                Row::new("Category", Value::Text(data_type.category.label().into())),
+                Row::new(
+                    "Ownership",
+                    Value::Text(format!(
+                        "{} ({})",
+                        match data_type.metadata.ownership.kind {
+                            crate::model::ownership::OwnershipKind::Manual => "Manual",
+                            crate::model::ownership::OwnershipKind::Generated => "Generated",
+                            crate::model::ownership::OwnershipKind::Imported => "Imported",
+                            crate::model::ownership::OwnershipKind::ExternalSync => "ExternalSync",
+                        },
+                        data_type.metadata.stable_id.as_str()
+                    )),
+                ),
+            ];
+            if !data_type.base_type.is_empty() {
+                rows.push(Row::new(
+                    "Base type",
+                    Value::Text(data_type.base_type.clone()),
+                ));
+            }
+            if !data_type.enum_values.is_empty() {
+                rows.push(Row::new(
+                    "Enum values",
+                    Value::Text(
+                        data_type
+                            .enum_values
+                            .iter()
+                            .map(|entry| format!("{}={}", entry.value, entry.name))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                ));
+            }
+            if let Some(factor) = data_type.factor {
+                rows.push(Row::new("Factor", Value::Text(factor.to_string())));
+            }
+            if let Some(offset) = data_type.offset {
+                rows.push(Row::new("Offset", Value::Text(offset.to_string())));
+            }
+            if let Some(unit) = data_type.unit.and_then(|id| dictionary.unit(id)) {
+                rows.push(Row::new("Unit", Value::Text(unit.display_name.clone())));
+            }
+            if let Some(element) = &data_type.element_type {
+                rows.push(Row::new(
+                    "Element type",
+                    Value::Text(dictionary.type_ref_label(element)),
+                ));
+                rows.push(Row::new(
+                    "Length",
+                    Value::Text(data_type.length.unwrap_or(0).to_string()),
+                ));
+            }
+            if !data_type.fields.is_empty() {
+                rows.push(Row::new(
+                    "Fields",
+                    Value::Text(
+                        data_type
+                            .fields
+                            .iter()
+                            .map(|field| {
+                                format!("{}: {}", field.name, dictionary.type_ref_label(&field.ty))
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                ));
+            }
+            vec![Group::new("Dictionary Data Type", rows)]
+        }
+        Kind::DictionaryInterface => {
+            let Some(interface) = dictionary.interface(key.id) else {
+                return vec![];
+            };
+            let mut rows = vec![
+                Row::new("Name", Value::Text(interface.name.clone())),
+                Row::new("Package", Value::Text(interface.package.clone())),
+                Row::new("Kind", Value::Text(interface.kind.label().into())),
+            ];
+            if !interface.elements.is_empty() {
+                rows.push(Row::new(
+                    "Elements",
+                    Value::Text(
+                        interface
+                            .elements
+                            .iter()
+                            .map(|element| {
+                                let ty = element
+                                    .ty
+                                    .as_ref()
+                                    .map(|reference| dictionary.type_ref_label(reference))
+                                    .unwrap_or_else(|| "—".into());
+                                format!("{}: {ty}", element.name)
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                ));
+            }
+            if !interface.operations.is_empty() {
+                rows.push(Row::new(
+                    "Operations",
+                    Value::Text(
+                        interface
+                            .operations
+                            .iter()
+                            .map(|operation| {
+                                let args = operation
+                                    .arguments
+                                    .iter()
+                                    .map(|arg| {
+                                        let ty = arg
+                                            .ty
+                                            .as_ref()
+                                            .map(|reference| dictionary.type_ref_label(reference))
+                                            .unwrap_or_else(|| "—".into());
+                                        format!("{} {}: {ty}", arg.name, arg.direction.label())
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                format!("{}({args})", operation.name)
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; "),
+                    ),
+                ));
+            }
+            vec![Group::new("Dictionary Interface", rows)]
+        }
+        Kind::DictionaryUnit => {
+            let Some(unit) = dictionary.unit(key.id) else {
+                return vec![];
+            };
+            vec![Group::new(
+                "Dictionary Unit",
+                vec![
+                    Row::new("Short name", Value::Text(unit.name.clone())),
+                    Row::new("Display name", Value::Text(unit.display_name.clone())),
+                    Row::new(
+                        "Factor SI to unit",
+                        Value::Text(unit.factor_si_to_unit.to_string()),
+                    ),
+                    Row::new(
+                        "Offset SI to unit",
+                        Value::Text(unit.offset_si_to_unit.to_string()),
+                    ),
+                ],
+            )]
+        }
+        Kind::DictionaryCompuMethod => {
+            let Some(method) = dictionary.compu_method(key.id) else {
+                return vec![];
+            };
+            vec![Group::new(
+                "Dictionary CompuMethod",
+                vec![
+                    Row::new("Name", Value::Text(method.name.clone())),
+                    Row::new("Category", Value::Text(method.category.label().into())),
+                    Row::new("Factor", Value::Text(method.factor.to_string())),
+                    Row::new("Offset", Value::Text(method.offset.to_string())),
+                ],
+            )]
+        }
+        Kind::DictionaryConstraint => {
+            let Some(constraint) = dictionary.constraint(key.id) else {
+                return vec![];
+            };
+            vec![Group::new(
+                "Data Constraint",
+                vec![
+                    Row::new("Name", Value::Text(constraint.name.clone())),
+                    Row::new(
+                        "Minimum",
+                        constraint
+                            .min
+                            .map(|value| Value::Text(value.to_string()))
+                            .unwrap_or(Value::Empty),
+                    ),
+                    Row::new(
+                        "Maximum",
+                        constraint
+                            .max
+                            .map(|value| Value::Text(value.to_string()))
+                            .unwrap_or(Value::Empty),
+                    ),
+                ],
+            )]
+        }
+        Kind::DictionaryConstant => {
+            let Some(constant) = dictionary.constant(key.id) else {
+                return vec![];
+            };
+            vec![Group::new(
+                "Constant Specification",
+                vec![
+                    Row::new("Name", Value::Text(constant.name.clone())),
+                    Row::new("Value", Value::Text(constant.value.clone())),
+                ],
+            )]
+        }
+        Kind::DictionaryParameter => {
+            let Some(parameter) = dictionary.parameter(key.id) else {
+                return vec![];
+            };
+            vec![Group::new(
+                "Dictionary Parameter",
+                vec![
+                    Row::new("Name", Value::Text(parameter.name.clone())),
+                    Row::new(
+                        "Init value",
+                        parameter
+                            .init_value
+                            .clone()
+                            .map(Value::Text)
+                            .unwrap_or(Value::Empty),
+                    ),
+                ],
+            )]
+        }
+        Kind::DictionaryMappingSet => {
+            let Some(set) = dictionary.mapping_set(key.id) else {
+                return vec![];
+            };
+            vec![Group::new(
+                "Data Type Mapping Set",
+                vec![
+                    Row::new("Name", Value::Text(set.name.clone())),
+                    Row::new("Package", Value::Text(set.package.clone())),
+                    Row::new("Mappings", Value::Text(set.maps.len().to_string())),
+                ],
+            )]
+        }
+        Kind::SoftwareComponent => {
+            let Some(component) = software.component(key.id) else {
+                return vec![];
+            };
+            vec![Group::new(
+                "Software Component",
+                vec![
+                    Row::new("Name", Value::Text(component.name.clone())),
+                    Row::new("Package", Value::Text(component.package.clone())),
+                    Row::new("Kind", Value::Text(component.kind.label().into())),
+                    Row::new(
+                        "Ports",
+                        Value::Text(software.ports_of(component.id).len().to_string()),
+                    ),
+                ],
+            )]
+        }
+        Kind::SoftwarePort => {
+            let Some(port) = software.port(key.id) else {
+                return vec![];
+            };
+            let component = software
+                .component(port.component)
+                .map(|component| component.name.clone())
+                .unwrap_or_else(|| format!("#{}", port.component));
+            let interface = port
+                .interface
+                .and_then(|id| dictionary.interface(id))
+                .map(|interface| interface.name.clone())
+                .unwrap_or_else(|| "—".into());
+            vec![Group::new(
+                "Software Port",
+                vec![
+                    Row::new("Name", Value::Text(port.name.clone())),
+                    Row::new("Component", Value::Text(component)),
+                    Row::new("Direction", Value::Text(port.direction.label().into())),
+                    Row::new("Interface", Value::Text(interface)),
+                    Row::new("Queued", Value::Bool(port.com_spec.is_queued)),
+                    Row::new(
+                        "Init value",
+                        port.com_spec
+                            .init_value
+                            .map(|value| Value::Text(value.to_string()))
+                            .unwrap_or(Value::Empty),
+                    ),
+                ],
+            )]
+        }
+        _ => vec![],
+    }
 }
 
 /// Everything the generation report and the diagnostics say about one object.

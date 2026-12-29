@@ -628,6 +628,10 @@ fn a_saved_project_rebuilds_mapping_tables_and_keeps_signal_state() {
     assert!(json["frames"][0].get("pdu_start_position").is_none());
     assert!(json["networks"][0].get("vlan_id").is_none());
     assert!(json["pdus"][0].get("sender").is_none());
+    assert!(
+        json.get("domains").is_none(),
+        "Comm wire stays communication-only"
+    );
 
     let dir = std::env::temp_dir().join(format!("roxy-arxml-state-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");

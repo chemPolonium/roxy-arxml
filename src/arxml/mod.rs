@@ -32,7 +32,9 @@ use crate::model::{
     SomeIpServiceId, SystemSignal, SystemSignalId,
 };
 
+pub mod domains;
 pub mod interface_diff;
+pub(crate) mod package_tree;
 mod reader;
 mod signals;
 pub mod swc_diff;
@@ -72,6 +74,8 @@ pub struct Import {
     /// files were read. A project keeps these so a reopen can notice that the
     /// file on disk is no longer the copy the model came from.
     pub stamps: Vec<(String, String)>,
+    /// Independent data dictionary and basic SWC objects found in the files.
+    pub domains: crate::model::ProjectDomains,
 }
 
 const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
@@ -269,6 +273,7 @@ pub fn parse_all(entries: &[(String, String)]) -> Result<Import, String> {
         });
     }
     let provenance = std::mem::take(&mut reader.provenance);
+    let domains = domains::parse_entries(entries);
     Ok(Import {
         format: SourceFormat::Arxml,
         comm,
@@ -279,6 +284,7 @@ pub fn parse_all(entries: &[(String, String)]) -> Result<Import, String> {
         files,
         provenance,
         stamps: vec![],
+        domains,
     })
 }
 

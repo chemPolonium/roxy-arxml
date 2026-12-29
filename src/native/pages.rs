@@ -27,9 +27,14 @@ pub enum Page {
     Export,
     Rules,
     Help,
+    DictionaryTypes,
+    DictionaryInterfaces,
+    DictionaryUnits,
+    SoftwareComponents,
+    SoftwarePorts,
 }
 
-pub const ALL_PAGES: [Page; 22] = [
+pub const ALL_PAGES: [Page; 27] = [
     Page::Overview,
     Page::Communication,
     Page::Visualization,
@@ -49,6 +54,11 @@ pub const ALL_PAGES: [Page; 22] = [
     Page::Interfaces,
     Page::Elements,
     Page::Types,
+    Page::DictionaryTypes,
+    Page::DictionaryInterfaces,
+    Page::DictionaryUnits,
+    Page::SoftwareComponents,
+    Page::SoftwarePorts,
     Page::Export,
     Page::Rules,
     Page::Help,
@@ -79,6 +89,11 @@ impl Page {
             Page::Export => "导出预览",
             Page::Rules => "映射规则",
             Page::Help => "帮助",
+            Page::DictionaryTypes => "数据字典类型",
+            Page::DictionaryInterfaces => "数据字典接口",
+            Page::DictionaryUnits => "数据字典单位",
+            Page::SoftwareComponents => "SWC 组件",
+            Page::SoftwarePorts => "SWC 端口",
         }
     }
 
@@ -97,6 +112,11 @@ impl Page {
             Page::BaseTypes => Some(Kind::BaseType),
             Page::Units => Some(Kind::Unit),
             Page::Rules => Some(Kind::Rule),
+            Page::DictionaryTypes => Some(Kind::DictionaryType),
+            Page::DictionaryInterfaces => Some(Kind::DictionaryInterface),
+            Page::DictionaryUnits => Some(Kind::DictionaryUnit),
+            Page::SoftwareComponents => Some(Kind::SoftwareComponent),
+            Page::SoftwarePorts => Some(Kind::SoftwarePort),
             _ => None,
         }
     }
@@ -128,6 +148,11 @@ impl Page {
             Page::Ethernet => snapshot.comm.socket_addresses.len(),
             Page::Gateways => snapshot.comm.gateway_routes.len(),
             Page::SomeIp => snapshot.comm.someip_services.len(),
+            Page::DictionaryTypes => snapshot.domains.dictionary.data_types.len(),
+            Page::DictionaryInterfaces => snapshot.domains.dictionary.interfaces.len(),
+            Page::DictionaryUnits => snapshot.domains.dictionary.units.len(),
+            Page::SoftwareComponents => snapshot.domains.software.components.len(),
+            Page::SoftwarePorts => snapshot.domains.software.ports.len(),
             Page::Overview | Page::Visualization | Page::Export | Page::Rules | Page::Help => {
                 return None;
             }

@@ -137,12 +137,38 @@ const SCHEMAS: [SchemaVersion; 3] = [
 ];
 
 #[test]
+fn domain_arxml_strictly_loads_with_typed_semantics() {
+    for schema in SCHEMAS {
+        let project = crate::domain_export::sample_domain_project(schema);
+        let (text, report) = crate::domain_export::arxml(&project);
+        assert!(!text.is_empty(), "{}", report.headline());
+        let model = load_strict("domains.arxml", &text);
+        let types = package_elements(&model, "/DataDictionary/Types");
+        assert_eq!(types.len(), 11, "{schema:?}");
+        let record: ApplicationRecordDataType = typed(&model, "/DataDictionary/Types/SpeedRecord");
+        assert_eq!(record.name().as_deref(), Some("SpeedRecord"), "{schema:?}");
+        let array: ApplicationArrayDataType = typed(&model, "/DataDictionary/Types/ByteArray4");
+        assert_eq!(array.name().as_deref(), Some("ByteArray4"), "{schema:?}");
+        let interfaces = package_elements(&model, "/DataDictionary/Interfaces");
+        assert_eq!(interfaces.len(), 2, "{schema:?}");
+        let _: SenderReceiverInterface = typed(&model, "/DataDictionary/Interfaces/SpeedInterface");
+        let _: ClientServerInterface = typed(&model, "/DataDictionary/Interfaces/SpeedService");
+        assert!(
+            model
+                .get_element_by_path("/SoftwareComponents/Controller")
+                .is_some()
+        );
+    }
+}
+
+#[test]
 fn abstraction_strictly_loads_samples_and_generated_arxml() {
     for name in [
         "flexray-demo.arxml",
         "comfort-matrix.arxml",
         "powertrain-matrix.arxml",
         "structured-interface.arxml",
+        "dictionary-swc.arxml",
     ] {
         let text = read_sample(name);
         let model = load_strict(name, &text);

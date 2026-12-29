@@ -272,7 +272,7 @@ pub(super) fn implementation_base(data_type: &DataType) -> String {
 }
 
 /// `(BASE-TYPE-SIZE, BASE-TYPE-ENCODING)`; MATLAB wants `boolean` to occupy a byte.
-pub(super) fn base_type_shape(name: &str) -> (u32, &'static str) {
+pub(crate) fn base_type_shape(name: &str) -> (u32, &'static str) {
     match name {
         "boolean" => (8, "BOOLEAN"),
         "sint8" | "uint8" => (8, if name.starts_with('s') { "2C" } else { "NONE" }),
@@ -308,7 +308,7 @@ pub(super) fn base_type_shape(name: &str) -> (u32, &'static str) {
     }
 }
 
-pub(super) fn number(value: f64) -> String {
+pub(crate) fn number(value: f64) -> String {
     if !value.is_finite() {
         return if value.is_nan() {
             "NaN".to_string()

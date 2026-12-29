@@ -76,6 +76,7 @@ enum Command {
     Validate,
     ExportInterface,
     ExportMatrix,
+    ExportDomains,
     ExportScoped,
     ExportCsv,
     ExportDbc,
@@ -718,6 +719,7 @@ impl NativeApp {
                 MenuItem::action("导出 ECU 范围…"),
                 MenuItem::action("导出可追溯性 CSV…"),
                 MenuItem::action("打开导出预览页"),
+                MenuItem::action("导出数据字典 / SWC ARXML…"),
             ],
             3 => {
                 let theme = theme::active_theme();
@@ -821,11 +823,25 @@ impl NativeApp {
                     | Kind::DataElement
                     | Kind::DataType
                     | Kind::Rule
+                    | Kind::DictionaryType
+                    | Kind::DictionaryInterface
+                    | Kind::DictionaryUnit
+                    | Kind::SoftwareComponent
+                    | Kind::SoftwarePort
             );
             if editable {
                 push!(MenuItem::action("编辑").hint("Enter"), ContextAction::Edit);
             }
-            if key.kind.is_matrix() {
+            if key.kind.is_matrix()
+                || matches!(
+                    key.kind,
+                    Kind::DictionaryType
+                        | Kind::DictionaryInterface
+                        | Kind::DictionaryUnit
+                        | Kind::SoftwareComponent
+                        | Kind::SoftwarePort
+                )
+            {
                 push!(MenuItem::action("重命名").hint("F2"), ContextAction::Rename,);
             }
             if key.kind != Kind::Rule {
@@ -1147,6 +1163,11 @@ impl NativeApp {
                     | Kind::SignalGroup
                     | Kind::Unit
                     | Kind::CompuMethod
+                    | Kind::DictionaryType
+                    | Kind::DictionaryInterface
+                    | Kind::DictionaryUnit
+                    | Kind::SoftwareComponent
+                    | Kind::SoftwarePort
             ) {
                 push!(MenuItem::separator(), ContextAction::Noop);
                 push!(MenuItem::action("删除").danger(), ContextAction::Delete);
@@ -1304,6 +1325,11 @@ impl NativeApp {
                                 | Kind::SignalGroup
                                 | Kind::Unit
                                 | Kind::CompuMethod
+                                | Kind::DictionaryType
+                                | Kind::DictionaryInterface
+                                | Kind::DictionaryUnit
+                                | Kind::SoftwareComponent
+                                | Kind::SoftwarePort
                         )
                     {
                         push!(
@@ -1605,6 +1631,36 @@ impl NativeApp {
             Kind::Interface => self.open_form(ctx, FormPurpose::Interface { id: key.id }),
             Kind::DataElement => self.open_form(ctx, FormPurpose::Element { id: key.id }),
             Kind::DataType => self.open_form(ctx, FormPurpose::DataType { id: key.id }),
+            Kind::DictionaryType => self.open_form(
+                ctx,
+                FormPurpose::DictionaryType {
+                    id: Some(crate::model::DictionaryTypeId(key.id)),
+                },
+            ),
+            Kind::DictionaryInterface => self.open_form(
+                ctx,
+                FormPurpose::DictionaryInterface {
+                    id: Some(crate::model::DictionaryInterfaceId(key.id)),
+                },
+            ),
+            Kind::DictionaryUnit => self.open_form(
+                ctx,
+                FormPurpose::DictionaryUnit {
+                    id: Some(crate::model::DictionaryUnitId(key.id)),
+                },
+            ),
+            Kind::SoftwareComponent => self.open_form(
+                ctx,
+                FormPurpose::SoftwareComponent {
+                    id: Some(crate::model::SwcComponentId(key.id)),
+                },
+            ),
+            Kind::SoftwarePort => self.open_form(
+                ctx,
+                FormPurpose::SoftwarePort {
+                    id: Some(crate::model::SwcPortId(key.id)),
+                },
+            ),
             Kind::Rule => self.open_form(ctx, FormPurpose::Rules),
             _ => {
                 self.last_action = format!("{} 没有原生编辑器", kind_label(key.kind));
@@ -1622,6 +1678,21 @@ impl NativeApp {
                 Some(Kind::Unit) => self.open_form(ctx, FormPurpose::Unit { id: None }),
                 Some(Kind::CompuMethod) => {
                     self.open_form(ctx, FormPurpose::CompuMethod { id: None })
+                }
+                Some(Kind::DictionaryType) => {
+                    self.open_form(ctx, FormPurpose::DictionaryType { id: None })
+                }
+                Some(Kind::DictionaryInterface) => {
+                    self.open_form(ctx, FormPurpose::DictionaryInterface { id: None })
+                }
+                Some(Kind::DictionaryUnit) => {
+                    self.open_form(ctx, FormPurpose::DictionaryUnit { id: None })
+                }
+                Some(Kind::SoftwareComponent) => {
+                    self.open_form(ctx, FormPurpose::SoftwareComponent { id: None })
+                }
+                Some(Kind::SoftwarePort) => {
+                    self.open_form(ctx, FormPurpose::SoftwarePort { id: None })
                 }
                 Some(
                     kind @ (Kind::Ecu
@@ -1725,6 +1796,11 @@ impl NativeApp {
                     | Kind::Pdu
                     | Kind::Signal
                     | Kind::SignalGroup
+                    | Kind::DictionaryType
+                    | Kind::DictionaryInterface
+                    | Kind::DictionaryUnit
+                    | Kind::SoftwareComponent
+                    | Kind::SoftwarePort
             ) {
                 self.last_action = "该对象不能删除".into();
                 return;
@@ -1840,6 +1916,43 @@ impl NativeApp {
                 | Kind::SignalGroup => {
                     self.last_action = self.session.delete_object(key);
                 }
+                Kind::DictionaryType => match self
+                    .session
+                    .delete_dictionary_type(crate::model::DictionaryTypeId(key.id))
+                {
+                    Ok(()) => self.last_action = "已删除字典类型（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                Kind::DictionaryInterface => match self
+                    .session
+                    .delete_dictionary_interface(crate::model::DictionaryInterfaceId(key.id))
+                {
+                    Ok(()) => self.last_action = "已删除字典接口（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                Kind::DictionaryUnit => match self
+                    .session
+                    .delete_dictionary_unit(crate::model::DictionaryUnitId(key.id))
+                {
+                    Ok(()) => self.last_action = "已删除字典单位（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                Kind::SoftwareComponent => match self
+                    .session
+                    .delete_software_component(crate::model::SwcComponentId(key.id))
+                {
+                    Ok(ports) => {
+                        self.last_action = format!("已删除 SWC 组件及 {ports} 个端口（可撤销）")
+                    }
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                Kind::SoftwarePort => match self
+                    .session
+                    .delete_software_port(crate::model::SwcPortId(key.id))
+                {
+                    Ok(()) => self.last_action = "已删除 SWC 端口（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
                 _ => self.last_action = "该对象不能删除".into(),
             },
         }
@@ -2232,6 +2345,28 @@ impl NativeApp {
                 }
             }
             Err(error) => self.last_action = format!("导出矩阵失败：{error}"),
+        }
+    }
+
+    fn action_export_domains(&mut self, ctx: &mut Context) {
+        let file = self.session.export_domains();
+        let headline = file.report.headline();
+        self.reload_table();
+        self.report_tabs.select(2);
+        self.sync_title(ctx);
+        if file.content.is_empty() {
+            self.last_action = format!("导出数据字典停止：{headline}");
+            return;
+        }
+        if self.write_file(
+            ctx,
+            "导出数据字典 / SWC ARXML / Export Domains",
+            &file.filename,
+            "arxml",
+            "ARXML (*.arxml)",
+            &file.content,
+        ) {
+            self.last_action = format!("{} · {headline}", self.last_action);
         }
     }
 
@@ -3017,6 +3152,7 @@ impl NativeApp {
             (2, 11) => self.open_form(ctx, FormPurpose::ExportEcus),
             (2, 12) => self.action_export_traceability(ctx),
             (2, 13) => self.action_page(Page::Export, ctx),
+            (2, 14) => self.action_export_domains(ctx),
             (3, 0) => self.apply_theme(UiTheme::Roxy, ctx),
             (3, 1) => self.apply_theme(UiTheme::Orange, ctx),
             (3, 2) => self.apply_theme(UiTheme::Dark, ctx),
@@ -3147,9 +3283,22 @@ impl NativeApp {
                     Err(error) => self.last_action = format!("规则应用失败：{error}"),
                 }
             }
-            ContextAction::NewObject(kind) => {
-                self.open_form(ctx, FormPurpose::Matrix { kind, id: None });
-            }
+            ContextAction::NewObject(kind) => match kind {
+                Kind::DictionaryType => {
+                    self.open_form(ctx, FormPurpose::DictionaryType { id: None })
+                }
+                Kind::DictionaryInterface => {
+                    self.open_form(ctx, FormPurpose::DictionaryInterface { id: None })
+                }
+                Kind::DictionaryUnit => {
+                    self.open_form(ctx, FormPurpose::DictionaryUnit { id: None })
+                }
+                Kind::SoftwareComponent => {
+                    self.open_form(ctx, FormPurpose::SoftwareComponent { id: None })
+                }
+                Kind::SoftwarePort => self.open_form(ctx, FormPurpose::SoftwarePort { id: None }),
+                _ => self.open_form(ctx, FormPurpose::Matrix { kind, id: None }),
+            },
             ContextAction::EditSocket(id) => {
                 self.open_form(ctx, FormPurpose::Socket { id });
             }
@@ -3263,6 +3412,7 @@ impl NativeApp {
             Command::Validate => self.start_project_task(ctx, TaskKind::Validate),
             Command::ExportInterface => self.action_export_interface(ctx),
             Command::ExportMatrix => self.action_export_matrix(ctx),
+            Command::ExportDomains => self.action_export_domains(ctx),
             Command::ExportScoped => self.open_form(ctx, FormPurpose::ExportScope),
             Command::ExportCsv => self.action_export_csv(ctx),
             Command::ExportDbc => self.open_form(ctx, FormPurpose::PickDbcNetwork),
@@ -3755,6 +3905,11 @@ impl NativeApp {
                         | Kind::Pdu
                         | Kind::Signal
                         | Kind::SignalGroup
+                        | Kind::DictionaryType
+                        | Kind::DictionaryInterface
+                        | Kind::DictionaryUnit
+                        | Kind::SoftwareComponent
+                        | Kind::SoftwarePort
                 )
             {
                 self.open_form(ctx, FormPurpose::Rename { key });
@@ -4485,6 +4640,7 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         Command::Validate,
         Command::ExportInterface,
         Command::ExportMatrix,
+        Command::ExportDomains,
         Command::ExportScoped,
         Command::ExportCsv,
         Command::ExportDbc,
@@ -4519,6 +4675,7 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         CommandItem::new("校验模型 / Validate").group("生成"),
         CommandItem::new("导出接口 ARXML… / Export interface").group("导出"),
         CommandItem::new("导出矩阵 ARXML… / Export matrix").group("导出"),
+        CommandItem::new("导出数据字典 / SWC ARXML… / Export domains").group("导出"),
         CommandItem::new("按网络导出矩阵 ARXML… / Export scoped matrix").group("导出"),
         CommandItem::new("导出当前表 CSV… / Export CSV").group("导出"),
         CommandItem::new("导出 DBC… / Export DBC").group("导出"),
@@ -4781,6 +4938,16 @@ pub fn kind_label(kind: Kind) -> &'static str {
         Kind::Unit => "单位",
         Kind::CompuMethod => "计算方法",
         Kind::Rule => "规则",
+        Kind::DictionaryType => "字典类型",
+        Kind::DictionaryInterface => "字典接口",
+        Kind::DictionaryUnit => "字典单位",
+        Kind::DictionaryCompuMethod => "字典计算方法",
+        Kind::DictionaryConstraint => "数据约束",
+        Kind::DictionaryConstant => "常量",
+        Kind::DictionaryParameter => "参数",
+        Kind::DictionaryMappingSet => "类型映射集",
+        Kind::SoftwareComponent => "SWC 组件",
+        Kind::SoftwarePort => "SWC 端口",
     }
 }
 
@@ -6143,7 +6310,7 @@ mod tests {
     fn filter_and_palette_commands_are_consistent() {
         let app = NativeApp::new();
         assert_eq!(app.palette_commands.len(), app.palette.items().len());
-        assert_eq!(app.palette_commands.len(), 32 + ALL_PAGES.len());
+        assert_eq!(app.palette_commands.len(), 33 + ALL_PAGES.len());
     }
 
     #[test]

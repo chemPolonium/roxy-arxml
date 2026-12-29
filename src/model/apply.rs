@@ -38,9 +38,42 @@ pub fn apply_generation(project: &mut Project) -> GenerationReport {
             .map(ReportLine::diagnostic),
     );
     project.model = model;
+    let sync = project
+        .domains
+        .dictionary
+        .sync_generated_from_if_model(&project.model, true);
+    for issue in &sync.conflicts {
+        let mut diagnostic = Diagnostic::new(
+            Severity::Warning,
+            "RXA-4100",
+            issue.message.clone(),
+            Phase::Generation,
+        )
+        .action("Review the data dictionary entry; manual or locally edited types are never overwritten.");
+        if let Some(id) = issue.object {
+            diagnostic = diagnostic.object(Key::new(Kind::DictionaryType, id));
+        }
+        project.diagnostics.push(diagnostic);
+    }
+    for issue in &sync.orphaned {
+        let mut diagnostic = Diagnostic::new(
+            Severity::Warning,
+            "RXA-4101",
+            issue.message.clone(),
+            Phase::Generation,
+        )
+        .action("Keep the orphaned type for review or delete it from the data dictionary.");
+        if let Some(id) = issue.object {
+            diagnostic = diagnostic.object(Key::new(Kind::DictionaryType, id));
+        }
+        project.diagnostics.push(diagnostic);
+    }
     project.stage = Stage::Generated;
     project.generation = Some(report.clone());
     project.log(Phase::Generation, report.headline());
+    if sync.created + sync.updated + sync.kept + sync.conflicts.len() + sync.orphaned.len() > 0 {
+        project.log(Phase::Generation, sync.headline());
+    }
     project.touch();
     report
 }

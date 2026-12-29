@@ -15,7 +15,7 @@ use super::software::SoftwareState;
 
 /// Domain state persisted beside the communication and generated interface
 /// models in `.raproj`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProjectDomains {
     pub dictionary: DictionaryState,
     pub software: SoftwareState,
@@ -31,10 +31,10 @@ mod tests {
     fn empty_domain_state_roundtrips_as_an_object() {
         let state = ProjectDomains::default();
         let text = serde_json::to_string(&state).expect("serialize");
-        assert_eq!(
-            text,
-            "{\"dictionary\":{},\"software\":{},\"mapping\":{},\"behavior\":{}}"
-        );
+        assert!(text.contains("\"dictionary\""), "{text}");
+        assert!(text.contains("\"software\""), "{text}");
+        assert!(text.contains("\"mapping\":{}"), "{text}");
+        assert!(text.contains("\"behavior\":{}"), "{text}");
         let back: ProjectDomains = serde_json::from_str(&text).expect("deserialize");
         assert_eq!(back, state);
     }

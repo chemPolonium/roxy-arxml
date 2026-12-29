@@ -4,10 +4,11 @@
 在 MATLAB System Composer、DaVinci Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、
 FIBEX Explorer）的验收步骤与结果。目标、范围与进度见 [PLAN.md](PLAN.md)。
 
-> **范围说明**：下面的已有记录只覆盖当前通信矩阵/接口材料能力；新定位中的独立数据字典、
-> SWC/组合、系统映射、InternalBehavior、完整 System Description/ECU Extract、MATLAB
-> Bridge 和 Pre-Build Validation 尚未在这里验收，待实现后按计划补充具体版本、步骤和结果。
-> 未执行的项目不能写成已经通过。
+> **范围说明**：下面的已有记录覆盖通信矩阵/接口材料和已实现的基础数据字典/SWC 作者能力的
+> 既有外部验收；独立数据字典与 SWC ARXML 写出目前只有仓库内 XSD/严格语义测试，真实
+> MATLAB/Vector/DaVinci 对 domain writer 的验收尚未执行。Composition、系统映射、
+> InternalBehavior、完整 System Description/ECU Extract、MATLAB Bridge 和 Pre-Build
+> Validation 仍待后续阶段实现与验收。未执行的项目不能写成已经通过。
 
 > **环境更新（2026-11）**：本机 MATLAB 已升级到 **R2026b**（R2025b 仍保留）。下面记录的
 > MATLAB 实验结果除非另行注明，都是在 R2025b 上做的；R2026b 的数组/record 接口复验见 1.1.1。

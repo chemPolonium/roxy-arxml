@@ -57,6 +57,14 @@ impl Session {
         &self.snapshot
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_project_for_test(&mut self, project: Project) {
+        self.project = project;
+        self.past.clear();
+        self.future.clear();
+        self.refresh();
+    }
+
     fn refresh(&mut self) {
         let mut snapshot = Snapshot::of(&self.project);
         snapshot.can_undo = !self.past.is_empty();
@@ -234,6 +242,7 @@ impl Session {
         next.source_documents = Self::source_documents(&entries);
         next.mock = false;
         next.comm = imported.comm;
+        next.domains = imported.domains;
         next.provenance = imported.provenance;
         next.diagnostics = imported.diagnostics;
         next.rules = self.project.rules.clone();
@@ -719,12 +728,222 @@ impl Session {
     pub fn rename_object(&mut self, key: Key, name: &str) -> Result<(), String> {
         let before = self.project.clone();
         let mut trial = before.clone();
-        if !matrix::rename(&mut trial, key, name) {
-            return Err("名称为空或已被同类对象使用".into());
+        match key.kind {
+            Kind::DictionaryType => trial
+                .domains
+                .dictionary
+                .rename_type(crate::model::DictionaryTypeId(key.id), name)?,
+            Kind::DictionaryInterface => trial
+                .domains
+                .dictionary
+                .rename_interface(crate::model::DictionaryInterfaceId(key.id), name)?,
+            Kind::DictionaryUnit => {
+                if let Some(unit) = trial
+                    .domains
+                    .dictionary
+                    .units
+                    .iter_mut()
+                    .find(|unit| unit.id.get() == key.id)
+                {
+                    let name = name.trim();
+                    if name.is_empty() {
+                        return Err("A dictionary unit needs a short name.".into());
+                    }
+                    unit.name = name.to_string();
+                } else {
+                    return Err("That dictionary unit no longer exists.".into());
+                }
+            }
+            Kind::SoftwareComponent => trial
+                .domains
+                .software
+                .rename_component(crate::model::SwcComponentId(key.id), name)?,
+            Kind::SoftwarePort => trial
+                .domains
+                .software
+                .rename_port(crate::model::SwcPortId(key.id), name)?,
+            _ => {
+                if !matrix::rename(&mut trial, key, name) {
+                    return Err("名称为空或已被同类对象使用".into());
+                }
+            }
         }
+        trial.dirty = true;
+        trial.touch();
         model::sync_encoding_catalog(&mut trial);
         self.commit_trial(before, trial);
         Ok(())
+    }
+
+    pub fn save_dictionary_type(
+        &mut self,
+        id: Option<crate::model::DictionaryTypeId>,
+        data: crate::model::dictionary::DictionaryDataType,
+    ) -> Result<crate::model::DictionaryTypeId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial.domains.dictionary.save_type(id, data)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn save_dictionary_interface(
+        &mut self,
+        id: Option<crate::model::DictionaryInterfaceId>,
+        interface: crate::model::dictionary::DictionaryInterface,
+    ) -> Result<crate::model::DictionaryInterfaceId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial.domains.dictionary.save_interface(id, interface)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn save_dictionary_unit(
+        &mut self,
+        id: Option<crate::model::DictionaryUnitId>,
+        unit: crate::model::dictionary::DictionaryUnit,
+    ) -> Result<crate::model::DictionaryUnitId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial.domains.dictionary.save_unit(id, unit)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn save_software_component(
+        &mut self,
+        id: Option<crate::model::SwcComponentId>,
+        component: crate::model::software::SwcComponent,
+    ) -> Result<crate::model::SwcComponentId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial.domains.software.save_component(id, component)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn save_software_port(
+        &mut self,
+        id: Option<crate::model::SwcPortId>,
+        port: crate::model::software::SwcPort,
+    ) -> Result<crate::model::SwcPortId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial
+            .domains
+            .software
+            .save_port(id, &trial.domains.dictionary, port)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn delete_dictionary_type(
+        &mut self,
+        id: crate::model::DictionaryTypeId,
+    ) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.domains.dictionary.delete_type(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn delete_dictionary_interface(
+        &mut self,
+        id: crate::model::DictionaryInterfaceId,
+    ) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        if trial
+            .domains
+            .software
+            .ports
+            .iter()
+            .any(|port| port.interface == Some(id))
+        {
+            return Err("The dictionary interface is still used by SWC ports.".into());
+        }
+        trial.domains.dictionary.delete_interface(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn delete_dictionary_unit(
+        &mut self,
+        id: crate::model::DictionaryUnitId,
+    ) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.domains.dictionary.delete_unit(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn delete_software_component(
+        &mut self,
+        id: crate::model::SwcComponentId,
+    ) -> Result<usize, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let removed = trial.domains.software.delete_component(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(removed)
+    }
+
+    pub fn delete_software_port(&mut self, id: crate::model::SwcPortId) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.domains.software.delete_port(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn preview_dictionary_sync(&self) -> crate::model::dictionary::DictionarySyncReport {
+        let mut dictionary = self.project.domains.dictionary.clone();
+        dictionary.sync_generated_from_if_model(&self.project.model, false)
+    }
+
+    pub fn apply_dictionary_sync(&mut self) -> crate::model::dictionary::DictionarySyncReport {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let report = trial
+            .domains
+            .dictionary
+            .sync_generated_from_if_model(&trial.model, true);
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        report
+    }
+
+    pub fn export_domains(&self) -> ExportFile<crate::domain_export::DomainExportReport> {
+        let (content, report) = crate::domain_export::arxml(&self.project);
+        ExportFile {
+            filename: crate::domain_export::default_name(&self.project.name),
+            content,
+            report,
+        }
     }
 
     pub fn update_description(&mut self, key: Key, text: &str) -> Result<(), String> {
@@ -767,6 +986,116 @@ impl Session {
                 {
                     element.comment = text;
                     element.status = crate::model::GenStatus::Modified;
+                }
+            }
+            Kind::DictionaryType => {
+                if let Some(item) = trial
+                    .domains
+                    .dictionary
+                    .data_types
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    item.description = text;
+                }
+            }
+            Kind::DictionaryInterface => {
+                if let Some(item) = trial
+                    .domains
+                    .dictionary
+                    .interfaces
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    item.description = text;
+                }
+            }
+            Kind::DictionaryUnit => {
+                if let Some(item) = trial
+                    .domains
+                    .dictionary
+                    .units
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    item.description = text;
+                }
+            }
+            Kind::DictionaryCompuMethod => {
+                if let Some(item) = trial
+                    .domains
+                    .dictionary
+                    .compu_methods
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    item.description = text;
+                }
+            }
+            Kind::DictionaryConstraint => {
+                if let Some(item) = trial
+                    .domains
+                    .dictionary
+                    .constraints
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    item.description = text;
+                }
+            }
+            Kind::DictionaryConstant => {
+                if let Some(item) = trial
+                    .domains
+                    .dictionary
+                    .constants
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    item.description = text;
+                }
+            }
+            Kind::DictionaryParameter => {
+                if let Some(item) = trial
+                    .domains
+                    .dictionary
+                    .parameters
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    item.description = text;
+                }
+            }
+            Kind::DictionaryMappingSet => {
+                if let Some(item) = trial
+                    .domains
+                    .dictionary
+                    .mapping_sets
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    item.description = text;
+                }
+            }
+            Kind::SoftwareComponent => {
+                if let Some(item) = trial
+                    .domains
+                    .software
+                    .components
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    item.description = text;
+                }
+            }
+            Kind::SoftwarePort => {
+                if let Some(item) = trial
+                    .domains
+                    .software
+                    .ports
+                    .iter_mut()
+                    .find(|item| item.id.get() == key.id)
+                {
+                    item.description = text;
                 }
             }
             _ => trial.comm.set_description(key, text.as_deref()),

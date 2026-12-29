@@ -365,6 +365,272 @@ pub fn build(project: &Project, page: Page) -> TableData {
         Page::Gateways => gateways(project),
         Page::Traffic => traffic(project),
         Page::Visualization => visualization(project),
+        Page::DictionaryTypes => dictionary_types(project),
+        Page::DictionaryInterfaces => dictionary_interfaces(project),
+        Page::DictionaryUnits => dictionary_units(project),
+        Page::SoftwareComponents => software_components(project),
+        Page::SoftwarePorts => software_ports(project),
+    }
+}
+
+fn dictionary_types(project: &Project) -> TableData {
+    let dictionary = &project.domains.dictionary;
+    let rows = dictionary
+        .data_types
+        .iter()
+        .map(|data_type| {
+            let key = Key::new(Kind::DictionaryType, data_type.id.get());
+            let detail = match data_type.category {
+                crate::model::dictionary::DataTypeCategory::FixedArray => format!(
+                    "{} × {}",
+                    data_type
+                        .element_type
+                        .as_ref()
+                        .map(|reference| dictionary.type_ref_label(reference))
+                        .unwrap_or_else(|| "—".into()),
+                    data_type.length.unwrap_or(0)
+                ),
+                crate::model::dictionary::DataTypeCategory::Record => {
+                    format!("{} 字段", data_type.fields.len())
+                }
+                crate::model::dictionary::DataTypeCategory::Enumeration => {
+                    format!("{} 枚举值", data_type.enum_values.len())
+                }
+                crate::model::dictionary::DataTypeCategory::FixedPoint => format!(
+                    "factor {} / offset {}",
+                    data_type.factor.unwrap_or(1.0),
+                    data_type.offset.unwrap_or(0.0)
+                ),
+                crate::model::dictionary::DataTypeCategory::Primitive => {
+                    data_type.base_type.clone()
+                }
+            };
+            let owner = match data_type.metadata.ownership.kind {
+                crate::model::ownership::OwnershipKind::Manual => "手动",
+                crate::model::ownership::OwnershipKind::Generated => "生成",
+                crate::model::ownership::OwnershipKind::Imported => "导入",
+                crate::model::ownership::OwnershipKind::ExternalSync => "外部同步",
+            };
+            row(
+                Some(key),
+                vec![
+                    Cell::new(data_type.name.clone()),
+                    Cell::new(data_type.role.label()),
+                    Cell::new(data_type.category.label()),
+                    Cell::muted(detail),
+                    Cell::muted(data_type.package.clone()),
+                    Cell::muted(owner),
+                    description_cell(project, key),
+                ],
+            )
+        })
+        .collect();
+    TableData {
+        columns: vec![
+            column("名称", 24),
+            column("角色", 8),
+            column("类别", 14),
+            column("定义", 28),
+            column("包", 26),
+            column("所有权", 8),
+            column("描述", 32),
+        ],
+        rows,
+    }
+}
+
+fn dictionary_interfaces(project: &Project) -> TableData {
+    let dictionary = &project.domains.dictionary;
+    let rows = dictionary
+        .interfaces
+        .iter()
+        .map(|interface| {
+            let key = Key::new(Kind::DictionaryInterface, interface.id.get());
+            let members: Vec<String> = if interface.kind
+                == crate::model::dictionary::DictionaryInterfaceKind::SenderReceiver
+            {
+                interface
+                    .elements
+                    .iter()
+                    .map(|element| {
+                        format!(
+                            "{}: {}",
+                            element.name,
+                            element
+                                .ty
+                                .as_ref()
+                                .map(|reference| dictionary.type_ref_label(reference))
+                                .unwrap_or_else(|| "—".into())
+                        )
+                    })
+                    .collect()
+            } else {
+                interface
+                    .operations
+                    .iter()
+                    .map(|operation| {
+                        let args = operation
+                            .arguments
+                            .iter()
+                            .map(|arg| {
+                                format!(
+                                    "{}:{}:{}",
+                                    arg.name,
+                                    arg.direction.label(),
+                                    arg.ty
+                                        .as_ref()
+                                        .map(|reference| dictionary.type_ref_label(reference))
+                                        .unwrap_or_else(|| "—".into())
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("{}({args})", operation.name)
+                    })
+                    .collect()
+            };
+            row(
+                Some(key),
+                vec![
+                    Cell::new(interface.name.clone()),
+                    Cell::new(interface.kind.label()),
+                    Cell::muted(interface.package.clone()),
+                    Cell::muted(if members.is_empty() {
+                        "—".into()
+                    } else {
+                        members.join("; ")
+                    }),
+                    description_cell(project, key),
+                ],
+            )
+        })
+        .collect();
+    TableData {
+        columns: vec![
+            column("名称", 24),
+            column("类别", 16),
+            column("包", 26),
+            column("成员", 48),
+            column("描述", 32),
+        ],
+        rows,
+    }
+}
+
+fn dictionary_units(project: &Project) -> TableData {
+    let rows = project
+        .domains
+        .dictionary
+        .units
+        .iter()
+        .map(|unit| {
+            let key = Key::new(Kind::DictionaryUnit, unit.id.get());
+            row(
+                Some(key),
+                vec![
+                    Cell::new(unit.name.clone()),
+                    Cell::new(unit.display_name.clone()),
+                    Cell::new(fmt_num(unit.factor_si_to_unit)).right(),
+                    Cell::new(fmt_num(unit.offset_si_to_unit)).right(),
+                    description_cell(project, key),
+                ],
+            )
+        })
+        .collect();
+    TableData {
+        columns: vec![
+            column("短名", 14),
+            column("显示名", 16),
+            right_column("SI→单位系数", 12),
+            right_column("偏移", 10),
+            column("描述", 32),
+        ],
+        rows,
+    }
+}
+
+fn software_components(project: &Project) -> TableData {
+    let software = &project.domains.software;
+    let rows = software
+        .components
+        .iter()
+        .map(|component| {
+            let key = Key::new(Kind::SoftwareComponent, component.id.get());
+            row(
+                Some(key),
+                vec![
+                    Cell::new(component.name.clone()),
+                    Cell::new(component.kind.label()),
+                    Cell::muted(component.package.clone()),
+                    Cell::new(software.ports_of(component.id).len().to_string()).right(),
+                    description_cell(project, key),
+                ],
+            )
+        })
+        .collect();
+    TableData {
+        columns: vec![
+            column("名称", 24),
+            column("类型", 16),
+            column("包", 26),
+            right_column("端口", 7),
+            column("描述", 32),
+        ],
+        rows,
+    }
+}
+
+fn software_ports(project: &Project) -> TableData {
+    let software = &project.domains.software;
+    let dictionary = &project.domains.dictionary;
+    let rows = software
+        .ports
+        .iter()
+        .map(|port| {
+            let key = Key::new(Kind::SoftwarePort, port.id.get());
+            let component = software
+                .component(port.component)
+                .map(|component| component.name.clone())
+                .unwrap_or_else(|| format!("#{}", port.component));
+            let interface = port
+                .interface
+                .and_then(|id| dictionary.interface(id))
+                .map(|interface| interface.name.clone())
+                .unwrap_or_else(|| "—".into());
+            row(
+                Some(key),
+                vec![
+                    Cell::new(port.name.clone()),
+                    Cell::muted(component),
+                    Cell::new(port.direction.label()),
+                    Cell::muted(interface),
+                    Cell::new(if port.com_spec.is_queued {
+                        "是"
+                    } else {
+                        "否"
+                    }),
+                    Cell::new(
+                        port.com_spec
+                            .init_value
+                            .map(fmt_num)
+                            .unwrap_or_else(|| "—".into()),
+                    ),
+                    description_cell(project, key),
+                ],
+            )
+        })
+        .collect();
+    TableData {
+        columns: vec![
+            column("名称", 20),
+            column("组件", 22),
+            column("方向", 10),
+            column("接口", 24),
+            column("队列", 6),
+            right_column("初始值", 10),
+            column("描述", 30),
+        ],
+        rows,
     }
 }
 

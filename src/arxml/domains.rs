@@ -1,0 +1,810 @@
+//! Read the independent data dictionary and basic SWC model from ARXML.
+
+use std::collections::BTreeMap;
+
+use roxmltree::{Document, Node};
+
+use crate::model::dictionary::{
+    ConstantSpecification, DataConstraint, DataTypeCategory, DataTypeMap, DataTypeMappingSet,
+    DataTypeRole, DictionaryArgument, DictionaryArgumentDirection, DictionaryCompuMethod,
+    DictionaryCompuMethodCategory, DictionaryDataType, DictionaryElement, DictionaryEnumEntry,
+    DictionaryInterface, DictionaryInterfaceKind, DictionaryOperation, DictionaryParameter,
+    DictionaryRecordField, DictionaryState, DictionaryTypeRef, DictionaryUnit,
+};
+use crate::model::ownership::{ObjectMetadata, Ownership};
+use crate::model::software::{
+    SoftwareState, SwcComponent, SwcKind, SwcPort, SwcPortComSpec, SwcPortDirection,
+};
+use crate::model::{
+    DictionaryCompuMethodId, DictionaryElementId, DictionaryInterfaceId, DictionaryTypeId,
+    DictionaryUnitId, ProjectDomains,
+};
+
+fn package_of(path: &str) -> String {
+    path.rsplit_once('/')
+        .map(|(package, _)| package.to_string())
+        .unwrap_or_default()
+}
+
+fn direct_child<'a, 'b>(node: Node<'a, 'b>, tag: &str) -> Option<Node<'a, 'b>> {
+    node.children()
+        .find(|child| child.is_element() && child.has_tag_name(tag))
+}
+
+fn descendant_text(node: Node<'_, '_>, tag: &str) -> Option<String> {
+    node.descendants()
+        .find(|child| child.is_element() && child.has_tag_name(tag))
+        .and_then(|child| child.text())
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+fn child_text(node: Node<'_, '_>, tag: &str) -> Option<String> {
+    direct_child(node, tag)
+        .and_then(|child| child.text())
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+fn reference_path(node: Node<'_, '_>, tag: &str) -> Option<String> {
+    direct_child(node, tag)
+        .and_then(|child| child.text())
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+fn desc(node: Node<'_, '_>) -> Option<String> {
+    crate::arxml::desc(node)
+}
+
+fn metadata(state: &mut DictionaryState, file: &str, path: &str, prefix: &str) -> ObjectMetadata {
+    ObjectMetadata {
+        stable_id: state.take_identity(prefix),
+        ownership: Ownership::imported(file.to_string(), Some(path.to_string()), ""),
+    }
+}
+
+fn metadata_software(
+    state: &mut SoftwareState,
+    file: &str,
+    path: &str,
+    prefix: &str,
+) -> ObjectMetadata {
+    ObjectMetadata {
+        stable_id: state.take_identity(prefix),
+        ownership: Ownership::imported(file.to_string(), Some(path.to_string()), ""),
+    }
+}
+
+fn type_ref_from_path(
+    types: &BTreeMap<String, DictionaryTypeId>,
+    dictionary: &DictionaryState,
+    path: &str,
+) -> DictionaryTypeRef {
+    if let Some(id) = types.get(path) {
+        return DictionaryTypeRef::Type(*id);
+    }
+    let _ = dictionary;
+    let name = path.rsplit('/').next().unwrap_or(path).to_string();
+    DictionaryTypeRef::Base(name)
+}
+
+fn parse(entries: &[(String, String)]) -> ProjectDomains {
+    let mut domains = ProjectDomains::default();
+    let mut documents: Vec<(String, Document<'_>)> = vec![];
+    for (file, text) in entries {
+        if let Ok(document) = Document::parse(text) {
+            documents.push((file.clone(), document));
+        }
+    }
+    let mut objects: BTreeMap<String, Node<'_, '_>> = BTreeMap::new();
+    let mut file_of: BTreeMap<String, String> = BTreeMap::new();
+    for (file, document) in &documents {
+        let mut nested = vec![];
+        let mut packages = 0;
+        let mut clashes = vec![];
+        crate::arxml::xml::index(
+            document.root_element(),
+            "",
+            false,
+            file,
+            &mut objects,
+            &mut file_of,
+            &mut nested,
+            &mut packages,
+            &mut clashes,
+        );
+    }
+    let mut paths_by_tag: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (path, node) in &objects {
+        paths_by_tag
+            .entry(node.tag_name().name())
+            .or_default()
+            .push(path.clone());
+    }
+    for paths in paths_by_tag.values_mut() {
+        paths.sort();
+    }
+    let file_for = |path: &str| {
+        file_of.get(path).cloned().unwrap_or_else(|| {
+            documents
+                .first()
+                .map(|(f, _)| f.clone())
+                .unwrap_or_default()
+        })
+    };
+
+    // Units first, so compu methods and data types can resolve them.
+    let mut unit_paths: BTreeMap<String, DictionaryUnitId> = BTreeMap::new();
+    for path in paths_by_tag.get("UNIT").into_iter().flatten() {
+        let node = objects[path];
+        let name = child_text(node, "SHORT-NAME").unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let id = domains.dictionary.next_unit_id();
+        let file = file_for(path);
+        let mut meta = metadata(&mut domains.dictionary, &file, path, "import-unit");
+        let unit = DictionaryUnit {
+            id,
+            metadata: meta.clone(),
+            name,
+            display_name: child_text(node, "DISPLAY-NAME").unwrap_or_default(),
+            factor_si_to_unit: descendant_text(node, "FACTOR-SI-TO-UNIT")
+                .and_then(|text| text.parse().ok())
+                .unwrap_or(1.0),
+            offset_si_to_unit: descendant_text(node, "OFFSET-SI-TO-UNIT")
+                .and_then(|text| text.parse().ok())
+                .unwrap_or(0.0),
+            description: desc(node),
+        };
+        let fp = unit.content_fingerprint();
+        meta.ownership.baseline = Some(fp);
+        let mut unit = unit;
+        unit.metadata = meta;
+        domains.dictionary.units.push(unit);
+        unit_paths.insert(path.clone(), id);
+    }
+
+    // Compu methods.
+    let mut compu_paths: BTreeMap<String, DictionaryCompuMethodId> = BTreeMap::new();
+    for path in paths_by_tag.get("COMPU-METHOD").into_iter().flatten() {
+        let node = objects[path];
+        let name = child_text(node, "SHORT-NAME").unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let category = match child_text(node, "CATEGORY").as_deref() {
+            Some("TEXTTABLE") => DictionaryCompuMethodCategory::TextTable,
+            Some("SCALE_LINEAR_AND_TEXTTABLE") => {
+                DictionaryCompuMethodCategory::ScaleLinearAndTextTable
+            }
+            _ => DictionaryCompuMethodCategory::Linear,
+        };
+        let mut factor = 1.0;
+        let mut offset = 0.0;
+        let mut values = vec![];
+        for scale in node
+            .descendants()
+            .filter(|child| child.is_element() && child.has_tag_name("COMPU-SCALE"))
+        {
+            if let Some(text) = scale_text_value(scale) {
+                let value = descendant_text(scale, "LOWER-LIMIT")
+                    .and_then(|lower| lower.parse::<i64>().ok())
+                    .unwrap_or(0);
+                values.push((value, text));
+            }
+            if let Some(coeffs) = scale
+                .descendants()
+                .find(|child| child.is_element() && child.has_tag_name("COMPU-RATIONAL-COEFFS"))
+            {
+                let nums: Vec<f64> = coeffs
+                    .descendants()
+                    .filter(|child| child.is_element() && child.has_tag_name("V"))
+                    .filter_map(|child| child.text())
+                    .filter_map(|text| text.trim().parse::<f64>().ok())
+                    .collect();
+                if nums.len() >= 2 {
+                    offset = nums[0];
+                    factor = nums[1];
+                } else if nums.len() == 1 {
+                    factor = nums[0];
+                }
+            }
+        }
+        let unit = reference_path(node, "UNIT-REF")
+            .and_then(|reference| unit_paths.get(&reference).copied());
+        let file = file_for(path);
+        let mut meta = metadata(&mut domains.dictionary, &file, path, "import-compu");
+        let method = DictionaryCompuMethod {
+            id: domains.dictionary.next_compu_method_id(),
+            metadata: meta.clone(),
+            name: name.clone(),
+            description: desc(node),
+            category,
+            unit,
+            factor,
+            offset,
+            values,
+        };
+        let fp = method.content_fingerprint();
+        meta.ownership.baseline = Some(fp);
+        let id = method.id;
+        let mut method = method;
+        method.metadata = meta;
+        domains.dictionary.compu_methods.push(method);
+        compu_paths.insert(path.clone(), id);
+    }
+
+    // Data constraints.
+    let mut constraint_paths: BTreeMap<String, crate::model::DataConstraintId> = BTreeMap::new();
+    for path in paths_by_tag.get("DATA-CONSTR").into_iter().flatten() {
+        let node = objects[path];
+        let name = child_text(node, "SHORT-NAME").unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let lower = descendant_text(node, "LOWER-LIMIT").and_then(|text| text.parse::<f64>().ok());
+        let upper = descendant_text(node, "UPPER-LIMIT").and_then(|text| text.parse::<f64>().ok());
+        let unit = reference_path(node, "UNIT-REF")
+            .and_then(|reference| unit_paths.get(&reference).copied());
+        let file = file_for(path);
+        let mut meta = metadata(&mut domains.dictionary, &file, path, "import-constraint");
+        let constraint = DataConstraint {
+            id: domains.dictionary.next_constraint_id(),
+            metadata: meta.clone(),
+            name,
+            description: desc(node),
+            min: lower,
+            max: upper,
+            unit,
+        };
+        let fp = constraint.content_fingerprint();
+        meta.ownership.baseline = Some(fp);
+        let id = constraint.id;
+        let mut constraint = constraint;
+        constraint.metadata = meta;
+        domains.dictionary.constraints.push(constraint);
+        constraint_paths.insert(path.clone(), id);
+    }
+
+    // Data types first pass: reserve ids by path so references can resolve.
+    let type_tags = [
+        "APPLICATION-PRIMITIVE-DATA-TYPE",
+        "APPLICATION-ARRAY-DATA-TYPE",
+        "APPLICATION-RECORD-DATA-TYPE",
+        "IMPLEMENTATION-DATA-TYPE",
+    ];
+    let mut type_paths: BTreeMap<String, DictionaryTypeId> = BTreeMap::new();
+    let mut ordered_type_paths: Vec<(String, &str)> = vec![];
+    for tag in type_tags {
+        for path in paths_by_tag.get(tag).into_iter().flatten() {
+            ordered_type_paths.push((path.clone(), tag));
+        }
+    }
+    ordered_type_paths.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, _) in &ordered_type_paths {
+        let id = DictionaryTypeId(domains.dictionary.data_types.len() as u32 + 1);
+        type_paths.insert(path.clone(), id);
+    }
+    for (path, tag) in &ordered_type_paths {
+        if path.starts_with("/AUTOSAR_Platform/") {
+            continue;
+        }
+        let node = objects[path];
+        let name = child_text(node, "SHORT-NAME").unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let id = type_paths[path];
+        let file = file_for(path);
+        let mut meta = metadata(&mut domains.dictionary, &file, path, "import-type");
+        let role = if *tag == "IMPLEMENTATION-DATA-TYPE" {
+            DataTypeRole::Implementation
+        } else {
+            DataTypeRole::Application
+        };
+        let package = package_of(path);
+        let mut definition = DictionaryDataType {
+            id,
+            metadata: meta.clone(),
+            name: name.clone(),
+            package: package.clone(),
+            description: desc(node),
+            role,
+            category: DataTypeCategory::Primitive,
+            base_type: String::new(),
+            enum_values: vec![],
+            factor: None,
+            offset: None,
+            unit: None,
+            min: None,
+            max: None,
+            element_type: None,
+            length: None,
+            fields: vec![],
+        };
+        let base_ref = descendant_text(node, "BASE-TYPE-REF");
+        if let Some(reference) = base_ref {
+            definition.base_type = reference
+                .rsplit('/')
+                .next()
+                .unwrap_or(&reference)
+                .to_string();
+        }
+        if let Some(compu_ref) = reference_path(node, "COMPU-METHOD-REF")
+            .or_else(|| descendant_text(node, "COMPU-METHOD-REF"))
+        {
+            if let Some(method_id) = compu_paths.get(&compu_ref).copied()
+                && let Some(method) = domains.dictionary.compu_method(method_id)
+            {
+                definition.factor = Some(method.factor);
+                definition.offset = Some(method.offset);
+                definition.unit = method.unit;
+                definition.enum_values = method
+                    .values
+                    .iter()
+                    .map(|(value, name)| DictionaryEnumEntry {
+                        name: name.clone(),
+                        value: *value,
+                    })
+                    .collect();
+            }
+        }
+        if let Some(constr_ref) = descendant_text(node, "DATA-CONSTR-REF")
+            && let Some(constraint_id) = constraint_paths.get(&constr_ref).copied()
+            && let Some(constraint) = domains.dictionary.constraint(constraint_id)
+        {
+            definition.min = constraint.min;
+            definition.max = constraint.max;
+            if definition.unit.is_none() {
+                definition.unit = constraint.unit;
+            }
+        }
+        definition.category = match *tag {
+            "APPLICATION-ARRAY-DATA-TYPE" => DataTypeCategory::FixedArray,
+            "APPLICATION-RECORD-DATA-TYPE" => DataTypeCategory::Record,
+            "IMPLEMENTATION-DATA-TYPE" => match child_text(node, "CATEGORY").as_deref() {
+                Some("ARRAY") => DataTypeCategory::FixedArray,
+                Some("STRUCTURE") => DataTypeCategory::Record,
+                _ => DataTypeCategory::Primitive,
+            },
+            _ => {
+                if !definition.enum_values.is_empty() {
+                    DataTypeCategory::Enumeration
+                } else if definition.factor.is_some()
+                    || definition.offset.is_some()
+                    || definition.unit.is_some()
+                {
+                    DataTypeCategory::FixedPoint
+                } else {
+                    DataTypeCategory::Primitive
+                }
+            }
+        };
+        match definition.category {
+            DataTypeCategory::FixedArray => {
+                let element = direct_child(node, "ELEMENT").or_else(|| {
+                    node.descendants()
+                        .find(|child| child.is_element() && child.has_tag_name("ELEMENT"))
+                });
+                if *tag == "IMPLEMENTATION-DATA-TYPE" {
+                    let element = node.descendants().find(|child| {
+                        child.is_element() && child.has_tag_name("IMPLEMENTATION-DATA-TYPE-ELEMENT")
+                    });
+                    if let Some(element) = element {
+                        if let Some(reference) =
+                            descendant_text(element, "IMPLEMENTATION-DATA-TYPE-REF")
+                        {
+                            definition.element_type = Some(type_ref_from_path(
+                                &type_paths,
+                                &domains.dictionary,
+                                &reference,
+                            ));
+                        }
+                        definition.length = descendant_text(element, "ARRAY-SIZE")
+                            .or_else(|| descendant_text(element, "MAX-NUMBER-OF-ELEMENTS"))
+                            .and_then(|text| text.parse::<u32>().ok());
+                    }
+                } else if let Some(element) = element {
+                    if let Some(reference) = descendant_text(element, "TYPE-TREF") {
+                        definition.element_type = Some(type_ref_from_path(
+                            &type_paths,
+                            &domains.dictionary,
+                            &reference,
+                        ));
+                    }
+                    definition.length = descendant_text(element, "MAX-NUMBER-OF-ELEMENTS")
+                        .and_then(|text| text.parse::<u32>().ok());
+                }
+            }
+            DataTypeCategory::Record => {
+                let field_tag = if *tag == "IMPLEMENTATION-DATA-TYPE" {
+                    "IMPLEMENTATION-DATA-TYPE-ELEMENT"
+                } else {
+                    "APPLICATION-RECORD-ELEMENT"
+                };
+                let type_tag = if *tag == "IMPLEMENTATION-DATA-TYPE" {
+                    "IMPLEMENTATION-DATA-TYPE-REF"
+                } else {
+                    "TYPE-TREF"
+                };
+                for field in node
+                    .descendants()
+                    .filter(|child| child.is_element() && child.has_tag_name(field_tag))
+                {
+                    let Some(field_name) = child_text(field, "SHORT-NAME") else {
+                        continue;
+                    };
+                    let Some(reference) = descendant_text(field, type_tag) else {
+                        continue;
+                    };
+                    definition.fields.push(DictionaryRecordField {
+                        name: field_name,
+                        ty: type_ref_from_path(&type_paths, &domains.dictionary, &reference),
+                    });
+                }
+            }
+            _ => {}
+        }
+        let fp = definition.content_fingerprint();
+        meta.ownership.baseline = Some(fp);
+        definition.metadata = meta;
+        domains.dictionary.data_types.push(definition);
+    }
+
+    // Interfaces.
+    let mut interface_paths: BTreeMap<String, DictionaryInterfaceId> = BTreeMap::new();
+    let mut interface_nodes: Vec<(String, &str)> = vec![];
+    for tag in ["SENDER-RECEIVER-INTERFACE", "CLIENT-SERVER-INTERFACE"] {
+        for path in paths_by_tag.get(tag).into_iter().flatten() {
+            interface_nodes.push((path.clone(), tag));
+        }
+    }
+    interface_nodes.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, tag) in &interface_nodes {
+        let node = objects[path];
+        let name = child_text(node, "SHORT-NAME").unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let id = domains.dictionary.next_interface_id();
+        let file = file_for(path);
+        let mut meta = metadata(&mut domains.dictionary, &file, path, "import-interface");
+        let kind = if *tag == "CLIENT-SERVER-INTERFACE" {
+            DictionaryInterfaceKind::ClientServer
+        } else {
+            DictionaryInterfaceKind::SenderReceiver
+        };
+        let mut elements = vec![];
+        let mut operations = vec![];
+        let mut next_element = 1u32;
+        if kind == DictionaryInterfaceKind::SenderReceiver {
+            for element in node
+                .descendants()
+                .filter(|child| child.is_element() && child.has_tag_name("VARIABLE-DATA-PROTOTYPE"))
+            {
+                let Some(element_name) = child_text(element, "SHORT-NAME") else {
+                    continue;
+                };
+                let ty = descendant_text(element, "TYPE-TREF").map(|reference| {
+                    type_ref_from_path(&type_paths, &domains.dictionary, &reference)
+                });
+                elements.push(DictionaryElement {
+                    id: DictionaryElementId(next_element),
+                    name: element_name,
+                    ty,
+                    description: desc(element),
+                });
+                next_element += 1;
+            }
+        } else {
+            for operation in node
+                .descendants()
+                .filter(|child| child.is_element() && child.has_tag_name("CLIENT-SERVER-OPERATION"))
+            {
+                let Some(operation_name) = child_text(operation, "SHORT-NAME") else {
+                    continue;
+                };
+                let mut arguments = vec![];
+                let mut return_type = None;
+                let arg_nodes: Vec<Node> = operation
+                    .descendants()
+                    .filter(|child| {
+                        child.is_element() && child.has_tag_name("ARGUMENT-DATA-PROTOTYPE")
+                    })
+                    .collect();
+                for (index, argument) in arg_nodes.iter().enumerate() {
+                    let Some(argument_name) = child_text(*argument, "SHORT-NAME") else {
+                        continue;
+                    };
+                    let ty = descendant_text(*argument, "TYPE-TREF").map(|reference| {
+                        type_ref_from_path(&type_paths, &domains.dictionary, &reference)
+                    });
+                    let direction = match descendant_text(*argument, "DIRECTION").as_deref() {
+                        Some("OUT") => DictionaryArgumentDirection::Out,
+                        Some("INOUT") => DictionaryArgumentDirection::InOut,
+                        _ => DictionaryArgumentDirection::In,
+                    };
+                    if direction == DictionaryArgumentDirection::Out
+                        && index + 1 == arg_nodes.len()
+                        && (argument_name == "Return" || argument_name == "ReturnValue")
+                    {
+                        return_type = ty;
+                        continue;
+                    }
+                    arguments.push(DictionaryArgument {
+                        name: argument_name,
+                        direction,
+                        ty,
+                    });
+                }
+                operations.push(DictionaryOperation {
+                    name: operation_name,
+                    return_type,
+                    arguments,
+                    description: desc(operation),
+                });
+            }
+        }
+        let interface = DictionaryInterface {
+            id,
+            metadata: meta.clone(),
+            name,
+            package: package_of(path),
+            kind,
+            description: desc(node),
+            elements,
+            operations,
+        };
+        let fp = interface.content_fingerprint();
+        meta.ownership.baseline = Some(fp);
+        let mut interface = interface;
+        interface.metadata = meta;
+        domains.dictionary.interfaces.push(interface);
+        interface_paths.insert(path.clone(), id);
+    }
+
+    // Mapping sets.
+    for path in paths_by_tag
+        .get("DATA-TYPE-MAPPING-SET")
+        .into_iter()
+        .flatten()
+    {
+        let node = objects[path];
+        let name = child_text(node, "SHORT-NAME").unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let file = file_for(path);
+        let mut meta = metadata(&mut domains.dictionary, &file, path, "import-mapping");
+        let mut maps = vec![];
+        for map in node
+            .descendants()
+            .filter(|child| child.is_element() && child.has_tag_name("DATA-TYPE-MAP"))
+        {
+            let app_ref = descendant_text(map, "APPLICATION-DATA-TYPE-REF")
+                .or_else(|| descendant_text(map, "APPLICATION-DATA-TYPE-REF"));
+            let impl_ref = descendant_text(map, "IMPLEMENTATION-DATA-TYPE-REF");
+            if let (Some(app_ref), Some(impl_ref)) = (app_ref, impl_ref)
+                && let (Some(app), Some(implementation)) = (
+                    type_paths.get(&app_ref).copied(),
+                    type_paths.get(&impl_ref).copied(),
+                )
+            {
+                maps.push(DataTypeMap {
+                    application: app,
+                    implementation,
+                });
+            }
+        }
+        let set = DataTypeMappingSet {
+            id: domains.dictionary.next_mapping_set_id(),
+            metadata: meta.clone(),
+            name,
+            package: package_of(path),
+            description: desc(node),
+            maps,
+        };
+        let fp = set.content_fingerprint();
+        meta.ownership.baseline = Some(fp);
+        let mut set = set;
+        set.metadata = meta;
+        domains.dictionary.mapping_sets.push(set);
+    }
+
+    // Constants.
+    for path in paths_by_tag
+        .get("CONSTANT-SPECIFICATION")
+        .into_iter()
+        .flatten()
+    {
+        let node = objects[path];
+        let name = child_text(node, "SHORT-NAME").unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let file = file_for(path);
+        let mut meta = metadata(&mut domains.dictionary, &file, path, "import-constant");
+        let value = descendant_text(node, "VALUE").unwrap_or_default();
+        let constant = ConstantSpecification {
+            id: domains.dictionary.next_constant_id(),
+            metadata: meta.clone(),
+            name,
+            description: desc(node),
+            ty: reference_path(node, "TYPE-TREF")
+                .map(|reference| type_ref_from_path(&type_paths, &domains.dictionary, &reference)),
+            value,
+        };
+        let fp = constant.content_fingerprint();
+        meta.ownership.baseline = Some(fp);
+        let mut constant = constant;
+        constant.metadata = meta;
+        domains.dictionary.constants.push(constant);
+    }
+
+    // Parameters are grouped under PARAMETER-INTERFACE / PARAMETERS.
+    for path in paths_by_tag
+        .get("PARAMETER-INTERFACE")
+        .into_iter()
+        .flatten()
+    {
+        let node = objects[path];
+        let file = file_for(path);
+        for parameter in node
+            .descendants()
+            .filter(|child| child.is_element() && child.has_tag_name("PARAMETER-DATA-PROTOTYPE"))
+        {
+            let Some(name) = child_text(parameter, "SHORT-NAME") else {
+                continue;
+            };
+            let mut meta = metadata(&mut domains.dictionary, &file, path, "import-parameter");
+            let parameter = DictionaryParameter {
+                id: domains.dictionary.next_parameter_id(),
+                metadata: meta.clone(),
+                name,
+                description: desc(parameter),
+                ty: descendant_text(parameter, "TYPE-TREF").map(|reference| {
+                    type_ref_from_path(&type_paths, &domains.dictionary, &reference)
+                }),
+                init_value: descendant_text(parameter, "VALUE"),
+            };
+            let fp = parameter.content_fingerprint();
+            meta.ownership.baseline = Some(fp);
+            let mut parameter = parameter;
+            parameter.metadata = meta;
+            domains.dictionary.parameters.push(parameter);
+        }
+    }
+
+    // Software components and their ports.
+    let component_tags = [
+        "APPLICATION-SW-COMPONENT-TYPE",
+        "SENSOR-ACTUATOR-SW-COMPONENT-TYPE",
+        "SERVICE-SW-COMPONENT-TYPE",
+    ];
+    let mut component_nodes: Vec<(String, &str)> = vec![];
+    for tag in component_tags {
+        for path in paths_by_tag.get(tag).into_iter().flatten() {
+            component_nodes.push((path.clone(), tag));
+        }
+    }
+    component_nodes.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, tag) in component_nodes {
+        let node = objects[&path];
+        let name = child_text(node, "SHORT-NAME").unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let file = file_for(&path);
+        let mut meta = metadata_software(&mut domains.software, &file, &path, "import-component");
+        let kind = match tag {
+            "SENSOR-ACTUATOR-SW-COMPONENT-TYPE" => SwcKind::SensorActuator,
+            "SERVICE-SW-COMPONENT-TYPE" => SwcKind::Service,
+            _ => SwcKind::Application,
+        };
+        let component = SwcComponent {
+            id: domains.software.next_component_id(),
+            metadata: meta.clone(),
+            name,
+            package: package_of(&path),
+            kind,
+            description: desc(node),
+        };
+        let fp = component.content_fingerprint();
+        meta.ownership.baseline = Some(fp);
+        let component_id = component.id;
+        let mut component = component;
+        component.metadata = meta;
+        domains.software.components.push(component);
+        for port_node in node.descendants().filter(|child| {
+            child.is_element()
+                && matches!(
+                    child.tag_name().name(),
+                    "P-PORT-PROTOTYPE" | "R-PORT-PROTOTYPE" | "PR-PORT-PROTOTYPE"
+                )
+        }) {
+            let Some(port_name) = child_text(port_node, "SHORT-NAME") else {
+                continue;
+            };
+            let direction = match port_node.tag_name().name() {
+                "R-PORT-PROTOTYPE" => SwcPortDirection::Require,
+                "PR-PORT-PROTOTYPE" => SwcPortDirection::ProvideRequire,
+                _ => SwcPortDirection::Provide,
+            };
+            let interface_ref = port_node
+                .children()
+                .find(|child| {
+                    child.is_element()
+                        && matches!(
+                            child.tag_name().name(),
+                            "PROVIDED-INTERFACE-TREF"
+                                | "REQUIRED-INTERFACE-TREF"
+                                | "PROVIDED-REQUIRED-INTERFACE-TREF"
+                                | "PORT-INTERFACE-TREF"
+                                | "SERVICE-INTERFACE-TREF"
+                        )
+                })
+                .and_then(|child| child.text())
+                .map(str::trim)
+                .map(str::to_string);
+            let interface = interface_ref
+                .as_deref()
+                .and_then(|reference| interface_paths.get(reference).copied());
+            let mut init_value = None;
+            let mut is_queued = false;
+            for com_spec in port_node.children().filter(|child| {
+                child.is_element()
+                    && matches!(
+                        child.tag_name().name(),
+                        "PROVIDED-COM-SPECS" | "REQUIRED-COM-SPECS"
+                    )
+            }) {
+                for spec in com_spec.children().filter(|child| child.is_element()) {
+                    let tag = spec.tag_name().name();
+                    if tag.contains("QUEUED") && !tag.contains("NONQUEUED") {
+                        is_queued = true;
+                    }
+                    if let Some(value) =
+                        descendant_text(spec, "VALUE").and_then(|text| text.parse::<f64>().ok())
+                    {
+                        init_value = Some(value);
+                    }
+                }
+            }
+            let mut meta = metadata_software(&mut domains.software, &file, &path, "import-port");
+            let port = SwcPort {
+                id: domains.software.next_port_id(),
+                metadata: meta.clone(),
+                component: component_id,
+                name: port_name,
+                direction,
+                interface,
+                description: desc(port_node),
+                com_spec: SwcPortComSpec {
+                    init_value,
+                    is_queued,
+                },
+            };
+            meta.ownership.arxml_path = Some(path.clone());
+            let mut port = port;
+            port.metadata = meta;
+            domains.software.ports.push(port);
+        }
+    }
+
+    domains
+}
+
+fn scale_text_value(scale: Node<'_, '_>) -> Option<String> {
+    scale
+        .descendants()
+        .find(|child| child.is_element() && child.has_tag_name("VT"))
+        .and_then(|child| child.text())
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+pub(crate) fn parse_entries(entries: &[(String, String)]) -> ProjectDomains {
+    parse(entries)
+}

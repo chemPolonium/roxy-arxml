@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     Comm, CommunicationMatrix, Counts, Diagnostic, GenerationReport, IfModel, LogLine, Project,
-    Rules, Stage,
+    ProjectDomains, Rules, Stage,
 };
 
 /// Everything the workbench needs to paint one revision of the project.
@@ -25,6 +25,7 @@ pub struct Snapshot {
     /// reads the same pairs and messages.
     pub communication_matrix: CommunicationMatrix,
     pub model: IfModel,
+    pub domains: ProjectDomains,
     pub diagnostics: Vec<Diagnostic>,
     pub generation: Option<GenerationReport>,
     pub export_report: Option<crate::export::ExportReport>,
@@ -54,6 +55,7 @@ impl Snapshot {
             communication_matrix: project.comm.communication_matrix(),
             comm: project.comm.clone(),
             model: project.model.clone(),
+            domains: project.domains.clone(),
             diagnostics,
             generation: project.generation.clone(),
             export_report: project.export_report.clone(),

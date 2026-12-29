@@ -51,6 +51,18 @@ pub enum Kind {
     Unit,
     CompuMethod,
     Rule,
+    /// Independent data dictionary object kinds.
+    DictionaryType,
+    DictionaryInterface,
+    DictionaryUnit,
+    DictionaryCompuMethod,
+    DictionaryConstraint,
+    DictionaryConstant,
+    DictionaryParameter,
+    DictionaryMappingSet,
+    /// Software component and port kinds.
+    SoftwareComponent,
+    SoftwarePort,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -3942,6 +3954,10 @@ impl Project {
 
     pub fn is_empty(&self) -> bool {
         self.comm.is_empty()
+            && self.model.interfaces.is_empty()
+            && self.model.elements.is_empty()
+            && self.model.types.is_empty()
+            && self.domains == ProjectDomains::default()
     }
 
     /// Whether a report row's button would still change something. A report is a
@@ -4011,6 +4027,56 @@ impl Project {
             Kind::Interface => self.model.interface(key.id)?.comment.as_deref(),
             Kind::DataElement => self.model.element(key.id)?.comment.as_deref(),
             Kind::DataType => self.model.data_type(key.id)?.comment.as_deref(),
+            Kind::DictionaryType => self
+                .domains
+                .dictionary
+                .data_type(key.id)?
+                .description
+                .as_deref(),
+            Kind::DictionaryInterface => self
+                .domains
+                .dictionary
+                .interface(key.id)?
+                .description
+                .as_deref(),
+            Kind::DictionaryUnit => self.domains.dictionary.unit(key.id)?.description.as_deref(),
+            Kind::DictionaryCompuMethod => self
+                .domains
+                .dictionary
+                .compu_method(key.id)?
+                .description
+                .as_deref(),
+            Kind::DictionaryConstraint => self
+                .domains
+                .dictionary
+                .constraint(key.id)?
+                .description
+                .as_deref(),
+            Kind::DictionaryConstant => self
+                .domains
+                .dictionary
+                .constant(key.id)?
+                .description
+                .as_deref(),
+            Kind::DictionaryParameter => self
+                .domains
+                .dictionary
+                .parameter(key.id)?
+                .description
+                .as_deref(),
+            Kind::DictionaryMappingSet => self
+                .domains
+                .dictionary
+                .mapping_set(key.id)?
+                .description
+                .as_deref(),
+            Kind::SoftwareComponent => self
+                .domains
+                .software
+                .component(key.id)?
+                .description
+                .as_deref(),
+            Kind::SoftwarePort => self.domains.software.port(key.id)?.description.as_deref(),
             _ => self.comm.description(key),
         }
     }
@@ -4042,6 +4108,22 @@ impl Project {
                 .name
                 .clone(),
             Kind::Rule => "Mapping Rules".into(),
+            Kind::DictionaryType => self.domains.dictionary.data_type(key.id)?.name.clone(),
+            Kind::DictionaryInterface => self.domains.dictionary.interface(key.id)?.name.clone(),
+            Kind::DictionaryUnit => self
+                .domains
+                .dictionary
+                .unit(key.id)
+                .map(|unit| unit.display_name.clone())?,
+            Kind::DictionaryCompuMethod => {
+                self.domains.dictionary.compu_method(key.id)?.name.clone()
+            }
+            Kind::DictionaryConstraint => self.domains.dictionary.constraint(key.id)?.name.clone(),
+            Kind::DictionaryConstant => self.domains.dictionary.constant(key.id)?.name.clone(),
+            Kind::DictionaryParameter => self.domains.dictionary.parameter(key.id)?.name.clone(),
+            Kind::DictionaryMappingSet => self.domains.dictionary.mapping_set(key.id)?.name.clone(),
+            Kind::SoftwareComponent => self.domains.software.component(key.id)?.name.clone(),
+            Kind::SoftwarePort => self.domains.software.port(key.id)?.name.clone(),
         })
     }
 }

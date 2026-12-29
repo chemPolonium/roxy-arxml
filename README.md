@@ -1,9 +1,12 @@
 # Roxy ARXML
 
-**当前实现**：AUTOSAR Classic 的整车通信矩阵与接口绑定工作台。以工具内矩阵为主数据，编制
+**当前实现**：AUTOSAR Classic 的整车通信矩阵、接口材料与基础软件架构工作台。以工具内矩阵为主数据，编制
 和编辑 CAN、CAN FD、FlexRay 与车载以太网通信；供应商 ARXML/DBC/FIBEX XML 可导入（ARXML
 可追加）；按规则生成 MATLAB System Composer 可导入的 Sender-Receiver / Client-Server
-接口、数据元素和数据类型，检查问题并输出 DBC、FIBEX 或新的 matrix ARXML。
+接口、数据元素和数据类型；提供独立数据字典（ADT/IDT、固定数组、Record、枚举、单位、
+CompuMethod、DataConstr、常量、参数、接口与类型映射集）和 SWC 基础模型（Application /
+SensorActuator / Service 组件、P/ R/ PR 端口、ComSpec），检查问题并输出 DBC、FIBEX、
+matrix ARXML、接口 ARXML 或数据字典/SWC ARXML。
 
 **发展目标**：**A Vendor-Neutral AUTOSAR Classic Engineering Workbench**。在保留通信矩阵
 能力的基础上，逐步支持独立数据字典、SWC/组合架构、系统映射、SWC 内部行为、完整
@@ -22,10 +25,12 @@ Roxy ARXML → System Description / ECU Extract
         BSW / RTE Configuration Tool
 ```
 
-**当前版本的实际能力仍以本文后续的功能、页面和 CLI 说明为准**。SWC 设计、独立数据字典、
-Composition、InternalBehavior、MATLAB Bridge 和完整系统级 ECU Extract 等属于
-[目标、范围与开发计划](docs/PLAN.md) 中的后续阶段，尚未实现；README 不把规划项写成已实现
-能力。当前版本对 SWC ARXML 做只读端口对比，SWC/组件仍由外部 System Composer 建立。
+**当前版本的实际能力仍以本文后续的功能、页面和 CLI 说明为准**。当前已实现独立数据字典
+与 SWC 基础模型的设计、导入导出和原生页面；Composition/Connector/Deployment、系统映射、
+SWC InternalBehavior、MATLAB Bridge、完整系统级 System Description/ECU Extract 和统一
+Pre-Build Validation 属于 [目标、范围与开发计划](docs/PLAN.md) 中的后续阶段，尚未实现；
+README 不把规划项写成已实现能力。外部 System Composer 导出的 SWC ARXML 只读端口对比仍保留
+作为兼容检查路径；当前不实现完整 Composition/内部行为编辑器。
 
 - [目标、范围与进度](docs/PLAN.md)
 - [Phase 0 架构决策与契约](docs/ARCHITECTURE.md)
@@ -71,6 +76,7 @@ roxy-arxml.exe --selfcheck
 roxy-arxml.exe --import <矩阵.arxml|dbc|fibex.xml…>
 roxy-arxml.exe --import <矩阵.arxml|dbc|fibex.xml…> --generate
 roxy-arxml.exe --export-arxml <出.arxml> <矩阵.arxml|dbc|fibex.xml…>
+roxy-arxml.exe --export-domains <出.arxml> <字典或SWC.arxml…>
 roxy-arxml.exe --export-dbc <出.dbc> [--network <名称>] <矩阵.arxml|dbc|fibex.xml…>
 roxy-arxml.exe --export-sample <出.arxml>
 roxy-arxml.exe --write-matrix <出.arxml> <矩阵.arxml|dbc|fibex.xml…>
@@ -78,7 +84,8 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 ```
 
 `--import` 在存在 Error 级诊断时以退出码 1 结束，可用作回归检查。多份文件按给出顺序合并成
-一张矩阵，对象按 ARXML 路径去重；跨文件引用在全部文件里查找。
+一张矩阵，对象按 ARXML 路径去重；跨文件引用在全部文件里查找。`--export-domains` 读取
+ARXML 中的数据字典/SWC 对象并写出经过引用检查的 domain ARXML。
 
 ## 使用流程
 
@@ -131,6 +138,10 @@ Info 级事实留在对应的日志里。
 | 基础类型（Base Types） | 查看平台基础类型和每个信号的存储类型。 |
 | 单位（Units） | 维护单位、显示名和 SI 换算；短名仅大小写冲突时可合并到另一个单位。 |
 | 接口 / 数据元素 / 数据类型 | 检查生成结果、确认需要复核的类型、修改数据元素和类型引用。 |
+| 数据字典类型 | 新建/编辑 ADT/IDT：Primitive、Enumeration、Fixed-point、固定数组、Record；查看所有权、包和描述；受引用保护的删除/重命名。 |
+| 数据字典接口 | 新建/编辑 Sender-Receiver 元素和 Client-Server 操作/参数/返回值，解析字典型引用并检查 SWC 端口引用。 |
+| 数据字典单位 | 维护独立数据字典单位、显示名、SI 换算和描述；删除时清理引用。 |
+| SWC 组件 / SWC 端口 | 维护 Application/SensorActuator/Service 组件及 P/R/PR 端口、接口绑定、ComSpec 队列与初始值。 |
 | 导出预览（Export Preview） | 检查将写出的对象、排除项、ECU 端口映射、网关路由、基线变化和 interface drift；选择 AUTOSAR schema 后导出 ARXML。 |
 | 映射规则（Mapping Rules） | 设置接口分组、命名、包路径、接口前缀、类型映射和排除的 PDU。 |
 | 帮助（Help） | 查看命名、编码、诊断说明和中英词汇对照。 |
@@ -138,7 +149,8 @@ Info 级事实留在对应的日志里。
 表格行支持右键菜单（检查、编辑、重命名、删除、在关联页面打开）、双击打开编辑器和
 `Ctrl+K` 全局搜索；选中对象后右侧 `属性` 面板可编辑字段、查看引用，并提供对象相关的
 快捷动作。所有编辑都在内存中完成，`撤销` / `重做` 可回退；只有 `工程 → 保存工程`、
-`导出 → 导出矩阵 ARXML`、`导出 → 导出接口 ARXML` 或 `导出 DBC` 会把内容下载/写成文件。
+`导出 → 导出矩阵 ARXML`、`导出 → 导出接口 ARXML`、`导出 → 导出数据字典 / SWC ARXML`
+或 `导出 DBC` 会把内容下载/写成文件。
 
 `导入 → 追加 ARXML` 把新文件追加到当前矩阵，而不是替换工程。当前工程优先：已有对象的字段、
 手工改名、手工增删和已有关系都保留；按 ARXML 路径匹配已有对象，路径相同的新定义忽略并报告
@@ -170,12 +182,12 @@ DBC 导出，`ARXML` 链接会按记录涉及的 Network 生成范围化的 matr
 规则输入（包路径或接口前缀）非法时，预览会列出 `RXA-2206` 并禁用导出按钮；即使从工具栏
 发起导出，写出也会被拒绝，不会生成带非法 ARXML 名称的文件。
 
-`概览` 的 **ECU Extract** 面板按单个 ECU 导出通信子集：目标 ECU、它连接的网络、它发送/接收的 Frame/PDU/Signal、相关 SoAd/SOME/IP 关系和以它为网关的路由；无关的总线内容会被裁掉。matrix ARXML 可直接用 `arxml.importer` + `updateArchitecturalData` 导入；各目标工具的实际验收结果见 [ACCEPTANCE.md](docs/ACCEPTANCE.md)。R23-11 没有可移植的 SOME/IP service instance 部署元素，服务部署保留在工程、CSV 和 Client-Server interface 导出（`RXA-3320`）。同一面板的 **ECU DBC** 是该 ECU CAN/CAN FD 网络当前可直接使用的 DaVinci Com/CanIf 输入；当前版本的 SWC 和端口仍来自外部 System Composer（本工具只读取导出的 SWC ARXML 做只读对比；规划中的 SWC/系统映射见 [PLAN](docs/PLAN.md)）。
+`概览` 的 **ECU Extract** 面板按单个 ECU 导出通信子集：目标 ECU、它连接的网络、它发送/接收的 Frame/PDU/Signal、相关 SoAd/SOME/IP 关系和以它为网关的路由；无关的总线内容会被裁掉。matrix ARXML 可直接用 `arxml.importer` + `updateArchitecturalData` 导入；各目标工具的实际验收结果见 [ACCEPTANCE.md](docs/ACCEPTANCE.md)。R23-11 没有可移植的 SOME/IP service instance 部署元素，服务部署保留在工程、CSV 和 Client-Server interface 导出（`RXA-3320`）。同一面板的 **ECU DBC** 是该 ECU CAN/CAN FD 网络当前可直接使用的 DaVinci Com/CanIf 输入；当前版本可在独立 SWC 页面定义基础组件/端口并导出数据字典/SWC ARXML；该通信 ECU Extract 仍不自动生成 SWC 部署，规划中的系统映射/部署见 [PLAN](docs/PLAN.md)。
 
 `导出预览` 还按当前选中的 ECU 列出 **ECU 端口映射**：每个 ECU 需要作为 System Composer
 组件端口的 Send (Tx) / Receive (Rx) Interface、每个 Interface 包含的数据元素数量、Server
 (provides) / Client (requires) 服务端口，以及“信号已经到达该 ECU 但没有生成数据元素”的缺口。它把通信矩阵、生成的 Interface 和组件端口对应起来，
-但只导出 Interface；当前版本的组件、端口和内部行为仍由外部 System Composer 建立。端口映射与导出使用同一组
+但只导出 Interface；SWC 基础组件/端口可在独立页面设计并导出，完整内部行为和 Composition 仍属于后续阶段。端口映射与导出使用同一组
 发送者/接收者关系：优先采用 I-Signal 的发送者覆盖，其次沿 Container/Multiplexed/Secured 父 PDU
 汇总，最后在 PDU 没有关系时回退到所属 Frame 的发送者。端口表可 `Download CSV`，列为
 `Ecu, Direction, Interface, Package, Name, Exported, Note`，服务端口以 `Server`/`Client` 行列出；
@@ -189,7 +201,7 @@ Exported`，用于评审和确认矩阵信号没有在生成/导出过程中丢�
 `SENDER-RECEIVER-INTERFACE` 短名、`VARIABLE-DATA-PROTOTYPE` 短名和 `TYPE-TREF` 的最后一段，
 以及 `CLIENT-SERVER-INTERFACE` 的 operation 名称和参数签名与当前生成的模型比较，报告改名、
 增删数据元素/operation 和类型/参数签名变化；它只做差异检查，不会把外部文件合并进当前工程。这样“矩阵 → 生成 Interface → 在外部 System Composer 中建组件 → 修改后回流检查”有
-了一个闭环入口；当前版本的组件和端口仍由外部 System Composer 负责。
+了一个闭环入口；该检查仍只读，不合并外部文件。独立 SWC 基础模型可在 SWC 页面维护。
 
 **SWC 端口检查** 上传 System Composer 导出的 SWC ARXML（组件、`P-PORT-PROTOTYPE`/
 `R-PORT-PROTOTYPE` 及其接口引用，可与接口定义在同一文件）。工具按当前导出 ECU 范围比较每个 ECU
@@ -210,10 +222,11 @@ Frame 的 network、length、cycle、CAN ID 和 senders。端口变化显示如
 
 导出的接口文件只包含绑定 interface 所需的内容：Sender-Receiver Interface 及其数据元素、
 Client-Server Interface 及其 operations、每个数据元素各自的 ApplicationDataType、同名
-ImplementationDataType、基础类型、单位、计算方法、数据约束、元素 INIT-VALUE 和数据映射集。软件组件、端口和内部行为不在这里生成，它们在 Simulink
+ImplementationDataType、基础类型、单位、计算方法、数据约束、元素 INIT-VALUE 和数据映射集。软件组件、端口和内部行为不在该接口导出中自动生成（基础组件/端口可在数据字典/SWC 模型单独维护），它们在 Simulink
 System Composer 中建立；导出报告的信息行 `RXA-3212` 会说明这一点，并给出组件需要引用的
-数据映射集路径。当前导出器生成的是 Interface/数据类型材料，不包含 SWC/组件；规划中的 SWC
-与系统级 ECU Extract 导出见 [PLAN](docs/PLAN.md)，尚未实现。
+数据映射集路径。当前接口导出器生成的是 Interface/数据类型材料，不包含 SWC/组件；基础数据
+字典/SWC 组件和端口由独立模型及 `导出数据字典 / SWC ARXML` 导出，完整 SWC/Composition 与
+系统级 ECU Extract 仍见 [PLAN](docs/PLAN.md)。
 
 ### DBC 导出
 
@@ -245,20 +258,20 @@ DBC 只描述通信矩阵，不包含生成的 Interface/ADT；需要 System Com
 ### 交给 System Composer / Simulink（当前流程）
 
 当前版本的交付链仍是 roxy-arxml → System Composer → Simulink → DaVinci Configurator（或
-下游 BSW/RTE 配置工具）：System Composer 可直接消费的接口材料由本工具导出；当前版本的 SWC、
-组件、端口和端口绑定仍由外部 System Composer 定义，本工具只读取它导出的 SWC ARXML 做端口
+下游 BSW/RTE 配置工具）：System Composer 可直接消费的接口材料由本工具导出；接口导出不自动
+生成组件/端口绑定；本工具另提供基础 SWC 模型编辑与导出，并保留对外部 SWC ARXML 的只读端口
 对比；ECUC/BSW/RTE 和 ECU 代码由 DaVinci Configurator 等工具负责。Frame/PDU、SoAd、SOME/IP
 部署、SecOC/E2E/NM 等内容留在矩阵/DBC/ARXML，并按 G5 补齐。
 
-新定位下的目标不是把 System Composer 变成必经中间环节：roxy-arxml 将直接提供数据字典、
-SWC/组合、系统映射和 MATLAB/Simulink 官方 API 集成，System Composer 保留为可选协作工具。
-这些能力以及完整 System Description/ECU Extract 都还是 [PLAN](docs/PLAN.md) 的规划阶段。
+新定位下的目标不是把 System Composer 变成必经中间环节：roxy-arxml 已提供独立数据字典和
+基础 SWC 模型，Composition/系统映射、InternalBehavior、完整 System Description/ECU Extract
+和 MATLAB/Simulink 官方 API 集成仍按 [PLAN](docs/PLAN.md) 推进。
 
 - 生成器为每个 Data Element 建立一个独立的 ApplicationDataType；即使两个元素的基础类型和
   编码相同，也不共享类型，便于逐个元素修改而不影响其他元素。类型名取信号的语义名（如
   `EngineSpeed`）；基础类型和位宽只写在同名实现类型上。每个应用类型都配一条
   `DATA-TYPE-MAP`，枚举、单位和 factor/offset 都写在应用类型上。
-- 当前版本在外部 System Composer 中建立 SWC、组件和端口，并把 `DATA-TYPE-MAPPING-REF`
+- 当前版本可在独立 SWC 页面建立基础组件和端口，也可在外部 System Composer 中建立 SWC，并把 `DATA-TYPE-MAPPING-REF`
   指向 `<包路径>/DataTypeMappings/RoxyDataTypeMappings`；端口绑定、软件架构和内部行为由
   外部工具完成。
 - 外部 System Composer 导出的 Simulink ARXML + C 代码交给下游配置工具，由其生成
@@ -774,8 +787,8 @@ Frame 后按 `Enter`、或右键 `在信号布局中打开` / `查看 FlexRay �
 ## AUTOSAR 命名
 
 生成器按 AUTOSAR Classic 建模指南处理 Interface、Data Element 和数据类型的名称。
-当前版本不生成 SW-C（只读取外部 SWC ARXML 做只读端口对比）；下面引用 SW-C 命名规则是为了
-保证接口材料能被下游工具接受，未来 SWC 设计也沿用同一命名约束：
+当前接口导出不生成 SW-C；基础 SWC 组件/端口已有独立模型和页面，外部 SWC ARXML 仍可做只读
+端口对比。下面引用 SW-C 命名规则是为了保证接口材料和 SWC 模型能被下游工具接受：
 
 - 短名以字母开头，只含字母和数字，长度 1–128。
 - SW-C 命名约定不允许下划线；词边界用大写字母。
@@ -876,6 +889,27 @@ Frame 后按 `Enter`、或右键 `在信号布局中打开` / `查看 FlexRay �
 | RXA-2215 | Info | 多路复用 PDU 的所有分支都生成数据元素；报告按 Selector/code 列出分支信号，条件尚未门控 |
 | RXA-2216 | Info | SecuredIPdu 的信号来自 payload；认证/新鲜度字段不生成数据元素，分帧形式的 payload 在自己的帧中生成 |
 | RXA-2217 | Skipped | 信号的数据类型是数组/记录/联合；结构化类型尚未建模，信号保留在矩阵中但不生成数据元素 |
+| RXA-4100 | Data Dictionary | 通信矩阵生成的字典类型与手工/本地修改冲突，保留本地内容并等待处理 |
+| RXA-4101 | Data Dictionary | 生成的字典类型不再由接口模型产生，保留为孤立对象供复核 |
+
+### 数据字典与 SWC 写出
+
+| 代码 | 含义 |
+|---|---|
+| RXA-4200 | 写出字典数据类型（ADT/IDT，含数组/Record/枚举/固定点） |
+| RXA-4201 | 没有可写出的字典或软件对象，文件不写 |
+| RXA-4202 | 写出字典型 Sender-Receiver / Client-Server 接口 |
+| RXA-4203 | 写出 DATA-TYPE-MAPPING-SET 和 DATA-TYPE-MAP |
+| RXA-4204 | 写出 CONSTANT-SPECIFICATION |
+| RXA-4205 | 写出字典参数（PARAMETER-INTERFACE / PARAMETER-DATA-PROTOTYPE） |
+| RXA-4206 | 写出 SWC 类型（Application/SensorActuator/Service） |
+| RXA-4207 | 写出 SWC 端口（P/R/PR）及基础 ComSpec |
+| RXA-4208 | 数据字典引用/名称校验失败，文件不写 |
+| RXA-4209 | 软件模型引用/名称校验失败，文件不写 |
+| RXA-4210 | 字典类型名称或包路径不是合法 AUTOSAR 标识，文件不写 |
+| RXA-4211 | 字典接口名称或包路径不是合法 AUTOSAR 标识，文件不写 |
+| RXA-4212 | SWC 组件名称或包路径不是合法 AUTOSAR 标识，文件不写 |
+| RXA-4213 | 写出数据字典/SWC ARXML 后存在未解析引用，文件不写 |
 
 ### 校验与导出
 
@@ -956,9 +990,13 @@ src/
   native/              canvat 原生工作台：应用外壳、表单/编辑器、页面表格、同步会话、页面定义
   snapshot.rs          原生 UI 的只读快照/编辑 DTO
   model/               当前领域模型（通信矩阵/接口材料）、规则、生成、校验、导出计划、属性面板数据
-  model/ownership.rs   Phase 0 对象所有权/稳定身份/更新决策契约
-  model/domains.rs     Phase 1+ 领域状态容器（当前为空，随 `.raproj` 持久化）
-  bridge/              Phase 0 MATLAB Bridge JSON 协议契约（未启动 MATLAB）
+  model/ownership.rs   对象所有权/稳定身份/更新决策契约
+  model/dictionary.rs  独立数据字典：类型/接口/单位/CompuMethod/约束/常量/参数/映射集与生成同步
+  model/software.rs    SWC 组件、P/R/PR 端口和 ComSpec 基础模型
+  model/domains.rs     领域状态容器（随 `.raproj` 持久化）
+  domain_export.rs     数据字典与 SWC 的 ARXML 写出
+  arxml/domains.rs     数据字典与 SWC 的 ARXML 读取
+  bridge/              MATLAB Bridge JSON 协议契约（尚未启动 MATLAB）
   model/baseline.rs    Interface/矩阵/ECU 端口的基线差异
   model/load.rs        网络周期负载估算
   model/traceability.rs 当前 Signal → Interface 的追踪；SWC/系统映射规划见 docs/PLAN.md

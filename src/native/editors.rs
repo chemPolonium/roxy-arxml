@@ -15,27 +15,76 @@ use crate::native::session::Session;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormPurpose {
-    Matrix { kind: Kind, id: Option<u32> },
-    Unit { id: Option<u32> },
-    CompuMethod { id: Option<u32> },
-    UnitMerge { source: u32 },
-    Element { id: u32 },
-    Interface { id: u32 },
-    DataType { id: u32 },
-    Description { key: crate::model::Key },
-    Rename { key: crate::model::Key },
-    RoutingGroup { name: String },
-    Socket { id: Option<u32> },
-    Bundle { id: Option<u32> },
-    Gateway { id: Option<u32> },
-    SomeIp { id: Option<u32> },
+    Matrix {
+        kind: Kind,
+        id: Option<u32>,
+    },
+    Unit {
+        id: Option<u32>,
+    },
+    CompuMethod {
+        id: Option<u32>,
+    },
+    UnitMerge {
+        source: u32,
+    },
+    Element {
+        id: u32,
+    },
+    Interface {
+        id: u32,
+    },
+    DataType {
+        id: u32,
+    },
+    DictionaryType {
+        id: Option<crate::model::DictionaryTypeId>,
+    },
+    DictionaryInterface {
+        id: Option<crate::model::DictionaryInterfaceId>,
+    },
+    DictionaryUnit {
+        id: Option<crate::model::DictionaryUnitId>,
+    },
+    SoftwareComponent {
+        id: Option<crate::model::SwcComponentId>,
+    },
+    SoftwarePort {
+        id: Option<crate::model::SwcPortId>,
+    },
+    Description {
+        key: crate::model::Key,
+    },
+    Rename {
+        key: crate::model::Key,
+    },
+    RoutingGroup {
+        name: String,
+    },
+    Socket {
+        id: Option<u32>,
+    },
+    Bundle {
+        id: Option<u32>,
+    },
+    Gateway {
+        id: Option<u32>,
+    },
+    SomeIp {
+        id: Option<u32>,
+    },
     Rules,
     ExportEcus,
     ExportScope,
     PickDbcNetwork,
     PickFibexNetwork,
-    PickEcuDbc { ecu: Option<u32> },
-    Info { title: String, lines: Vec<String> },
+    PickEcuDbc {
+        ecu: Option<u32>,
+    },
+    Info {
+        title: String,
+        lines: Vec<String>,
+    },
 }
 
 pub struct SavedForm {
@@ -320,6 +369,11 @@ pub fn build(purpose: &FormPurpose, project: &Project) -> Option<FormModal> {
         FormPurpose::Element { id } => Some(build_element(project, *id)),
         FormPurpose::Interface { id } => Some(build_interface(project, *id)),
         FormPurpose::DataType { id } => Some(build_data_type(project, *id)),
+        FormPurpose::DictionaryType { id } => Some(build_dictionary_type(project, *id)),
+        FormPurpose::DictionaryInterface { id } => Some(build_dictionary_interface(project, *id)),
+        FormPurpose::DictionaryUnit { id } => Some(build_dictionary_unit(project, *id)),
+        FormPurpose::SoftwareComponent { id } => Some(build_software_component(project, *id)),
+        FormPurpose::SoftwarePort { id } => Some(build_software_port(project, *id)),
         FormPurpose::Description { key } => Some(build_description(project, *key)),
         FormPurpose::Rename { key } => Some(build_rename(project, *key)),
         FormPurpose::RoutingGroup { name } => Some(FormModal::new(
@@ -507,38 +561,771 @@ fn build_export_scope(project: &Project) -> FormModal {
     )
 }
 
-fn build_description(project: &Project, key: crate::model::Key) -> FormModal {
-    let current = if let Some(text) = project.describe(key) {
-        text
-    } else {
-        match key.kind {
-            Kind::Interface => project
-                .model
-                .interfaces
+fn dictionary_type_options(project: &Project) -> Vec<(u32, String)> {
+    project
+        .domains
+        .dictionary
+        .data_types
+        .iter()
+        .map(|item| {
+            (
+                item.id.get(),
+                format!("{} ({})", item.name, item.role.label()),
+            )
+        })
+        .collect()
+}
+
+fn dictionary_interface_options(project: &Project) -> Vec<(u32, String)> {
+    project
+        .domains
+        .dictionary
+        .interfaces
+        .iter()
+        .map(|item| (item.id.get(), item.name.clone()))
+        .collect()
+}
+
+fn dictionary_unit_options(project: &Project) -> Vec<(u32, String)> {
+    project
+        .domains
+        .dictionary
+        .units
+        .iter()
+        .map(|item| (item.id.get(), item.display_name.clone()))
+        .collect()
+}
+
+fn software_component_options(project: &Project) -> Vec<(u32, String)> {
+    project
+        .domains
+        .software
+        .components
+        .iter()
+        .map(|item| (item.id.get(), item.name.clone()))
+        .collect()
+}
+
+fn resolve_dictionary_type_ref(
+    project: &Project,
+    token: &str,
+) -> Result<crate::model::dictionary::DictionaryTypeRef, String> {
+    let token = token.trim();
+    if token.is_empty() {
+        return Err("请填写类型名称或基础类型。".into());
+    }
+    if let Ok(id) = token.parse::<u32>()
+        && project.domains.dictionary.data_type(id).is_some()
+    {
+        return Ok(crate::model::dictionary::DictionaryTypeRef::Type(
+            crate::model::DictionaryTypeId(id),
+        ));
+    }
+    if let Some(item) = project
+        .domains
+        .dictionary
+        .data_types
+        .iter()
+        .find(|item| item.name.eq_ignore_ascii_case(token))
+    {
+        return Ok(crate::model::dictionary::DictionaryTypeRef::Type(item.id));
+    }
+    if BASE_TYPES
+        .iter()
+        .any(|base| base.eq_ignore_ascii_case(token))
+        || crate::export::identifier_ok(token)
+    {
+        return Ok(crate::model::dictionary::DictionaryTypeRef::Base(
+            token.to_string(),
+        ));
+    }
+    Err(format!("找不到字典类型或基础类型 “{token}”。"))
+}
+
+fn parse_dictionary_enum_values(
+    text: &str,
+) -> Result<Vec<crate::model::dictionary::DictionaryEnumEntry>, String> {
+    let mut values = vec![];
+    for part in split_list(text) {
+        let Some((value, name)) = part.split_once('=') else {
+            return Err(format!("枚举值 “{part}” 需要写成 数值=名称。"));
+        };
+        let value: i64 = value
+            .trim()
+            .parse()
+            .map_err(|_| format!("枚举值 “{value}” 必须是整数。"))?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("枚举值需要一个名称。".into());
+        }
+        values.push(crate::model::dictionary::DictionaryEnumEntry {
+            name: name.to_string(),
+            value,
+        });
+    }
+    Ok(values)
+}
+
+fn parse_dictionary_record_fields(
+    project: &Project,
+    text: &str,
+) -> Result<Vec<crate::model::dictionary::DictionaryRecordField>, String> {
+    let mut fields = vec![];
+    for part in split_list(text) {
+        let Some((name, ty)) = part.split_once(':') else {
+            return Err(format!("字段 “{part}” 需要写成 名称:类型。"));
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("记录字段需要一个名称。".into());
+        }
+        fields.push(crate::model::dictionary::DictionaryRecordField {
+            name: name.to_string(),
+            ty: resolve_dictionary_type_ref(project, ty)?,
+        });
+    }
+    Ok(fields)
+}
+
+fn format_dictionary_enum_values(
+    values: &[crate::model::dictionary::DictionaryEnumEntry],
+) -> String {
+    values
+        .iter()
+        .map(|entry| format!("{}={}", entry.value, entry.name))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn format_dictionary_record_fields(
+    project: &Project,
+    fields: &[crate::model::dictionary::DictionaryRecordField],
+) -> String {
+    fields
+        .iter()
+        .map(|field| {
+            format!(
+                "{}:{}",
+                field.name,
+                project.domains.dictionary.type_ref_label(&field.ty)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn format_dictionary_interface_elements(
+    project: &Project,
+    interface: &crate::model::dictionary::DictionaryInterface,
+) -> String {
+    interface
+        .elements
+        .iter()
+        .map(|element| {
+            format!(
+                "{}:{}",
+                element.name,
+                element
+                    .ty
+                    .as_ref()
+                    .map(|reference| project.domains.dictionary.type_ref_label(reference))
+                    .unwrap_or_else(|| "uint8".into())
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn format_dictionary_interface_operations(
+    project: &Project,
+    interface: &crate::model::dictionary::DictionaryInterface,
+) -> String {
+    interface
+        .operations
+        .iter()
+        .map(|operation| {
+            let args = operation
+                .arguments
                 .iter()
-                .find(|item| item.id.get() == key.id)
-                .and_then(|item| item.comment.clone())
-                .unwrap_or_default(),
-            Kind::DataType => project
-                .model
-                .types
-                .iter()
-                .find(|item| item.id.get() == key.id)
-                .and_then(|item| item.comment.clone())
-                .unwrap_or_default(),
-            Kind::DataElement => project
-                .model
-                .elements
-                .iter()
-                .find(|item| item.id.get() == key.id)
-                .map(|item| {
-                    item.comment
-                        .clone()
-                        .or_else(|| item.note.clone())
-                        .unwrap_or_default()
+                .map(|argument| {
+                    format!(
+                        "{}:{}:{}",
+                        argument.name,
+                        argument.direction.label(),
+                        argument
+                            .ty
+                            .as_ref()
+                            .map(|reference| project.domains.dictionary.type_ref_label(reference))
+                            .unwrap_or_else(|| "uint8".into())
+                    )
                 })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let ret = operation
+                .return_type
+                .as_ref()
+                .map(|reference| project.domains.dictionary.type_ref_label(reference))
+                .unwrap_or_default();
+            if ret.is_empty() {
+                format!("{}({args})", operation.name)
+            } else {
+                format!("{}({args})->{ret}", operation.name)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn parse_dictionary_interface_elements(
+    project: &Project,
+    text: &str,
+) -> Result<Vec<crate::model::dictionary::DictionaryElement>, String> {
+    let mut elements = vec![];
+    for part in split_list(text) {
+        let Some((name, ty)) = part.split_once(':') else {
+            return Err(format!("接口元素 “{part}” 需要写成 名称:类型。"));
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("接口元素需要一个名称。".into());
+        }
+        let ty = resolve_dictionary_type_ref(project, ty)?;
+        elements.push(crate::model::dictionary::DictionaryElement {
+            id: crate::model::DictionaryElementId(0),
+            name: name.to_string(),
+            ty: Some(ty),
+            description: None,
+        });
+    }
+    Ok(elements)
+}
+
+fn parse_dictionary_interface_operations(
+    project: &Project,
+    text: &str,
+) -> Result<Vec<crate::model::dictionary::DictionaryOperation>, String> {
+    let mut operations = vec![];
+    for part in split_list(text) {
+        let (signature, return_type) = match part.split_once("->") {
+            Some((signature, ret)) => (signature, Some(ret.trim())),
+            None => (part.as_str(), None),
+        };
+        let signature = signature.trim();
+        let (name, args_text) = if let Some(open) = signature.find('(') {
+            let name = signature[..open].trim();
+            let rest = signature[open + 1..].trim();
+            let args = rest
+                .strip_suffix(')')
+                .ok_or_else(|| format!("操作 “{signature}” 缺少右括号。"))?;
+            (name, args)
+        } else {
+            (signature, "")
+        };
+        if name.is_empty() {
+            return Err("接口操作需要一个名称。".into());
+        }
+        let mut arguments = vec![];
+        if !args_text.trim().is_empty() {
+            for argument in args_text.split([';', '；']) {
+                let argument = argument.trim();
+                if argument.is_empty() {
+                    continue;
+                }
+                let Some((arg_name, rest)) = argument.split_once(':') else {
+                    return Err(format!("参数 “{argument}” 需要写成 名称:方向:类型。"));
+                };
+                let Some((direction, ty)) = rest.split_once(':') else {
+                    return Err(format!("参数 “{argument}” 需要写成 名称:方向:类型。"));
+                };
+                let direction = match direction.trim().to_ascii_uppercase().as_str() {
+                    "IN" => crate::model::dictionary::DictionaryArgumentDirection::In,
+                    "OUT" => crate::model::dictionary::DictionaryArgumentDirection::Out,
+                    "INOUT" => crate::model::dictionary::DictionaryArgumentDirection::InOut,
+                    _ => {
+                        return Err(format!(
+                            "参数方向 “{}” 必须是 IN/OUT/INOUT。",
+                            direction.trim()
+                        ));
+                    }
+                };
+                arguments.push(crate::model::dictionary::DictionaryArgument {
+                    name: arg_name.trim().to_string(),
+                    direction,
+                    ty: Some(resolve_dictionary_type_ref(project, ty)?),
+                });
+            }
+        }
+        let return_type = match return_type {
+            Some(ret) if !ret.is_empty() => Some(resolve_dictionary_type_ref(project, ret)?),
+            _ => None,
+        };
+        operations.push(crate::model::dictionary::DictionaryOperation {
+            name: name.to_string(),
+            return_type,
+            arguments,
+            description: None,
+        });
+    }
+    Ok(operations)
+}
+
+fn build_dictionary_type(
+    project: &Project,
+    id: Option<crate::model::DictionaryTypeId>,
+) -> FormModal {
+    use crate::model::dictionary::DataTypeCategory;
+    let data_type = id.and_then(|id| project.domains.dictionary.data_type(id));
+    let role_index = data_type
+        .map(|item| match item.role {
+            crate::model::dictionary::DataTypeRole::Application => 0u32,
+            crate::model::dictionary::DataTypeRole::Implementation => 1u32,
+        })
+        .unwrap_or(0);
+    let category_index = data_type
+        .map(|item| {
+            DataTypeCategory::ALL
+                .iter()
+                .position(|category| *category == item.category)
+                .unwrap_or(0) as u32
+        })
+        .unwrap_or(0);
+    let unit_options = dictionary_unit_options(project);
+    let unit_selected = data_type.map(|item| item.unit.map(|id| id.get()));
+    let mut fields = vec![
+        FormField::note(
+            "note",
+            "ADT 用于应用语义，IDT 用于实现；固定数组写 元素类型 和 长度，Record 写 字段:类型；枚举写 数值=名称。",
+        ),
+        FormField::text(
+            "name",
+            "名称",
+            data_type.map(|item| item.name.clone()).unwrap_or_default(),
+        ),
+        FormField::text(
+            "package",
+            "包",
+            data_type
+                .map(|item| item.package.clone())
+                .unwrap_or_else(|| "/DataDictionary/Types".into()),
+        ),
+        FormField::select(
+            "role",
+            "角色",
+            vec![
+                (Some(0), "ADT / Application".into()),
+                (Some(1), "IDT / Implementation".into()),
+            ],
+            Some(Some(role_index)),
+            "",
+        ),
+        FormField::select(
+            "category",
+            "类别",
+            DataTypeCategory::ALL
+                .iter()
+                .enumerate()
+                .map(|(index, category)| (Some(index as u32), category.label().to_string()))
+                .collect(),
+            Some(Some(category_index)),
+            "",
+        ),
+        FormField::text(
+            "base_type",
+            "基础类型",
+            data_type
+                .map(|item| item.base_type.clone())
+                .unwrap_or_else(|| "uint8".into()),
+        ),
+        FormField::text(
+            "enum_values",
+            "枚举值",
+            data_type
+                .map(|item| format_dictionary_enum_values(&item.enum_values))
                 .unwrap_or_default(),
-            _ => String::new(),
+        ),
+        FormField::text(
+            "factor",
+            "Factor",
+            data_type
+                .and_then(|item| item.factor)
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+        ),
+        FormField::text(
+            "offset",
+            "Offset",
+            data_type
+                .and_then(|item| item.offset)
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+        ),
+        FormField::select(
+            "unit",
+            "单位",
+            opt_select(&unit_options, "（无）"),
+            unit_selected,
+            "（无）",
+        ),
+        FormField::text(
+            "min",
+            "最小值",
+            data_type
+                .and_then(|item| item.min)
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+        ),
+        FormField::text(
+            "max",
+            "最大值",
+            data_type
+                .and_then(|item| item.max)
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+        ),
+        FormField::text(
+            "element_type",
+            "数组元素类型",
+            data_type
+                .and_then(|item| item.element_type.as_ref())
+                .map(|reference| project.domains.dictionary.type_ref_label(reference))
+                .unwrap_or_default(),
+        ),
+        FormField::text(
+            "length",
+            "数组长度",
+            data_type
+                .and_then(|item| item.length)
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+        ),
+        FormField::text(
+            "record_fields",
+            "Record 字段",
+            data_type
+                .map(|item| format_dictionary_record_fields(project, &item.fields))
+                .unwrap_or_default(),
+        ),
+        FormField::text(
+            "description",
+            "描述",
+            data_type
+                .and_then(|item| item.description.clone())
+                .unwrap_or_default(),
+        ),
+    ];
+    if data_type.is_some() {
+        fields.insert(
+            0,
+            FormField::note("edit_note", "编辑现有字典类型；保持身份与所有权记录。"),
+        );
+    }
+    FormModal::new(
+        if id.is_some() {
+            "编辑字典类型 / Edit Dictionary Type"
+        } else {
+            "新建字典类型 / New Dictionary Type"
+        },
+        fields,
+    )
+}
+
+fn build_dictionary_interface(
+    project: &Project,
+    id: Option<crate::model::DictionaryInterfaceId>,
+) -> FormModal {
+    use crate::model::dictionary::DictionaryInterfaceKind;
+    let interface = id.and_then(|id| project.domains.dictionary.interface(id));
+    let kind_index = interface
+        .map(|item| match item.kind {
+            DictionaryInterfaceKind::SenderReceiver => 0u32,
+            DictionaryInterfaceKind::ClientServer => 1u32,
+        })
+        .unwrap_or(0);
+    FormModal::new(
+        if id.is_some() {
+            "编辑字典接口 / Edit Dictionary Interface"
+        } else {
+            "新建字典接口 / New Dictionary Interface"
+        },
+        vec![
+            FormField::note(
+                "note",
+                "Sender-Receiver 元素写 名称:类型；Client-Server 操作写 Name(arg:IN:Type, ret:OUT:Type)->ReturnType。",
+            ),
+            FormField::text(
+                "name",
+                "名称",
+                interface.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::text(
+                "package",
+                "包",
+                interface
+                    .map(|item| item.package.clone())
+                    .unwrap_or_else(|| "/DataDictionary/Interfaces".into()),
+            ),
+            FormField::select(
+                "kind",
+                "类别",
+                vec![
+                    (Some(0), "Sender-Receiver".into()),
+                    (Some(1), "Client-Server".into()),
+                ],
+                Some(Some(kind_index)),
+                "",
+            ),
+            FormField::text(
+                "elements",
+                "SR 数据元素",
+                interface
+                    .map(|item| format_dictionary_interface_elements(project, item))
+                    .unwrap_or_default(),
+            ),
+            FormField::text(
+                "operations",
+                "CS 操作",
+                interface
+                    .map(|item| format_dictionary_interface_operations(project, item))
+                    .unwrap_or_default(),
+            ),
+            FormField::text(
+                "description",
+                "描述",
+                interface
+                    .and_then(|item| item.description.clone())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_dictionary_unit(
+    project: &Project,
+    id: Option<crate::model::DictionaryUnitId>,
+) -> FormModal {
+    let unit = id.and_then(|id| project.domains.dictionary.unit(id));
+    FormModal::new(
+        if id.is_some() {
+            "编辑字典单位 / Edit Dictionary Unit"
+        } else {
+            "新建字典单位 / New Dictionary Unit"
+        },
+        vec![
+            FormField::text(
+                "name",
+                "短名",
+                unit.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::text(
+                "display_name",
+                "显示名",
+                unit.map(|item| item.display_name.clone())
+                    .unwrap_or_default(),
+            ),
+            FormField::text(
+                "factor",
+                "SI→单位系数",
+                unit.map(|item| item.factor_si_to_unit.to_string())
+                    .unwrap_or_else(|| "1".into()),
+            ),
+            FormField::text(
+                "offset",
+                "偏移",
+                unit.map(|item| item.offset_si_to_unit.to_string())
+                    .unwrap_or_else(|| "0".into()),
+            ),
+            FormField::text(
+                "description",
+                "描述",
+                unit.and_then(|item| item.description.clone())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_software_component(
+    project: &Project,
+    id: Option<crate::model::SwcComponentId>,
+) -> FormModal {
+    use crate::model::software::SwcKind;
+    let component = id.and_then(|id| project.domains.software.component(id));
+    let kind_index = component
+        .map(|item| {
+            SwcKind::ALL
+                .iter()
+                .position(|kind| *kind == item.kind)
+                .unwrap_or(0) as u32
+        })
+        .unwrap_or(0);
+    FormModal::new(
+        if id.is_some() {
+            "编辑 SWC 组件 / Edit Software Component"
+        } else {
+            "新建 SWC 组件 / New Software Component"
+        },
+        vec![
+            FormField::text(
+                "name",
+                "名称",
+                component.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::text(
+                "package",
+                "包",
+                component
+                    .map(|item| item.package.clone())
+                    .unwrap_or_else(|| "/SoftwareComponents".into()),
+            ),
+            FormField::select(
+                "kind",
+                "类型",
+                SwcKind::ALL
+                    .iter()
+                    .enumerate()
+                    .map(|(index, kind)| (Some(index as u32), kind.label().to_string()))
+                    .collect(),
+                Some(Some(kind_index)),
+                "",
+            ),
+            FormField::text(
+                "description",
+                "描述",
+                component
+                    .and_then(|item| item.description.clone())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_software_port(project: &Project, id: Option<crate::model::SwcPortId>) -> FormModal {
+    use crate::model::software::SwcPortDirection;
+    let port = id.and_then(|id| project.domains.software.port(id));
+    let component_options = software_component_options(project);
+    let component_selected = port.map(|port| Some(port.component.get()));
+    let interface_options = dictionary_interface_options(project);
+    let interface_selected = port.map(|port| port.interface.map(|id| id.get()));
+    let direction_index = port
+        .map(|port| {
+            SwcPortDirection::ALL
+                .iter()
+                .position(|direction| *direction == port.direction)
+                .unwrap_or(0) as u32
+        })
+        .unwrap_or(0);
+    FormModal::new(
+        if id.is_some() {
+            "编辑 SWC 端口 / Edit Software Port"
+        } else {
+            "新建 SWC 端口 / New Software Port"
+        },
+        vec![
+            FormField::note(
+                "note",
+                "P=提供（发送/Server），R=需要（接收/Client），PR=双向；ComSpec 初始值仅用于 Sender-Receiver 接口。",
+            ),
+            FormField::select(
+                "component",
+                "组件",
+                component_options
+                    .iter()
+                    .map(|(id, label)| (Some(*id), label.clone()))
+                    .collect(),
+                component_selected,
+                "（选择组件）",
+            ),
+            FormField::text(
+                "name",
+                "名称",
+                port.map(|port| port.name.clone()).unwrap_or_default(),
+            ),
+            FormField::select(
+                "direction",
+                "方向",
+                SwcPortDirection::ALL
+                    .iter()
+                    .enumerate()
+                    .map(|(index, direction)| (Some(index as u32), direction.label().to_string()))
+                    .collect(),
+                Some(Some(direction_index)),
+                "",
+            ),
+            FormField::select(
+                "interface",
+                "接口",
+                opt_select(&interface_options, "（无）"),
+                interface_selected,
+                "（无）",
+            ),
+            FormField::bool(
+                "queued",
+                "队列通信",
+                port.map(|port| port.com_spec.is_queued).unwrap_or(false),
+            ),
+            FormField::text(
+                "init_value",
+                "初始值",
+                port.and_then(|port| port.com_spec.init_value)
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+            ),
+            FormField::text(
+                "description",
+                "描述",
+                port.and_then(|port| port.description.clone())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_description(project: &Project, key: crate::model::Key) -> FormModal {
+    let current = match key.kind {
+        Kind::DictionaryType
+        | Kind::DictionaryInterface
+        | Kind::DictionaryUnit
+        | Kind::DictionaryCompuMethod
+        | Kind::DictionaryConstraint
+        | Kind::DictionaryConstant
+        | Kind::DictionaryParameter
+        | Kind::DictionaryMappingSet
+        | Kind::SoftwareComponent
+        | Kind::SoftwarePort => project.description(key).unwrap_or_default().to_string(),
+        _ => {
+            if let Some(text) = project.describe(key) {
+                text
+            } else {
+                match key.kind {
+                    Kind::Interface => project
+                        .model
+                        .interfaces
+                        .iter()
+                        .find(|item| item.id.get() == key.id)
+                        .and_then(|item| item.comment.clone())
+                        .unwrap_or_default(),
+                    Kind::DataType => project
+                        .model
+                        .types
+                        .iter()
+                        .find(|item| item.id.get() == key.id)
+                        .and_then(|item| item.comment.clone())
+                        .unwrap_or_default(),
+                    Kind::DataElement => project
+                        .model
+                        .elements
+                        .iter()
+                        .find(|item| item.id.get() == key.id)
+                        .map(|item| {
+                            item.comment
+                                .clone()
+                                .or_else(|| item.note.clone())
+                                .unwrap_or_default()
+                        })
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                }
+            }
         }
     };
     FormModal::new(
@@ -2735,6 +3522,172 @@ pub fn apply(
                 select: Some(crate::model::Key::new(Kind::DataType, *id)),
             })
         }
+        FormPurpose::DictionaryType { id } => {
+            use crate::model::dictionary::{DataTypeCategory, DataTypeRole, DictionaryDataType};
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            let role = match form.selected_index("role") {
+                Some(1) => DataTypeRole::Implementation,
+                _ => DataTypeRole::Application,
+            };
+            let category = DataTypeCategory::ALL
+                .get(form.selected_index("category").unwrap_or(0))
+                .copied()
+                .unwrap_or(DataTypeCategory::Primitive);
+            let enum_values = if category == DataTypeCategory::Enumeration {
+                parse_dictionary_enum_values(&text(form, "enum_values"))?
+            } else {
+                vec![]
+            };
+            let fields = if category == DataTypeCategory::Record {
+                parse_dictionary_record_fields(&project, &text(form, "record_fields"))?
+            } else {
+                vec![]
+            };
+            let element_type = optional_text(text(form, "element_type"))
+                .map(|token| resolve_dictionary_type_ref(&project, &token))
+                .transpose()?;
+            let draft = DictionaryDataType {
+                id: crate::model::DictionaryTypeId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                name: text(form, "name"),
+                package: text(form, "package"),
+                description: optional_text(text(form, "description")),
+                role,
+                category,
+                base_type: text(form, "base_type"),
+                enum_values,
+                factor: parse_opt_f64(&text(form, "factor"), "Factor")?,
+                offset: parse_opt_f64(&text(form, "offset"), "Offset")?,
+                unit: optional_id(form, "unit").map(crate::model::DictionaryUnitId),
+                min: parse_opt_f64(&text(form, "min"), "最小值")?,
+                max: parse_opt_f64(&text(form, "max"), "最大值")?,
+                element_type,
+                length: parse_opt_u32(&text(form, "length"), "数组长度")?,
+                fields,
+            };
+            let saved = session.save_dictionary_type(*id, draft)?;
+            Ok(SavedForm {
+                message: "已保存字典类型".into(),
+                select: Some(crate::model::Key::new(Kind::DictionaryType, saved.get())),
+            })
+        }
+        FormPurpose::DictionaryInterface { id } => {
+            use crate::model::dictionary::{DictionaryInterface, DictionaryInterfaceKind};
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            let kind = match form.selected_index("kind") {
+                Some(1) => DictionaryInterfaceKind::ClientServer,
+                _ => DictionaryInterfaceKind::SenderReceiver,
+            };
+            let elements = if kind == DictionaryInterfaceKind::SenderReceiver {
+                parse_dictionary_interface_elements(&project, &text(form, "elements"))?
+            } else {
+                vec![]
+            };
+            let operations = if kind == DictionaryInterfaceKind::ClientServer {
+                parse_dictionary_interface_operations(&project, &text(form, "operations"))?
+            } else {
+                vec![]
+            };
+            let draft = DictionaryInterface {
+                id: crate::model::DictionaryInterfaceId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                name: text(form, "name"),
+                package: text(form, "package"),
+                kind,
+                description: optional_text(text(form, "description")),
+                elements,
+                operations,
+            };
+            let saved = session.save_dictionary_interface(*id, draft)?;
+            Ok(SavedForm {
+                message: "已保存字典接口".into(),
+                select: Some(crate::model::Key::new(
+                    Kind::DictionaryInterface,
+                    saved.get(),
+                )),
+            })
+        }
+        FormPurpose::DictionaryUnit { id } => {
+            use crate::model::dictionary::DictionaryUnit;
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            let draft = DictionaryUnit {
+                id: crate::model::DictionaryUnitId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                name: text(form, "name"),
+                display_name: text(form, "display_name"),
+                factor_si_to_unit: parse_f64(&text(form, "factor"), "系数")?,
+                offset_si_to_unit: parse_f64(&text(form, "offset"), "偏移")?,
+                description: optional_text(text(form, "description")),
+            };
+            let saved = session.save_dictionary_unit(*id, draft)?;
+            Ok(SavedForm {
+                message: "已保存字典单位".into(),
+                select: Some(crate::model::Key::new(Kind::DictionaryUnit, saved.get())),
+            })
+        }
+        FormPurpose::SoftwareComponent { id } => {
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            use crate::model::software::{SwcComponent, SwcKind};
+            let kind = SwcKind::ALL
+                .get(form.selected_index("kind").unwrap_or(0))
+                .copied()
+                .unwrap_or(SwcKind::Application);
+            let draft = SwcComponent {
+                id: crate::model::SwcComponentId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                name: text(form, "name"),
+                package: text(form, "package"),
+                kind,
+                description: optional_text(text(form, "description")),
+            };
+            let saved = session.save_software_component(*id, draft)?;
+            Ok(SavedForm {
+                message: "已保存 SWC 组件".into(),
+                select: Some(crate::model::Key::new(Kind::SoftwareComponent, saved.get())),
+            })
+        }
+        FormPurpose::SoftwarePort { id } => {
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            use crate::model::software::{SwcPort, SwcPortComSpec, SwcPortDirection};
+            let component = required_id(form, "component", "组件")?;
+            let direction = SwcPortDirection::ALL
+                .get(form.selected_index("direction").unwrap_or(0))
+                .copied()
+                .unwrap_or(SwcPortDirection::Provide);
+            let draft = SwcPort {
+                id: crate::model::SwcPortId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                component: crate::model::SwcComponentId(component),
+                name: text(form, "name"),
+                direction,
+                interface: optional_id(form, "interface").map(crate::model::DictionaryInterfaceId),
+                description: optional_text(text(form, "description")),
+                com_spec: SwcPortComSpec {
+                    init_value: parse_opt_f64(&text(form, "init_value"), "初始值")?,
+                    is_queued: flag(form, "queued"),
+                },
+            };
+            let saved = session.save_software_port(*id, draft)?;
+            Ok(SavedForm {
+                message: "已保存 SWC 端口".into(),
+                select: Some(crate::model::Key::new(Kind::SoftwarePort, saved.get())),
+            })
+        }
         FormPurpose::Description { key } => {
             session.update_description(*key, &text(form, "text"))?;
             Ok(SavedForm {
@@ -3660,6 +4613,222 @@ mod tests {
                 .iter()
                 .any(|method| method.name == "TestMethod")
         );
+    }
+
+    #[test]
+    fn dictionary_and_swc_forms_create_and_edit_objects() {
+        let mut session = Session::new();
+        session.load_sample();
+        let before_types = session.project().domains.dictionary.data_types.len();
+        let set_text = |form: &mut FormModal, key: &str, value: &str| {
+            let field = form
+                .field_mut(key)
+                .unwrap_or_else(|| panic!("missing field {key}"));
+            if let crate::native::form::FieldKind::Text { input, .. } = &mut field.kind {
+                input.set_text(value);
+            }
+        };
+        // Dictionary unit.
+        let unit_purpose = FormPurpose::DictionaryUnit { id: None };
+        let mut form = build(&unit_purpose, session.project()).expect("unit form");
+        set_text(&mut form, "name", "kmh");
+        set_text(&mut form, "display_name", "km/h");
+        apply(&unit_purpose, &form, &mut session).expect("create dictionary unit");
+        assert_eq!(session.project().domains.dictionary.units.len(), 1);
+        // Primitive ADT.
+        let type_purpose = FormPurpose::DictionaryType { id: None };
+        let mut form = build(&type_purpose, session.project()).expect("type form");
+        set_text(&mut form, "name", "Byte");
+        set_text(&mut form, "base_type", "uint8");
+        apply(&type_purpose, &form, &mut session).expect("create primitive");
+        // Fixed array.
+        let mut form = build(&type_purpose, session.project()).expect("type form");
+        set_text(&mut form, "name", "ByteArray4");
+        set_text(&mut form, "element_type", "Byte");
+        set_text(&mut form, "length", "4");
+        let array_field = form.field_mut("category").expect("category field");
+        if let crate::native::form::FieldKind::Select { state, .. } = &mut array_field.kind {
+            state.set_selected(Some(
+                crate::model::dictionary::DataTypeCategory::ALL
+                    .iter()
+                    .position(|category| {
+                        *category == crate::model::dictionary::DataTypeCategory::FixedArray
+                    })
+                    .unwrap(),
+            ));
+        }
+        apply(&type_purpose, &form, &mut session).expect("create array");
+        // Record referencing Byte and ByteArray4.
+        let mut form = build(&type_purpose, session.project()).expect("type form");
+        set_text(&mut form, "name", "SpeedRecord");
+        set_text(
+            &mut form,
+            "record_fields",
+            "ByteValue:Byte; Bytes:ByteArray4",
+        );
+        let record_field = form.field_mut("category").expect("category field");
+        if let crate::native::form::FieldKind::Select { state, .. } = &mut record_field.kind {
+            state.set_selected(Some(
+                crate::model::dictionary::DataTypeCategory::ALL
+                    .iter()
+                    .position(|category| {
+                        *category == crate::model::dictionary::DataTypeCategory::Record
+                    })
+                    .unwrap(),
+            ));
+        }
+        apply(&type_purpose, &form, &mut session).expect("create record");
+        // Enumeration.
+        let mut form = build(&type_purpose, session.project()).expect("type form");
+        set_text(&mut form, "name", "Mode");
+        set_text(&mut form, "enum_values", "0=Off; 1=On");
+        let enum_field = form.field_mut("category").expect("category field");
+        if let crate::native::form::FieldKind::Select { state, .. } = &mut enum_field.kind {
+            state.set_selected(Some(
+                crate::model::dictionary::DataTypeCategory::ALL
+                    .iter()
+                    .position(|category| {
+                        *category == crate::model::dictionary::DataTypeCategory::Enumeration
+                    })
+                    .unwrap(),
+            ));
+        }
+        apply(&type_purpose, &form, &mut session).expect("create enum");
+        assert_eq!(
+            session.project().domains.dictionary.data_types.len(),
+            before_types + 4
+        );
+        // Interface.
+        let interface_purpose = FormPurpose::DictionaryInterface { id: None };
+        let mut form = build(&interface_purpose, session.project()).expect("interface form");
+        set_text(&mut form, "name", "SpeedInterface");
+        set_text(
+            &mut form,
+            "elements",
+            "ByteValue:Byte; Bytes:ByteArray4; Record:SpeedRecord; Mode:Mode",
+        );
+        apply(&interface_purpose, &form, &mut session).expect("create interface");
+        assert_eq!(session.project().domains.dictionary.interfaces.len(), 1);
+        // SWC component + port.
+        let component_purpose = FormPurpose::SoftwareComponent { id: None };
+        let mut form = build(&component_purpose, session.project()).expect("component form");
+        set_text(&mut form, "name", "Controller");
+        let component = apply(&component_purpose, &form, &mut session)
+            .expect("create component")
+            .select
+            .expect("component selection");
+        let port_purpose = FormPurpose::SoftwarePort { id: None };
+        let mut form = build(&port_purpose, session.project()).expect("port form");
+        let component_field = form.field_mut("component").expect("component field");
+        if let crate::native::form::FieldKind::Select { state, ids, .. } = &mut component_field.kind
+        {
+            let index = ids
+                .iter()
+                .position(|id| *id == Some(component.id))
+                .expect("component option");
+            state.set_selected(Some(index));
+        }
+        set_text(&mut form, "name", "SpeedOut");
+        let interface_field = form.field_mut("interface").expect("interface field");
+        if let crate::native::form::FieldKind::Select { state, ids, .. } = &mut interface_field.kind
+        {
+            let index = ids
+                .iter()
+                .position(|id| id.is_some())
+                .expect("interface option");
+            state.set_selected(Some(index));
+        }
+        apply(&port_purpose, &form, &mut session).expect("create port");
+        assert_eq!(session.project().domains.software.ports.len(), 1);
+        // Editing the created record keeps its identity and content.
+        let record_id = session
+            .project()
+            .domains
+            .dictionary
+            .data_types
+            .iter()
+            .find(|item| item.name == "SpeedRecord")
+            .expect("record")
+            .id;
+        let stable = session
+            .project()
+            .domains
+            .dictionary
+            .data_type(record_id)
+            .expect("record")
+            .metadata
+            .stable_id
+            .clone();
+        let edit_purpose = FormPurpose::DictionaryType {
+            id: Some(record_id),
+        };
+        let mut form = build(&edit_purpose, session.project()).expect("edit form");
+        set_text(&mut form, "description", "Edited record");
+        apply(&edit_purpose, &form, &mut session).expect("edit record");
+        let updated = session
+            .project()
+            .domains
+            .dictionary
+            .data_type(record_id)
+            .expect("record");
+        assert_eq!(updated.metadata.stable_id, stable);
+        assert_eq!(updated.description.as_deref(), Some("Edited record"));
+        assert!(session.undo(), "dictionary edit must be undoable");
+        assert_ne!(
+            session
+                .project()
+                .domains
+                .dictionary
+                .data_type(record_id)
+                .expect("record")
+                .description
+                .as_deref(),
+            Some("Edited record")
+        );
+        assert!(session.redo(), "dictionary edit must be redoable");
+        assert_eq!(
+            session
+                .project()
+                .domains
+                .dictionary
+                .data_type(record_id)
+                .expect("record")
+                .description
+                .as_deref(),
+            Some("Edited record")
+        );
+    }
+
+    #[test]
+    fn sample_domain_forms_build_and_render() {
+        let project =
+            crate::domain_export::sample_domain_project(crate::model::SchemaVersion::R21_11);
+        let mut purposes = vec![];
+        for data_type in &project.domains.dictionary.data_types {
+            purposes.push(FormPurpose::DictionaryType {
+                id: Some(data_type.id),
+            });
+        }
+        for interface in &project.domains.dictionary.interfaces {
+            purposes.push(FormPurpose::DictionaryInterface {
+                id: Some(interface.id),
+            });
+        }
+        for unit in &project.domains.dictionary.units {
+            purposes.push(FormPurpose::DictionaryUnit { id: Some(unit.id) });
+        }
+        for component in &project.domains.software.components {
+            purposes.push(FormPurpose::SoftwareComponent {
+                id: Some(component.id),
+            });
+        }
+        for port in &project.domains.software.ports {
+            purposes.push(FormPurpose::SoftwarePort { id: Some(port.id) });
+        }
+        for purpose in purposes {
+            let mut form = build(&purpose, &project).expect("form");
+            render(&mut form);
+        }
     }
 
     #[test]

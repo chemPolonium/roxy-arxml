@@ -19,7 +19,9 @@ use crate::model::{
 
 /// Current `.raproj` format version. The alpha build only reads this exact
 /// version and rejects older or newer files instead of migrating them.
-pub const FORMAT_VERSION: u32 = 7;
+/// Version 8 fills the dictionary and software domain state introduced in
+/// Phase 1.
+pub const FORMAT_VERSION: u32 = 8;
 pub const PROJECT_EXTENSION: &str = "raproj";
 
 /// True for the `.raproj` suffix, case-insensitively.

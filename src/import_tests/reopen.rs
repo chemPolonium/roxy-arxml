@@ -487,6 +487,6 @@ fn a_project_roundtrips_its_domain_container() {
         "{saved}"
     );
     let loaded = project::load(&file).expect("load");
-    assert_eq!(loaded.domains, model::ProjectDomains::default());
+    assert_eq!(loaded.domains, source.domains);
     let _ = std::fs::remove_dir_all(&dir);
 }

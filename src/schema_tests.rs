@@ -302,6 +302,7 @@ fn arxml_samples_match_the_autosar_specification() {
         "comfort-matrix.arxml",
         "powertrain-matrix.arxml",
         "structured-interface.arxml",
+        "dictionary-swc.arxml",
     ] {
         let text = sample(name);
         if let Err(errors) = validate_arxml(&text) {
@@ -365,6 +366,26 @@ fn generated_interface_arxml_matches_the_autosar_specification() {
         if let Err(errors) = validate_arxml(&text) {
             panic!(
                 "interface ARXML for {schema:?} has {} schema violations:\n{}",
+                errors.len(),
+                errors.join("\n")
+            );
+        }
+    }
+}
+
+#[test]
+fn generated_domain_arxml_matches_the_autosar_specification() {
+    for schema in [
+        crate::model::SchemaVersion::R21_11,
+        crate::model::SchemaVersion::R23_11,
+        crate::model::SchemaVersion::R4_3_1,
+    ] {
+        let project = crate::domain_export::sample_domain_project(schema);
+        let (text, report) = crate::domain_export::arxml(&project);
+        assert!(!text.is_empty(), "{}", report.headline());
+        if let Err(errors) = validate_arxml(&text) {
+            panic!(
+                "domain ARXML for {schema:?} has {} schema violations:\n{}",
                 errors.len(),
                 errors.join("\n")
             );

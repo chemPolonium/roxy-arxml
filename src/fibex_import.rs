@@ -1215,6 +1215,7 @@ pub fn parse_text(file: &str, text: &str) -> Result<Import, String> {
         files: vec![file.to_string()],
         provenance,
         stamps: vec![],
+        domains: Default::default(),
     })
 }
 

@@ -23,8 +23,10 @@ mod writer;
 
 pub use check::check_references;
 use check::excluded_lines;
-use writer::{Names, base_type_shape, implementation_base, number};
-pub(crate) use writer::{enum_label, escape, identifier, identifier_ok, unit_names};
+use writer::{Names, implementation_base};
+pub(crate) use writer::{
+    base_type_shape, enum_label, escape, identifier, identifier_ok, number, unit_names,
+};
 
 /// What one export run produced.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

@@ -9,8 +9,8 @@ Phase 0 的代码契约对应：
 - `src/model/ownership.rs`：稳定身份、对象来源/所有权和更新决策表。
 - `src/model/domains.rs` 与 `src/model/{dictionary,software,mapping,behavior}.rs`：后续领域
   的模块边界与空状态容器。
-- `src/project.rs`：`.raproj` 工程后缀和 `format_version` 7 的 `domains` 容器，只接受
-  当前格式版本。
+- `src/project.rs`：`.raproj` 工程后缀和当前 `format_version` 8 的 `domains` 容器（Phase 0
+  建立容器，Phase 1 填充数据字典与 SWC 状态），只接受当前格式版本。
 - `src/bridge/protocol.rs`：MATLAB Bridge JSON 协议 v1 的数据结构、版本检查与失败语义。
 
 项目处于 Alpha 阶段：公共 API 和工程格式不做向后兼容；旧格式、旧后缀与 legacy 兼容层
@@ -23,7 +23,7 @@ Phase 0 的代码契约对应：
 ### 1.1 `Project` 与 `ProjectFile`
 
 现有工程由内存 `model::Project` 和落盘 `project::ProjectFile` 组成。落盘格式是 JSON，
-当前 `format_version = 7`，扩展名为 `.raproj`。Alpha 阶段只读取当前格式版本，其他版本
+当前 `format_version = 8`，扩展名为 `.raproj`。Alpha 阶段只读取当前格式版本，其他版本
 直接拒绝，不做迁移。
 
 | 区域 | 现有字段 | 所有权/持久化事实 |
@@ -34,7 +34,7 @@ Phase 0 的代码契约对应：
 | 生成接口 | `model` (`IfModel`), `rules`, `confirmed_types`, `generation` | 由通信矩阵生成的接口/数据元素/类型投影，保留手工编辑状态 |
 | 映射/基线 | `mapping_baseline`, `export_report`, `matrix_report`, `last_export`, `supplier_files`, `layout` | 导出与对比记录、表格布局均随工程保存 |
 | 诊断 | `diagnostics`, `logs`, `provenance` | `provenance` 是导入时重建的运行时映射，不落盘 |
-| 新领域 | `domains` | Phase 0 新增容器，当前四个子域均为空 |
+| 新领域 | `domains` | Phase 0 建立容器；Phase 1 填充 `dictionary`/`software`，`mapping`/`behavior` 仍为空 |
 
 当前 `IfModel` 中的 `DataElement.status`（`GenStatus`）和 `Interface.edited`、`DataType.edited`
 已经表达了“生成对象被手工修改/冲突/孤立”的局部规则；`Project::matrix_origin` 与导入
@@ -149,7 +149,7 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 
 ---
 
-## 4. 工程格式 `.raproj` v7 与版本策略
+## 4. 工程格式 `.raproj` v8 与版本策略
 
 ### 4.1 后缀
 
@@ -159,11 +159,12 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 
 ### 4.2 版本与字段
 
-`FORMAT_VERSION = 7` 使用强制的顶层 `domains` 字段：
+`FORMAT_VERSION = 8` 使用强制的顶层 `domains` 字段；Phase 0 的 version 7 建立容器，
+Phase 1 的 version 8 将 `dictionary`/`software` 状态持久化：
 
 ```json
 {
-  "format_version": 7,
+  "format_version": 8,
   "name": "Example",
   "model": { "interfaces": [], "elements": [], "types": [] },
   "domains": {
@@ -245,7 +246,7 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 | 所有权/来源/稳定身份与冲突处理 | `model/ownership.rs` + 契约测试；本文件第 2 节 |
 | 跨模块边界与类型化 ID 计划 | `model/domains.rs` 及四个领域占位模块；本文件第 3 节 |
 | 统一搜索/Inspector 投影方式 | 本文件第 3.3 节 |
-| 当前工程版本与严格校验/往返测试 | `.raproj` v7 严格字段与 `domains` 容器；非当前版本拒绝测试 |
+| 当前工程版本与严格校验/往返测试 | `.raproj` v8 严格字段与 `domains` 容器；非当前版本拒绝测试 |
 | MATLAB Bridge 进程边界/JSON/检测/失败语义 | `bridge/protocol.rs` + 契约测试；本文件第 5 节 |
 | 旧待办保留与映射 | [PLAN.md](PLAN.md) 第 5 节 |
 

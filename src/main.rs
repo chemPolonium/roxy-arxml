@@ -14,6 +14,7 @@ mod dbc_export;
 mod dbc_import;
 #[cfg(test)]
 mod dbc_import_tests;
+mod domain_export;
 mod export;
 #[cfg(test)]
 mod export_tests;
@@ -134,6 +135,18 @@ fn main() {
             std::process::exit(2);
         };
         std::process::exit(sample_export(std::path::Path::new(out)));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--export-domains") {
+        let Some(out) = args.get(index + 1) else {
+            eprintln!("--export-domains needs <out.arxml>, then the broker/dictionary ARXML files");
+            std::process::exit(2);
+        };
+        let files = &args[index + 2..];
+        if files.is_empty() {
+            eprintln!("--export-domains needs at least one ARXML file");
+            std::process::exit(2);
+        }
+        std::process::exit(export_domains_check(std::path::Path::new(out), files));
     }
     if let Err(error) = native::run() {
         eprintln!("{error}");
@@ -431,6 +444,68 @@ fn write_sample_matrix(out_path: &std::path::Path) -> i32 {
 fn sample_export(out_path: &std::path::Path) -> i32 {
     let mut project = mock::sample(Some("VehiclePlatform_Communication.arxml".into()));
     write_export(&mut project, out_path)
+}
+
+/// Headless data dictionary / SWC export: read ARXML files and write the
+/// dictionary and software domain as a checked ARXML document.
+fn export_domains_check(out_path: &std::path::Path, files: &[String]) -> i32 {
+    let entries = match read_entries(files) {
+        Ok(entries) => entries,
+        Err(error) => {
+            println!("READ FAILED: {error}");
+            return 1;
+        }
+    };
+    let import = match crate::import::parse_entries(&entries) {
+        Ok(import) => import,
+        Err(error) => {
+            println!("IMPORT FAILED: {error}");
+            return 1;
+        }
+    };
+    let mut project = model::Project::default();
+    project.name = files
+        .first()
+        .and_then(|file| {
+            std::path::Path::new(file)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "domains".into());
+    project.comm = import.comm;
+    project.domains = import.domains;
+    project.schema = if import.schema.contains("00052") {
+        model::SchemaVersion::R23_11
+    } else if import.schema.contains("00044") {
+        model::SchemaVersion::R4_3_1
+    } else {
+        model::SchemaVersion::R21_11
+    };
+    match crate::domain_export::write_to(&project, out_path) {
+        Ok(report) => {
+            println!("{}", report.headline());
+            for line in &report.lines {
+                if line.kind != model::ReportKind::Created {
+                    println!(
+                        "  {} {}: {} — {}",
+                        line.kind.label(),
+                        line.code,
+                        line.subject,
+                        line.reason
+                    );
+                }
+            }
+            if report.blocked() || report.path.is_none() {
+                1
+            } else {
+                0
+            }
+        }
+        Err(error) => {
+            println!("{error}");
+            1
+        }
+    }
 }
 
 /// Generate, export and write one project, printing what each step reported.
