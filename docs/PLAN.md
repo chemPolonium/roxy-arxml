@@ -1,273 +1,503 @@
-# 目标、范围与进度
+# 目标、范围与开发计划
 
-本文件是项目唯一的“目标与状态”来源。此前分散的定位、路线图、能力边界、进度和验收文档
-已合并到本文件与 [ACCEPTANCE.md](ACCEPTANCE.md)。功能、页面操作、API 和诊断码见
-[README](../README.md)。
+本文件是项目“定位、范围、能力状态和阶段路线”的唯一来源。功能清单与操作说明见
+[README](../README.md)，外部工具验收记录见 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
-工作项统一用 **G1–G8** 编号，不再使用能力分层和阶段两套编号。状态只用五种：
-**已完成 / 部分完成 / 进行中 / 未开始 / 待确认**。
+> **状态说明（2026-12-29）**：本文件包含大量下一阶段规划。除非明确标为“已完成/已通过”，
+> 下文的目标、页面、模型、导出能力和 MATLAB Bridge 都是**计划项，尚未实现**。
+> README 只描述当前真实可用的能力；不要因为本计划存在就提前把它们写成已实现。
 
-## 1. 定位
+- 既有通信/接口工作包继续使用 **G1–G8** 编号，保留其状态和未完成项。
+- 新阶段路线使用 **Phase 0–5**，并有一个不设截止时间的 **Future** 区。
+- 状态统一使用：**已完成 / 部分完成 / 进行中 / 未开始 / 待确认**。
 
-Roxy ARXML 是 **AUTOSAR Classic 的整车通信矩阵主数据工作台**：在工具内维护 CAN、CAN FD、
-FlexRay 和车载以太网通信，导入供应商 ARXML/DBC，按规则生成 MATLAB System Composer 端口
-绑定所需的 Interface，并按网络输出 DBC、按范围输出 matrix ARXML。
+---
 
-在新工具链中，本工具取代 DaVinci Developer 的位置，排在 System Composer 之前：
+## 1. 新定位
 
-```text
-旧流程：DaVinci Developer → Simulink → DaVinci Configurator
-新流程：roxy-arxml → System Composer → Simulink → DaVinci Configurator
-```
+Roxy ARXML 的目标是成为 **A Vendor-Neutral AUTOSAR Classic Engineering Workbench**：
+一个供应商中立的 AUTOSAR Classic 系统与软件架构设计工作台，并与 MATLAB/Simulink 协同工作，
+逐步连通“整车通信设计 → 软件架构与系统映射 → 应用软件代码生成前 → 下游 BSW/RTE 配置输入”
+的工程流程。
 
-职责按以下顺序判定，冲突时以靠前的规则为准：
+当前已经稳定可用的是**通信矩阵与接口材料主线**；软件架构、独立数据字典、系统映射、
+内部行为、完整 System Description/ECU Extract、MATLAB Bridge 和统一 Pre-Build Validation
+是后续演进方向。
 
-1. **System Composer 能做的，本工具不做。** SWC、组件、端口、端口绑定、软件架构和内部行为
-   全部留给 System Composer；本工具不生成 SWC，只读取它导出的 SWC ARXML 做端口对比。
-2. **进入 DaVinci Configurator 之前，System Composer 和 Simulink 做不到的，本工具都要做。**
-   通信矩阵、供应商导入/对比/合并、Interface 与数据类型材料、ECU Extract、DBC、matrix ARXML、
-   PDU 级网关路由，以及 DaVinci 需要但上游不产生的通信描述，都属于本工具的交付范围。
-3. **AUTOSAR 有规定、实际用得很少，且 System Composer/Simulink 都不支持的特性，先搁置。**
-   不为其扩展模型、页面或导出；只在报告中说明未携带，等目标项目确认需要时再评估。
-
-职责划分：
-
-| 能力 | 归属 | 本工具 |
-|---|---|---|
-| SWC、组件、端口、端口绑定、软件架构、内部行为 | System Composer | 不生成；只读 SWC ARXML 做端口对比 |
-| Simulink 模型、C 代码生成 | Simulink | 不做 |
-| ECUC/BSW/RTE/OS 配置、ECU 代码、编译与烧写 | DaVinci | 不做 |
-| 通信矩阵、供应商合并、Interface/类型材料、ECU Extract、DBC、matrix ARXML | 本工具 | 做 |
-| PDU 级网关路由、SecOC 结构、E2E/NM/PNC 声明、SOME/IP SD 部署 | 本工具（上游缺口） | 待补 |
-| TSN/gPTP、交换机拓扑、VLAN QoS、可变长数组等少见特性 | 搁置 | 不做 |
-
-工作原则：
-
-- **主数据优先**：供应商 ARXML/DBC 是输入和对照，不直接覆盖已确认的矩阵主数据。
-- **不臆造数据**：模型没有的字段不自动补值；不能携带的内容写进报告，而不是静默丢失。
-- **源文件只读**：导入不修改 OEM/供应商文件；Save/Export 都生成新文件。
-
-## 2. 交付链
+### 1.1 职责与工具链
 
 ```text
-本工具（通信矩阵 + Interface ARXML + DBC / ECU Extract）
-  → System Composer（SWC、组件、端口、绑定）
-  → Simulink ARXML + C 代码
-  → DaVinci Configurator（BSW / RTE / ECUC / ECU 代码）
+                 ┌─（可选协作）System Composer
+                 ↓
+Roxy ARXML ←→ MATLAB / Simulink
+                 ↓
+           Embedded Coder
+                 ↓
+             应用软件代码
+
+Roxy ARXML → System Description / ECU Extract
+                 ↓
+        BSW / RTE Configuration Tool
+                 ↓
+           BSW / RTE 与 ECU 集成
 ```
 
-本工具的输出边界止于 **Interface ARXML、matrix ARXML/DBC 和 ECU Extract**。SWC、端口与
-绑定在 System Composer 完成；RTE/BSW/ECUC、代码生成和 ECU 集成由 DaVinci 及后续工具链完成。
+- **Roxy ARXML**：AUTOSAR Classic 声明式系统设计、通信矩阵、数据字典、软件架构、系统映射、
+  内部行为契约、工程数据管理、供应商文件差异/合并、ARXML 输出和跨工具集成。
+- **MATLAB / Simulink**：算法实现、行为建模、仿真和算法级验证。
+- **Embedded Coder**：应用软件代码生成工具链的一部分，不由 roxy-arxml 实现。
+- **System Composer**：可选的协作工具，不再是必经的中间环节；保留导入/对比外部 SWC ARXML
+  的能力作为兼容路径。
+- **BSW/RTE Configuration Tool**：消费 System Description、ECU Extract、SWC 描述和下游工具
+  需要的供应商中立输入，具体 ECU/BSW 配置由供应商工具完成。
 
-与旧流程的差别：SWC 不再由 DaVinci Developer 建立，而由 System Composer 根据本工具给出的
-接口、数据类型和 ECU 端口映射建立。因此本工具不提供 SWC 编辑器，也不生成组件和端口绑定；
-它提供组件可以直接引用的接口材料，以及 DaVinci 需要、但上游两个工具都不产生的通信描述。
+**应用软件代码生成**与 **BSW/RTE 配置生成**可以是并行工作流，不应把工具链描述成必须逐级
+等待的单向流水线。roxy-arxml 的系统设计、ECU Extract 和导出能力也不能以已运行 Simulink 模型
+为前提。
 
-## 3. 范围
+### 1.2 核心边界
 
-### 范围内
+**核心范围内**：通信矩阵、独立数据字典、SWC 类型/端口/组合设计、SWC 到 ECU 部署、跨层系统
+映射、SWC InternalBehavior 的 AUTOSAR 描述、完整的 System Description/ECU Extract、
+供应商中立 ARXML 读写与校验、MATLAB/Simulink 官方 API 集成、工程数据管理与 Pre-Build
+Validation。
 
-- **通信矩阵**：CAN/CAN FD/FlexRay/Ethernet、Network/ECU、Frame/PDU/Signal、Signal Group、
-  ContainerIPdu、Multiplexed I-PDU、Secured I-PDU、VLAN/PHY/MAC、SoAd/SocketAddress/
-  IPv4/Connection Bundle/PDU 路由、SOME/IP 服务实例、PDU 级网关路由。
-- **供应商输入与变更**：ARXML/DBC 导入与追加、按对象名/路径合并、对象级/字段级对比、选择性合并、
-  供应商来源与指纹、基线差异。
-- **接口材料**：Sender-Receiver Interface、Client-Server Interface（SOME/IP method 和
-  field getter/setter）、Data Element、ADT/IDT、DATA-TYPE-MAP、基础类型、单位、
-  CompuMethod、数据约束、命名和映射规则；固定长度数组、record 和枚举按供应商原样透传，
-  不在本工具另建类型编辑器。
-- **DaVinci 前置通信描述（上游缺口）**：E2E Profile/E2E 保护、NM-PNC 声明、PDU 路由、
-  SecOC 结构属性、SOME/IP 服务实例与 SD 部署，以及 System Composer 能导入但自身不产生的
-  类型材料。这些是 System Composer 和 Simulink 做不到、进入 DaVinci 之前缺一不可的部分，
-  落地顺序按 DaVinci 验收结果排。
-- **交付物**：按网络/ECU 导出 DBC、matrix ARXML、ECU Extract、Interface ARXML、
-  ECU port map、traceability 和差异 CSV。
-- **诊断**：导入、生成、校验、矩阵写出和 DBC 写出都有报告；未携带的字段必须出现在报告中。
+**不属于核心范围**：实现 AUTOSAR OS、BSW 模块、MCAL、RTE 生成器、供应商专有 BSW/ECUC 代码
+生成器、算法框图编辑与行为仿真、直接解析/修改 `.slx` 文件、编译烧写和 HIL。
 
-### 范围外
+**供应商中立要求**：核心模型和导出物使用 AUTOSAR 标准结构，不绑定 Vector MICROSAR、
+Elektrobit、ETAS 等任一供应商。供应商适配逻辑与标准模型分离；通用 ECUC 浏览/编辑是长期
+可选的元数据驱动扩展，不能阻碍系统设计和 Simulink 集成目标。
 
-- SWC、组件、端口、内部行为和端口绑定：全部由 System Composer 定义；旧流程中这一步在
-  DaVinci Developer 完成，新流程由 System Composer 承担。
-- System Composer 已覆盖的建模能力：组件与端口编辑、端口绑定、软件架构、内部行为和数据
-  类型字典编辑器；本工具只提供它们消费的接口材料和类型透传。
-- ECUC、BSW、OS、RTE 配置和 ECU 代码：全部由 DaVinci 根据 Simulink ARXML + C 代码生成。
-- 编译、烧写、HIL。
-- 需求管理、E/E 架构、线束、几何布置和硬件设计。
-- 少见且 System Composer/Simulink 都不支持的 AUTOSAR 特性：TSN/gPTP、交换机拓扑、
-  VLAN QoS、可变长数组、序列化/联合类型等。先搁置，不为其扩展模型、页面或导出。
-- 修改源文件：导入文件只读，Save/Export 都生成新文件。
+---
 
-### 完成标准
+## 2. 架构原则
 
-一份整车通信矩阵应能在不手工编辑输出文件的情况下闭环：
+继续使用 Rust + canvat 技术栈，不做无必要的技术重写。以下原则是所有后续改动的判定依据：
 
-1. 在工具内建立矩阵，或导入既有矩阵继续编辑；
-2. 导入供应商 DBC/ARXML，合并片段并保留来源；
-3. 检查/修改通信关系和编码；
-4. 生成接口、类型和 ECU 端口映射；
-5. 校验并解释所有缺口；
-6. 按网络输出 DBC，输出 matrix ARXML 和 Interface ARXML；
-7. 在 System Composer 导入 Interface，定义 SWC、端口和绑定；
-8. System Composer 导出 Simulink ARXML + C 代码，与矩阵一起交给 DaVinci；
-9. 保存工程、重开、追加文件并对比基线，结果可重复。
+1. **领域模型优先，UI 只是投影**；领域模型不依赖窗口状态。
+2. 使用有类型的对象 ID 和显式关系管理引用，避免用无类型整数/字符串路径散落各处。
+3. 避免同一事实在多个实体中重复维护；通信、数据字典、软件架构、映射和导出共享同一语义。
+4. 每个设计对象保留稳定身份、ARXML 路径、来源文件和生成来源；手工修改与自动生成共存时
+   必须可判定所有权、更新规则和冲突。
+5. 保留现有工程、编辑操作、撤销/重做和诊断机制；新功能优先扩展已有机制。
+6. 所有编辑器、校验器和导出器调用同一领域语义，不各自写一套推断。
+7. 标准模型与供应商适配逻辑分离；遇到 AUTOSAR 标准结构优先，不随意发明私有语义。
+8. MATLAB Bridge 与 AUTOSAR 核心模型解耦；没有 MATLAB 的用户仍能使用核心设计和导出功能。
+9. 保持 CLI、自动化和 CI 可测试；真实工具验收未执行时不得写成“已验证”。
+10. 项目格式变化必须有版本号和迁移方案；导入源文件始终只读，不原地改写。
+11. 不要求一次性引入完整 AUTOSAR Metamodel；按真实工程流程渐进扩展。
+12. 图形化视图不是软件架构功能的前置条件；先把表格、Inspector、引用导航和校验做好。
 
-## 4. 目标清单
+### 2.1 当前领域模型评估与渐进扩展方案
 
-| 编号 | 目标 | 状态 | 内容与边界 | 下一步 / 验收 |
-|---|---|---|---|---|
-| **G1** | 通信矩阵主数据 | **已完成** | CAN/CAN FD/Ethernet/FlexRay、Frame/PDU/Signal、Container/Multiplexed/SecOC、SoAd、SOME/IP 服务实例、PDU 级网关、供应商导入/对比/合并、DBC 导出、matrix ARXML、ECU Extract/ECU DBC。SOME/IP 部署和网关路由不写 matrix ARXML（`RXA-3319`/`RXA-3320`），留在工程、CSV 和 interface 导出。 | 真实供应商语料回归见 7.3；E2E/NM 见 7.2。 |
-| **G2** | System Composer 接口材料 | **已完成** | Sender-Receiver 与 Client-Server Interface、ADT/IDT/DATA-TYPE-MAP、Unit/线性 CompuMethod/Range、命名规则、手工修改保留、ECU port map、traceability、interface drift、SWC 端口对比、baseline。 | MATLAB R2025b 已导入 14 个 DataInterface 和 2 个 ServiceInterface；C/S 参数当前只支持 primitive 标量。 |
-| **G3** | 结构化类型与枚举保真 | **部分完成** | 固定长度数组、record/Bus、枚举/值表、C/S 参数数组/record/多参数、async operation、field notifier。固定数组/record 在 R2025b 上已被接受为 `ValueType`/`StructType`；导入已用 `RXA-1162` 报告结构化类型，生成用 `RXA-2217` 跳过，不再伪造成标量；R2026b 已用 `samples/structured-interface.arxml` 和验收脚本确认数组→`ValueType [4 1]`、record→`Bus`。 | 上限是供应商 ARXML 中已有的定义：下一步按已验证的形状实现透传与导出，让本工具写出的接口能被 R2026b 导入成同样的 ValueType/StructType，再做端口绑定；可变长数组按规则 3 搁置。 |
-| **G4** | DaVinci 交付验收 | **部分完成** | matrix ARXML 的 XSD/DaVinci 导入、ECU Extract、ECU DBC；导出 schema 选项已完成（R21-11 / R23-11 / AUTOSAR 4.3.1，写到 matrix 和 interface ARXML）。4.3.1 FlexRay ARXML 通过 AUTOSAR 4.3.1 XSD，CANoe 12 `Databases.Add` 成功，AUTOSAR Explorer 可读 frame/schedule/PDU/signal。 | 本机无 DaVinci；MATLAB XSD 已通过，AUTOSAR 4.3.1/CANoe 已回填。按 [ACCEPTANCE.md](ACCEPTANCE.md) 在 DaVinci 目标环境继续。 |
-| **G5** | DaVinci 前置补齐 | **部分完成** | 信号级网关（转发改名/缩放）已完成；E2E Profile/NM-PNC 声明、gateway/PduR、SOME/IP SD 部署写回、SecOC/E2E/NM 的标准表达、AUTOSAR schema/版本校验待做。按新定位，这些是 System Composer 和 Simulink 不产生、DaVinci 又需要的通信描述，属于必须补齐项，不再是可选项。 | 按 DaVinci 验收结果确定元素和顺序；先补 DaVinci 能直接消费的最小集。 |
-| **G6** | 供应商与变更 | **部分完成** | 供应商版本/指纹、对象级对比、选择性合并、冲突预检、**字段级合并**（Changed 对象可只取部分字段）、矩阵 ARXML 往返保留计算方法名称已完成；三方合并、大矩阵性能、按网络/供应商导出与来源/基线待补。 | Vector 样例已用于 FlexRay 往返验证；三方合并与大矩阵性能见 7.3。 |
-| **G7** | 工程化与质量 | **部分完成** | 工程文件保存/打开已完成（`.roxyproj` 下载/上传，打开后清空撤销历史）；自动保存、CLI/CI、真实语料、大矩阵性能/确定性/恢复、UI 回归、文档同步待补。 | 打开工程可恢复矩阵、规则、接口模型、基线和供应商记录；UI 双视口/明暗回归待做，自动保存/崩溃恢复仍未实现。 |
-| **G8** | 条件能力 | **部分完成** | FlexRay 手工建模、多 PDU/帧、ARXML 4.3.1 写出与**读回**、FIBEX 3.1.0（静态段 + 动态段 frame triggering + ECU/controller/connector/frame port）已落地。ARXML 通过 AUTOSAR 4.3.1 XSD；CANoe 12 `Databases.Add` 成功；AUTOSAR Explorer 读出 frame、schedule、PDU、signal。FlexRay 导入支持簇参数（含 macrotick→µs 换算）、slot/base cycle/cycle repetition、A/B 通道合并和 COMM-CONNECTORS 归属，Save→Import 往返有测试覆盖；调度冲突校验会阻断有歧义的矩阵/FIBEX 写出；CANoe 12 GUI 在 FlexRay Simulated Bus 上读出 A/B 通道、cycle multiplexing 和信号值。FIBEX 通过 Vector FIBEX Explorer 检查器（0 errors / 0 warnings）；CANoe GUI 可导入 FIBEX 并启动模拟测量，但 COM `Databases.Add` 仍 `E_FAIL`。LIN/LDF 待确认，以太网高级能力按规则 3 搁置，SOME/IP SD 部署见 G5。 | 剩余项见 7.1；LIN/以太网高级能力见 7.4。 |
+现状基础是可复用的：
 
-## 5. 当前状态
+- `src/model/` 已有 `Project`、`Comm`、`IfModel`、`Rules`、诊断、`Key`/类型化 ID、基线和
+  可追溯性；通信对象的引用关系集中管理，原生 UI、CLI 和测试共用同一模型。
+- `src/arxml/`、`src/fibex_import.rs`、`src/dbc_import.rs` 负责输入；`src/export/`、
+  `src/matrix_write/`、`src/dbc_export.rs`、`src/fibex_export.rs` 负责输出。
+- `src/arxml/swc_diff.rs` 已经能只读解析外部 SWC ARXML 的组件/端口并与 ECU 端口映射对比，
+  但它不保存软件架构对象，也不是 SWC 设计器。
+- 当前 `IfModel` 的 `Interface`/`DataElement`/`DataType` 主要服务于“从通信矩阵生成接口材料”，
+  数据类型是信号驱动的标量/枚举形态；没有独立数据字典对象、结构化类型成员模型和手工类型
+  所有权规则。
+- 当前 `Kind`、`ids.rs`、原生页面、属性 Inspector 和导出计划主要覆盖通信与生成接口，没有
+  SWC、Port、Composition、Prototype、Connector、Runnable、Event、Mapping 等领域对象。
+- `.roxyproj` 已有 `format_version` 和旧版本迁移实践（当前 version 6）；只按源路径重读
+  或在工程内嵌矩阵的边界已经存在，可继续作为扩展工程状态的载体。
 
-- **版本**：`v0.4.0`（2026-12-11）。
-- **最新提交**：`v0.4.0` 发布：单位短名大小写冲突检查（`RXA-2110`/`RXA-3214`）、单位合并、
-  公开合成矩阵夹具与测试；此前 `v0.3.0` 发布：结构化类型诊断、R2026b 数组/record 夹具、
-  新工具链定位与应用图标；再此前 `25b6e1c` 矩阵 ARXML 输出变化文档、`b014ab2` 计算方法量程后缀缩短、
-  `b58f64d` SYSTEM-SIGNAL 往返保持缺失、`e3fb404` 保留 COMPU-METHOD 名称、
-  `5935008` 供应商字段级合并、`cb4e415` FlexRay 调度校验、`2c5adff` 工具栏菜单与中文化、
-  `7fa8543` 文档合并、`7f64e34` FlexRay 导入支持、`db6775c` 全局搜索、
-  `5d3b2eb`/`c40564b` 可视化与 UI 精修、`8de7103` FlexRay `CHANNEL-NAME` 修复、
-  `2b49bb9` AUTOSAR 4.3.1 输出模式。
-- **定位**：工具链改为 roxy-arxml → System Composer → Simulink → DaVinci Configurator，
-  三条职责规则见第 1 节；G3/G5 的取舍按新规则重排。
-- **验证**：`cargo test --all-targets` **368 passed / 0 failed**；旧 Preact/Vite 前端与 `--web`
-  Axum 服务已移除，不再需要 `npx tsc` 或 `vite build`。
-- **已完成**：G1、G2；G6 的字段级合并；G7 的工程保存/打开；7.0 的工具栏菜单与中文化、
-  应用图标（exe + favicon）、单位短名冲突检查与合并；7.1 的 FlexRay 调度校验、CANoe GUI
-  读信号和 FIBEX GUI 导入；
-  G3 的结构化类型识别与 R2026b 夹具验收（1.1.1）。
-- **部分完成**：G3（结构化类型已识别并报告，透传与导出未做）、G4（本机部分）、
-  G5（信号级网关完成）、G6（三方合并待做）、G7、G8。
-- **外部依赖**：G4 DaVinci 验收、G5 剩余项和 G3 端口绑定验证依赖仓库外条件。
+推荐的渐进方案，而不是推倒重写：
 
-## 6. 验收状态
+1. 保留 `Comm` 和现有通信导入/写出/校验路径不动，作为稳定的通信子系统。
+2. 在 `model/` 内按领域新增模块（名称可在 Phase 0 定稿），例如：
+   - `dictionary`：Application/Implementation Data Type、DataTypeMappingSet、CompuMethod、
+     DataConstr、Unit、Constant、Parameter、独立 Interface（Sender-Receiver/Client-Server）；
+   - `software`：SWC Type、Port、PortInterface/ComSpec、Composition、Prototype、Connector、
+     ECU Deployment；
+   - `mapping`：SystemSignal ↔ DataElement ↔ Port ↔ Runnable DataAccess ↔ Simulink 对象的
+     显式关系；
+   - `behavior`：Runnable、Event、DataAccess、ServerCallPoint、PIM/IRV、Parameter Access、
+     BSW Service Needs；
+   - 外部 MATLAB Bridge 独立模块和结果 DTO，不把 MATLAB 进程/文件细节塞进领域模型。
+3. 新增领域对象使用新的类型化 ID，不把 SWC/Port/Runnable 硬塞进现有 `Kind` 的通信含义；
+   只有需要统一搜索/属性导航时才在 UI 投影层组合，不改变底层对象身份。
+4. 数据字典若需要吸收现有信号生成类型，先建立明确的来源/所有权字段（手工、通信生成、
+   导入、外部更新），再决定 `IfModel` 是逐步迁移还是作为导出视图保留；在行为对齐测试
+   完成前不删除现有接口生成链路。
+5. `Project` 新增领域状态时递增 `.roxyproj` `format_version`，提供默认值和迁移测试；新的
+   ARXML 读取/写出先做独立往返测试，再接入原生页面。
+6. `arxml/` 将通信矩阵读取、接口读取/写出和未来 SWC/System Description/ECU Extract 读写
+   的共用路径逐步抽出；不要复制一套 XML 解析器。
 
-外部工具的验收记录集中在 [ACCEPTANCE.md](ACCEPTANCE.md)，本节只给结论：
+---
 
-| 目标工具 | 状态 | 结论 |
+## 3. 当前实际状态与目标差距
+
+### 3.1 已完成并可回归的能力
+
+截至 2026-12-29，源码与测试确认当前实现包括：
+
+- **通信矩阵主线**：CAN、CAN FD、FlexRay、Automotive Ethernet；Network/ECU/Frame/PDU/
+  I-Signal/SystemSignal/Signal Group；Container IPdu、Multiplexed I-PDU、Secured I-PDU；
+  VLAN/SoAd/SOME/IP 服务实例、PDU 级网关路由；供应商 ARXML/DBC 导入、FIBEX XML 导入、
+  矩阵编辑、供应商对比/字段级合并、基线、traceability、DBC/FIBEX/matrix ARXML 导出。
+- **当前接口材料**：Sender-Receiver 接口、由 SOME/IP 生成的 Client-Server 接口、ADT/IDT、
+  DATA-TYPE-MAP、单位/线性/文本表 CompuMethod、量程、导出预览/ECU 端口映射、interface
+  drift、外部 SWC 端口只读对比。
+- **工程与质量**：`.roxyproj` 保存/打开、原生 canvat 22 个页面和编辑器、命令面板、
+  历史 JSON API 测试夹具、XSD/语义测试期校验、合成样例；当前 `cargo test --all-targets`
+  为 **377 passed / 0 failed**。
+- **外部验收已有记录**：MATLAB R2025b/R2026b 的接口/矩阵导入实验、Vector CANoe 12 的
+  ARXML/FIBEX 验收；DaVinci 验收和若干 MATLAB 能力仍是待验收/未实现，详见第 8 节。
+
+### 3.2 与新目标的主要差距
+
+| 能力 | 当前实现 | 差距 / 规划方向 |
 |---|---|---|
-| MATLAB（System Composer） | 已通过（R2025b + R2026b 夹具） | Interface ARXML 导入 14 个 DataInterface + 2 个 ServiceInterface；matrix ARXML 无 XSD 错误、无工作区更改；R2026b 把数组/record 夹具导入为 `ValueType`/`Bus`，见 1.1.1 |
-| Vector CANoe 12（ARXML） | 已通过 | AUTOSAR 4.3.1 matrix ARXML `Databases.Add` 成功；AUTOSAR Explorer 能展开 frame/schedule/PDU/signal |
-| Vector CANoe 12（FIBEX 3.1） | 已通过（GUI） | `Database → Add` 无报错，FIBEX Explorer 读出 5 帧/调度，Simulated Bus 可启动测量；COM `Databases.Add` 仍 `E_FAIL`；Vector FIBEX Explorer 检查器 0 errors / 0 warnings |
-| CANoe GUI 读信号 | 已通过 | FlexRay Simulated Bus 上读出 slot 10 的 cycle multiplexing（cycle 27/28 交替）、slot 12 的 A/B 通道分帧和动态段 slot 110；5 个信号在 Graphics 中递增 |
-| DaVinci Configurator | 未验收 | 本机无 DaVinci，夹具和步骤见 [ACCEPTANCE.md](ACCEPTANCE.md) |
+| 通信矩阵 | **已完成**（G1），并持续补 G5/G8 缺口 | E2E/NM/PNC、SOME/IP SD 写回、gateway/PduR、FlexRay controller 参数、完整 ECU Extract 仍需推进 |
+| 数据字典 | 仅有信号驱动的生成类型和基础类型/单位/CompuMethod 目录（**部分完成**） | 缺少独立 ADT/IDT、DataTypeMappingSet、固定数组/record、枚举结构、Constant/Parameter、手工/生成所有权与合并规则 |
+| 接口与 SWC | 当前只有接口材料生成和外部 SWC ARXML 只读对比；没有 SWC 领域对象 | Phase 1 建 SWC Type/Port/PortInterface/ComSpec；Phase 3 建 Composition/Prototype/Connector/Deployment |
+| 系统映射 | 目前是 Signal→PDU/Frame→Interface/DataElement 与 ECU port map 的有限追踪 | 需要 SWC 实例/Port/DataElement/SystemSignal/Runnable/Simulink 元素的多对多显式映射、引用查询和影响分析 |
+| 内部行为 | **未开始** | Runnable/Event/DataAccess/ServerCallPoint/PIM/IRV/Parameter Access/BSW Service Needs；OS Task 映射不属于通用 SWC 描述 |
+| System Description / ECU Extract | 只有当前通信子集的 matrix ARXML/ECU Extract | 需要包含 SWC、Composition、Deployment、系统映射和依赖闭包的完整系统级 ECU Extract；无 MATLAB 也可生成 |
+| MATLAB/Simulink | **未开始**，仅有手工验收脚本和夹具文档 | 独立 MATLAB Bridge：官方 API、JSON 报告、增量更新、冲突/备份、版本许可证诊断；不直接改 `.slx` |
+| Pre-Build Validation | 已有通信/接口的导入、生成、校验、导出诊断和 XSD/语义测试 | 需要跨数据字典/SWC/部署/Runnable/映射/Simulink 一致性的统一校验与 Needs Review 分级 |
+| 工程化 | `.roxyproj` v6、原生 GUI、基础 CLI；G7 仍部分完成 | 自动保存/恢复、完整 CLI/CI、性能基准、双视口/明暗回归、未来领域格式迁移 |
 
-## 7. 路线图与待办
+**结论**：现有 `Comm`、`Rules`、诊断、基线、可追溯性、ARXML 读写和 canvat UI 构成了良好
+底座；主要缺口不是通信矩阵，而是**可独立设计的软件领域模型、其 ARXML 往返和跨工具桥接**。
+新计划不应把通信矩阵改写成另一套模型，也不应把“System Composer 不做/本工具不做 SWC”的
+旧规则继续作为架构限制。
 
-按当前优先级排列；状态只用 **已完成 / 进行中 / 未开始 / 待确认**。
+---
 
-### 7.0 最近完成
+## 4. 阶段路线
 
-| 项 | 状态 | 说明 |
+每个阶段都有明确目标、前置依赖、任务、非目标和验收条件。阶段可以并行推进部分工作，
+但依赖关系不能假装不存在。
+
+### Phase 0：现状审查与架构准备
+
+**目标**：在不破坏现有通信/接口主线的条件下，确定新领域模型的边界、所有权规则、工程格式
+迁移方案和 MATLAB Bridge 契约。
+
+**前置依赖**：无；先保持当前 G1/G2 回归基线和 377 个测试稳定。
+
+**任务**：
+- 完成现有领域模型、`.roxyproj` v6、ARXML 读写/导出、原生页面和测试的字段级审计。
+- 明确新对象的所有权/来源/稳定身份规则：手工对象 vs 通信生成对象 vs 外部导入对象；
+  重新生成、导入更新和删除引用时的保护和冲突处理。
+- 定稿最小跨模块接口：数据字典、SWC/Composition、系统映射、InternalBehavior 的模块边界
+  和类型化 ID 计划；定义新对象在统一搜索/Inspector 中的投影方式。
+- 设计 `.roxyproj` 下一版本的版本号、默认值、迁移和往返测试策略；评估将当前内嵌矩阵与
+  新领域状态分开保存的边界。
+- 定义 MATLAB Bridge 的进程边界、JSON 结果/诊断协议、MATLAB 版本/许可证检测和失败语义；
+  明确不解析/直接写 `.slx`。
+- 梳理需要保留的旧待办（见第 5 节）并映射到新阶段。
+
+**非目标**：不实现大规模新编辑器；不重写现有 `Comm`/导出；不引入 MATLAB 运行时依赖；
+不一次性导入完整 AUTOSAR Metamodel。
+
+**验收**：当前全部测试和外部验收夹具保持通过；新增架构决策文档/接口草案；新增对象所有权
+和工程格式迁移有可执行测试计划或最小契约测试。
+
+### Phase 1：独立数据字典与 SWC 基础模型
+
+**目标**：让数据类型、接口和 SWC 类型/端口成为可独立设计、编辑、校验和 ARXML 读写的一等
+领域对象，不再只从通信矩阵派生。
+
+**前置依赖**：Phase 0 的模块边界、ID/所有权规则和工程格式版本策略。
+
+**任务**：
+- 独立数据字典：Application Data Type、Implementation Data Type、DataTypeMappingSet、
+  Primitive、Enumeration、Fixed-point、固定长度 Array、Record、CompuMethod、DataConstr、
+  Unit、ConstantSpecification、Parameter。
+- 独立接口：SenderReceiverInterface、ClientServerInterface（含当前 SOME/IP 之外的通用
+  operation/参数/返回、field 表达边界），并与数据字典、通信矩阵生成结果建立明确关系。
+- 手工对象与通信生成对象共存：保留用户手工编辑，重新生成只更新具有生成所有权的对象；
+  冲突给出诊断和差异预览，不静默覆盖。
+- SWC 基础：ApplicationSwComponentType、SensorActuatorSwComponentType、
+  ServiceSwComponentType、P- Port/R-Port/PR-Port、Port Interface、ComSpec 的基础模型。
+- 对应 ARXML 读取/写出、Schema/语义测试、合成样例和原生表格/属性 Inspector；保留现有
+  通信接口导出和 MATLAB 接口夹具兼容路径。
+- 数据字典/软件对象的删除、重命名、引用清理、undo/redo、工程保存/重开和迁移测试。
+
+**非目标**：不做 Composition/Connector/Deployment（Phase 3）；不做算法实现或内部行为；
+不做通用 ECUC/BSW 配置；暂不承诺所有 SWC 类型和可选 AUTOSAR 属性一次覆盖。
+
+**验收**：
+- 手工创建/编辑/保存/重开 ADT、IDT、固定数组、record、枚举、单位和接口不丢失。
+- 通信矩阵生成的类型和手工类型可共存，重新生成不会覆盖手工类型。
+- 输出 ARXML 通过目标 Schema/XSD 和本仓库语义测试；真实 MATLAB/供应商工具验收按目标
+  环境记录，未执行项明确标记。
+- 现有通信矩阵、DBC/FIBEX、接口导出和 377+ 回归测试不退化。
+
+### Phase 2：最小 MATLAB/Simulink 集成闭环
+
+**目标**：以一个典型 Application SWC 打通“roxy 设计 → SWC ARXML → Simulink 模型 → 读取
+模型状态/诊断 → 对比或增量更新”的最小闭环，尽早用真实 MATLAB 环境验证。
+
+**前置依赖**：Phase 1 的 SWC Type/Port/PortInterface/ComSpec、基础 Runnable/Event 描述
+和 SWC ARXML 导出。
+
+**任务**：
+- 定义最小 Runnable 模型：RunnableEntity、TimingEvent、InitEvent、DataReceivedEvent、
+  OperationInvokedEvent、基础 Data Access；算法实现仍留在 Simulink。
+- 从 roxy 设计导出可被 AUTOSAR Blockset 消费的 SWC ARXML；有选择地支持 Port 方向和
+  Interface 映射。
+- 独立 MATLAB Bridge：通过生成的 `.m` 脚本和 `matlab -batch` 调用官方 API，优先研究并使用：
+  `arxml.importer`、`createComponentAsModel`、`createCompositionAsModel`、`updateModel`、
+  `updateAUTOSARProperties`、`autosar.api.getAUTOSARProperties`、
+  `autosar.api.getSimulinkMapping`、`autosar.api.validateModel`。
+- 关联已有 `.slx` 模型；从模型读取 AUTOSAR 属性和映射；比较设计差异；更新前备份、生成
+  更新预览和冲突/人工修改诊断；保护已有算法实现，不把“重新生成模型”当作唯一更新方式。
+- MATLAB 版本/许可证/Blockset 缺失时给出明确诊断；没有 MATLAB 时核心 ARXML 设计和导出
+  仍可用。
+- 原生 Integration 页面可先用最小只读报告/动作实现；先保证 CLI 和 JSON 结果可自动化。
+
+**非目标**：不在 roxy-arxml 内实现 Simulink 框图编辑、仿真或 Embedded Coder 代码生成；
+不直接解析/修改 `.slx`；不强制所有用户安装 MATLAB；不把 MATLAB 作为通信矩阵/System
+Description/ECU Extract 的前置条件。
+
+**验收**：
+- 在真实 MATLAB（记录具体版本、AUTOSAR Blockset 和许可证）上完成：
+  导入矩阵 → 数据字典/接口 → SWC 类型与端口 → 导出 SWC ARXML → 创建/关联 Simulink 模型
+  → 手工修改算法 → 读取属性/映射 → 校验/比较 → 增量更新且保留算法实现。
+- 对 MATLAB 失败、权限、版本不兼容、模型冲突和更新备份有可检查诊断。
+- 无 MATLAB 环境的核心测试全部通过；Bridge 的真实依赖与未验收能力在文档中明示。
+
+### Phase 3：组合架构、系统映射与完整 System Description / ECU Extract
+
+**目标**：建立跨层的系统级关系和 ECU 部署，使通信矩阵、软件架构和下游 ECU Extract 不再
+孤立；这是本工具区别于通信矩阵编辑器的核心竞争方向。
+
+**前置依赖**：Phase 1 的 SWC/Dictionary/Interface 模型；Phase 2 的 SWC 描述和 MATLAB
+模型状态；稳定的通信矩阵和接口语义。
+
+**任务**：
+- CompositionSwComponentType、ComponentPrototype、AssemblySwConnector、
+  DelegationSwConnector、多实例与组合层级。
+- SWC 实例/原型到 ECU 的部署关系；ECU 内部通信与跨 ECU 通信的区分。
+- SystemSignal ↔ DataElement ↔ Port/ComSpec ↔ Runnable DataAccess 的标准映射关系；
+  支持扇出、多实例、组合层级和必要的多对多关系，建立双向引用查询。
+- 通信需求与实际软件端口的一致性检查：未绑定信号、未连接端口、重复/冲突部署、方向不匹配、
+  接口/类型不兼容、组合连接未解析等。
+- 完整 System Description/ECU Extract 输出：目标 ECU 相关对象及依赖闭包、SWC/组合/部署/
+  映射/服务需求；不夹带无关 ECU 对象；对无法表达内容明确诊断。
+- 保留当前通信子集 ECU Extract/matrix ARXML 输出作为可兼容的基础路径，新增完整系统级输出
+  的独立入口/版本和测试。
+- 原生页面/Inspector/引用导航/差异视图；图形化关系视图可以在同一领域模型稳定后追加，
+  不作为表格和导出的前置条件。
+
+**非目标**：不做 OS Task 调度/优先级/资源分配，不做 BSW/RTE 配置或供应商 ECUC 生成；
+不要求所有图形化编辑器一次完成；不将 System Composer 作为唯一组件来源。
+
+**验收**：
+- 多实例 Composition、映射扇出/多对多、部署和连接器查询/删除/重命名测试。
+- 未绑定信号/端口、断开连接、部署冲突和类型不兼容均进入统一诊断并可定位对象。
+- 完整 ECU Extract 通过目标 Schema/语义验证，引用可解析、依赖完整、无关 ECU 对象被裁掉；
+  真实 MATLAB/下游 BSW 工具验收按目标环境记录。
+- 通信矩阵变更能识别受影响的类型、接口、组件、端口、ECU 和映射对象。
+
+### Phase 4：InternalBehavior、Simulink 增量同步与影响分析
+
+**目标**：完善 AUTOSAR SWC 内部行为契约，并让 MATLAB/Simulink 同步和跨领域变更影响分析
+成为可持续发展能力。
+
+**前置依赖**：Phase 1 的数据字典/SWC/接口；Phase 2 的 MATLAB Bridge；Phase 3 的组合、
+部署与系统映射。
+
+**任务**：
+- 扩展 RunnableEntity、TimingEvent、InitEvent、DataReceivedEvent、OperationInvokedEvent、
+  Data Access、ServerCallPoint、PerInstanceMemory、InterRunnableVariable、Parameter Access、
+  BSW Service Needs 的模型、ARXML 读写和编辑器。
+- 区分 Runnable 的触发/周期需求与具体 OS Task 的调度、优先级、资源和底层配置；后者保持
+  在供应商 BSW/RTE/OS 工具范围，不在通用 SWC 编辑器中臆造。
+- MATLAB Bridge 增量同步：对象/属性/端口/Runnable 变化差异、更新预览、备份、选择性应用、
+  冲突诊断和人工修改保护；继续不直接编辑 `.slx`。
+- 跨层追溯图/查询：Network→Frame→PDU→I-Signal→SystemSignal→DataElement→Interface→
+  SWC Instance/Port→Runnable Data Access→Simulink Model Element；提供文本/表格查询作为
+  图形视图的前置。
+- 跨领域影响分析：供应商通信矩阵更新对数据类型、接口、组件、端口、ECU 部署和 Simulink
+  模型的影响；结合现有供应商 diff/merge、基线、traceability 机制。
+- 继续并行收口通信侧旧待办：固定数组/record 透传（G3）、E2E/NM/PNC、SOME/IP SD 写回、
+  gateway/PduR、SecOC/E2E/NM 标准表达、FlexRay controller 参数等，避免新领域与通信侧脱节。
+
+**非目标**：不实现算法框图或行为仿真；不实现 OS/BSW/MCAL/RTE 配置；不要求无序的大规模
+全量模型重生成；不把图形编辑器作为唯一操作路径。
+
+**验收**：
+- Runnable/Event/DataAccess 等内部行为 ARXML 往返、引用、删除/重命名和 Schema/语义测试。
+- 真实 MATLAB 环境至少验证一次增量更新/冲突诊断/人工修改保护；未安装 MATLAB 时只读
+  设计和导出继续可用。
+- 跨层查询可从通信信号追到 SWC/映射/Simulink 对象并反向返回；供应商变更影响报告可复查。
+- 现有通信矩阵/DBC/FIBEX/接口导出及回归测试保持稳定。
+
+### Phase 5：Pre-Build Validation、工程交付与 CI
+
+**目标**：把分散在各编辑器和导出器的检查统一为下游交付前的工程校验，并补齐工程化交付。
+
+**前置依赖**：Phase 1–4 的领域对象和 MATLAB/系统映射能力；现有诊断/报告/Baseline 机制。
+
+**任务**：
+- 统一 Pre-Build Validation：ARXML Schema、AUTOSAR 语义、跨文件引用、数据类型兼容性、
+  Port/Connector、ECU 部署、SystemSignal Mapping、Runnable/Event、Simulink 与 AUTOSAR
+  设计一致性、下游导出兼容性。
+- 统一分级和定位：Error / Warning / Info / Needs Review，明确区分“阻断导出”“需要复核”
+  和“仅信息”；诊断指向领域对象/ARXML 路径/源文件，复用问题面板、报告和基线。
+- CLI/CI 入口覆盖导入、生成、校验、导出、完整 ECU Extract、SWC/System Description 和
+  Bridge 结果；稳定的退出码和机器可读报告（JSON/CSV）。
+- 补齐 G7 工程化：自动保存/恢复、性能基准、双视口/明暗回归、示例工程与完整工作流文档。
+- 外部验收：真实 MATLAB/Simulink、Vector 工具、DaVinci/下游 BSW 工具分别记录版本、步骤、
+  结果和未通过原因；未执行项目不得标为“已验证”。
+- 明确 Pre-Build Validation 通过不等于保证最终代码生成/编译成功。
+
+**非目标**：不实现完整 CANoe/AUTOSAR IDE、通用需求管理/报告平台、供应商代码生成器；
+不为通过校验而自动补齐无法从设计推导的数据。
+
+**验收**：
+- 校验规则覆盖每个领域对象和跨领域引用，故意构造的错误夹具都能定位并给出建议动作。
+- 现有 XSD/语义测试、工程格式迁移测试、CLI 退出码/报告测试、样例工程回归全部通过。
+- 目标工具链的实际验收有记录；未验收的兼容性只在计划中标为待验收。
+
+### Future（长期可选扩展）
+
+- 元数据驱动通用 ECUC 编辑器：`EcucModuleDef → Generic Configuration Editor →
+  EcucModuleConfigurationValues`，参数/引用/约束由供应商 Module Definition 驱动，而不是
+  为每个 BSW 模块硬编码；不阻碍 Phase 0–5。
+- DEXT 等其他 AUTOSAR 标准工程工件。
+- Composition Diagram、ECU Deployment Diagram、Data Flow Diagram、Traceability Graph 等
+  图形视图和更完善架构编辑体验；必须与表格/Inspector 共用同一模型。
+- 其他供应商工具链适配器、行业特定导入导出格式。
+- 与其他 Roxy 工具协同、长期模型性能/大工程优化。
+
+---
+
+## 5. 保留的原有工作项与排序
+
+以下工作项仍然有效，不在新定位中删除；阶段归属见括号。
+
+| 原工作项 | 状态 | 保留内容 / 新位置 |
 |---|---|---|
-| 工具栏菜单与中文化 | 已完成 | 顶栏改为 `工程 / 导入 / 导出` 菜单，撤销/重做改为图标按钮；页面、表格和属性面板统一中文标签；属性面板与报告面板可折叠，窄窗口自动收起属性面板，Error 自动展开报告；文档截图同步重拍 |
-| 结构化类型识别（G3 第一步） | 已完成 | 导入遇到 `APPLICATION-ARRAY/RECORD-DATA-TYPE` 或 `CATEGORY=ARRAY/STRUCTURE/UNION` 的实现类型时，用 `RXA-1162` 报告类型名和路径；生成用 `RXA-2217` 跳过该信号，不再按位宽伪造成标量；`structured_type` 随编辑后的工程保存和恢复；R2026b 夹具已确认数组/record 的目标形状（1.1.1） |
-| 应用图标 | 已完成 | 根目录 `roxy-arxml.ico` 由 `build.rs` + `embed-resource` 写入 Windows 可执行文件，也作为 canvat 原生窗口图标使用；浏览器 favicon 随旧前端移除 |
-| 单位短名冲突与合并 | 已完成 | 导出按 CONSTR_2508 忽略大小写保证单位短名唯一（`RXA-3214`）；`校验` 面板提前报告 `RXA-2110`；单位编辑器提供“合并到另一个单位”，转移 Compu Method、Signal 和数据类型引用后删除源单位，SI 换算不同时拒绝合并 |
-| AUTOSAR schema 测试期校验 | 已完成 | 测试引入 `autosar-data-specification` dev-dependency，按文件声明的 XSD 版本校验 `samples/*.arxml` 与生成的 interface/matrix ARXML 的元素、属性、重数、枚举/模式和 `SHORT-NAME`；据此修正了合成矩阵中 `AR-PACKAGE` 与 `CAN-FRAME-TRIGGERING` 的层次 |
-| AUTOSAR 语义测试期校验 | 已完成 | 测试引入 `autosar-data` / `autosar-data-abstraction` dev-dependency，严格加载样本与生成的 interface/matrix ARXML，检查加载 warning、断引用和版本兼容性，并用类型化 API 对照集群/帧/PDU/信号/数据类型/单位/接口/服务/ECU；显式断言 Ethernet Frame 不在抽象 `Frame` 内、样例生成矩阵中 9 个原始 `I-SIGNAL-GROUP` 归一化为 5 个逻辑组，同时修正了 CAN/Ethernet cluster 的 SYSTEM 引用路径与 FlexRay 的 `CYCLE-REPETITION` 枚举名 |
-| canvat 原生窗口迁移 | 已完成 | 引入 GitHub `canvat` 固定提交 `df60b52`（v0.14.0，`window` 特性，与 `roxy-can` 一致），原生窗口成为唯一 GUI：集成无边框窗口 chrome（最小化/最大化/关闭、原生拖动/贴靠/阴影、窗口拖动区）、菜单/命令面板/全局对象搜索/动态右键菜单、`LayerStack` 浮层与嵌套下拉/多选、弹窗窗口自身不透明覆盖且窗口外界面保持原色、三态表头排序、表格整行交替底色与列分隔规则、`Theme` / `ThemePalette` Roxy / Orange / Dark 主题切换（默认 Roxy，视图菜单 / 命令面板 / Ctrl+T）、精准触控板滚轮与横向滚轮、统一 3 行/列滚轮步进、页面列表原生鼠标控制、表格 resize 指针辅助、自动列宽、双击表头分隔线自适应左列与裁剪感知单元格文本渲染、虚拟表格与连续横向滚动、矢量滚动条与 `BarStyle` 进度条、`SplitState` 可拖拽分栏、零格矢量分隔线与右上角缩放握柄(低优先级内容认领)及折叠、`MarkdownDocument` 报告/校验/导出内容、`TooltipState` 单元格提示、`ConfirmDialog` 删除/退出确认、供应商差异列表 `TableState`、窗口位置尺寸持久化与背景色同步、过滤排序与范围筛选(输入框原生鼠标选区)、属性 Inspector 超链接与 `ScrollAreaState` 滚动、报告标签、文件对话框/拖放、关闭确认、后台唤醒；全部 22 个页面、矩阵/目录/生成模型/SoAd/SOME/IP/网关编辑器、规则编辑、供应商对比合并、接口/SWC 对比、基线/可追溯性/范围与 ECU 导出均已实现；`--web`、Axum 服务、`web/`、`rust-embed` 已移除，`src/server/` 仅作测试期接口契约夹具。未使用 0.7–0.10 的 BigText、像素文字、离屏 PNG、代码编辑器、文件夹选择、TreeState 等无关能力。详见 [MIGRATION.md](MIGRATION.md) |
+| G3 结构化类型透传 | 部分完成 | 导入已识别并报告 `RXA-1162`/`RXA-2217`，R2026b 夹具确认固定数组/record 形状；Phase 1 数据字典实现透传/导出，Phase 4 并行收口 MATLAB 兼容回归；可变长数组仍搁置 |
+| G4 DaVinci 交付验收 | 未开始（外部） | Phase 3/5 继续；本机无 DaVinci，按 [ACCEPTANCE.md](ACCEPTANCE.md) 在目标环境验收 |
+| G5 E2E/NM/PNC、SOME/IP SD、gateway/PduR/SecOC 标准表达 | 部分完成 | 通信侧持续补齐，不等待新领域模型；Phase 4/5 纳入下游兼容验收；实际元素按 DaVinci 需求确认 |
+| G6 供应商三方合并/大矩阵性能 | 部分完成 | 保留字段级合并；Phase 4/5 做三方合并、基准和影响分析 |
+| G7 工程化 | 部分完成 | `.roxyproj` v6 和原生 GUI 已存在；Phase 5 补自动保存/恢复、CLI/CI、性能基准、UI 双视口/明暗回归 |
+| G8 FlexRay/FIBEX 收尾 | 部分完成 | FIBEX XML 导入和导出、调度校验已存在；FlexRay controller 参数展开见 5.1 保留；LIN/LDF 待确认；TSN/gPTP/VLAN QoS 仍搁置 |
+| 旧“System Composer 负责 SWC、不做 SWC”限制 | **已失效** | 新定位中 SWC/数据字典/组合/部署是核心方向；当前版本仍可只读对比外部 SWC ARXML，System Composer 变为可选协作工具 |
 
-下一步的起点仍是 7.1 的 **FlexRay controller 参数展开**；7.1 完成后按新定位转向 7.2 的
-**数组/record 透传（G3）** 和 **E2E/NM/PNC、SOME/IP SD 补齐（G5）**，再到 7.3 的工程化项。
+### 5.1 仍保留的通信/外部待办
 
-### 7.1 FlexRay 收尾（G8）
+- FlexRay controller 参数展开（当前 ARXML/FIBEX 时序仍用簇级默认值）。
+- E2E Profile/E2E 保护、NM-PNC 声明、gateway/PduR、SOME/IP SD 部署写回、SecOC/E2E/NM 的
+  标准表达和 schema/版本校验。
+- 供应商三方合并、大矩阵性能基准、自动保存/崩溃恢复、完整 CLI/CI 入口、12 英寸/双视口
+  UI 回归。
+- LIN/LDF（待确认）；TSN/gPTP、交换机拓扑、VLAN QoS、可变长数组、序列化/联合类型按
+  实际需求继续搁置，不为少见特性提前扩张模型。
+- DaVinci 与真实供应商工具验收；MATLAB 真实版本/许可证兼容矩阵持续记录。
 
-| 项 | 状态 | 说明 |
+---
+
+## 6. 近期核心范围与长期可选
+
+### 近期核心（建议顺序）
+
+1. **Phase 0**：所有权/稳定身份/工程格式迁移/MATLAB Bridge 契约，保护现有 377+ 测试。
+2. **Phase 1**：独立数据字典 + SWC 基础模型 + 接口/ARXML 读写；同步推进 G3 固定数组/
+   record 透传和 G5 通信必需补口。
+3. **Phase 2**：典型 Application SWC 的真实 MATLAB/Simulink 最小闭环，优先获取真实工具
+   反馈，避免闭门造完整模型。
+4. **Phase 3**：Composition、部署、系统映射和完整 System Description/ECU Extract。
+5. **Phase 4**：InternalBehavior、增量同步、追溯和影响分析。
+6. **Phase 5**：统一 Pre-Build Validation、CLI/CI 和下游验收。
+
+### 长期可选
+
+- 元数据驱动通用 ECUC 编辑器。
+- DEXT、其他 AUTOSAR 工程工件。
+- 复杂图形编辑/追溯图（表格/Inspector/引用导航先行）。
+- 其他供应商工具适配器、行业扩展；与 Roxy 生态其他工具深度协同。
+
+---
+
+## 7. 当前状态、验收与风险
+
+### 7.1 当前版本状态
+
+- **版本**：`v0.4.0`；当前计划基线日期 2026-12-29。
+- **验证**：`cargo test --all-targets` **377 passed / 0 failed**。
+- **当前定位**：通信矩阵/接口材料和原生 GUI 已实现；新定位中的 SWC/数据字典/系统映射/
+  InternalBehavior/完整 System Description/ECU Extract/MATLAB Bridge/Pre-Build Validation
+  为后续阶段，**尚未实现**。
+- **已有外部验收**：MATLAB R2025b/R2026b 的接口/矩阵导入、Vector CANoe 12 的 ARXML/FIBEX
+  导入；详见 [ACCEPTANCE.md](ACCEPTANCE.md)。
+- **未验收/未实现**：DaVinci、完整系统级 ECU Extract、SWC/Composition 写出、MATLAB Bridge、
+  Simulink 模型同步、真实下游 BSW 工具验收。
+
+### 7.2 风险与主动调整
+
+1. **MATLAB API 能力与许可证差异**：`arxml.importer`、`createComponentAsModel`/`CompositionAsModel`、
+   `updateModel`、`updateAUTOSARProperties`、`autosar.api.*` 依赖 AUTOSAR Blockset 和具体
+   MATLAB 版本；不同版本对 `UseValueTypes`、结构化类型、Schema 的支持不同。Bridge 必须先
+   检测版本/功能/许可证并输出诊断，不能用本机 R2025b 结果推断所有环境。MATLAB 必须是可选
+   外部依赖。
+2. **不直接解析/修改 `.slx`**：`.slx` 是复杂模型包，直接改会破坏算法实现/Simulink 内部状态；
+   Bridge 使用官方 API，模型更新必须支持差异预览、备份、取消和算法保护。
+3. **所有权和重新生成冲突**：如果继续只按信号重新生成类型/接口，会覆盖手工设计；Phase 1
+   之前必须先定义生成/手工/导入来源和更新规则，否则数据字典会成为新的覆盖风险源。
+4. **系统映射不是树**：SystemSignal 可被多个 I-Signal 扇出，SWC Type 可在多个 Composition
+   多实例化并部署到不同 ECU；不能用扁平的一对一字段或名称约定代替显式关系。
+5. **AUTOSAR 版本/Schema 差异**：R21-11/R23-11/R4.3.1 对 SystemTemplate、SWC、ECU Extract
+   元素和引用路径的支持不同；保留现有 schema 可选/诊断机制，新增输出先做 XSD + 语义/引用
+   往返测试，不静默丢失不支持内容。
+6. **BSW 边界与供应商中立**：OS Task 调度/优先级、BSW/RTE/ECUC 生成属于供应商工具；
+   通用 ECUC 编辑器若以后实现，应采用 Module Definition 驱动，不能为单个供应商硬编码，
+   也不能阻塞 Phase 1–3。
+7. **并行流程**：应用软件代码生成和 BSW/RTE 配置可以并行；ECU Extract/System Description
+   不依赖已完成的 MATLAB 模型，MATLAB Bridge 失败不能阻断通信矩阵/ECU Extract 交付。
+8. **现有模型/UI 代码体量大**：`model/mod.rs`、`native/app.rs`、`editors.rs` 和导出器已较大；
+   应优先按领域新增模块、复用诊断/表格/Inspector，不做无边界的大重构，防止回归当前稳定
+   功能。现有 377 个测试与外部验收夹具必须持续通过。
+9. **文档与实现差异**：README 只写当前实际能力；未来功能只在本 PLAN/阶段说明中出现。
+   旧文档中“不做 SWC/不做数据字典”的永久性表述应立即删除；但“当前版本只读对比 SWC”
+   这类真实能力声明要保留并标清当前范围。
+
+### 7.3 需要优先解决的问题（建议下一步）
+
+1. 完成 Phase 0 的模型所有权/格式迁移/领域模块边界设计，并把它落成小型契约测试；不要直接
+   开始在旧 `IfModel` 上堆 SWC 字段。
+2. 建立 Phase 1 的最小数据字典和最小 Application SWC（Type/Port/Interface/ComSpec）模型，
+   同时保护现有通信生成/接口导出。
+3. 用一个真实 Application SWC 尽早打通 Phase 2 MATLAB Bridge（先 CLI/JSON，后 UI），用真实
+   MATLAB 的失败反馈校正 AUTOSAR 模型设计。
+4. 并行保留通信侧必须项（G3 数组/record 透传、G5 E2E/NM/SD/PduR），防止新方向导致下游
+   ECU Extract 仍不可用。
+5. 在 Phase 3 前补全系统映射/部署/多实例引用测试，再实现完整 System Description 和 ECU
+   Extract；不要把图形编辑器作为前置。
+
+---
+
+## 8. 外部验收状态
+
+| 目标工具 / 能力 | 状态 | 结论 |
 |---|---|---|
-| FlexRay 手工建模与多 PDU/帧 | 已完成 | 簇参数、slot/base cycle/repetition、A/B 通道 |
-| ARXML 4.3.1 写出 | 已完成 | `AUTOSAR_00044.xsd` XSD 0 errors，CANoe `Databases.Add` 成功 |
-| ARXML 4.3.1 读回 | 已完成 | 簇参数（macrotick→µs）、slot/base cycle/repetition、A/B 合并、COMM-CONNECTORS 归属；`导出矩阵 ARXML` → `导入矩阵` 往返有测试 |
-| FIBEX 3.1.0 导出 | 已完成 | Vector FIBEX Explorer 检查器 0 errors / 0 warnings |
-| 信号 / 槽位可视化 | 已完成 | 位布局 + PDU 色带 + 高亮；FlexRay slot × cycle 调度表 |
-| 静态段调度冲突校验 | 已完成 | 同 slot 周期/通道重叠、slot 越界或无动态段、带 Message ID 的帧占用静态 slot、base cycle 与 repetition 不匹配；`RXA-2106`–`RXA-2109` 进 `问题` 面板，并阻断矩阵 ARXML/FIBEX 写出，模型与 HTTP 测试覆盖 |
-| CANoe GUI 读信号验收 | 已完成 | FlexRay Simulated Bus 上确认 slot 10 的 cycle multiplexing、slot 12 的 A/B 通道和动态段 slot 110；信号在 Graphics 中递增；记录见 [ACCEPTANCE.md](ACCEPTANCE.md) |
-| FIBEX 3.1 的 CANoe 兼容性 | 已完成 | GUI `Database → Add` 无报错，FIBEX Explorer 读出 5 帧，Simulated Bus 上启动测量；COM 仍 `E_FAIL`，不需要 FIBEX 2.0 模式；记录见 [ACCEPTANCE.md](ACCEPTANCE.md) |
-| FlexRay controller 参数展开 | 未开始 | ARXML/FIBEX 的 controller 时序仍是簇级默认值 |
+| MATLAB（接口/矩阵导入，R2025b/R2026b） | 已有通过记录 | Interface ARXML 导入 DataInterface/ServiceInterface；matrix ARXML 无 XSD 错误/工作区更改；R2026b 固定数组/record 夹具形状已确认 |
+| Vector CANoe 12（ARXML/FIBEX） | 已有通过记录 | AUTOSAR 4.3.1 matrix ARXML、FIBEX 3.1 GUI 导入/Simulated Bus 验收见 [ACCEPTANCE.md](ACCEPTANCE.md) |
+| DaVinci Configurator | 未验收 | 本机无 DaVinci；Phase 3/5 或目标环境执行 |
+| MATLAB/Simulink Bridge（SWC/Composition/Incremental Update） | 未开始/未验收 | 本计划 Phase 2/4；需真实 MATLAB + AUTOSAR Blockset 环境；未执行前不得宣称兼容 |
+| 完整 System Description / ECU Extract | 未实现/未验收 | 当前只有通信子集；Phase 3 扩展并记录下游工具验收 |
+| Pre-Build Validation 下游兼容性 | 未验收 | Phase 5 统一校验后按实际工具记录 |
 
-### 7.2 依赖外部环境的项
+---
 
-| 项 | 状态 | 说明 |
-|---|---|---|
-| DaVinci 验收（G4） | 未开始 | 按 [ACCEPTANCE.md](ACCEPTANCE.md) 在装有 DaVinci 的环境导入 ECU Extract/DBC |
-| 数组/record 透传与导出（G3） | 进行中 | 导入已识别并告警（`RXA-1162`）、生成已跳过（`RXA-2217`）；R2026b 夹具已确认目标形状（数组 `ValueType [4 1]`、record `Bus`），下一步按此实现透传导出，可变长数组仍搁置 |
-| E2E/NM/PNC、SOME/IP SD 写回（G5） | 未开始 | 按规则 2 必做：System Composer 和 Simulink 不产生这些描述，DaVinci 又需要；元素与顺序按 DaVinci 验收确认 |
+## 9. 相关文档
 
-### 7.3 工程化与质量（G6/G7）
-
-| 项 | 状态 | 说明 |
-|---|---|---|
-| 工程保存/打开（`.roxyproj`） | 已完成 | 含矩阵、规则、接口模型、基线、供应商记录和布局 |
-| 自动保存 / 崩溃恢复 | 未开始 | 目前只能手工下载工程文件 |
-| CLI/CI 工程入口 | 未开始 | 现有容器只支持导入、生成和导出 |
-| 字段级/三方合并 | 部分完成 | 字段级已完成：Changed 对象可展开勾选字段，按字段应用并保持主数据其余字段；三方合并需要保存矩阵基线，仍未开始 |
-| 大矩阵性能基准 | 未开始 | 还没有基准语料和耗时门槛 |
-| UI 双视口/明暗回归 | 未开始 | 现有截图只在 1440×900 生成 |
-
-### 7.4 待确认与搁置
-
-| 项 | 状态 | 说明 |
-|---|---|---|
-| LIN / LDF | 待确认 | System Composer/Simulink 不支持 LIN；目标项目若有 LIN 段，按规则 2 由本工具补 |
-| 以太网高级能力（TSN、gPTP、交换机拓扑） | 待确认 | 按规则 3 搁置：System Composer/Simulink 均不支持，ECU 生成也很少需要，不扩展模型和导出 |
-| 可变长数组、序列化/联合类型 | 待确认 | 按规则 3 搁置：R2025b 拒绝可变数组，AUTOSAR 有定义但实际很少用 |
-
-### 7.5 排序原则
-
-1. **System Composer 能消费的接口材料先做**：Interface、Data Element、ValueType、Unit、
-   Range、Data Type Map，以及固定数组/record/枚举的透传。
-2. **System Composer 和 Simulink 都不产生、DaVinci 又需要的通信描述必须补**：E2E/NM/PNC、
-   PDU 路由、SecOC 结构、SOME/IP SD 部署、ECU Extract 和 DBC 方言；不为它们另造伪接口。
-3. **少见且上游两个工具都不支持的 AUTOSAR 特性搁置**：TSN/gPTP、交换机拓扑、VLAN QoS、
-   可变长数组；只在报告中说明未携带。
-4. **不重复实现 System Composer 已覆盖的能力**：SWC、组件、端口、绑定和内部行为一律不做。
-
-## 8. 风险与文档-实现差异
-
-- **FIBEX 只出不能进**：本工具仍不支持导入 FIBEX（导入侧只有 ARXML/DBC）；CANoe GUI 已能
-  导入我们导出的 FIBEX 并启动模拟测量，但 CANoe COM `Databases.Add` 仍 `E_FAIL`，自动化
-  脚本需走 GUI。
-- **自动保存未实现**：工程保存/打开已可用（原生 `工程` 菜单 / `Ctrl+S` / `Ctrl+O`），
-  打开后可恢复矩阵、规则、接口模型、基线、供应商记录和布局；但编辑过程没有自动保存或
-  崩溃恢复，仍需手工下载 `.roxyproj`。源文件不在时依赖工程内嵌矩阵。
-- **E2E/NM 和 SOME/IP SD 尚未实现**：代码中 E2E/NM/PNC 的匹配数为 0，SD 部署仍只存在于
-  工程/CSV/interface。按新定位这些是 System Composer 和 Simulink 不产生、DaVinci 又需要的
-  通信描述，属于 G5 必须补齐项，不是可选项；具体元素待 DaVinci 验收确认。
-- **数组/record 导出未开放**：R2025b 实验已能把固定数组导入为 `ValueType`、把 record 导入为
-  `StructType`；R2026b 用 `samples/structured-interface.arxml` 复验通过（数组 `[4 1]`、
-  record `Bus`）。按新定位这属于本工具要透传的接口材料；当前模型和导出仍是 primitive 标量，
-  C/S 参数也只支持 primitive。导入已用 `RXA-1162` 报告结构化类型，生成用 `RXA-2217` 跳过，
-  不再静默伪造成标量。可变长数组被 R2025b 拒绝，按规则 3 搁置。
-- **SWC 只读**：本工具不生成 SWC、组件或端口绑定，只读取 System Composer 导出的 SWC ARXML
-  做端口对比（原生 `Ctrl+K` 命令面板 / 导出预览右键菜单）；界面不提供组件编辑入口。
-- **职责边界依赖 DaVinci 需求**：哪些通信描述必须在进入 DaVinci 之前写进 ECU Extract/matrix
-  ARXML，取决于 DaVinci Configurator 的实际导入行为；本机没有 DaVinci，边界只能按验收结果收敛。
-- **DaVinci 是外部依赖**：本机没有 DaVinci，G4 无法在仓库内闭环；G5 剩余项也依赖其需求。
-- **FlexRay 调度已校验**：同一 slot 上周期和通道重叠的帧、slot 越界、动态帧占用静态 slot、
-  cycle repetition 与 base cycle 不匹配都会进入 `问题` 面板，并阻断矩阵 ARXML 和 FIBEX 写出。
-- **UI 与大矩阵**：双视口/明暗回归未做；大矩阵性能尚未建立基准。
-
-## 9. 非目标
-
-- 不生成 SWC、组件、端口或端口绑定：全部由 System Composer 定义。
-- 不重复实现 System Composer 的建模能力：组件与端口编辑、端口绑定、软件架构、内部行为、
-  数据类型编辑器。
-- 不生成 ECUC、BSW、OS、RTE 配置或 ECU 代码：由 DaVinci 根据 Simulink ARXML + C 代码生成。
-- 不编译、不烧写、不做 HIL。
-- 不做需求管理、E/E 架构、线束、几何布置。
-- 不为少见特性提前扩展：TSN/gPTP、交换机拓扑、VLAN QoS、可变长数组。
-
-## 10. 相关文档
-
-- [README](../README.md)：功能、页面操作、构建运行、HTTP API、诊断码。
-- [ACCEPTANCE.md](ACCEPTANCE.md)：MATLAB、DaVinci 和 Vector 工具的验收记录与步骤。
-- [AUTOSAR.md](../AUTOSAR.md)：AUTOSAR 通信模型的数据字典参考。
-- [MATRIX-OUTPUT-CHANGES.md](MATRIX-OUTPUT-CHANGES.md)：矩阵 ARXML 输出变化、测试样本与 roxy-can 验收清单。
-
+- [README](../README.md)：当前实际功能、页面操作、构建运行、CLI 和诊断码。
+- [ACCEPTANCE.md](ACCEPTANCE.md)：MATLAB、DaVinci 和 Vector 工具已有验收记录与后续验收步骤。
+- [AUTOSAR.md](../AUTOSAR.md)：当前通信模型数据字典参考；新领域模型扩展以本计划 Phase 0–4 为准。
+- [MATRIX-OUTPUT-CHANGES.md](MATRIX-OUTPUT-CHANGES.md)：矩阵 ARXML 输出变化、测试样本与
+  roxy-can 验收清单。
+- [MIGRATION.md](MIGRATION.md)：canvat 原生 GUI 迁移记录。

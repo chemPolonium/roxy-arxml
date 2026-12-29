@@ -3,6 +3,10 @@
 AUTOSAR Classic 通信模型的表、字段、外键和约束，按关系型结构整理。
 实现新的导入/导出逻辑、或判断某个 ARXML 元素属于哪一层时对照本文。
 
+> **范围说明**：本文目前覆盖已实现的通信矩阵/接口材料模型；独立数据字典、SWC/组合架构、
+> 系统映射、InternalBehavior、MATLAB Bridge 和完整 System Description/ECU Extract 的
+> 规划见 [docs/PLAN.md](docs/PLAN.md)，它们尚未实现。
+
 ---
 
 

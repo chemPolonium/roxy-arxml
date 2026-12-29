@@ -1,8 +1,13 @@
 # MATLAB / DaVinci / Vector 验收
 
-本文件记录工具输出（Interface ARXML、matrix ARXML、ECU Extract、DBC、FIBEX）在 MATLAB
-System Composer、DaVinci Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、FIBEX
-Explorer）的验收步骤与结果。目标、范围与进度见 [PLAN.md](PLAN.md)。
+本文件记录当前工具输出（Interface ARXML、matrix ARXML、通信子集 ECU Extract、DBC、FIBEX）
+在 MATLAB System Composer、DaVinci Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、
+FIBEX Explorer）的验收步骤与结果。目标、范围与进度见 [PLAN.md](PLAN.md)。
+
+> **范围说明**：下面的已有记录只覆盖当前通信矩阵/接口材料能力；新定位中的独立数据字典、
+> SWC/组合、系统映射、InternalBehavior、完整 System Description/ECU Extract、MATLAB
+> Bridge 和 Pre-Build Validation 尚未在这里验收，待实现后按计划补充具体版本、步骤和结果。
+> 未执行的项目不能写成已经通过。
 
 > **环境更新（2026-11）**：本机 MATLAB 已升级到 **R2026b**（R2025b 仍保留）。下面记录的
 > MATLAB 实验结果除非另行注明，都是在 R2025b 上做的；R2026b 的数组/record 接口复验见 1.1.1。
@@ -185,18 +190,18 @@ FIBEX Explorer；随后启动测量。
 
 ## 3. 生成命令
 
-在仓库根目录执行；ECU 级文件走 HTTP API：
+在仓库根目录执行当前 CLI：
 
 ```powershell
 target\release\roxy-arxml.exe --write-sample-matrix <夹具目录>\VehiclePlatform_Sample_Matrix.arxml
 target\release\roxy-arxml.exe --export-dbc <夹具目录>\VehiclePlatform_CanPt.dbc --network CanPt <夹具目录>\VehiclePlatform_Sample_Matrix.arxml
 ```
 
-ECU Extract 与单 ECU DBC 用服务 API：启动 `roxy-arxml.exe`（`ROXY_NO_OPEN=1`），
-`POST /api/sample` 载入示例后依次调用 `POST /api/matrix/save-ecu`（`{"ecu": <id>}`）
-和 `POST /api/export-dbc-ecu`（`{"ecu": <id>, "network": <id>}`），保存返回的 `content`。
-示例 ECU id：EngineControl=0、TransmissionControl=1、BodyControl=2、ClusterDisplay=3、
-SafetyController=4、CameraSensor=5；网络 id：CanPt=0、CanBd=1、CanFd=2、EthBackbone=3。
+当前发布程序已移除旧 Axum HTTP 服务；ECU Extract 和单 ECU DBC 请在原生窗口的 `概览` /
+`导出` 面板生成，或复用 `src/server/` 测试期契约夹具和现有导出测试。旧版
+`POST /api/matrix/save-ecu` / `POST /api/export-dbc-ecu` 的步骤只作为历史接口约定保留，
+不再要求启动 HTTP 服务；示例数据与对象 ID 以测试夹具为准。新增的 CLI/CI 工程入口列入
+[PLAN.md](PLAN.md) Phase 5，尚未实现。
 
 已知会被阻断的组合，不要当缺陷记录：任一帧携带 Short/Long header 的 ContainerIPdu 时，
 整网 DBC 不写出（`RXA-3402`；示例的 CanFd 含 SensorContainer，因此整网 CanFd DBC 被阻断，
@@ -239,3 +244,21 @@ SafetyController=4、CameraSensor=5；网络 id：CanPt=0、CanBd=1、CanFd=2、
 - 只有部分通过：把失败项按“矩阵表达 / 导出 schema / DaVinci 方言”分类，回到 G5 或
   G4 的 schema 选项。
 - 需要 R23-11：在 Export Preview 的 `Schema` 选择 R23-11；目标工具要求其他模式时再扩展选项。
+
+## 8. 新定位下的待验收项（尚未执行）
+
+以下能力目前只是 [PLAN.md](PLAN.md) 的规划，尚无验收结果；实现后必须用真实工具补记录，
+不得用合成 XML 或 XSD 通过代替真实导入/同步验收：
+
+- **Phase 1 数据字典/SWC ARXML**：手工 ADT/IDT、固定数组/record、独立接口、SWC Type/Port
+  在 MATLAB/System Composer 和下游 BSW 工具中的导入、重开与往返。
+- **Phase 2 MATLAB / Simulink Bridge**：按具体 MATLAB + AUTOSAR Blockset 版本验证
+  `arxml.importer`、`createComponentAsModel`、`createCompositionAsModel`、`updateModel`、
+  `updateAUTOSARProperties`、`autosar.api.getAUTOSARProperties`、
+  `autosar.api.getSimulinkMapping`、`autosar.api.validateModel`；验证模型修订/算法保护/失败
+  回滚。
+- **Phase 3 完整 System Description / ECU Extract**：包含 SWC/Composition/Deployment/系统
+  映射的 ECU Extract 在 DaVinci/下游 BSW 工具中的导入与对象过滤。
+- **Phase 4 InternalBehavior/增量同步/影响分析**：真实 Simulink 模型往返和跨领域影响报告。
+- **Phase 5 Pre-Build Validation**：统一校验覆盖范围、Error/Warning/Info/Needs Review
+  分级和下游工具兼容性；通过校验不等于保证代码生成/编译成功。
