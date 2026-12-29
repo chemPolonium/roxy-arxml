@@ -110,6 +110,18 @@ fn right_column(label: &str, width: u16) -> ColumnSpec {
     }
 }
 
+/// Cell for the AUTOSAR `DESC` text of one object (`—` when none is set).
+fn description_cell(project: &Project, key: Key) -> Cell {
+    Cell::muted(
+        project
+            .description(key)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("—")
+            .to_string(),
+    )
+}
+
 fn row(key: Option<Key>, cells: Vec<Cell>) -> TableRow {
     TableRow {
         key,
@@ -513,8 +525,9 @@ fn networks(project: &Project) -> TableData {
                 "—".into()
             };
             let ecus = comm.ecus_of_network(network.id);
+            let key = Key::new(Kind::Network, network.id.get());
             row(
-                Some(Key::new(Kind::Network, network.id.get())),
+                Some(key),
                 vec![
                     Cell::new(network.name.clone()),
                     Cell::new(cluster_label(network)),
@@ -525,6 +538,7 @@ fn networks(project: &Project) -> TableData {
                     }),
                     Cell::muted(vlans),
                     Cell::muted(names(&ecus, comm)),
+                    description_cell(project, key),
                 ],
             )
         })
@@ -536,6 +550,7 @@ fn networks(project: &Project) -> TableData {
             column("介质", 10),
             column("VLAN", 14),
             column("ECU", 42),
+            column("描述", 32),
         ],
         rows,
     }
@@ -562,12 +577,14 @@ fn ecus(project: &Project) -> TableData {
                     .collect::<Vec<_>>()
                     .join(", ")
             };
+            let key = Key::new(Kind::Ecu, ecu.id.get());
             row(
-                Some(Key::new(Kind::Ecu, ecu.id.get())),
+                Some(key),
                 vec![
                     Cell::new(ecu.name.clone()),
                     Cell::muted(network_names),
                     Cell::muted(ecu.ethernet_mac.clone().unwrap_or_else(|| "—".into())),
+                    description_cell(project, key),
                 ],
             )
         })
@@ -577,6 +594,7 @@ fn ecus(project: &Project) -> TableData {
             column("名称", 22),
             column("网络", 34),
             column("以太网 MAC", 22),
+            column("描述", 32),
         ],
         rows,
     }
@@ -682,7 +700,9 @@ fn frames(project: &Project) -> TableData {
             ];
             // Keep compiler happy about an intentionally unused mutable cell vec.
             let _ = &mut cells;
-            row(Some(Key::new(Kind::Frame, frame.id.get())), cells)
+            let key = Key::new(Kind::Frame, frame.id.get());
+            cells.push(description_cell(project, key));
+            row(Some(key), cells)
         })
         .collect();
     TableData {
@@ -695,6 +715,7 @@ fn frames(project: &Project) -> TableData {
             column("地址 / 调度", 30),
             right_column("长度", 7),
             right_column("周期", 11),
+            column("描述", 32),
         ],
         rows,
     }
@@ -715,8 +736,9 @@ fn pdus(project: &Project) -> TableData {
             let senders = comm.pdu_senders(pdu.id);
             let receivers = comm.pdu_receivers(pdu.id);
             let signal_count = pdu_signal_count(project, pdu);
+            let key = Key::new(Kind::Pdu, pdu.id.get());
             row(
-                Some(Key::new(Kind::Pdu, pdu.id.get())),
+                Some(key),
                 vec![
                     Cell::new(pdu.name.clone()),
                     Cell::new(pdu_kind_label(pdu.kind)).tone(if pdu.kind == PduKind::Signal {
@@ -733,6 +755,7 @@ fn pdus(project: &Project) -> TableData {
                     Cell::muted(names(&receivers, comm)),
                     Cell::new(signal_count.to_string()).right(),
                     Cell::new(format!("{} B", pdu.length)).right(),
+                    description_cell(project, key),
                 ],
             )
         })
@@ -746,6 +769,7 @@ fn pdus(project: &Project) -> TableData {
             column("接收方", 28),
             right_column("信号", 6),
             right_column("长度", 7),
+            column("描述", 32),
         ],
         rows,
     }
@@ -790,8 +814,9 @@ fn signals(project: &Project) -> TableData {
                 .and_then(|id| comm.base_type(id))
                 .map(|base| base.name.clone())
                 .unwrap_or_else(|| "—".into());
+            let key = Key::new(Kind::Signal, signal.id.get());
             row(
-                Some(Key::new(Kind::Signal, signal.id.get())),
+                Some(key),
                 vec![
                     {
                         let mut cell = Cell::new(signal.name.clone());
@@ -823,6 +848,7 @@ fn signals(project: &Project) -> TableData {
                     )),
                     Cell::new(signal.unit.clone().unwrap_or_else(|| "—".into())),
                     Cell::new(base_type),
+                    description_cell(project, key),
                 ],
             )
         })
@@ -838,6 +864,7 @@ fn signals(project: &Project) -> TableData {
             column("系数 / 偏移", 16),
             column("单位", 8),
             column("存储", 10),
+            column("描述", 32),
         ],
         rows,
     }
@@ -855,8 +882,9 @@ fn groups(project: &Project) -> TableData {
                 .filter_map(|id| comm.signal(*id))
                 .map(|signal| signal.name.clone())
                 .collect();
+            let key = Key::new(Kind::SignalGroup, group.id.get());
             row(
-                Some(Key::new(Kind::SignalGroup, group.id.get())),
+                Some(key),
                 vec![
                     Cell::new(group.name.clone()),
                     Cell::muted(if member_names.is_empty() {
@@ -864,12 +892,13 @@ fn groups(project: &Project) -> TableData {
                     } else {
                         member_names.join(", ")
                     }),
+                    description_cell(project, key),
                 ],
             )
         })
         .collect();
     TableData {
-        columns: vec![column("名称", 24), column("成员", 86)],
+        columns: vec![column("名称", 24), column("成员", 64), column("描述", 40)],
         rows,
     }
 }
@@ -886,14 +915,16 @@ fn interfaces(project: &Project) -> TableData {
                 .filter_map(|id| model.element(*id))
                 .collect();
             let issue = worst(elements.iter().map(|element| status_for(element, model)));
+            let key = Key::new(Kind::Interface, interface.id.get());
             row(
-                Some(Key::new(Kind::Interface, interface.id.get())),
+                Some(key),
                 vec![
                     Cell::new(interface.name.clone()),
                     Cell::new(interface.package.clone()),
                     Cell::new(interface.elements.len().to_string()).right(),
                     Cell::new(label_for_issue(issue)).tone(issue),
                     Cell::muted(interface.source.clone()),
+                    description_cell(project, key),
                 ],
             )
         })
@@ -905,6 +936,7 @@ fn interfaces(project: &Project) -> TableData {
             right_column("元素", 6),
             column("状态", 8),
             column("来源", 36),
+            column("描述", 32),
         ],
         rows,
     }
@@ -927,8 +959,9 @@ fn elements(project: &Project) -> TableData {
                 .and_then(|id| model.data_type(id))
                 .map(|data_type| data_type.name.clone());
             let source = element.source_signal.and_then(|id| comm.signal(id));
+            let key = Key::new(Kind::DataElement, element.id.get());
             row(
-                Some(Key::new(Kind::DataElement, element.id.get())),
+                Some(key),
                 vec![
                     Cell::new(element.name.clone()),
                     Cell::muted(interface),
@@ -942,6 +975,7 @@ fn elements(project: &Project) -> TableData {
                     },
                     Cell::muted(label_for_issue(issue)).tone(issue),
                     Cell::muted(element.note.clone().unwrap_or_else(|| "—".into())),
+                    description_cell(project, key),
                 ],
             )
         })
@@ -954,6 +988,7 @@ fn elements(project: &Project) -> TableData {
             column("源信号", 24),
             column("状态", 8),
             column("备注", 36),
+            column("描述", 32),
         ],
         rows,
     }
@@ -970,8 +1005,9 @@ fn types(project: &Project) -> TableData {
                 .iter()
                 .filter(|element| element.data_type == Some(data_type.id))
                 .count();
+            let key = Key::new(Kind::DataType, data_type.id.get());
             row(
-                Some(Key::new(Kind::DataType, data_type.id.get())),
+                Some(key),
                 vec![
                     Cell::new(data_type.name.clone()),
                     Cell::new(data_type.category.label()),
@@ -990,6 +1026,7 @@ fn types(project: &Project) -> TableData {
                         Tone::Success
                     }),
                     Cell::new(used.to_string()),
+                    description_cell(project, key),
                 ],
             )
         })
@@ -1004,6 +1041,7 @@ fn types(project: &Project) -> TableData {
             column("单位", 8),
             column("状态", 8),
             column("被引用次数", 10),
+            column("描述", 32),
         ],
         rows,
     }
@@ -1938,8 +1976,9 @@ fn traffic(project: &Project) -> TableData {
     let mut rows = vec![];
     for network in report.networks {
         let (status, tone) = traffic_status_label(network.status);
+        let network_key = Key::new(Kind::Network, network.key.id);
         rows.push(row(
-            Some(Key::new(Kind::Network, network.key.id)),
+            Some(network_key),
             vec![
                 Cell::new(network.name.clone()),
                 Cell::new("网络合计").tone(Tone::Accent),
@@ -1953,6 +1992,7 @@ fn traffic(project: &Project) -> TableData {
                 Cell::new(fmt_num(network.payload_bytes_per_second)).right(),
                 Cell::new(fmt_opt(network.utilization_percent, "%")).right(),
                 Cell::new(fmt_opt(network.estimated_bus_load_percent, "%")).right(),
+                description_cell(project, network_key),
             ],
         ));
         for frame in network.frames {
@@ -1976,6 +2016,7 @@ fn traffic(project: &Project) -> TableData {
                     Cell::new(format!("{:.2}", frame.bytes_per_second)).right(),
                     Cell::new(fmt_opt(frame.share_percent, "%")).right(),
                     Cell::new(fmt_opt(frame.bus_share_percent, "%")).right(),
+                    description_cell(project, frame.key),
                 ],
             ));
         }
@@ -2013,19 +2054,23 @@ fn traffic(project: &Project) -> TableData {
             ],
         ));
     }
-    TableData {
-        columns: vec![
-            column("网络", 14),
-            column("对象", 22),
-            column("长度 / 统计", 24),
-            column("周期 / 说明", 20),
-            column("状态 / 频率", 12),
-            right_column("载荷 B/s", 12),
-            right_column("份额 %", 10),
-            right_column("总线负载 %", 11),
-        ],
-        rows,
+    let columns = vec![
+        column("网络", 14),
+        column("对象", 22),
+        column("长度 / 统计", 24),
+        column("周期 / 说明", 20),
+        column("状态 / 频率", 12),
+        right_column("载荷 B/s", 12),
+        right_column("份额 %", 10),
+        right_column("总线负载 %", 11),
+        column("描述", 32),
+    ];
+    for row in &mut rows {
+        while row.cells.len() < columns.len() {
+            row.cells.push(Cell::muted(""));
+        }
     }
+    TableData { columns, rows }
 }
 
 fn frame_layout_text(comm: &Comm, frame: &crate::model::Frame) -> String {
@@ -2103,8 +2148,9 @@ fn visualization(project: &Project) -> TableData {
                     if frame.can_fd { " · FD" } else { "" }
                 )
             };
+            let key = Key::new(Kind::Frame, frame.id.get());
             row(
-                Some(Key::new(Kind::Frame, frame.id.get())),
+                Some(key),
                 vec![
                     Cell::new(frame.name.clone()),
                     Cell::muted(
@@ -2115,6 +2161,7 @@ fn visualization(project: &Project) -> TableData {
                     Cell::new(schedule),
                     Cell::new(format!("{} B", frame.length)),
                     Cell::new(frame_layout_text(comm, frame)),
+                    description_cell(project, key),
                 ],
             )
         })
@@ -2126,6 +2173,7 @@ fn visualization(project: &Project) -> TableData {
             column("地址 / 调度", 34),
             right_column("长度", 8),
             column("信号位布局", 110),
+            column("描述", 32),
         ],
         rows,
     }
@@ -2237,6 +2285,31 @@ pub fn snapshot_summary(snapshot: &Snapshot) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desc_capable_pages_show_a_description_column() {
+        let project = Project::default();
+        for page in [
+            Page::Networks,
+            Page::Ecus,
+            Page::Frames,
+            Page::Pdus,
+            Page::Signals,
+            Page::Groups,
+            Page::Interfaces,
+            Page::Elements,
+            Page::Types,
+            Page::Traffic,
+            Page::Visualization,
+        ] {
+            let table = build(&project, page);
+            assert!(
+                table.columns.iter().any(|col| col.label == "描述"),
+                "{} page is missing the description column",
+                page.title()
+            );
+        }
+    }
 
     #[test]
     fn full_cells_do_not_get_redundant_tooltips() {
