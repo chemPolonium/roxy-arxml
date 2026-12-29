@@ -669,7 +669,7 @@ impl NativeApp {
                 ]
             }
             1 => vec![
-                MenuItem::action("导入 ARXML / DBC…"),
+                MenuItem::action("导入 ARXML / DBC / FIBEX…"),
                 MenuItem::action("追加 ARXML…"),
                 MenuItem::action("对比供应商文件…"),
                 MenuItem::separator(),
@@ -2081,7 +2081,7 @@ impl NativeApp {
             vec![
                 ("ARXML (*.arxml)", "*.arxml"),
                 ("DBC (*.dbc)", "*.dbc"),
-                ("XML (*.xml)", "*.xml"),
+                ("FIBEX / XML (*.xml)", "*.xml"),
                 ("所有文件 All files", "*.*"),
             ],
             true,
@@ -2284,8 +2284,8 @@ impl NativeApp {
             ctx,
             "导出 FIBEX / Export FIBEX",
             &file.filename,
-            "fibex",
-            "FIBEX (*.fibex)",
+            "xml",
+            "FIBEX XML (*.xml)",
             &file.content,
         );
     }
@@ -2364,8 +2364,8 @@ impl NativeApp {
             ctx,
             "导出 FIBEX / Export FIBEX",
             &file.filename,
-            "fibex",
-            "FIBEX (*.fibex)",
+            "xml",
+            "FIBEX XML (*.xml)",
             &file.content,
         ) {
             self.last_action = format!("{} · {}", self.last_action, file.report.headline());
@@ -2483,7 +2483,10 @@ impl NativeApp {
             ctx,
             "对比供应商文件 / Compare Supplier Files",
             vec![
-                ("ARXML / DBC (*.arxml, *.xml, *.dbc)", "*.arxml;*.xml;*.dbc"),
+                (
+                    "ARXML / DBC / FIBEX (*.arxml, *.xml, *.dbc)",
+                    "*.arxml;*.xml;*.dbc",
+                ),
                 ("所有文件 All files", "*.*"),
             ],
             true,

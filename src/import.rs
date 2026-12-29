@@ -16,7 +16,20 @@ pub fn parse_files(paths: &[PathBuf]) -> Result<Import, String> {
     }
     let dbc = paths.iter().filter(|path| is_dbc_path(path)).count();
     if dbc == 0 {
-        return arxml::parse_files(paths);
+        let fibex: Vec<&PathBuf> = paths.iter().filter(|path| is_fibex_path(path)).collect();
+        if fibex.is_empty() {
+            return arxml::parse_files(paths);
+        }
+        if fibex.len() != paths.len() {
+            return Err(
+                "A FIBEX XML file and an ARXML/DBC file describe separate inputs; import them in separate steps."
+                    .into(),
+            );
+        }
+        if paths.len() > 1 {
+            return Err("Import one FIBEX XML file at a time.".into());
+        }
+        return crate::fibex_import::parse_file(&paths[0]);
     }
     if dbc != paths.len() {
         return Err(
@@ -41,7 +54,23 @@ pub fn parse_entries(entries: &[(String, String)]) -> Result<Import, String> {
         .filter(|(name, text)| is_dbc_path(Path::new(name)) || looks_like_dbc(name, text))
         .count();
     if dbc == 0 {
-        return arxml::parse_all(entries);
+        let fibex: Vec<&(String, String)> = entries
+            .iter()
+            .filter(|(_, text)| crate::fibex_import::is_fibex_text(text))
+            .collect();
+        if fibex.is_empty() {
+            return arxml::parse_all(entries);
+        }
+        if fibex.len() != entries.len() {
+            return Err(
+                "A FIBEX XML file and an ARXML file describe separate inputs; import them in separate steps."
+                    .into(),
+            );
+        }
+        if entries.len() > 1 {
+            return Err("Import one FIBEX XML file at a time.".into());
+        }
+        return crate::fibex_import::parse_text(&entries[0].0, &entries[0].1);
     }
     if entries.len() > 1 {
         return Err("Import one DBC file at a time; one DBC is one CAN network.".into());
@@ -52,6 +81,24 @@ pub fn parse_entries(entries: &[(String, String)]) -> Result<Import, String> {
 pub fn is_dbc_path(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("dbc"))
+}
+
+fn is_fibex_path(path: &Path) -> bool {
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("fibex"))
+    {
+        return true;
+    }
+    if !path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
+    {
+        return false;
+    }
+    std::fs::read_to_string(path)
+        .ok()
+        .is_some_and(|text| crate::fibex_import::is_fibex_text(&text))
 }
 
 fn looks_like_dbc(name: &str, text: &str) -> bool {

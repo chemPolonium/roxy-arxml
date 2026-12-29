@@ -50,6 +50,7 @@ pub(super) use xml::{
 pub enum SourceFormat {
     Arxml,
     Dbc,
+    Fibex,
 }
 
 /// What one read pass produced.

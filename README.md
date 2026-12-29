@@ -1,7 +1,7 @@
 # Roxy ARXML
 
 AUTOSAR Classic 的整车通信矩阵与接口绑定工作台：以工具内矩阵为主数据，编制和编辑 CAN、
-CAN FD、FlexRay 与车载以太网通信，供应商 ARXML/DBC 可导入或追加为输入；按规则生成 MATLAB
+CAN FD、FlexRay 与车载以太网通信，供应商 ARXML/DBC/FIBEX XML 可导入（ARXML 可追加）为输入；按规则生成 MATLAB
 System Composer 可导入的 Sender-Receiver / Client-Server 接口、数据元素和数据类型，检查问题，
 再输出 DBC、FIBEX 或新的 matrix ARXML。
 
@@ -58,12 +58,12 @@ ARXML/DBC/FIBEX/CSV、基线、接口/SWC 对比、Roxy / Orange / Dark 主题�
 
 ```text
 roxy-arxml.exe --selfcheck
-roxy-arxml.exe --import <矩阵.arxml|dbc…>
-roxy-arxml.exe --import <矩阵.arxml|dbc…> --generate
-roxy-arxml.exe --export-arxml <出.arxml> <矩阵.arxml|dbc…>
-roxy-arxml.exe --export-dbc <出.dbc> [--network <名称>] <矩阵.arxml|dbc…>
+roxy-arxml.exe --import <矩阵.arxml|dbc|fibex.xml…>
+roxy-arxml.exe --import <矩阵.arxml|dbc|fibex.xml…> --generate
+roxy-arxml.exe --export-arxml <出.arxml> <矩阵.arxml|dbc|fibex.xml…>
+roxy-arxml.exe --export-dbc <出.dbc> [--network <名称>] <矩阵.arxml|dbc|fibex.xml…>
 roxy-arxml.exe --export-sample <出.arxml>
-roxy-arxml.exe --write-matrix <出.arxml> <矩阵.arxml|dbc…>
+roxy-arxml.exe --write-matrix <出.arxml> <矩阵.arxml|dbc|fibex.xml…>
 roxy-arxml.exe --write-sample-matrix <出.arxml>
 ```
 
@@ -75,7 +75,7 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 界面里的按钮、页面和菜单都是中文，本文件沿用的英文功能名对应关系见上面的入口说明。
 
 1. 顶栏 `加载示例` 直接载入内置示例并生成接口，适合逐页查看全部功能；真实工程用
-   `导入 → 导入矩阵` 选择供应商 ARXML/DBC（可多选）开始。已导入的 ARXML 工程可以用
+   `导入 → 导入矩阵` 选择供应商 ARXML/DBC/FIBEX XML（XML 文件按内容识别 FIBEX）开始。已导入的 ARXML 工程可以用
    `导入 → 追加 ARXML` 继续追加供应商文件，或用 `导入 → 对比文件` 先做只读对账。
 2. 按左侧分组的顺序检查矩阵：通信（通信矩阵、信号 / 槽位布局、网络流量、网关）→
    建模对象（网络、以太网、SOME/IP 服务、ECU、帧、PDU、信号组、信号）→ 编码字典
@@ -704,7 +704,13 @@ PDU 有自己的起始位和字节序；静态帧的 payload 长度必须等于�
 - `FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING` 的 `SLOT-ID`、`BASE-CYCLE` 和
   `CYCLE-REPETITION-4` 这类符号值读成 `slot_id`、`base_cycle`、`cycle_repetition`；
 - 通道 `COMM-CONNECTORS` 决定 ECU 的网络归属，PDU 组决定 sender/receiver；
-- `导出矩阵 ARXML` → `导入矩阵` 的往返在测试里校验簇参数、帧调度和 ECU 归属完全一致。
+- `导出矩阵 ARXML` → `导入矩阵` 的往返在测试里校验簇参数、帧调度和 ECU 归属完全一致；
+- FIBEX XML 导入支持 FIBEX 3.x 的 `.xml` 文件（按根元素识别，不依赖后缀）：
+  - `CLUSTER` 读取 `SPEED`、`MACROTICK`、`CYCLE`、静态/动态槽数、`STATIC-SLOT`/`MINISLOT`/`SYMBOL-WINDOW`/`N-I-T`、`PAYLOAD-LENGTH-STATIC`、`COLD-START-ATTEMPTS` 与通道集合；
+  - `CHANNEL/FRAME-TRIGGERINGS` 中的 `SLOT-ID`、`BASE-CYCLE`、`CYCLE-REPETITION` 读成帧调度，A/B 两个通道的同一帧合并为 A/B；
+  - `PDU-INSTANCE`、`SIGNAL-INSTANCE` 的位位置与字节序、`CODING` 的位宽/基础类型/线性缩放/文本表/物理量程/单位，以及 `UNIT-SPEC` 单位目录；
+  - `ECU/CONNECTORS` 的 `CHANNEL-REF` 决定网络归属，`INPUT-PORT`/`OUTPUT-PORT` 的 `FRAME-TRIGGERING-REF` 决定 frame/PDU sender/receiver；
+  - 导出 FIBEX → 导入往返在测试里校验簇参数、帧调度、PDU/signal 映射、编码与方向。
 
 `概览` 的 FlexRay / FIBEX 导出（原生窗口 `导出 → 导出 FIBEX…` 或网络右键菜单）把一个 FlexRay 网络写成
 ASAM FIBEX 3.1.0：簇、通道、静态 slot、cycle-multiplexed frame triggering、动态段
@@ -727,7 +733,7 @@ FIBEX 本身是 XML，导出文件名使用 `.xml` 后缀，不使用 `.fibex`�
   `A` / `B`；写成 `A/B` 时 AUTOSAR Explorer 可能直接抛 `Index was out of range`；
 - FIBEX 的 controller 参数目前使用一组簇级默认值，尚未按每个 ECU 的实际配置展开；
 - ARXML 的 FlexRay controller 时序属性仍是空默认值，尚未按簇参数展开；
-- 导入支持 FlexRay 的 ARXML（簇、帧、调度、ECU 归属）；FIBEX 只能导出，不能导入；
+- 导入支持 FlexRay 的 ARXML（簇、帧、调度、ECU 归属）和 ASAM FIBEX 3.1 XML（后缀 `.xml`，按内容识别）：读取簇时序、通道/frame triggering、PDU/signal 实例、CODING/UNIT-SPEC 以及 ECU connector 的 input/output frame port；一次导入一个 FIBEX 文件，controller 内部参数仍不导入；
 - FlexRay 不用 DBC，`CAN / DBC export` 不适用于 FlexRay 网络。
 
 ## 全局搜索与属性快捷动作
@@ -1010,7 +1016,8 @@ src/
   dbc_import.rs        Vector DBC 读取
   dbc_export.rs        Vector DBC 写出
   fibex_export.rs      FlexRay FIBEX 3.1.0 写出
-  import.rs            ARXML/DBC 分派
+  fibex_import.rs      FlexRay FIBEX XML 读取
+  import.rs            ARXML/DBC/FIBEX 分派
   append.rs            追加 ARXML 并合并到当前工程
   project.rs           `.roxyproj` 工程文件读写
   matrix/              通信矩阵内存编辑（重命名、删除、创建、字段修改）

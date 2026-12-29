@@ -361,6 +361,15 @@ pub async fn import_matrix(
                 "Read {files}: {} signals, {} PDUs, {} frames, {} ECUs, {} networks from a DBC database.",
                 counts.signals, counts.pdus, counts.frames, counts.ecus, counts.networks
             ),
+            crate::arxml::SourceFormat::Fibex => format!(
+                "Read {files}: {} signals, {} PDUs, {} frames, {} ECUs, {} networks from a FIBEX XML file ({}).",
+                counts.signals,
+                counts.pdus,
+                counts.frames,
+                counts.ecus,
+                counts.networks,
+                imported.schema
+            ),
             crate::arxml::SourceFormat::Arxml => format!(
                 "Read {files}: {} signals, {} PDUs, {} frames, {} ECUs, {} networks from {} ARXML objects in {} packages ({}).",
                 counts.signals,

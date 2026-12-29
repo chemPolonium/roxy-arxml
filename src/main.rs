@@ -20,6 +20,7 @@ mod export;
 #[cfg(test)]
 mod export_tests;
 mod fibex_export;
+mod fibex_import;
 mod import;
 #[cfg(test)]
 mod import_tests;
@@ -66,7 +67,9 @@ fn main() {
     if let Some(index) = args.iter().position(|arg| arg == "--import") {
         let files: Vec<String> = args[index + 1..].to_vec();
         if files.is_empty() {
-            eprintln!("--import needs ARXML files, or - to read one from stdin");
+            eprintln!(
+                "--import needs matrix files (ARXML/DBC/FIBEX XML), or - to read one from stdin"
+            );
             std::process::exit(2);
         }
         std::process::exit(import_check(&files));

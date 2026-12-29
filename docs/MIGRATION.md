@@ -104,6 +104,7 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
   筛选框/表单文本框/命令面板输入在失焦时显示 canvat 原生静态灰光标。v0.12.0 的 `TextInputState` 鼠标选择（点击定位光标、拖动选区、
   双击选词/三击全选、块光标保留底层字形）已接入筛选框、命令面板输入框与模态表单
   文本框，宿主转发拖动期间事件并显示 IBeam 光标。
+- 导入格式支持 ARXML、DBC 与 ASAM FIBEX 3.x XML（`.xml` 后缀，按根元素识别）；FIBEX 读取簇时序、通道/frame triggering、PDU/signal 实例、CODING/UNIT-SPEC 与 ECU connector 端口方向，详细说明见 README。
 - 三栏分栏使用 `SplitState`：拖动页面栏 / 属性栏 / 报告栏分隔条调整宽高，双击分隔条
   重置该栏，`Ctrl+0` 重置全部，`Ctrl+1/2/3` 折叠/展开对应面板。
 - 表格单元格使用 `TooltipState`：悬停时通过 overlay 层显示完整文本、`detail` 或 `title`

@@ -180,7 +180,7 @@ impl Session {
         if import::is_dbc_path(Path::new(name)) {
             crate::dbc_import::decode(bytes, name).map(|(text, _)| text.into_owned())
         } else {
-            String::from_utf8(bytes.to_vec()).map_err(|_| format!("{name} is not UTF-8 ARXML."))
+            String::from_utf8(bytes.to_vec()).map_err(|_| format!("{name} is not UTF-8 XML/ARXML."))
         }
     }
 
@@ -246,6 +246,15 @@ impl Session {
                 crate::arxml::SourceFormat::Dbc => format!(
                     "Read {files}: {} signals, {} PDUs, {} frames, {} ECUs, {} networks from a DBC database.",
                     counts.signals, counts.pdus, counts.frames, counts.ecus, counts.networks
+                ),
+                crate::arxml::SourceFormat::Fibex => format!(
+                    "Read {files}: {} signals, {} PDUs, {} frames, {} ECUs, {} networks from a FIBEX XML file ({}).",
+                    counts.signals,
+                    counts.pdus,
+                    counts.frames,
+                    counts.ecus,
+                    counts.networks,
+                    imported.schema
                 ),
                 crate::arxml::SourceFormat::Arxml => format!(
                     "Read {files}: {} signals, {} PDUs, {} frames, {} ECUs, {} networks from {} ARXML objects in {} packages ({}).",
