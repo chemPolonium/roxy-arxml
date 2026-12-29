@@ -4,7 +4,9 @@
 //! traceability, export selection — and points at the source ARXML instead of
 //! embedding it. Loading re-reads those matrix files, so a project file stays
 //! small and the communication model is always the one the files describe.
-//! Legacy `.roxyproj` files use the same JSON format and remain readable.
+//!
+//! Project files are strict to the current [`FORMAT_VERSION`]: the alpha build
+//! does not migrate older formats.
 
 use std::path::{Path, PathBuf};
 
@@ -15,51 +17,38 @@ use crate::model::{
     Severity,
 };
 
-/// Version 2 records every matrix file and its fingerprint; version 1 recorded
-/// only the first one, which silently dropped the rest of a merge on reopen.
-/// Version 3 adds the table layout (sort, state chip, dragged widths).
-/// Version 4 stores the communication matrix itself once it has been edited, so a
-/// reopen shows the operator's matrix instead of re-reading the files over it.
-/// Version 5 keeps the appended ARXML texts so Add ARXML still works after a reopen.
-/// Version 6 stores the interface baseline used for change-impact reporting.
-/// Version 7 adds the separate `domains` container for future dictionary,
-/// software, mapping and behavior state; missing domains default to empty.
+/// Current `.raproj` format version. The alpha build only reads this exact
+/// version and rejects older or newer files instead of migrating them.
 pub const FORMAT_VERSION: u32 = 7;
 pub const PROJECT_EXTENSION: &str = "raproj";
-/// Older project files keep the previous suffix but the same JSON container.
-pub const LEGACY_PROJECT_EXTENSION: &str = "roxyproj";
 
-/// True for both the current `.raproj` suffix and the legacy `.roxyproj` one.
+/// True for the `.raproj` suffix, case-insensitively.
 pub fn is_project_path(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case(PROJECT_EXTENSION)
-                || extension.eq_ignore_ascii_case(LEGACY_PROJECT_EXTENSION)
-        })
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(PROJECT_EXTENSION))
 }
 
-/// Strip the current or legacy project suffix, case-insensitively.
+/// Strip the `.raproj` suffix, case-insensitively.
 pub fn strip_project_extension(name: &str) -> &str {
     let trimmed = name.trim();
-    for extension in [PROJECT_EXTENSION, LEGACY_PROJECT_EXTENSION] {
-        let suffix = format!(".{extension}");
-        if trimmed.len() >= suffix.len()
-            && trimmed.is_char_boundary(trimmed.len() - suffix.len())
-            && trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(&suffix)
-        {
-            return &trimmed[..trimmed.len() - suffix.len()];
-        }
+    let suffix = format!(".{PROJECT_EXTENSION}");
+    if trimmed.len() >= suffix.len()
+        && trimmed.is_char_boundary(trimmed.len() - suffix.len())
+        && trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(&suffix)
+    {
+        &trimmed[..trimmed.len() - suffix.len()]
+    } else {
+        trimmed
     }
-    trimmed
 }
 
-/// Project name taken from an opened file name, accepting both suffixes.
+/// Project name taken from an opened file name.
 pub fn project_stem(file_name: &str) -> String {
     strip_project_extension(file_name).trim().to_string()
 }
 
-/// A file name safe on Windows, used for the browser download.
+/// A file name safe on Windows.
 pub fn default_name(name: &str) -> String {
     let sanitized: String = strip_project_extension(name)
         .chars()
@@ -88,62 +77,42 @@ struct ProjectFile {
     name: String,
     source_file: Option<String>,
     rules: Rules,
-    #[serde(default)]
     schema: crate::model::SchemaVersion,
     export_ecus: Vec<crate::model::EcuId>,
     model: IfModel,
-    /// Persistent state for the Phase 1+ domain modules. Version 6 files omit
-    /// this field and reopen with empty defaults.
-    #[serde(default)]
+    /// Persistent state for the Phase 1+ domain modules.
     domains: ProjectDomains,
     /// The report of the last generation, so reopening a project still explains
     /// what the rules did.
-    #[serde(default)]
     generation: Option<GenerationReport>,
     /// The report of the last export, so reopening still shows what was written.
-    #[serde(default)]
     export_report: Option<crate::export::ExportReport>,
     /// The report of the last matrix write, kept for the same reason.
-    #[serde(default)]
     matrix_report: Option<crate::matrix_write::MatrixReport>,
     /// Absolute paths of the matrices this project was read from, so a reopen can
-    /// re-read the whole set instead of the first file only.
-    #[serde(default)]
+    /// re-read the whole set.
     source_paths: Vec<String>,
     /// Fingerprint of each of those files as it was when the model was built.
-    #[serde(default)]
     source_stamps: Vec<(String, String)>,
-    /// Version 1 recorded a single path; it is migrated into `source_paths`.
-    #[serde(default)]
-    source_path: Option<String>,
     /// Data type names confirmed by hand; the next generation clears their
     /// review flag again.
-    #[serde(default)]
     confirmed_types: Vec<String>,
-    #[serde(default)]
     last_export: Option<String>,
-    /// How each grid was left. Older files simply reopen with the default layout.
-    #[serde(default)]
+    /// How each grid was left.
     layout: Vec<PageLayout>,
     /// The matrix as the operator left it, present only when it was edited here. A
     /// project whose matrix is untouched keeps pointing at its source files instead
     /// of embedding a copy.
-    #[serde(default)]
     comm: Option<crate::model::Comm>,
-    #[serde(default)]
     matrix_edited: bool,
     /// `(kind, id, the name it had when read)` for every renamed matrix object.
-    #[serde(default)]
     matrix_origin: Vec<(crate::model::Kind, u32, String)>,
     /// Source texts kept only when the project has no files to re-read (an
     /// appended matrix). This is what lets Add ARXML continue after a reopen.
-    #[serde(default)]
     source_documents: Vec<SourceDocumentFile>,
     /// Interface model captured at the last export or by hand.
-    #[serde(default)]
     mapping_baseline: Option<crate::model::MappingBaseline>,
     /// Supplier files compared and applied to this project, newest first.
-    #[serde(default)]
     supplier_files: Vec<crate::model::SupplierFileRecord>,
 }
 
@@ -173,7 +142,6 @@ impl ProjectFile {
                 .map(|path| path.display().to_string())
                 .collect(),
             source_stamps: project.source_stamps.clone(),
-            source_path: None,
             confirmed_types: project.confirmed_types.clone(),
             last_export: project.last_export.clone(),
             layout: project.layout.clone(),
@@ -205,7 +173,7 @@ fn clone_model(model: &IfModel) -> IfModel {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
-/// Serialise a project for the browser download or for `save`.
+/// Serialise a project for `save` or text export.
 pub fn to_json(project: &Project) -> Result<String, String> {
     if project.is_empty() {
         return Err("There is nothing to save yet. Import a communication matrix first.".into());
@@ -221,9 +189,9 @@ pub fn save(path: &Path, project: &Project) -> Result<(), String> {
         .map_err(|error| format!("Could not write {}: {error}", path.display()))
 }
 
-/// Read a project uploaded by the browser. Source matrix paths are still
-/// re-read when they exist; when they do not, the matrix stored in the project
-/// is used as-is.
+/// Read a project from JSON text. Source matrix paths are still re-read when
+/// they exist; when they do not, the matrix stored in the project is used
+/// as-is.
 pub fn from_json(text: &str) -> Result<Project, String> {
     load_text(text, None)
 }
@@ -238,21 +206,23 @@ fn load_text(text: &str, path: Option<&Path>) -> Result<Project, String> {
     let label = path
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "This project file".to_string());
-    let file: ProjectFile = serde_json::from_str(text)
+    #[derive(Deserialize)]
+    struct ProjectHeader {
+        format_version: u32,
+    }
+    let header: ProjectHeader = serde_json::from_str(text)
         .map_err(|error| format!("{label} is not a Roxy project file: {error}"))?;
-    if file.format_version > FORMAT_VERSION {
+    if header.format_version != FORMAT_VERSION {
         return Err(format!(
-            "{label} was written by a newer format (version {}); this build reads up to version {FORMAT_VERSION}.",
-            file.format_version
+            "{label} uses project format version {}; this build reads only version {FORMAT_VERSION}.",
+            header.format_version
         ));
     }
+    let file: ProjectFile = serde_json::from_str(text).map_err(|error| {
+        format!("{label} is not a valid version {FORMAT_VERSION} project file: {error}")
+    })?;
 
-    // Version 1 recorded only the first file of a merge; migrate it so an old
-    // project still re-reads what it can.
-    let mut recorded: Vec<PathBuf> = file.source_paths.iter().map(PathBuf::from).collect();
-    if recorded.is_empty() {
-        recorded = file.source_path.map(PathBuf::from).into_iter().collect();
-    }
+    let recorded: Vec<PathBuf> = file.source_paths.iter().map(PathBuf::from).collect();
     let present: Vec<PathBuf> = recorded
         .iter()
         .filter(|path| path.is_file())
@@ -488,22 +458,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn project_names_use_raproj_and_accept_the_legacy_suffix() {
+    fn project_names_use_raproj() {
         assert_eq!(default_name("Body"), "Body.raproj");
         assert_eq!(default_name("Body.raproj"), "Body.raproj");
-        assert_eq!(default_name("Body.roxyproj"), "Body.raproj");
-        assert_eq!(default_name("Body.ROXYPROJ"), "Body.raproj");
+        assert_eq!(default_name("Body.RAPROJ"), "Body.raproj");
         assert_eq!(project_stem("Body.raproj"), "Body");
-        assert_eq!(project_stem("Body.roxyproj"), "Body");
         assert_eq!(project_stem("Body"), "Body");
     }
 
     #[test]
-    fn project_paths_accept_current_and_legacy_extensions() {
+    fn project_paths_use_raproj() {
         assert!(is_project_path(Path::new("Body.raproj")));
         assert!(is_project_path(Path::new("Body.RAPROJ")));
-        assert!(is_project_path(Path::new("Body.roxyproj")));
-        assert!(is_project_path(Path::new("Body.ROXYPROJ")));
+        assert!(!is_project_path(Path::new("Body.roxyproj")));
         assert!(!is_project_path(Path::new("Body.arxml")));
         assert!(!is_project_path(Path::new("Body")));
     }

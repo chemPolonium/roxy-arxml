@@ -1,9 +1,9 @@
 # roxy-arxml → canvat 原生 GUI 迁移
 
 迁移目标：把浏览器工作台（Preact + TypeScript + Vite，经 Axum 本地 HTTP 服务提供）
-完整迁到 `canvat` 原生窗口。**迁移已完成**：默认且唯一的 GUI 是 canvat 原生窗口；
-旧 Preact 前端、Axum 运行服务、`web/` 目录和 `rust-embed` 静态资源已从发布程序中移除。
-`src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
+完整迁到 `canvat` 原生窗口。**迁移已完成**：默认且唯一的界面是 canvat 原生窗口；
+旧 Preact 前端、Axum 服务、测试期 HTTP 夹具、`web/` 目录和 `rust-embed` 静态资源
+已从程序中移除。
 
 依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
 `canvat = { git = "https://github.com/chemPolonium/canvat", rev = "df60b5277024735e2a7b74e4f6628341076c24cd", default-features = false, features = ["window"] }`（v0.14.0）。
@@ -47,7 +47,7 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
   所有页面、表格、属性栏、报告栏、模态表单、确认框、弹出菜单和 tooltip 共用同一套
   调色板 token。表单标签/输入/帮助/错误、命令面板输入、筛选框和确认框分别复用
   `Theme.field` / `Theme.dialog` 原生样式，自绘面板/文本仅引用 `ThemePalette` token。
-  主题写入 canvat 共享状态文件（`theme=roxy/orange/dark`，旧 `light` 兼容读取为 Roxy），启动前通过
+  主题写入 canvat 共享状态文件（`theme=roxy/orange/dark`），启动前通过
   `PersistedState::load` 恢复并在切换时通过 `Context::set_state_value` 持久化，
   默认 `Roxy主题`（`Theme::roxy()`）。
 - 表头排序三态：0.6.0 的 `TableState` 原生按“不排序 → 升序 → 降序 → 不排序”循环，
@@ -164,8 +164,7 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 - 导出：接口 ARXML、矩阵 ARXML、按网络范围矩阵 ARXML、DBC（可选择网络）、FIBEX
   （可选择网络）、选中 ECU ARXML 抽取、按 ECU 导出 DBC（可选择 ECU/网络）、当前表 CSV、
   接口/矩阵/ECU 导出结果报告。
-- 工程命令：新建、加载示例、导入 ARXML/DBC、追加 ARXML、打开/保存/另存 `.raproj`
-  （兼容打开旧版 `.roxyproj`）、
+- 工程命令：新建、加载示例、导入 ARXML/DBC、追加 ARXML、打开/保存/另存 `.raproj`、
   导出 ECU 范围、撤销/重做、schema 切换（R21-11 / R23-11 / AUTOSAR 4.3.1）。
 
 ## 已移除
@@ -173,8 +172,8 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 - `--web` 启动入口与 Axum 监听服务。
 - Preact/TypeScript/Vite 前端 `web/`（包括静态资源和前端构建配置）。
 - `rust-embed` 与 `mime_guess` 运行依赖、`build.rs` 的前端资源重建钩子。
-- 运行时的 JSON HTTP API；`src/server/` 与 `axum`/`tokio`/`tower` 等只在测试期编译，
-  用于保留既有领域命令契约回归。运行依赖仅保留核心领域、DBC/ARXML 解析与 canvat。
+- JSON HTTP API、`src/server/` 历史契约夹具，以及仅为其服务的 `axum`/`tokio`/`tower`
+  等开发依赖。依赖仅保留核心领域、DBC/ARXML 解析、canvat 与测试校验。
 
 ## 验证
 
@@ -184,5 +183,5 @@ cargo check --all-targets
 ```
 
 原生侧测试会把所有页面在示例矩阵上绘制到 `canvat::Buffer`，确保表格构建、布局和绘制
-不会 panic；还会构建、渲染并提交全部原生编辑器表单。领域模型的既有测试、历史 JSON
-契约测试与 XSD/语义校验继续运行。
+不会 panic；还会构建、渲染并提交全部原生编辑器表单。领域模型的既有测试与 XSD/语义校验
+继续运行。

@@ -617,7 +617,17 @@ fn a_saved_project_rebuilds_mapping_tables_and_keeps_signal_state() {
         json.get("isignal_pdu_mappings").is_none(),
         "mapping tables are internal"
     );
-    assert!(json["frames"][0].get("pdu_start_position").is_some());
+    assert!(
+        json["frames"][0]
+            .get("pdus")
+            .and_then(|pdus| pdus.as_array())
+            .is_some_and(|pdus| pdus.len() == 1),
+        "frame mappings are written as the complete list"
+    );
+    assert!(json["frames"][0].get("pdu").is_none());
+    assert!(json["frames"][0].get("pdu_start_position").is_none());
+    assert!(json["networks"][0].get("vlan_id").is_none());
+    assert!(json["pdus"][0].get("sender").is_none());
 
     let dir = std::env::temp_dir().join(format!("roxy-arxml-state-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");

@@ -1,4 +1,4 @@
-//! Native page list, matching the browser workbench's navigation.
+//! Native workbench page list.
 
 use crate::model::Kind;
 use crate::snapshot::Snapshot;
@@ -132,9 +132,5 @@ impl Page {
                 return None;
             }
         })
-    }
-
-    pub fn pending_migration(self) -> bool {
-        false
     }
 }

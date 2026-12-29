@@ -1752,8 +1752,7 @@ impl<'a> MatrixWriter<'a> {
     }
 
     /// Ethernet connectors that belong to one physical channel. A connector
-    /// with no VLAN information is kept on every channel, matching the legacy
-    /// behaviour of the cluster writer.
+    /// with no VLAN information is kept on every channel.
     fn channel_connectors(&self, network: &Network, vlan: Option<u16>) -> Vec<EcuId> {
         let ethernet = network.medium.eq_ignore_ascii_case("Ethernet");
         let mut ecus = vec![];

@@ -7,6 +7,5 @@
 use serde::{Deserialize, Serialize};
 
 /// Persistent mapping state stored in `.raproj` under `domains.mapping`.
-/// The empty default is the migration path from project format versions 1-6.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MappingState {}

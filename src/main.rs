@@ -2,12 +2,9 @@
 //! model, validate it, and export ARXML for System Composer.
 //!
 //! The Rust side owns the matrix, the generator, the writers and the native
-//! canvat workbench. `server` is retained only as an in-process test harness
-//! for the historical JSON API contract; the CLI modes below stay available for
-//! CI and regression checks.
+//! canvat workbench. The CLI modes below stay available for CI and regression
+//! checks.
 
-// The core is exercised by the CLI and the test suite; some of its editor and
-// project-file operations are not exposed by the first web release yet.
 #![allow(dead_code)]
 
 mod append;
@@ -38,8 +35,6 @@ mod schema_tests;
 mod scope;
 #[cfg(test)]
 mod semantic_tests;
-#[cfg(test)]
-mod server;
 mod snapshot;
 mod supplier_add;
 #[cfg(test)]

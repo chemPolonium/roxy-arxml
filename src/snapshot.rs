@@ -1,5 +1,4 @@
-//! Read-only project snapshot and editor DTOs shared by the native UI and the
-//! test-only HTTP regression harness.
+//! Read-only project snapshot and editor DTOs for the native UI.
 
 use serde::{Deserialize, Serialize};
 

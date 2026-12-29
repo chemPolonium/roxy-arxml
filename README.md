@@ -34,16 +34,15 @@ Composition、InternalBehavior、MATLAB Bridge 和完整系统级 ECU Extract �
 - [canvat 原生 GUI 迁移](docs/MIGRATION.md)
 
 Rust 侧负责解析、生成、校验、矩阵编辑和写出，并通过 `canvat` 原生窗口直接操作共享领域
-模型。程序不需要浏览器、本地 HTTP 端口或前端构建；旧 Preact 工作台、Axum 运行服务和
-`web/` 目录已经从发布程序中移除。`src/server/` 仅作为测试期的历史 JSON API 回归夹具保留，
-不进入常规依赖。
+模型。程序不需要浏览器、本地 HTTP 端口或前端构建；旧 Preact 工作台、Axum 运行服务及其
+测试期夹具、`web/` 目录已从程序中移除。
 
 ## 技术栈
 
 | 层 | 技术 | 职责 |
 |---|---|---|
 | 核心与 GUI | Rust + canvat | 通信矩阵、规则、生成、校验、ARXML 读写、原生窗口页面与编辑器 |
-| 测试夹具 | Axum + Tokio + Tower | 仅测试期保留的历史 JSON API 合同回归 |
+| 测试 | autosar-data | XSD/语义校验与领域回归 |
 
 ## 构建与运行
 
@@ -105,8 +104,8 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
 8. `概览 → CAN / DBC 导出` 或 `导出 → 导出矩阵 ARXML`：前者把一个 CAN/CAN FD 网络写成
    DBC，后者把当前通信矩阵写成新的 ARXML；都不会覆盖源文件。
 9. `工程 → 保存工程` 把矩阵、规则、接口模型、基线、供应商记录和布局下载为 `.raproj`；
-   `工程 → 打开工程…` 读回该文件，旧版 `.roxyproj` 文件仍可打开。工程文件记录源
-   ARXML/DBC 路径，源文件仍在时重新读取并检查指纹，源文件不在时使用工程内嵌的矩阵。
+   `工程 → 打开工程…` 读回该文件。工程文件记录源 ARXML/DBC 路径，源文件仍在时重新读取并
+   检查指纹，源文件不在时使用工程内嵌的矩阵。
 
 底部 `导入日志` 记录本次读取的文件和对象；`问题` 只列需要处理的 Error/Warning，
 Info 级事实留在对应的日志里。
@@ -791,73 +790,6 @@ Frame 后按 `Enter`、或右键 `在信号布局中打开` / `查看 FlexRay �
 
 源文件中的名称如果必须改写才能写出，报告为 Info `RXA-3210`，并同时给出原名和实际写出的名字。
 
-## 历史 HTTP API（仅测试夹具）
-
-原生窗口不再经过 HTTP；下面列出的路由只保留在 `src/server/` 中，供既有回归测试验证
-领域命令契约。测试路由没有静态页面回退，也不再启动监听服务。
-
-| 方法 | 路径 | 作用 |
-|---|---|---|
-| GET | `/api/state` | 当前工程快照 |
-| POST | `/api/undo` | 撤销上一步编辑 |
-| POST | `/api/redo` | 重做被撤销的编辑 |
-| POST | `/api/project/save` | 把当前工程序列化为 `.raproj` 下载内容 |
-| POST | `/api/project/open` | 用上传的 `.raproj`（或旧版 `.roxyproj`）替换当前工程并清空撤销历史 |
-| POST | `/api/schema` | 切换 matrix/interface ARXML 的 AUTOSAR schema（`r21-11` / `r23-11` / `r4-3-1`） |
-| POST | `/api/sample` | 载入内置示例矩阵 |
-| POST | `/api/import` | 上传文件（JSON 中为 Base64 字节） |
-| POST | `/api/import/add` | 追加 ARXML 文件并合并进当前矩阵 |
-| POST | `/api/import/compare` | 只读对比供应商 ARXML/DBC 与当前主数据 |
-| POST | `/api/import/merge` | 把选中的 Changed 对象合并进当前主数据；`rows[].fields` 给出要取的字段，缺省表示整对象 |
-| POST | `/api/generate` | 生成接口模型 |
-| POST | `/api/validate` | 校验模型 |
-| POST | `/api/types/confirm` | 确认猜测的数据类型并重新生成 |
-| POST | `/api/types/clear` | 重新标记某个类型待复核 |
-| POST | `/api/rules` | 更新映射规则 |
-| GET | `/api/rules/options` | 规则选项及其在当前矩阵上的结果 |
-| POST | `/api/inspect` | 某个对象的属性分组 |
-| GET | `/api/export-plan` | 导出计划、排除项、阻断项和基线差异 |
-| POST | `/api/baseline` | 把当前 Interface 模型设为变更基线 |
-| GET | `/api/network-load` | 各网络周期负载的一阶估算 |
-| GET | `/api/traceability` | Signal → PDU/Frame/ECU → Interface/Element/Type 追踪表 |
-| POST | `/api/interfaces/compare` | 把外部 Interface ARXML 与当前生成模型做 drift 对比 |
-| POST | `/api/swc/compare` | 把外部 SWC ARXML 的组件/端口与当前 ECU 端口映射 做只读对比 |
-| POST | `/api/export` | 生成并返回 ARXML |
-| POST | `/api/export-dbc` | 把一个 CAN/CAN FD 网络写成 DBC |
-| POST | `/api/export-fibex` | 把一个 FlexRay 网络写成 ASAM FIBEX 3.1.0 |
-| POST | `/api/matrix/save` | 生成并返回新的通信矩阵 ARXML |
-| POST | `/api/matrix/save-scope` | 按 Network 范围生成通信矩阵 ARXML |
-| POST | `/api/matrix/save-ecu` | 按单个 ECU 生成通信子集（ECU Extract） |
-| POST | `/api/export-dbc-ecu` | 按单个 ECU 的 CAN/CAN FD 网络生成 DBC |
-| POST | `/api/export-ecus` | 更新导出 ECU 选择 |
-| POST | `/api/matrix/rename` | 重命名矩阵对象 |
-| POST | `/api/matrix/delete` | 删除矩阵对象 |
-| POST | `/api/matrix/create` | 新建矩阵对象 |
-| POST | `/api/matrix/update` | 修改矩阵对象字段 |
-| POST | `/api/soad/socket` | 新建或修改 SocketAddress |
-| POST | `/api/soad/socket/delete` | 删除 SocketAddress |
-| POST | `/api/soad/bundle` | 新建或修改 SoAd connection bundle |
-| POST | `/api/soad/bundle/delete` | 删除 SoAd connection bundle |
-| POST | `/api/soad/routing-group/rename` | 重命名 routing group 并更新所有引用 |
-| POST | `/api/soad/routing-group/delete` | 从所有路线删除 routing group 引用 |
-| POST | `/api/gateway` | 新建或修改网关路由（含可选信号级映射） |
-| POST | `/api/gateway/delete` | 删除网关路由 |
-| POST | `/api/someip/service` | 新建或修改 SOME/IP 服务实例 |
-| POST | `/api/someip/service/delete` | 删除 SOME/IP 服务实例 |
-| POST | `/api/element/update` | 修改生成的数据元素（名称、接口、类型、备注） |
-| POST | `/api/interface/update` | 重命名生成的接口 |
-| POST | `/api/data-type/update` | 修改生成的数据类型（名称、基础类型、单位、缩放） |
-| POST | `/api/description` | 修改任一对象的 AUTOSAR DESC 说明 |
-| POST | `/api/units` | 新增或修改单位 |
-| POST | `/api/units/merge` | 把一个单位合并到另一个单位，转移全部引用后删除源单位 |
-| POST | `/api/units/delete` | 删除单位 |
-| POST | `/api/compu-methods` | 新增或修改 CompuMethod |
-| POST | `/api/compu-methods/delete` | 删除 CompuMethod |
-
-导入请求的 JSON 体在测试夹具中允许到 128 MiB（Base64 编码后），避免大型矩阵或多文件追加
-被默认 2 MiB 请求体限制截断。所有会改变工程的操作返回新的完整快照，测试调用方不需要自行
-推测变更结果。
-
 ## 诊断代码
 
 ### 导入与 DBC
@@ -1022,8 +954,7 @@ Frame 后按 `Enter`、或右键 `在信号布局中打开` / `查看 FlexRay �
 src/
   main.rs              入口：原生 canvat 窗口 + --selfcheck/--import/--export 等 CLI
   native/              canvat 原生工作台：应用外壳、表单/编辑器、页面表格、同步会话、页面定义
-  snapshot.rs          原生 UI 与测试夹具共享的只读快照/编辑 DTO
-  server/              仅测试期保留的历史 JSON API 契约夹具（不参与运行时）
+  snapshot.rs          原生 UI 的只读快照/编辑 DTO
   model/               当前领域模型（通信矩阵/接口材料）、规则、生成、校验、导出计划、属性面板数据
   model/ownership.rs   Phase 0 对象所有权/稳定身份/更新决策契约
   model/domains.rs     Phase 1+ 领域状态容器（当前为空，随 `.raproj` 持久化）
@@ -1039,7 +970,7 @@ src/
   fibex_import.rs      FlexRay FIBEX XML 读取
   import.rs            ARXML/DBC/FIBEX 分派
   append.rs            追加 ARXML 并合并到当前工程
-  project.rs           `.raproj` 工程文件读写（兼容读取旧版 `.roxyproj`）
+  project.rs           `.raproj` 工程文件读写（仅当前格式版本）
   matrix/              通信矩阵内存编辑（重命名、删除、创建、字段修改）
   matrix_write/        通信矩阵写成 ARXML
   export/              接口模型写成 System Composer 可读的 ARXML
@@ -1053,7 +984,7 @@ cargo test --all-targets
 cargo check --all-targets
 ```
 
-后端测试覆盖 ARXML/DBC 读取、矩阵编辑、生成规则、校验、导出引用检查和历史 API 合同；
+后端测试覆盖 ARXML/DBC 读取、矩阵编辑、生成规则、校验和导出引用检查；
 原生 canvat 测试会在示例矩阵上逐页绘制到 `canvat::Buffer`，并构建/渲染/提交全部原生编辑器
 表单；历史前端已移除，不再需要 Node 或 Vite 构建。
 

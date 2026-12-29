@@ -384,65 +384,28 @@ fn a_saved_project_carries_the_table_layout() {
     );
 }
 
-/// A file written before the layout existed must still open, on defaults.
+/// Alpha does not migrate old project formats: only the current version is read.
 #[test]
-fn a_version_two_project_reopens_with_the_default_layout() {
-    let dir = dir("v2");
+fn another_project_format_version_is_rejected() {
+    let dir = dir("other-version");
     let matrix = dir.join("matrix.arxml");
     std::fs::write(&matrix, MATRIX).expect("write the matrix");
-    let source = project_from(&[matrix.clone()], "Earlier");
-    let file = dir.join("older.raproj");
+    let source = project_from(&[matrix.clone()], "Future");
+    let file = dir.join("other.raproj");
     project::save(&file, &source).expect("save");
 
     let text = std::fs::read_to_string(&file).expect("read the project file");
     let mut json: serde_json::Value = serde_json::from_str(&text).expect("parse");
-    let fields = json.as_object_mut().expect("an object");
-    fields.remove("layout");
-    fields.insert("format_version".into(), 2.into());
-    std::fs::write(&file, json.to_string()).expect("write the older file");
-
-    let loaded = project::load(&file).expect("a version 2 file must still open");
-    assert!(
-        loaded.layout.is_empty(),
-        "no layout recorded means the default layout: {:?}",
-        loaded.layout
+    json.as_object_mut().expect("an object").insert(
+        "format_version".into(),
+        serde_json::json!(project::FORMAT_VERSION + 1),
     );
-    assert_eq!(
-        loaded.comm.signals.len(),
-        source.comm.signals.len(),
-        "the matrix must still be re-read"
-    );
-}
+    std::fs::write(&file, json.to_string()).expect("write the other-version file");
 
-/// Version 1 recorded a single path. Old project files must still work.
-#[test]
-fn a_version_one_project_still_finds_its_matrix() {
-    let dir = dir("v1");
-    let matrix = dir.join("matrix.arxml");
-    std::fs::write(&matrix, MATRIX).expect("write the matrix");
-    let source = project_from(&[matrix.clone()], "Old");
-    let file = dir.join("old.raproj");
-    project::save(&file, &source).expect("save");
-
-    let text = std::fs::read_to_string(&file).expect("read the project file");
-    let mut json: serde_json::Value = serde_json::from_str(&text).expect("parse");
-    let fields = json.as_object_mut().expect("an object");
-    fields.remove("source_paths");
-    fields.remove("source_stamps");
-    fields.insert(
-        "source_path".into(),
-        serde_json::Value::String(matrix.display().to_string()),
-    );
-    fields.insert("format_version".into(), serde_json::json!(1u32));
-    std::fs::write(&file, serde_json::to_string(&json).expect("write")).expect("write");
-
-    let loaded = project::load(&file).expect("a version 1 project must load");
-    assert!(
-        !loaded.mock,
-        "the recorded matrix must be re-read, not replaced"
-    );
-    assert_eq!(loaded.comm.signals.len(), 1);
-    assert_eq!(loaded.source_paths, vec![matrix]);
+    let Err(error) = project::load(&file) else {
+        panic!("another format version must be rejected");
+    };
+    assert!(error.contains("reads only version"), "{error}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -507,49 +470,23 @@ fn a_changed_matrix_is_reported_on_reopen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Format version 6 predates the `domains` container. It must still open with
-/// empty domain state and save forward as the current format.
+/// A current-version project roundtrips its domain container explicitly.
 #[test]
-fn a_version_six_project_loads_with_empty_domains() {
-    let dir = dir("v6-domains");
+fn a_project_roundtrips_its_domain_container() {
+    let dir = dir("domains");
     let matrix = dir.join("matrix.arxml");
     std::fs::write(&matrix, MATRIX).expect("write the matrix");
-    let source = project_from(&[matrix.clone()], "VersionSix");
-    let file = dir.join("v6.raproj");
+    let source = project_from(&[matrix.clone()], "Domains");
+    let file = dir.join("domains.raproj");
     project::save(&file, &source).expect("save");
 
-    let text = std::fs::read_to_string(&file).expect("read the project file");
-    let mut json: serde_json::Value = serde_json::from_str(&text).expect("parse");
-    let fields = json.as_object_mut().expect("an object");
-    fields.remove("domains");
-    fields.insert("format_version".into(), serde_json::json!(6u32));
-    std::fs::write(&file, serde_json::to_string(&json).expect("write")).expect("write");
-
-    let loaded = project::load(&file).expect("a version 6 project must load");
-    assert_eq!(loaded.domains, model::ProjectDomains::default());
-
-    let saved = project::to_json(&loaded).expect("save forward");
-    let expected_version = format!("\"format_version\": {}", project::FORMAT_VERSION);
-    assert!(saved.contains(&expected_version), "{saved}");
+    let saved = project::to_json(&source).expect("serialize");
     assert!(saved.contains("\"domains\""), "{saved}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// The extension changed from `.roxyproj` to `.raproj`; old files are still
-/// the same JSON container and must open.
-#[test]
-fn a_legacy_roxyproj_file_still_opens() {
-    let dir = dir("legacy-extension");
-    let matrix = dir.join("matrix.arxml");
-    std::fs::write(&matrix, MATRIX).expect("write the matrix");
-    let source = project_from(&[matrix.clone()], "Legacy");
-    let file = dir.join("legacy.roxyproj");
-    project::save(&file, &source).expect("save with the legacy name");
-    assert!(project::is_project_path(&file));
-
-    let loaded = project::load(&file).expect("a legacy .roxyproj project must load");
-    assert_eq!(loaded.name, "Legacy");
-    assert_eq!(loaded.comm.signals.len(), 1);
-    assert_eq!(project::default_name("legacy.roxyproj"), "legacy.raproj");
+    assert!(
+        saved.contains(&format!("\"format_version\": {}", project::FORMAT_VERSION)),
+        "{saved}"
+    );
+    let loaded = project::load(&file).expect("load");
+    assert_eq!(loaded.domains, model::ProjectDomains::default());
     let _ = std::fs::remove_dir_all(&dir);
 }

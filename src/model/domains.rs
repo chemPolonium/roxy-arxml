@@ -13,17 +13,13 @@ use super::dictionary::DictionaryState;
 use super::mapping::MappingState;
 use super::software::SoftwareState;
 
-/// Domain state introduced in project format version 7. Every field defaults
-/// so version 1-6 project files load without conversion of their existing data.
+/// Domain state persisted beside the communication and generated interface
+/// models in `.raproj`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectDomains {
-    #[serde(default)]
     pub dictionary: DictionaryState,
-    #[serde(default)]
     pub software: SoftwareState,
-    #[serde(default)]
     pub mapping: MappingState,
-    #[serde(default)]
     pub behavior: BehaviorState,
 }
 
@@ -44,11 +40,8 @@ mod tests {
     }
 
     #[test]
-    fn missing_domain_fields_use_empty_defaults() {
-        let state: ProjectDomains = serde_json::from_str("{}").expect("deserialize");
-        assert_eq!(state, ProjectDomains::default());
-        let partial: ProjectDomains =
-            serde_json::from_str("{\"dictionary\":{}}").expect("deserialize");
-        assert_eq!(partial, ProjectDomains::default());
+    fn missing_domain_fields_are_rejected() {
+        assert!(serde_json::from_str::<ProjectDomains>("{}").is_err());
+        assert!(serde_json::from_str::<ProjectDomains>("{\"dictionary\":{}}").is_err());
     }
 }

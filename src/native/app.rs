@@ -1,8 +1,7 @@
 //! Native canvat workbench window.
 //!
-//! This is the first migration slice from the browser UI: the three-pane
-//! workbench shell, all object tables, inspector properties, report tabs,
-//! menus, palette, native file dialogs, drag/drop, close confirmation and
+//! The three-pane workbench shell: object tables, inspector properties, report
+//! tabs, menus, palette, native file dialogs, drag/drop, close confirmation and
 //! background generate/validate tasks.
 
 use std::collections::HashSet;
@@ -2119,7 +2118,6 @@ impl NativeApp {
             "打开工程 / Open Project",
             vec![
                 ("Roxy Project (*.raproj)", "*.raproj"),
-                ("旧版 Roxy Project (*.roxyproj)", "*.roxyproj"),
                 ("所有文件 All files", "*.*"),
             ],
             false,

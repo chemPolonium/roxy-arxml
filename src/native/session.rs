@@ -1,9 +1,8 @@
 //! Synchronous workbench state for the native canvat UI.
 //!
-//! The browser build talks to `server` over JSON and keeps its history behind
-//! async locks. The native window runs on the main thread and edits the same
-//! `Project` directly, so this module keeps a small synchronous session with
-//! the same snapshot shape and undo/redo semantics.
+//! The native window runs on the main thread and edits the `Project` directly,
+//! so this module keeps a small synchronous session with a cached snapshot and
+//! undo/redo history.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

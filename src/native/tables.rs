@@ -1489,7 +1489,7 @@ fn rules(project: &Project) -> TableData {
 fn help() -> TableData {
     let items = [
         ("Ctrl+K", "打开命令面板，搜索并执行命令"),
-        ("Ctrl+O", "打开 .raproj 工程文件（兼容旧版 .roxyproj）"),
+        ("Ctrl+O", "打开 .raproj 工程文件"),
         ("Ctrl+S", "保存工程文件"),
         ("Ctrl+E", "导出接口 ARXML"),
         ("Ctrl+Shift+E", "导出矩阵 ARXML"),

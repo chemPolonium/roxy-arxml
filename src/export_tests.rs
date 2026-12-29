@@ -281,8 +281,8 @@ fn every_application_type_written_is_reachable_from_the_mapping_set() {
     );
 }
 
-/// A legacy model whose types are implementation types needs no mapping set,
-/// and the report must say that instead of naming a path the file does not hold.
+/// A model whose types are implementation types needs no mapping set, and the
+/// report must say that instead of naming a path the file does not hold.
 #[test]
 fn a_model_without_application_types_plans_no_mapping() {
     let mut project = generated();

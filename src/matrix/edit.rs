@@ -1938,15 +1938,10 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
     if let Some(name) = &edit.name {
         rename_or_refuse(project, key, name)?;
     }
-    let legacy_fd = edit
-        .medium
-        .as_deref()
-        .is_some_and(|medium| medium.eq_ignore_ascii_case("CAN FD"));
     let medium = edit
         .medium
         .as_deref()
         .map(str::trim)
-        .filter(|medium| !legacy_fd || !medium.eq_ignore_ascii_case("CAN FD"))
         .unwrap_or(&current.medium)
         .to_string();
     let ethernet = medium.eq_ignore_ascii_case("Ethernet");
@@ -1954,7 +1949,7 @@ fn edit_network(project: &mut Project, key: Key, edit: &MatrixEdit) -> Result<()
     if !ethernet && !flexray && !medium.eq_ignore_ascii_case("CAN") {
         return Err("A network medium is CAN, Ethernet or FlexRay.".into());
     }
-    let mut can_fd = !ethernet && !flexray && (edit.can_fd.unwrap_or(current.can_fd || legacy_fd));
+    let mut can_fd = !ethernet && !flexray && edit.can_fd.unwrap_or(current.can_fd);
     let mut data_rate = match edit.data_rate {
         Some(rate) => rate,
         None if ethernet || flexray => None,

@@ -1,7 +1,7 @@
 # Phase 0 架构决策与接口契约
 
 本文件记录 Phase 0（现状审查与架构准备）定稿的架构决策、领域模块边界、所有权/稳定身份
-规则、工程格式迁移策略和 MATLAB Bridge 协议草案。**它不表示新功能已经实现**；当前产品
+规则、工程格式版本策略和 MATLAB Bridge 协议草案。**它不表示新功能已经实现**；当前产品
 实际能力仍以 [README](../README.md) 为准，阶段目标和验收见 [PLAN.md](PLAN.md)。
 
 Phase 0 的代码契约对应：
@@ -9,9 +9,12 @@ Phase 0 的代码契约对应：
 - `src/model/ownership.rs`：稳定身份、对象来源/所有权和更新决策表。
 - `src/model/domains.rs` 与 `src/model/{dictionary,software,mapping,behavior}.rs`：后续领域
   的模块边界与空状态容器。
-- `src/project.rs`：`.raproj` 工程后缀、`.roxyproj` 兼容读取和 `format_version` 7 的
-  `domains` 容器。
+- `src/project.rs`：`.raproj` 工程后缀和 `format_version` 7 的 `domains` 容器，只接受
+  当前格式版本。
 - `src/bridge/protocol.rs`：MATLAB Bridge JSON 协议 v1 的数据结构、版本检查与失败语义。
+
+项目处于 Alpha 阶段：公共 API 和工程格式不做向后兼容；旧格式、旧后缀与 legacy 兼容层
+不再保留，旧的 `src/server/` 测试期 HTTP 契约夹具和不必要的兼容分支已移除。
 
 ---
 
@@ -20,18 +23,18 @@ Phase 0 的代码契约对应：
 ### 1.1 `Project` 与 `ProjectFile`
 
 现有工程由内存 `model::Project` 和落盘 `project::ProjectFile` 组成。落盘格式是 JSON，
-当前 `format_version = 7`，扩展名为 `.raproj`；旧版 `.roxyproj` 是同一个 JSON 容器，仍可
-打开（默认以 `.raproj` 保存新工程）。
+当前 `format_version = 7`，扩展名为 `.raproj`。Alpha 阶段只读取当前格式版本，其他版本
+直接拒绝，不做迁移。
 
 | 区域 | 现有字段 | 所有权/持久化事实 |
 |---|---|---|
 | 工程身份 | `name`, `path`, `source_file` | `name` 可保存；`path` 是打开位置，不写入 JSON |
-| 通信源 | `source_paths`, `source_stamps`, `source_path`, `source_documents` | 源矩阵路径与指纹持久化；仅在无可重读路径时内嵌源文本 |
+| 通信源 | `source_paths`, `source_stamps`, `source_documents` | 源矩阵路径与指纹持久化；仅在无可重读路径时内嵌源文本 |
 | 通信模型 | `comm`, `matrix_edited`, `matrix_origin` | 通信矩阵在编辑后嵌入工程；原始名称用于重命名回退 |
 | 生成接口 | `model` (`IfModel`), `rules`, `confirmed_types`, `generation` | 由通信矩阵生成的接口/数据元素/类型投影，保留手工编辑状态 |
 | 映射/基线 | `mapping_baseline`, `export_report`, `matrix_report`, `last_export`, `supplier_files`, `layout` | 导出与对比记录、表格布局均随工程保存 |
 | 诊断 | `diagnostics`, `logs`, `provenance` | `provenance` 是导入时重建的运行时映射，不落盘 |
-| 新领域 | `domains` | Phase 0 新增容器，当前四个子域均为空；版本 6 及更早文件按默认值迁移 |
+| 新领域 | `domains` | Phase 0 新增容器，当前四个子域均为空 |
 
 当前 `IfModel` 中的 `DataElement.status`（`GenStatus`）和 `Interface.edited`、`DataType.edited`
 已经表达了“生成对象被手工修改/冲突/孤立”的局部规则；`Project::matrix_origin` 与导入
@@ -120,8 +123,8 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 
 ### 3.2 类型化 ID 计划
 
-现有 `model/ids.rs` 的 ID 保持兼容。Phase 1 起新增持久化对象使用独立的类型化 ID（在各自
-模块或统一的 `ids` 中定义，不复用语义不同的旧 ID），每个对象同时携带 `StableId`：
+沿用现有 `model/ids.rs` 的类型化 ID 定义。Phase 1 起新增持久化对象使用独立的类型化 ID
+（在各自模块或统一的 `ids` 中定义，不复用语义不同的旧 ID），每个对象同时携带 `StableId`：
 
 | 领域 | 计划 ID 类型 |
 |---|---|
@@ -146,19 +149,17 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 
 ---
 
-## 4. 工程格式 `.raproj` v7 与迁移策略
+## 4. 工程格式 `.raproj` v7 与版本策略
 
 ### 4.1 后缀
 
-- 新工程保存/下载/打开对话框默认使用 `.raproj`，`default_name` 会去掉输入的 `.raproj` 或
-  旧 `.roxyproj` 后缀后生成 `.raproj`。
-- 打开、拖放和服务端文件名处理同时接受 `.raproj` 与 `.roxyproj`（大小写不敏感）。旧文件
-  的 JSON 内容不变，仍可读取；继续保存到旧路径或另存为 `.raproj` 均可。
-- 更新了原生菜单/帮助、服务端返回文件名、README 和相关文档。
+- 工程保存/打开对话框与拖放只接受 `.raproj`（大小写不敏感），`default_name` 生成 `.raproj`。
+- 不再接受旧后缀 `.roxyproj`；Alpha 阶段不保留后缀兼容分支。
+- 原生菜单/帮助、README 和相关文档同步使用 `.raproj`。
 
 ### 4.2 版本与字段
 
-`FORMAT_VERSION = 7` 在版本 6 基础上只增加可选的顶层 `domains`：
+`FORMAT_VERSION = 7` 使用强制的顶层 `domains` 字段：
 
 ```json
 {
@@ -174,20 +175,22 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 }
 ```
 
-- `domains` 各子域均带 `#[serde(default)]`；版本 1–6 文件缺少 `domains` 时按空状态加载，
-  重新保存后写为版本 7。
-- 版本号大于 `FORMAT_VERSION` 的文件继续拒绝并说明可读版本上限。
+- `ProjectFile` 顶层字段均为严格字段；版本号不是当前 `FORMAT_VERSION` 的文件明确拒绝。
+  模型内部可选属性的 serde 默认值只服务当前结构解析，不代表旧版本迁移。
 - 当前 `comm` 与 `model` 字段语义、源路径/指纹重读规则、内嵌矩阵边界保持不变；新领域状态
   只写入 `domains`，不与内嵌矩阵混用。
-- 后续每次新增持久化字段时：递增 `FORMAT_VERSION`、为新字段提供默认/迁移测试、更新本文件
-  与 `PLAN.md`，并保留旧版本读取回归。破坏性格式变化必须明确迁移或拒绝，不静默重解释。
+- 后续每次新增持久化字段时：递增 `FORMAT_VERSION`、更新本文件/`PLAN.md` 和往返测试；
+  破坏性格式变化明确拒绝，不静默重解释。Alpha 阶段不添加迁移胶水。
+- `Comm` 的工程 wire 形状只保留当前表达：Frame 使用完整 `pdus` 列表、Network 使用 `vlans`
+  列表、PDU 不重复写旧的 `frame`/`sender`/`container`/`multiplexed_parent`/`secured_parent`
+  单值投影。
 
 ### 4.3 已落地测试
 
-- 版本 1/2 旧工程迁移测试保留。
-- 新增版本 6 → 7 兼容测试：缺少 `domains` 仍可打开，默认域为空，保存回写当前版本。
-- 新增 `.roxyproj` 旧后缀打开与 `.raproj` 默认命名测试。
-- `model::domains` 测试空 `ProjectDomains` 的 JSON 往返与缺省字段。
+- 当前格式工程保存/重开与 `domains` 往返测试。
+- 非当前 `format_version` 文件被拒绝的测试。
+- `.raproj` 默认命名、路径识别与当前后缀测试。
+- `model::domains` 测试严格字段解析和空 `ProjectDomains` 的 JSON 往返。
 
 ---
 
@@ -242,7 +245,7 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 | 所有权/来源/稳定身份与冲突处理 | `model/ownership.rs` + 契约测试；本文件第 2 节 |
 | 跨模块边界与类型化 ID 计划 | `model/domains.rs` 及四个领域占位模块；本文件第 3 节 |
 | 统一搜索/Inspector 投影方式 | 本文件第 3.3 节 |
-| 下一工程版本与迁移/往返测试 | `.raproj` v7 `domains` 容器；版本 6/1/2 与旧后缀测试 |
+| 当前工程版本与严格校验/往返测试 | `.raproj` v7 严格字段与 `domains` 容器；非当前版本拒绝测试 |
 | MATLAB Bridge 进程边界/JSON/检测/失败语义 | `bridge/protocol.rs` + 契约测试；本文件第 5 节 |
 | 旧待办保留与映射 | [PLAN.md](PLAN.md) 第 5 节 |
 

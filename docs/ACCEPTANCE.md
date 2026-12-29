@@ -110,7 +110,7 @@ Vector FIBEX Explorer 3.3。
 
 环境：CANoe 12.0.101（64 位），FlexRay **Simulated Bus**（无 VN 硬件），Windows 11。
 
-夹具由工具通过 HTTP API 现场生成并导出为 AUTOSAR 4.3.1（`PAYLOAD-LENGTH-STATIC = 8`，
+夹具由测试期导出逻辑生成并导出为 AUTOSAR 4.3.1（`PAYLOAD-LENGTH-STATIC = 8`，
 即 16 字节静态载荷）：
 
 | 帧 | slot | 通道 | base cycle / repetition | 信号 |
@@ -197,11 +197,9 @@ target\release\roxy-arxml.exe --write-sample-matrix <夹具目录>\VehiclePlatfo
 target\release\roxy-arxml.exe --export-dbc <夹具目录>\VehiclePlatform_CanPt.dbc --network CanPt <夹具目录>\VehiclePlatform_Sample_Matrix.arxml
 ```
 
-当前发布程序已移除旧 Axum HTTP 服务；ECU Extract 和单 ECU DBC 请在原生窗口的 `概览` /
-`导出` 面板生成，或复用 `src/server/` 测试期契约夹具和现有导出测试。旧版
-`POST /api/matrix/save-ecu` / `POST /api/export-dbc-ecu` 的步骤只作为历史接口约定保留，
-不再要求启动 HTTP 服务；示例数据与对象 ID 以测试夹具为准。新增的 CLI/CI 工程入口列入
-[PLAN.md](PLAN.md) Phase 5，尚未实现。
+当前发布程序只有原生窗口和 CLI；ECU Extract 和单 ECU DBC 请在原生窗口的 `概览` / `导出`
+面板生成，或使用 CLI/现有导出测试。示例数据与对象 ID 以测试夹具为准。新增的 CLI/CI
+工程入口列入 [PLAN.md](PLAN.md) Phase 5，尚未实现。
 
 已知会被阻断的组合，不要当缺陷记录：任一帧携带 Short/Long header 的 ContainerIPdu 时，
 整网 DBC 不写出（`RXA-3402`；示例的 CanFd 含 SensorContainer，因此整网 CanFd DBC 被阻断，

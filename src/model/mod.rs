@@ -1301,10 +1301,10 @@ pub struct SoAdBundle {
     pub pdus: Vec<SoAdPduRoute>,
 }
 
-// The JSON/project wire shape flattens the mapping tables back onto the signal
-// and frame they belong to. That keeps clients and saved projects compatible
-// while the in-memory model keeps `FRAME/PDU-TO-FRAME-MAPPINGS` and
-// `I-SIGNAL-TO-I-PDU-MAPPINGS` as the ARXML objects they are.
+// The project wire shape flattens the mapping tables back onto the signal and
+// frame they belong to. The in-memory model keeps
+// `FRAME/PDU-TO-FRAME-MAPPINGS` and `I-SIGNAL-TO-I-PDU-MAPPINGS` as the ARXML
+// objects they are.
 
 fn missing_pdu() -> PduId {
     PduId::NONE
@@ -1394,13 +1394,6 @@ struct FrameWire {
     name: String,
     can_id: u32,
     network: NetworkId,
-    /// Flattened `PDU-TO-FRAME-MAPPING`.
-    #[serde(default = "missing_pdu")]
-    pdu: PduId,
-    #[serde(default)]
-    pdu_start_position: u32,
-    #[serde(default = "default_pdu_byte_order")]
-    pdu_byte_order: ByteOrder,
     length: u32,
     cycle_ms: Option<u32>,
     #[serde(default)]
@@ -1412,8 +1405,7 @@ struct FrameWire {
     /// FlexRay schedule; `None` for CAN and Ethernet frames.
     #[serde(default)]
     flexray: Option<FlexRayFrame>,
-    /// All PDU-to-frame mappings. FlexRay frames may carry several PDUs;
-    /// `pdu`/`pdu_start_position` remain the legacy single-PDU projection.
+    /// All PDU-to-frame mappings.
     #[serde(default)]
     pdus: Vec<FramePduWire>,
     /// VLAN carrying the Ethernet frame triggering; `None` is untagged.
@@ -1432,10 +1424,6 @@ struct FramePduWire {
     byte_order: ByteOrder,
 }
 
-fn missing_ecu() -> EcuId {
-    EcuId::NONE
-}
-
 /// Flattened shape of one `CONTAINED-PDU-TRIGGERING-REF` in a saved project.
 #[derive(Serialize, Deserialize)]
 struct ContainedPduWire {
@@ -1452,10 +1440,6 @@ struct PduWire {
     name: String,
     length: u32,
     #[serde(default)]
-    frame: Option<FrameId>,
-    #[serde(default = "missing_ecu")]
-    sender: EcuId,
-    #[serde(default)]
     senders: Vec<EcuId>,
     #[serde(default)]
     receivers: Vec<EcuId>,
@@ -1470,17 +1454,11 @@ struct PduWire {
     #[serde(default)]
     contained: Vec<ContainedPduWire>,
     #[serde(default)]
-    container: Option<PduId>,
-    #[serde(default)]
-    multiplexed_parent: Option<PduId>,
-    #[serde(default)]
     multiplexed_parts: Vec<MultiplexedPartWire>,
     #[serde(default)]
     secured: Option<SecuredPdu>,
     #[serde(default)]
     secured_payload: Option<PduId>,
-    #[serde(default)]
-    secured_parent: Option<PduId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1534,9 +1512,6 @@ struct NetworkWire {
     can_fd: bool,
     #[serde(default)]
     data_rate: Option<u64>,
-    /// Legacy single-VLAN projection, kept for older saved projects.
-    #[serde(default)]
-    vlan_id: Option<u16>,
     #[serde(default)]
     vlans: Vec<u16>,
     #[serde(default)]
@@ -1635,19 +1610,11 @@ impl From<&Comm> for CommWire {
                         byte_order: mapping.byte_order,
                     })
                     .collect();
-                let mapping = comm.frame_pdu_mapping(frame.id);
                 FrameWire {
                     id: frame.id,
                     name: frame.name.clone(),
                     can_id: frame.can_id,
                     network: frame.network,
-                    pdu: mapping
-                        .map(|mapping| mapping.pdu)
-                        .unwrap_or_else(missing_pdu),
-                    pdu_start_position: mapping.map(|mapping| mapping.start_position).unwrap_or(0),
-                    pdu_byte_order: mapping
-                        .map(|mapping| mapping.byte_order)
-                        .unwrap_or(ByteOrder::LeastSignificantFirst),
                     length: frame.length,
                     cycle_ms: frame.cycle_ms,
                     extended: frame.extended,
@@ -1695,7 +1662,6 @@ impl From<&Comm> for CommWire {
                     medium: network.medium.clone(),
                     can_fd: network.can_fd,
                     data_rate: network.data_rate,
-                    vlan_id: network.vlans.first().copied(),
                     vlans: network.vlans.clone(),
                     physical_layer: network.physical_layer,
                     flexray: network.flexray.clone(),
@@ -1710,12 +1676,6 @@ impl From<&Comm> for CommWire {
                     id: pdu.id,
                     name: pdu.name.clone(),
                     length: pdu.length,
-                    frame: comm.pdu_frame(pdu.id),
-                    sender: comm
-                        .pdu_relation_senders(pdu.id)
-                        .first()
-                        .copied()
-                        .unwrap_or(EcuId::NONE),
                     senders: comm.pdu_relation_senders(pdu.id),
                     receivers: comm.pdu_relation_receivers(pdu.id),
                     signals: comm.pdu_direct_signal_ids(pdu.id),
@@ -1731,8 +1691,6 @@ impl From<&Comm> for CommWire {
                             offset: mapping.offset,
                         })
                         .collect(),
-                    container: comm.pdu_container(pdu.id),
-                    multiplexed_parent: comm.multiplexed_parent(pdu.id),
                     multiplexed_parts: comm
                         .multiplexed_parts(pdu.id)
                         .into_iter()
@@ -1744,7 +1702,6 @@ impl From<&Comm> for CommWire {
                         .collect(),
                     secured: pdu.secured.clone(),
                     secured_payload: comm.secured_payload(pdu.id),
-                    secured_parent: comm.secured_parent(pdu.id),
                 })
                 .collect(),
             signals,
@@ -1843,11 +1800,7 @@ impl From<CommWire> for Comm {
             .networks
             .into_iter()
             .map(|network| {
-                let mut vlans = if network.vlans.is_empty() {
-                    network.vlan_id.into_iter().collect()
-                } else {
-                    network.vlans
-                };
+                let mut vlans = network.vlans;
                 vlans.retain(|id| *id <= 4095);
                 vlans.sort_unstable();
                 vlans.dedup();
@@ -1865,7 +1818,6 @@ impl From<CommWire> for Comm {
             })
             .collect();
         let mut ecu_vlan_memberships: Vec<EcuVlanMembership> = vec![];
-        let mut configured: Vec<(EcuId, NetworkId)> = vec![];
         for (ecu, network, vlans, default) in pending_vlan_configs {
             let Some(item) = networks.iter().find(|item| item.id == network) else {
                 continue;
@@ -1877,8 +1829,6 @@ impl From<CommWire> for Comm {
             {
                 continue;
             }
-            configured.retain(|pair| *pair != (ecu, network));
-            configured.push((ecu, network));
             ecu_vlan_memberships
                 .retain(|membership| !(membership.ecu == ecu && membership.network == network));
             let mut vlans: Vec<u16> = vlans
@@ -1907,28 +1857,6 @@ impl From<CommWire> for Comm {
             {
                 relation.default_vlan = default;
             }
-        }
-        for relation in &mut ecu_network_relations {
-            let Some(item) = networks.iter().find(|item| item.id == relation.network) else {
-                continue;
-            };
-            if !item.medium.eq_ignore_ascii_case("Ethernet")
-                || configured.contains(&(relation.ecu, relation.network))
-            {
-                continue;
-            }
-            // A saved project from before per-ECU VLANs, or any wire without
-            // coupling-port data, keeps the old all-VLANs behaviour.
-            for vlan in &item.vlans {
-                let id = EcuVlanMembershipId(ecu_vlan_memberships.len() as u32);
-                ecu_vlan_memberships.push(EcuVlanMembership {
-                    id,
-                    ecu: relation.ecu,
-                    network: relation.network,
-                    vlan: *vlan,
-                });
-            }
-            relation.default_vlan = item.vlans.first().copied();
         }
         let mut isignal_pdu_mappings = vec![];
         let mut signal_ecu_relations = vec![];
@@ -1993,15 +1921,7 @@ impl From<CommWire> for Comm {
             .frames
             .into_iter()
             .map(|frame| {
-                let mut mappings = frame.pdus;
-                if mappings.is_empty() && !frame.pdu.is_none() {
-                    mappings.push(FramePduWire {
-                        pdu: frame.pdu,
-                        start_position: frame.pdu_start_position,
-                        byte_order: frame.pdu_byte_order,
-                    });
-                }
-                for mapping in mappings {
+                for mapping in frame.pdus {
                     frame_pdu_mappings.push(FramePduMapping {
                         id: FramePduMappingId(frame_pdu_mappings.len() as u32),
                         frame: frame.id,
@@ -2038,9 +1958,6 @@ impl From<CommWire> for Comm {
         let mut contained_pdu_mappings = vec![];
         let mut multiplexed_pdu_parts = vec![];
         let mut secured_pdu_payloads = vec![];
-        let mut declared_containers = vec![];
-        let mut declared_multiplexed_parents = vec![];
-        let mut declared_frames = vec![];
         let pdus = wire
             .pdus
             .into_iter()
@@ -2073,9 +1990,6 @@ impl From<CommWire> for Comm {
                         offset: mapping.offset,
                     });
                 }
-                if let Some(container) = pdu.container {
-                    declared_containers.push((pdu.id, container));
-                }
                 for part in pdu.multiplexed_parts {
                     let id = MultiplexedPduPartId(multiplexed_pdu_parts.len() as u32);
                     multiplexed_pdu_parts.push(MultiplexedPduPart {
@@ -2086,9 +2000,6 @@ impl From<CommWire> for Comm {
                         initial: part.initial,
                     });
                 }
-                if let Some(parent) = pdu.multiplexed_parent {
-                    declared_multiplexed_parents.push((pdu.id, parent));
-                }
                 if let Some(payload) = pdu.secured_payload {
                     let id = SecuredPduPayloadId(secured_pdu_payloads.len() as u32);
                     secured_pdu_payloads.push(SecuredPduPayload {
@@ -2096,9 +2007,6 @@ impl From<CommWire> for Comm {
                         secured: pdu.id,
                         payload,
                     });
-                }
-                if let Some(frame) = pdu.frame {
-                    declared_frames.push((pdu.id, frame));
                 }
                 Pdu {
                     id: pdu.id,
@@ -2111,51 +2019,6 @@ impl From<CommWire> for Comm {
                 }
             })
             .collect();
-        for (part, parent) in declared_multiplexed_parents {
-            if multiplexed_pdu_parts
-                .iter()
-                .any(|mapping| mapping.part == part)
-            {
-                continue;
-            }
-            let id = MultiplexedPduPartId(multiplexed_pdu_parts.len() as u32);
-            multiplexed_pdu_parts.push(MultiplexedPduPart {
-                id,
-                pdu: parent,
-                part,
-                selector_code: None,
-                initial: false,
-            });
-        }
-        for (pdu, frame) in declared_frames {
-            if frame_pdu_mappings.iter().any(|mapping| mapping.pdu == pdu) {
-                continue;
-            }
-            let id = FramePduMappingId(frame_pdu_mappings.len() as u32);
-            frame_pdu_mappings.push(FramePduMapping {
-                id,
-                frame,
-                pdu,
-                start_position: 0,
-                byte_order: ByteOrder::LeastSignificantFirst,
-            });
-        }
-        for (pdu, container) in declared_containers {
-            if contained_pdu_mappings
-                .iter()
-                .any(|mapping| mapping.pdu == pdu)
-            {
-                continue;
-            }
-            let id = ContainedPduMappingId(contained_pdu_mappings.len() as u32);
-            contained_pdu_mappings.push(ContainedPduMapping {
-                id,
-                container,
-                pdu,
-                header_id: 0,
-                offset: 0,
-            });
-        }
         let mut signal_group_ecu_relations = vec![];
         let mut signal_group_members = vec![];
         let groups = wire

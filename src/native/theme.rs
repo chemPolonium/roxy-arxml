@@ -45,7 +45,7 @@ impl UiTheme {
 
     fn from_state_value(value: &str) -> Option<Self> {
         let value = value.trim();
-        if value.eq_ignore_ascii_case("roxy") || value.eq_ignore_ascii_case("light") {
+        if value.eq_ignore_ascii_case("roxy") {
             Some(Self::Roxy)
         } else if value.eq_ignore_ascii_case("orange") {
             Some(Self::Orange)
@@ -203,7 +203,7 @@ mod tests {
         assert_eq!(toggle_theme(), UiTheme::Roxy);
         assert_eq!(palette().background, roxy);
 
-        assert!(restore_theme(" LIGHT "));
+        assert!(!restore_theme(" LIGHT "));
         assert_eq!(active_theme(), UiTheme::Roxy);
         assert!(restore_theme("orange"));
         assert_eq!(active_theme(), UiTheme::Orange);
