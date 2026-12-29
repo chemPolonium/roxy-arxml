@@ -6,7 +6,7 @@
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
 依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
-`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "0211ac55e476660de749d2fdfb5ed3bea06b88f8", default-features = false, features = ["window"] }`（v0.14.0）。
+`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "df60b5277024735e2a7b74e4f6628341076c24cd", default-features = false, features = ["window"] }`（v0.14.0）。
 Direct2D / DirectWrite 原生窗口、集成无边框窗口 chrome 与原生贴靠/最大化动画、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
 交替行底色与表头/表体列分隔线、统一 3 行/列滚轮步进、精准触控板滚轮与横向滚轮、
 `ListState` 鼠标滚轮/点击控制、表格 resize 指针辅助、矢量滚动条与 `BarStyle` 进度条、
@@ -106,7 +106,10 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
   v0.14.0 的表格自动列宽已接入：`reload_table` 用 `tables::content_widths` 计算每列
   含左右各 1 格渲染内边距的最大内容宽度，通过 `TableState::set_column_content_widths`
   交给 canvat 并调用 `auto_fit_columns`；双击表头列分隔线由 canvat 原生按该内容宽度
-  自动调整分隔线左侧列宽，不误触发排序。v0.12.0 的 `TextInputState` 鼠标选择（点击定位光标、拖动选区、
+  自动调整分隔线左侧列宽，不误触发排序。主表与供应商比较表的单元格文本改用
+  `TableState::render_cell_text`：按未裁剪列宽对齐并按左右裁剪偏移绘制、先清除可见
+  旧字形，宽列横向滚动时文字随 `h_scroll` 正常移动，固定列和相邻列不会重叠或被旧帧
+  残留覆盖；表头标题由 canvat `render_header` 用同样的裁剪方式绘制。v0.12.0 的 `TextInputState` 鼠标选择（点击定位光标、拖动选区、
   双击选词/三击全选、块光标保留底层字形）已接入筛选框、命令面板输入框与模态表单
   文本框，宿主转发拖动期间事件并显示 IBeam 光标。
 - 导入格式支持 ARXML、DBC 与 ASAM FIBEX 3.x XML（`.xml` 后缀，按根元素识别）；FIBEX 读取簇时序、通道/frame triggering、PDU/signal 实例、CODING/UNIT-SPEC 与 ECU connector 端口方向，详细说明见 README。

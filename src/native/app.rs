@@ -5100,7 +5100,6 @@ fn draw_table(app: &mut NativeApp, view: &mut View<'_>, rect: Rect, style: &Tabl
     view.fill_bg(rect, palette().table_row);
     let layout = app.table.layout(rect);
     app.table.render_rows(view, &layout, style);
-    let columns = app.table.columns().to_vec();
     let visible_cols = app.table.visible_columns(&layout);
     for row in app.table.visible_rows() {
         let Some(&master) = app.display.get(row) else {
@@ -5110,21 +5109,15 @@ fn draw_table(app: &mut NativeApp, view: &mut View<'_>, rect: Rect, style: &Tabl
             continue;
         };
         for &col in &visible_cols {
-            let Some(cr) = app.table.cell_rect(&layout, row, col) else {
-                continue;
-            };
             let Some(cell) = data_row.cells.get(col) else {
                 continue;
             };
             let text = format!(" {} ", cell.text);
-            let text = TableState::clip_text(&text, cr.w);
             let base = Style::new().fg(tone_color(cell.tone));
             let cell_style = app.table.cell_style(row, col, base, style);
-            let align = columns
-                .get(col)
-                .map(|column| column.align)
-                .unwrap_or(Align::Left);
-            view.print_aligned(cr.x, cr.y, cr.w, &text, align, cell_style);
+            let _ = app
+                .table
+                .render_cell_text(view, &layout, row, col, &text, cell_style);
         }
     }
     app.table.render_header(view, &layout, style);
@@ -5528,7 +5521,6 @@ fn draw_diff_modal(
     let area = diff_table_rect(rect);
     let layout = diff.table.layout(area);
     diff.table.render_rows(view, &layout, &table_style);
-    let columns = diff.table.columns().to_vec();
     let visible_cols = diff.table.visible_columns(&layout);
     for index in diff.table.visible_rows() {
         let Some(row) = diff.report.rows.get(index) else {
@@ -5562,9 +5554,6 @@ fn draw_diff_modal(
             format!(" [{} 字段]", row.fields.len())
         };
         for &col in &visible_cols {
-            let Some(rect) = diff.table.cell_rect(&layout, index, col) else {
-                continue;
-            };
             let (text, base) = match col {
                 0 => (
                     marker.to_string(),
@@ -5587,13 +5576,11 @@ fn draw_diff_modal(
                     }),
                 ),
             };
-            let text = TableState::clip_text(&format!(" {text} "), rect.w);
-            let align = columns
-                .get(col)
-                .map(|column| column.align)
-                .unwrap_or(Align::Left);
+            let text = format!(" {text} ");
             let style = diff.table.cell_style(index, col, base, &table_style);
-            view.print_aligned(rect.x, rect.y, rect.w, &text, align, style);
+            let _ = diff
+                .table
+                .render_cell_text(view, &layout, index, col, &text, style);
         }
     }
     diff.table.render_header(view, &layout, &table_style);
@@ -6372,6 +6359,53 @@ mod tests {
             "double-click divider should auto-fit the left column, got {outcome:?}"
         );
         assert!(app.table.columns()[0].width > 5);
+    }
+
+    #[test]
+    fn wide_scrolled_column_text_moves_and_keeps_fixed_column() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        app.page = Page::Signals;
+        app.reload_table();
+        let key = app.selected_key().expect("selected signal");
+        let long = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".repeat(4);
+        app.session
+            .update_description(key, &long)
+            .expect("set signal DESC");
+        app.reload_table();
+        let layout = base_layout(DEFAULT_W, DEFAULT_H, &app.splits);
+        let _ = app.table.layout(layout.table);
+        let max = app.table.h_scroll_max();
+        assert!(max > 12, "wide description column should scroll");
+        let mut sample_row = |offset: u16| -> (String, String) {
+            app.table.scroll_h_to(offset);
+            let mut buffer = Buffer::new(DEFAULT_W, DEFAULT_H);
+            {
+                let mut view = buffer.view();
+                app.draw(&mut view);
+            }
+            let table_layout = app.table.layout(layout.table);
+            let y = table_layout.body.y;
+            let fixed = (table_layout.body.x..table_layout.body.x + table_layout.fixed_width)
+                .map(|x| buffer.cell(x, y).ch)
+                .collect::<String>();
+            let scrollable = (table_layout.body.x + table_layout.fixed_width
+                ..table_layout.body.right())
+                .map(|x| buffer.cell(x, y).ch)
+                .collect::<String>();
+            (fixed, scrollable)
+        };
+        let (fixed_max, scrolled_max) = sample_row(max);
+        let (fixed_earlier, scrolled_earlier) = sample_row(max - 10);
+        assert_eq!(fixed_max, fixed_earlier);
+        assert!(
+            !fixed_max.trim().is_empty(),
+            "fixed first column must stay drawn"
+        );
+        assert_ne!(
+            scrolled_max, scrolled_earlier,
+            "text in a wide clipped column must move with horizontal scroll"
+        );
     }
 
     #[test]
