@@ -28,6 +28,7 @@ Composition、InternalBehavior、MATLAB Bridge 和完整系统级 ECU Extract �
 能力。当前版本对 SWC ARXML 做只读端口对比，SWC/组件仍由外部 System Composer 建立。
 
 - [目标、范围与进度](docs/PLAN.md)
+- [Phase 0 架构决策与契约](docs/ARCHITECTURE.md)
 - [MATLAB / DaVinci / Vector 验收](docs/ACCEPTANCE.md)
 - [AUTOSAR 数据模型参考](AUTOSAR.md)
 - [canvat 原生 GUI 迁移](docs/MIGRATION.md)
@@ -103,9 +104,9 @@ roxy-arxml.exe --write-sample-matrix <出.arxml>
    interface ARXML 做 drift 对比，然后 `导出 → 导出接口 ARXML` 下载文件。
 8. `概览 → CAN / DBC 导出` 或 `导出 → 导出矩阵 ARXML`：前者把一个 CAN/CAN FD 网络写成
    DBC，后者把当前通信矩阵写成新的 ARXML；都不会覆盖源文件。
-9. `工程 → 保存工程` 把矩阵、规则、接口模型、基线、供应商记录和布局下载为 `.roxyproj`；
-   `工程 → 打开工程…` 读回该文件。工程文件记录源 ARXML/DBC 路径，源文件仍在时重新读取并
-   检查指纹，源文件不在时使用工程内嵌的矩阵。
+9. `工程 → 保存工程` 把矩阵、规则、接口模型、基线、供应商记录和布局下载为 `.raproj`；
+   `工程 → 打开工程…` 读回该文件，旧版 `.roxyproj` 文件仍可打开。工程文件记录源
+   ARXML/DBC 路径，源文件仍在时重新读取并检查指纹，源文件不在时使用工程内嵌的矩阵。
 
 底部 `导入日志` 记录本次读取的文件和对象；`问题` 只列需要处理的 Error/Warning，
 Info 级事实留在对应的日志里。
@@ -800,8 +801,8 @@ Frame 后按 `Enter`、或右键 `在信号布局中打开` / `查看 FlexRay �
 | GET | `/api/state` | 当前工程快照 |
 | POST | `/api/undo` | 撤销上一步编辑 |
 | POST | `/api/redo` | 重做被撤销的编辑 |
-| POST | `/api/project/save` | 把当前工程序列化为 `.roxyproj` 下载内容 |
-| POST | `/api/project/open` | 用上传的 `.roxyproj` 替换当前工程并清空撤销历史 |
+| POST | `/api/project/save` | 把当前工程序列化为 `.raproj` 下载内容 |
+| POST | `/api/project/open` | 用上传的 `.raproj`（或旧版 `.roxyproj`）替换当前工程并清空撤销历史 |
 | POST | `/api/schema` | 切换 matrix/interface ARXML 的 AUTOSAR schema（`r21-11` / `r23-11` / `r4-3-1`） |
 | POST | `/api/sample` | 载入内置示例矩阵 |
 | POST | `/api/import` | 上传文件（JSON 中为 Base64 字节） |
@@ -1024,6 +1025,9 @@ src/
   snapshot.rs          原生 UI 与测试夹具共享的只读快照/编辑 DTO
   server/              仅测试期保留的历史 JSON API 契约夹具（不参与运行时）
   model/               当前领域模型（通信矩阵/接口材料）、规则、生成、校验、导出计划、属性面板数据
+  model/ownership.rs   Phase 0 对象所有权/稳定身份/更新决策契约
+  model/domains.rs     Phase 1+ 领域状态容器（当前为空，随 `.raproj` 持久化）
+  bridge/              Phase 0 MATLAB Bridge JSON 协议契约（未启动 MATLAB）
   model/baseline.rs    Interface/矩阵/ECU 端口的基线差异
   model/load.rs        网络周期负载估算
   model/traceability.rs 当前 Signal → Interface 的追踪；SWC/系统映射规划见 docs/PLAN.md
@@ -1035,7 +1039,7 @@ src/
   fibex_import.rs      FlexRay FIBEX XML 读取
   import.rs            ARXML/DBC/FIBEX 分派
   append.rs            追加 ARXML 并合并到当前工程
-  project.rs           `.roxyproj` 工程文件读写
+  project.rs           `.raproj` 工程文件读写（兼容读取旧版 `.roxyproj`）
   matrix/              通信矩阵内存编辑（重命名、删除、创建、字段修改）
   matrix_write/        通信矩阵写成 ARXML
   export/              接口模型写成 System Composer 可读的 ARXML

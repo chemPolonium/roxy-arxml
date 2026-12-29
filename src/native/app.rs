@@ -2118,7 +2118,8 @@ impl NativeApp {
             ctx,
             "打开工程 / Open Project",
             vec![
-                ("Roxy Project (*.roxyproj)", "*.roxyproj"),
+                ("Roxy Project (*.raproj)", "*.raproj"),
+                ("旧版 Roxy Project (*.roxyproj)", "*.roxyproj"),
                 ("所有文件 All files", "*.*"),
             ],
             false,
@@ -2155,8 +2156,8 @@ impl NativeApp {
                 ctx,
                 "保存工程 / Save Project",
                 &crate::project::default_name(&self.session.project().name),
-                "roxyproj",
-                "Roxy Project (*.roxyproj)",
+                "raproj",
+                "Roxy Project (*.raproj)",
             )
         });
         let Some(path) = path else {
@@ -4330,10 +4331,7 @@ impl NativeApp {
             }
             Event::FilesDropped(paths) => {
                 if let Some(path) = paths.first() {
-                    if path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("roxyproj"))
-                    {
+                    if crate::project::is_project_path(path) {
                         match self.session.open_project_path(path) {
                             Ok(message) => {
                                 self.project_path = Some(path.clone());

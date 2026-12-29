@@ -12,6 +12,7 @@
 
 mod append;
 mod arxml;
+mod bridge;
 mod dbc_export;
 mod dbc_import;
 #[cfg(test)]

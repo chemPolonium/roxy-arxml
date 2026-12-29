@@ -41,7 +41,7 @@ fn appended_source_documents_survive_a_reopen() {
     source.matrix_edited = true;
 
     let dir = dir("documents");
-    let file = dir.join("documents.roxyproj");
+    let file = dir.join("documents.raproj");
     project::save(&file, &source).expect("save");
     let loaded = project::load(&file).expect("load");
 
@@ -63,7 +63,7 @@ fn a_mapping_baseline_survives_a_reopen() {
     source.matrix_edited = true;
 
     let dir = dir("baseline");
-    let file = dir.join("baseline.roxyproj");
+    let file = dir.join("baseline.raproj");
     project::save(&file, &source).expect("save");
     let loaded = project::load(&file).expect("load");
 
@@ -94,7 +94,7 @@ fn a_project_saved_from_two_public_matrices_re_reads_both() {
     );
 
     let dir = dir("merge");
-    let file = dir.join("merge.roxyproj");
+    let file = dir.join("merge.raproj");
     project::save(&file, &source).expect("save");
     let loaded = project::load(&file).expect("load");
 
@@ -133,7 +133,7 @@ fn a_reopened_project_still_names_where_each_object_came_from() {
         "the import must record where each object came from"
     );
 
-    let file = dir.join("trace.roxyproj");
+    let file = dir.join("trace.raproj");
     project::save(&file, &source).expect("save");
     let loaded = project::load(&file).expect("load");
 
@@ -363,7 +363,7 @@ fn a_saved_project_carries_the_table_layout() {
         widths: vec![("name".into(), 244.0)],
     }];
 
-    let file = dir.join("layout.roxyproj");
+    let file = dir.join("layout.raproj");
     project::save(&file, &source).expect("save");
     let text = std::fs::read_to_string(&file).expect("read the project file");
     assert!(
@@ -391,7 +391,7 @@ fn a_version_two_project_reopens_with_the_default_layout() {
     let matrix = dir.join("matrix.arxml");
     std::fs::write(&matrix, MATRIX).expect("write the matrix");
     let source = project_from(&[matrix.clone()], "Earlier");
-    let file = dir.join("older.roxyproj");
+    let file = dir.join("older.raproj");
     project::save(&file, &source).expect("save");
 
     let text = std::fs::read_to_string(&file).expect("read the project file");
@@ -421,7 +421,7 @@ fn a_version_one_project_still_finds_its_matrix() {
     let matrix = dir.join("matrix.arxml");
     std::fs::write(&matrix, MATRIX).expect("write the matrix");
     let source = project_from(&[matrix.clone()], "Old");
-    let file = dir.join("old.roxyproj");
+    let file = dir.join("old.raproj");
     project::save(&file, &source).expect("save");
 
     let text = std::fs::read_to_string(&file).expect("read the project file");
@@ -454,7 +454,7 @@ fn a_changed_matrix_is_reported_on_reopen() {
     let matrix = dir.join("matrix.arxml");
     std::fs::write(&matrix, MATRIX).expect("write the matrix");
     let source = project_from(&[matrix.clone()], "Changed");
-    let file = dir.join("changed.roxyproj");
+    let file = dir.join("changed.raproj");
     project::save(&file, &source).expect("save");
 
     std::fs::write(
@@ -504,5 +504,52 @@ fn a_changed_matrix_is_reported_on_reopen() {
             .any(|diagnostic| diagnostic.code == "RXA-1116"),
         "a file that has not moved since the last save must not be reported"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Format version 6 predates the `domains` container. It must still open with
+/// empty domain state and save forward as the current format.
+#[test]
+fn a_version_six_project_loads_with_empty_domains() {
+    let dir = dir("v6-domains");
+    let matrix = dir.join("matrix.arxml");
+    std::fs::write(&matrix, MATRIX).expect("write the matrix");
+    let source = project_from(&[matrix.clone()], "VersionSix");
+    let file = dir.join("v6.raproj");
+    project::save(&file, &source).expect("save");
+
+    let text = std::fs::read_to_string(&file).expect("read the project file");
+    let mut json: serde_json::Value = serde_json::from_str(&text).expect("parse");
+    let fields = json.as_object_mut().expect("an object");
+    fields.remove("domains");
+    fields.insert("format_version".into(), serde_json::json!(6u32));
+    std::fs::write(&file, serde_json::to_string(&json).expect("write")).expect("write");
+
+    let loaded = project::load(&file).expect("a version 6 project must load");
+    assert_eq!(loaded.domains, model::ProjectDomains::default());
+
+    let saved = project::to_json(&loaded).expect("save forward");
+    let expected_version = format!("\"format_version\": {}", project::FORMAT_VERSION);
+    assert!(saved.contains(&expected_version), "{saved}");
+    assert!(saved.contains("\"domains\""), "{saved}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The extension changed from `.roxyproj` to `.raproj`; old files are still
+/// the same JSON container and must open.
+#[test]
+fn a_legacy_roxyproj_file_still_opens() {
+    let dir = dir("legacy-extension");
+    let matrix = dir.join("matrix.arxml");
+    std::fs::write(&matrix, MATRIX).expect("write the matrix");
+    let source = project_from(&[matrix.clone()], "Legacy");
+    let file = dir.join("legacy.roxyproj");
+    project::save(&file, &source).expect("save with the legacy name");
+    assert!(project::is_project_path(&file));
+
+    let loaded = project::load(&file).expect("a legacy .roxyproj project must load");
+    assert_eq!(loaded.name, "Legacy");
+    assert_eq!(loaded.comm.signals.len(), 1);
+    assert_eq!(project::default_name("legacy.roxyproj"), "legacy.raproj");
     let _ = std::fs::remove_dir_all(&dir);
 }

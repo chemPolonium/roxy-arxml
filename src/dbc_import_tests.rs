@@ -421,7 +421,7 @@ fn a_dbc_project_reopens_from_its_source_file() {
     project.diagnostics = import.diagnostics;
     project.stage = crate::model::Stage::Imported;
 
-    let file = dir.join("protocol.roxyproj");
+    let file = dir.join("protocol.raproj");
     crate::project::save(&file, &project).expect("save the project");
     let loaded = crate::project::load(&file).expect("load it back");
     assert!(!loaded.mock);

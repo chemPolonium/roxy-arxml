@@ -1025,6 +1025,7 @@ pub fn sample(source_file: Option<String>) -> Project {
             someip_services: vec![],
         },
         model: Default::default(),
+        domains: Default::default(),
         mapping_baseline: None,
         rules: Rules::default(),
         export_ecus: vec![],

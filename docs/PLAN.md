@@ -104,13 +104,15 @@ Elektrobit、ETAS 等任一供应商。供应商适配逻辑与标准模型分�
   所有权规则。
 - 当前 `Kind`、`ids.rs`、原生页面、属性 Inspector 和导出计划主要覆盖通信与生成接口，没有
   SWC、Port、Composition、Prototype、Connector、Runnable、Event、Mapping 等领域对象。
-- `.roxyproj` 已有 `format_version` 和旧版本迁移实践（当前 version 6）；只按源路径重读
-  或在工程内嵌矩阵的边界已经存在，可继续作为扩展工程状态的载体。
+- 工程后缀已改为 `.raproj`，旧 `.roxyproj` 兼容读取；已有 `format_version` 和旧版本迁移
+  实践（当前 version 7，新增 `domains` 容器）；只按源路径重读或在工程内嵌矩阵的边界已经
+  存在，可继续作为扩展工程状态的载体。
 
 推荐的渐进方案，而不是推倒重写：
 
 1. 保留 `Comm` 和现有通信导入/写出/校验路径不动，作为稳定的通信子系统。
-2. 在 `model/` 内按领域新增模块（名称可在 Phase 0 定稿），例如：
+2. 在 `model/` 内按领域新增模块（Phase 0 已定稿边界与 ID 计划，见
+   [ARCHITECTURE.md](ARCHITECTURE.md)），例如：
    - `dictionary`：Application/Implementation Data Type、DataTypeMappingSet、CompuMethod、
      DataConstr、Unit、Constant、Parameter、独立 Interface（Sender-Receiver/Client-Server）；
    - `software`：SWC Type、Port、PortInterface/ComSpec、Composition、Prototype、Connector、
@@ -125,8 +127,9 @@ Elektrobit、ETAS 等任一供应商。供应商适配逻辑与标准模型分�
 4. 数据字典若需要吸收现有信号生成类型，先建立明确的来源/所有权字段（手工、通信生成、
    导入、外部更新），再决定 `IfModel` 是逐步迁移还是作为导出视图保留；在行为对齐测试
    完成前不删除现有接口生成链路。
-5. `Project` 新增领域状态时递增 `.roxyproj` `format_version`，提供默认值和迁移测试；新的
-   ARXML 读取/写出先做独立往返测试，再接入原生页面。
+5. `Project` 新增领域状态时递增 `.raproj` `format_version`，提供默认值和迁移测试；当前
+   version 7 已加入独立的 `domains` 容器。新的 ARXML 读取/写出先做独立往返测试，再接入
+   原生页面。
 6. `arxml/` 将通信矩阵读取、接口读取/写出和未来 SWC/System Description/ECU Extract 读写
    的共用路径逐步抽出；不要复制一套 XML 解析器。
 
@@ -145,9 +148,9 @@ Elektrobit、ETAS 等任一供应商。供应商适配逻辑与标准模型分�
 - **当前接口材料**：Sender-Receiver 接口、由 SOME/IP 生成的 Client-Server 接口、ADT/IDT、
   DATA-TYPE-MAP、单位/线性/文本表 CompuMethod、量程、导出预览/ECU 端口映射、interface
   drift、外部 SWC 端口只读对比。
-- **工程与质量**：`.roxyproj` 保存/打开、原生 canvat 22 个页面和编辑器、命令面板、
-  历史 JSON API 测试夹具、XSD/语义测试期校验、合成样例；当前 `cargo test --all-targets`
-  为 **377 passed / 0 failed**。
+- **工程与质量**：`.raproj` 保存/打开（兼容旧版 `.roxyproj`）、原生 canvat 22 个页面和
+  编辑器、命令面板、历史 JSON API 测试夹具、XSD/语义测试期校验、合成样例；当前
+  `cargo test --all-targets` 为 **393 passed / 0 failed**。
 - **外部验收已有记录**：MATLAB R2025b/R2026b 的接口/矩阵导入实验、Vector CANoe 12 的
   ARXML/FIBEX 验收；DaVinci 验收和若干 MATLAB 能力仍是待验收/未实现，详见第 8 节。
 
@@ -163,7 +166,7 @@ Elektrobit、ETAS 等任一供应商。供应商适配逻辑与标准模型分�
 | System Description / ECU Extract | 只有当前通信子集的 matrix ARXML/ECU Extract | 需要包含 SWC、Composition、Deployment、系统映射和依赖闭包的完整系统级 ECU Extract；无 MATLAB 也可生成 |
 | MATLAB/Simulink | **未开始**，仅有手工验收脚本和夹具文档 | 独立 MATLAB Bridge：官方 API、JSON 报告、增量更新、冲突/备份、版本许可证诊断；不直接改 `.slx` |
 | Pre-Build Validation | 已有通信/接口的导入、生成、校验、导出诊断和 XSD/语义测试 | 需要跨数据字典/SWC/部署/Runnable/映射/Simulink 一致性的统一校验与 Needs Review 分级 |
-| 工程化 | `.roxyproj` v6、原生 GUI、基础 CLI；G7 仍部分完成 | 自动保存/恢复、完整 CLI/CI、性能基准、双视口/明暗回归、未来领域格式迁移 |
+| 工程化 | `.raproj` v7（`domains` 容器）、原生 GUI、基础 CLI；G7 仍部分完成 | 自动保存/恢复、完整 CLI/CI、性能基准、双视口/明暗回归、未来领域格式迁移 |
 
 **结论**：现有 `Comm`、`Rules`、诊断、基线、可追溯性、ARXML 读写和 canvat UI 构成了良好
 底座；主要缺口不是通信矩阵，而是**可独立设计的软件领域模型、其 ARXML 往返和跨工具桥接**。
@@ -179,28 +182,34 @@ Elektrobit、ETAS 等任一供应商。供应商适配逻辑与标准模型分�
 
 ### Phase 0：现状审查与架构准备
 
+**状态：已完成（2026-12-29）**。交付与决策记录见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
 **目标**：在不破坏现有通信/接口主线的条件下，确定新领域模型的边界、所有权规则、工程格式
 迁移方案和 MATLAB Bridge 契约。
 
-**前置依赖**：无；先保持当前 G1/G2 回归基线和 377 个测试稳定。
+**前置依赖**：无；先保持当前 G1/G2 回归基线和 393 个测试稳定。
 
-**任务**：
-- 完成现有领域模型、`.roxyproj` v6、ARXML 读写/导出、原生页面和测试的字段级审计。
-- 明确新对象的所有权/来源/稳定身份规则：手工对象 vs 通信生成对象 vs 外部导入对象；
-  重新生成、导入更新和删除引用时的保护和冲突处理。
-- 定稿最小跨模块接口：数据字典、SWC/Composition、系统映射、InternalBehavior 的模块边界
-  和类型化 ID 计划；定义新对象在统一搜索/Inspector 中的投影方式。
-- 设计 `.roxyproj` 下一版本的版本号、默认值、迁移和往返测试策略；评估将当前内嵌矩阵与
-  新领域状态分开保存的边界。
-- 定义 MATLAB Bridge 的进程边界、JSON 结果/诊断协议、MATLAB 版本/许可证检测和失败语义；
-  明确不解析/直接写 `.slx`。
-- 梳理需要保留的旧待办（见第 5 节）并映射到新阶段。
+**任务与交付**：
+- [x] 完成现有领域模型、`.raproj` v7（旧 `.roxyproj`/version 6）、ARXML 读写/导出、
+  原生页面和测试的字段级审计，记录在 [ARCHITECTURE.md](ARCHITECTURE.md) 第 1 节。
+- [x] 明确新对象的所有权/来源/稳定身份规则：手工对象 vs 通信生成对象 vs 外部导入对象；
+  重新生成、导入更新和删除引用时的保护和冲突处理；落地 `model/ownership.rs` 纯决策表和
+  契约测试。
+- [x] 定稿最小跨模块接口：数据字典、SWC/Composition、系统映射、InternalBehavior 的模块边界
+  和类型化 ID 计划；`model/domains.rs` 与四个领域占位模块、统一搜索/Inspector 投影方式见
+  [ARCHITECTURE.md](ARCHITECTURE.md) 第 3 节。
+- [x] 工程后缀从 `.roxyproj` 改为 `.raproj`，打开/拖放/API 兼容旧后缀；设计并落地 `.raproj`
+  version 7 的 `domains` 容器、缺省值和 v1/v2/v6 迁移/往返测试；内嵌矩阵与新领域状态分离。
+- [x] 定义 MATLAB Bridge 的进程边界、JSON 结果/诊断协议 v1、MATLAB 版本/许可证检测和失败
+  语义；明确不解析/直接写 `.slx`；落地 `bridge/protocol.rs` 契约测试。
+- [x] 梳理需要保留的旧待办（见第 5 节）并映射到新阶段。
 
 **非目标**：不实现大规模新编辑器；不重写现有 `Comm`/导出；不引入 MATLAB 运行时依赖；
 不一次性导入完整 AUTOSAR Metamodel。
 
-**验收**：当前全部测试和外部验收夹具保持通过；新增架构决策文档/接口草案；新增对象所有权
-和工程格式迁移有可执行测试计划或最小契约测试。
+**验收**：当前全部测试和外部验收夹具保持通过；架构决策文档/接口草案已新增（本仓库
+`docs/ARCHITECTURE.md`）；对象所有权和工程格式迁移已有可执行契约测试（393 passed /
+0 failed）。
 
 ### Phase 1：独立数据字典与 SWC 基础模型
 
@@ -231,7 +240,7 @@ Elektrobit、ETAS 等任一供应商。供应商适配逻辑与标准模型分�
 - 通信矩阵生成的类型和手工类型可共存，重新生成不会覆盖手工类型。
 - 输出 ARXML 通过目标 Schema/XSD 和本仓库语义测试；真实 MATLAB/供应商工具验收按目标
   环境记录，未执行项明确标记。
-- 现有通信矩阵、DBC/FIBEX、接口导出和 377+ 回归测试不退化。
+- 现有通信矩阵、DBC/FIBEX、接口导出和 393+ 回归测试不退化。
 
 ### Phase 2：最小 MATLAB/Simulink 集成闭环
 
@@ -384,7 +393,7 @@ Description/ECU Extract 的前置条件。
 | G4 DaVinci 交付验收 | 未开始（外部） | Phase 3/5 继续；本机无 DaVinci，按 [ACCEPTANCE.md](ACCEPTANCE.md) 在目标环境验收 |
 | G5 E2E/NM/PNC、SOME/IP SD、gateway/PduR/SecOC 标准表达 | 部分完成 | 通信侧持续补齐，不等待新领域模型；Phase 4/5 纳入下游兼容验收；实际元素按 DaVinci 需求确认 |
 | G6 供应商三方合并/大矩阵性能 | 部分完成 | 保留字段级合并；Phase 4/5 做三方合并、基准和影响分析 |
-| G7 工程化 | 部分完成 | `.roxyproj` v6 和原生 GUI 已存在；Phase 5 补自动保存/恢复、CLI/CI、性能基准、UI 双视口/明暗回归 |
+| G7 工程化 | 部分完成 | `.raproj` v7（兼容读取旧 `.roxyproj`）和原生 GUI 已存在；Phase 5 补自动保存/恢复、CLI/CI、性能基准、UI 双视口/明暗回归 |
 | G8 FlexRay/FIBEX 收尾 | 部分完成 | FIBEX XML 导入和导出、调度校验已存在；FlexRay controller 参数展开见 5.1 保留；LIN/LDF 待确认；TSN/gPTP/VLAN QoS 仍搁置 |
 | 旧“System Composer 负责 SWC、不做 SWC”限制 | **已失效** | 新定位中 SWC/数据字典/组合/部署是核心方向；当前版本仍可只读对比外部 SWC ARXML，System Composer 变为可选协作工具 |
 
@@ -405,7 +414,8 @@ Description/ECU Extract 的前置条件。
 
 ### 近期核心（建议顺序）
 
-1. **Phase 0**：所有权/稳定身份/工程格式迁移/MATLAB Bridge 契约，保护现有 377+ 测试。
+1. **Phase 0（已完成）**：所有权/稳定身份/工程格式迁移/MATLAB Bridge 契约已落地并保持
+   393+ 测试；见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 2. **Phase 1**：独立数据字典 + SWC 基础模型 + 接口/ARXML 读写；同步推进 G3 固定数组/
    record 透传和 G5 通信必需补口。
 3. **Phase 2**：典型 Application SWC 的真实 MATLAB/Simulink 最小闭环，优先获取真实工具
@@ -428,7 +438,7 @@ Description/ECU Extract 的前置条件。
 ### 7.1 当前版本状态
 
 - **版本**：`v0.4.0`；当前计划基线日期 2026-12-29。
-- **验证**：`cargo test --all-targets` **377 passed / 0 failed**。
+- **验证**：`cargo test --all-targets` **393 passed / 0 failed**。
 - **当前定位**：通信矩阵/接口材料和原生 GUI 已实现；新定位中的 SWC/数据字典/系统映射/
   InternalBehavior/完整 System Description/ECU Extract/MATLAB Bridge/Pre-Build Validation
   为后续阶段，**尚未实现**。
@@ -446,8 +456,9 @@ Description/ECU Extract 的前置条件。
    外部依赖。
 2. **不直接解析/修改 `.slx`**：`.slx` 是复杂模型包，直接改会破坏算法实现/Simulink 内部状态；
    Bridge 使用官方 API，模型更新必须支持差异预览、备份、取消和算法保护。
-3. **所有权和重新生成冲突**：如果继续只按信号重新生成类型/接口，会覆盖手工设计；Phase 1
-   之前必须先定义生成/手工/导入来源和更新规则，否则数据字典会成为新的覆盖风险源。
+3. **所有权和重新生成冲突**：Phase 0 已定义 `Manual`/`Generated`/`Imported`/`ExternalSync`
+   来源与更新决策表（见 [ARCHITECTURE.md](ARCHITECTURE.md)），但 Phase 1 才把规则接入真实
+   数据字典和 SWC 对象；实现时必须逐对象保存基线/来源并产生冲突诊断，不能另写一套覆盖逻辑。
 4. **系统映射不是树**：SystemSignal 可被多个 I-Signal 扇出，SWC Type 可在多个 Composition
    多实例化并部署到不同 ECU；不能用扁平的一对一字段或名称约定代替显式关系。
 5. **AUTOSAR 版本/Schema 差异**：R21-11/R23-11/R4.3.1 对 SystemTemplate、SWC、ECU Extract
@@ -460,17 +471,18 @@ Description/ECU Extract 的前置条件。
    不依赖已完成的 MATLAB 模型，MATLAB Bridge 失败不能阻断通信矩阵/ECU Extract 交付。
 8. **现有模型/UI 代码体量大**：`model/mod.rs`、`native/app.rs`、`editors.rs` 和导出器已较大；
    应优先按领域新增模块、复用诊断/表格/Inspector，不做无边界的大重构，防止回归当前稳定
-   功能。现有 377 个测试与外部验收夹具必须持续通过。
+   功能。现有 393 个测试与外部验收夹具必须持续通过。
 9. **文档与实现差异**：README 只写当前实际能力；未来功能只在本 PLAN/阶段说明中出现。
    旧文档中“不做 SWC/不做数据字典”的永久性表述应立即删除；但“当前版本只读对比 SWC”
    这类真实能力声明要保留并标清当前范围。
 
 ### 7.3 需要优先解决的问题（建议下一步）
 
-1. 完成 Phase 0 的模型所有权/格式迁移/领域模块边界设计，并把它落成小型契约测试；不要直接
-   开始在旧 `IfModel` 上堆 SWC 字段。
+1. Phase 0 已完成所有权/格式迁移/领域模块边界与 Bridge 协议契约；下一步直接按
+   `domains.dictionary`/`domains.software` 边界启动 Phase 1，不要在旧 `IfModel` 上堆 SWC
+   字段。
 2. 建立 Phase 1 的最小数据字典和最小 Application SWC（Type/Port/Interface/ComSpec）模型，
-   同时保护现有通信生成/接口导出。
+   接入 `ObjectMetadata`/`decide_update` 契约并保护现有通信生成/接口导出。
 3. 用一个真实 Application SWC 尽早打通 Phase 2 MATLAB Bridge（先 CLI/JSON，后 UI），用真实
    MATLAB 的失败反馈校正 AUTOSAR 模型设计。
 4. 并行保留通信侧必须项（G3 数组/record 透传、G5 E2E/NM/SD/PduR），防止新方向导致下游
@@ -496,8 +508,11 @@ Description/ECU Extract 的前置条件。
 ## 9. 相关文档
 
 - [README](../README.md)：当前实际功能、页面操作、构建运行、CLI 和诊断码。
+- [ARCHITECTURE.md](ARCHITECTURE.md)：Phase 0 架构决策、所有权/稳定身份契约、模块边界与
+  ID 计划、`.raproj` v7 迁移策略和 MATLAB Bridge 协议草案。
 - [ACCEPTANCE.md](ACCEPTANCE.md)：MATLAB、DaVinci 和 Vector 工具已有验收记录与后续验收步骤。
-- [AUTOSAR.md](../AUTOSAR.md)：当前通信模型数据字典参考；新领域模型扩展以本计划 Phase 0–4 为准。
+- [AUTOSAR.md](../AUTOSAR.md)：当前通信模型数据字典参考；新领域模型扩展以本计划和
+  [ARCHITECTURE.md](ARCHITECTURE.md) 为准。
 - [MATRIX-OUTPUT-CHANGES.md](MATRIX-OUTPUT-CHANGES.md)：矩阵 ARXML 输出变化、测试样本与
   roxy-can 验收清单。
 - [MIGRATION.md](MIGRATION.md)：canvat 原生 GUI 迁移记录。

@@ -1,16 +1,18 @@
 //! Project files.
 //!
-//! A `.roxyproj` stores what the engineer produced — rules, interface model,
+//! A `.raproj` stores what the engineer produced — rules, interface model,
 //! traceability, export selection — and points at the source ARXML instead of
 //! embedding it. Loading re-reads those matrix files, so a project file stays
 //! small and the communication model is always the one the files describe.
+//! Legacy `.roxyproj` files use the same JSON format and remain readable.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    Diagnostic, GenerationReport, IfModel, PageLayout, Phase, Project, Rules, Severity,
+    Diagnostic, GenerationReport, IfModel, PageLayout, Phase, Project, ProjectDomains, Rules,
+    Severity,
 };
 
 /// Version 2 records every matrix file and its fingerprint; version 1 recorded
@@ -20,14 +22,46 @@ use crate::model::{
 /// reopen shows the operator's matrix instead of re-reading the files over it.
 /// Version 5 keeps the appended ARXML texts so Add ARXML still works after a reopen.
 /// Version 6 stores the interface baseline used for change-impact reporting.
-pub const FORMAT_VERSION: u32 = 6;
-pub const PROJECT_EXTENSION: &str = "roxyproj";
+/// Version 7 adds the separate `domains` container for future dictionary,
+/// software, mapping and behavior state; missing domains default to empty.
+pub const FORMAT_VERSION: u32 = 7;
+pub const PROJECT_EXTENSION: &str = "raproj";
+/// Older project files keep the previous suffix but the same JSON container.
+pub const LEGACY_PROJECT_EXTENSION: &str = "roxyproj";
+
+/// True for both the current `.raproj` suffix and the legacy `.roxyproj` one.
+pub fn is_project_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case(PROJECT_EXTENSION)
+                || extension.eq_ignore_ascii_case(LEGACY_PROJECT_EXTENSION)
+        })
+}
+
+/// Strip the current or legacy project suffix, case-insensitively.
+pub fn strip_project_extension(name: &str) -> &str {
+    let trimmed = name.trim();
+    for extension in [PROJECT_EXTENSION, LEGACY_PROJECT_EXTENSION] {
+        let suffix = format!(".{extension}");
+        if trimmed.len() >= suffix.len()
+            && trimmed.is_char_boundary(trimmed.len() - suffix.len())
+            && trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(&suffix)
+        {
+            return &trimmed[..trimmed.len() - suffix.len()];
+        }
+    }
+    trimmed
+}
+
+/// Project name taken from an opened file name, accepting both suffixes.
+pub fn project_stem(file_name: &str) -> String {
+    strip_project_extension(file_name).trim().to_string()
+}
 
 /// A file name safe on Windows, used for the browser download.
 pub fn default_name(name: &str) -> String {
-    let sanitized: String = name
-        .trim()
-        .trim_end_matches(".roxyproj")
+    let sanitized: String = strip_project_extension(name)
         .chars()
         .map(|character| {
             if character.is_control()
@@ -58,6 +92,10 @@ struct ProjectFile {
     schema: crate::model::SchemaVersion,
     export_ecus: Vec<crate::model::EcuId>,
     model: IfModel,
+    /// Persistent state for the Phase 1+ domain modules. Version 6 files omit
+    /// this field and reopen with empty defaults.
+    #[serde(default)]
+    domains: ProjectDomains,
     /// The report of the last generation, so reopening a project still explains
     /// what the rules did.
     #[serde(default)]
@@ -125,6 +163,7 @@ impl ProjectFile {
             schema: project.schema,
             export_ecus: project.export_ecus.clone(),
             model: clone_model(&project.model),
+            domains: project.domains.clone(),
             generation: project.generation.clone(),
             export_report: project.export_report.clone(),
             matrix_report: project.matrix_report.clone(),
@@ -370,6 +409,7 @@ fn load_text(text: &str, path: Option<&Path>) -> Result<Project, String> {
     project.schema = file.schema;
     project.export_ecus = file.export_ecus;
     project.model = file.model;
+    project.domains = file.domains;
     project.generation = file.generation;
     project.export_report = file.export_report;
     project.matrix_report = file.matrix_report;
@@ -441,4 +481,30 @@ fn report_changed_files(
         Phase::Import,
     ));
     project.log(Phase::Import, message);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_names_use_raproj_and_accept_the_legacy_suffix() {
+        assert_eq!(default_name("Body"), "Body.raproj");
+        assert_eq!(default_name("Body.raproj"), "Body.raproj");
+        assert_eq!(default_name("Body.roxyproj"), "Body.raproj");
+        assert_eq!(default_name("Body.ROXYPROJ"), "Body.raproj");
+        assert_eq!(project_stem("Body.raproj"), "Body");
+        assert_eq!(project_stem("Body.roxyproj"), "Body");
+        assert_eq!(project_stem("Body"), "Body");
+    }
+
+    #[test]
+    fn project_paths_accept_current_and_legacy_extensions() {
+        assert!(is_project_path(Path::new("Body.raproj")));
+        assert!(is_project_path(Path::new("Body.RAPROJ")));
+        assert!(is_project_path(Path::new("Body.roxyproj")));
+        assert!(is_project_path(Path::new("Body.ROXYPROJ")));
+        assert!(!is_project_path(Path::new("Body.arxml")));
+        assert!(!is_project_path(Path::new("Body")));
+    }
 }

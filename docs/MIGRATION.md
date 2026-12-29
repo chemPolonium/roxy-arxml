@@ -164,7 +164,8 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
 - 导出：接口 ARXML、矩阵 ARXML、按网络范围矩阵 ARXML、DBC（可选择网络）、FIBEX
   （可选择网络）、选中 ECU ARXML 抽取、按 ECU 导出 DBC（可选择 ECU/网络）、当前表 CSV、
   接口/矩阵/ECU 导出结果报告。
-- 工程命令：新建、加载示例、导入 ARXML/DBC、追加 ARXML、打开/保存/另存 `.roxyproj`、
+- 工程命令：新建、加载示例、导入 ARXML/DBC、追加 ARXML、打开/保存/另存 `.raproj`
+  （兼容打开旧版 `.roxyproj`）、
   导出 ECU 范围、撤销/重做、schema 切换（R21-11 / R23-11 / AUTOSAR 4.3.1）。
 
 ## 已移除

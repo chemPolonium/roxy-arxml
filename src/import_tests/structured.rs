@@ -156,7 +156,7 @@ fn a_structured_type_survives_a_project_round_trip() {
     project.matrix_edited = true;
     let dir = std::env::temp_dir().join(format!("roxy-arxml-structured-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let file = dir.join("structured.roxyproj");
+    let file = dir.join("structured.raproj");
     crate::project::save(&file, &project).expect("save");
     let loaded = crate::project::load(&file).expect("load");
     assert_eq!(

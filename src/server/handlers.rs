@@ -97,11 +97,7 @@ pub async fn open_project(
     }
     let mut project = crate::project::from_json(&request.text).map_err(ApiError::bad)?;
     if project.name.trim().is_empty() {
-        project.name = request
-            .file_name
-            .trim_end_matches(".roxyproj")
-            .trim()
-            .to_string();
+        project.name = crate::project::project_stem(&request.file_name);
     }
     project.log(
         Phase::Import,

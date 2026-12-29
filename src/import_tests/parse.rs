@@ -342,7 +342,7 @@ fn a_saved_project_reads_its_matrix_back_from_the_file() {
     source.stage = Stage::Imported;
     model::apply_generation(&mut source);
 
-    let file = dir.join("round.roxyproj");
+    let file = dir.join("round.raproj");
     project::save(&file, &source).expect("save the project");
     let loaded = project::load(&file).expect("load it back");
 
@@ -394,7 +394,7 @@ fn a_saved_project_keeps_a_matrix_that_was_edited_here() {
     assert!(matrix::rename(&mut source, signal, "RenamedByHand"));
     model::apply_generation(&mut source);
 
-    let file = dir.join("edited.roxyproj");
+    let file = dir.join("edited.raproj");
     project::save(&file, &source).expect("save the project");
 
     // The file on disk still says "S"; the project must say RenamedByHand.
@@ -435,7 +435,7 @@ fn a_saved_project_keeps_a_matrix_that_was_edited_here() {
     // A project whose matrix was never edited stays a pointer at the files.
     let mut plain = source.clone();
     plain.matrix_edited = false;
-    let plain_file = dir.join("plain.roxyproj");
+    let plain_file = dir.join("plain.raproj");
     project::save(&plain_file, &plain).expect("save the plain project");
     let text = std::fs::read_to_string(&plain_file).expect("read the file");
     let json: serde_json::Value = serde_json::from_str(&text).expect("it is JSON");
@@ -621,7 +621,7 @@ fn a_saved_project_rebuilds_mapping_tables_and_keeps_signal_state() {
 
     let dir = std::env::temp_dir().join(format!("roxy-arxml-state-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let file = dir.join("state.roxyproj");
+    let file = dir.join("state.raproj");
     crate::project::save(&file, &project).expect("save the project");
     let loaded = crate::project::load(&file).expect("load it back");
     assert_eq!(loaded.comm.signals[0].init_value, Some(7.0));

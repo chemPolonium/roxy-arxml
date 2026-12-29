@@ -552,7 +552,7 @@ fn a_matrix_write_report_survives_a_reopen() {
 
     let dir = std::env::temp_dir().join(format!("roxy-arxml-matrix-report-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let file = dir.join("matrix_report.roxyproj");
+    let file = dir.join("matrix_report.raproj");
     crate::project::save(&file, &project).expect("save the project");
     let loaded = crate::project::load(&file).expect("load it back");
     let report = loaded.matrix_report.expect("the matrix report");
@@ -686,7 +686,7 @@ fn supplier_file_records_survive_a_reopen() {
     let dir =
         std::env::temp_dir().join(format!("roxy-arxml-supplier-record-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let file = dir.join("supplier.roxyproj");
+    let file = dir.join("supplier.raproj");
     crate::project::save(&file, &project).expect("save the project");
     let loaded = crate::project::load(&file).expect("load it back");
     let record = loaded.supplier_files.first().expect("the supplier record");

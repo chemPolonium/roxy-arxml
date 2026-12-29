@@ -19,8 +19,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
+pub mod behavior;
+pub mod dictionary;
+pub mod domains;
 pub mod ids;
+pub mod mapping;
+pub mod ownership;
 pub mod query;
+pub mod software;
+pub use domains::ProjectDomains;
 pub use ids::*;
 
 /// The system signal the writer adds only to carry an I-SIGNAL's physical
@@ -3992,7 +3999,7 @@ pub struct Project {
     /// can tell the operator that the file on disk is no longer the copy the
     /// model was generated from.
     pub source_stamps: Vec<(String, String)>,
-    /// Where the `.roxyproj` this project came from (or was saved to) lives.
+    /// Where the `.raproj` this project came from (or was saved to) lives.
     pub path: Option<std::path::PathBuf>,
     /// True while `comm` came from the built-in sample instead of a parsed file.
     pub mock: bool,
@@ -4007,6 +4014,10 @@ pub struct Project {
     /// shown as one and put back. A deleted object's entry is dropped with it.
     pub matrix_origin: Vec<(Kind, u32, String)>,
     pub model: IfModel,
+    /// Persistent state for the Phase 1+ dictionary, software, mapping and
+    /// behavior domains. Kept separate from the communication snapshot and the
+    /// generated interface projection.
+    pub domains: ProjectDomains,
     /// Interface model captured at the last export or by hand, used to show
     /// what changed since the last handoff.
     pub mapping_baseline: Option<baseline::MappingBaseline>,

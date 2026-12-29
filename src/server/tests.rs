@@ -2280,9 +2280,16 @@ async fn a_project_can_be_saved_and_reopened_through_the_api() {
     let (status, file) = call(&app, Method::POST, "/api/project/save", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{file}");
     let filename = file["filename"].as_str().expect("project filename");
-    assert!(filename.ends_with(".roxyproj"), "{filename}");
+    assert!(filename.ends_with(".raproj"), "{filename}");
     let content = file["content"].as_str().expect("project content");
-    assert!(content.contains("\"format_version\": 6"), "{content}");
+    assert!(
+        content.contains(&format!(
+            "\"format_version\": {}",
+            crate::project::FORMAT_VERSION
+        )),
+        "{content}"
+    );
+    assert!(content.contains("\"domains\""), "{content}");
     assert!(
         content.contains("\"interface_prefix\": \"Proj\""),
         "{content}"
@@ -2314,7 +2321,7 @@ async fn a_project_can_be_saved_and_reopened_through_the_api() {
         &app,
         Method::POST,
         "/api/project/open",
-        json!({ "file_name": "bad.roxyproj", "text": "{" }),
+        json!({ "file_name": "bad.raproj", "text": "{" }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
