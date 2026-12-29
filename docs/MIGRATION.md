@@ -6,7 +6,7 @@
 `src/server/` 只作为测试期保留的历史 JSON API 契约夹具，不参与运行时构建。
 
 依赖改为 GitHub 上的固定提交（与 `roxy-can` 相同）：
-`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "dc96b290d8daaab487ca18ba969826f354e65a3e", default-features = false, features = ["window"] }`（v0.13.0）。
+`canvat = { git = "https://github.com/chemPolonium/canvat", rev = "0211ac55e476660de749d2fdfb5ed3bea06b88f8", default-features = false, features = ["window"] }`（v0.14.0）。
 Direct2D / DirectWrite 原生窗口、集成无边框窗口 chrome 与原生贴靠/最大化动画、连续横向滚动的虚拟表格、三态表头排序（升序/降序/取消）、
 交替行底色与表头/表体列分隔线、统一 3 行/列滚轮步进、精准触控板滚轮与横向滚轮、
 `ListState` 鼠标滚轮/点击控制、表格 resize 指针辅助、矢量滚动条与 `BarStyle` 进度条、
@@ -98,10 +98,15 @@ crates.io 依赖的 `mirror` 别名，`canvat` 本身直接从 GitHub 获取。
   优先于表头等控件，握柄之外内容优先于分隔条，报告标签页位于同一行时不再被边界命中带
   干扰。表头列宽指针改用 `TableState::pointer_shape_at_mouse` 的亚格精度判定。
   `DropdownButton` 下拉按钮仍不使用（roxy 顶部菜单栏与右键菜单继续使用 `MenuBarState`
-  + `MenuState`）。v0.13.0 起滚动条统一使用 `ScrollbarStyle` / `Theme::scrollbar_style()`
+  + `MenuState`；v0.14.0 菜单结果改为 `MenuPath`，roxy 取 `leaf_index()` 处理单层菜单）。
+  v0.13.0 起滚动条统一使用 `ScrollbarStyle` / `Theme::scrollbar_style()`
   （页面背景轨道、40% 不透明度滑块与主题边框），Inspector 与表单滚动条改由
   `theme::scrollbar_style()` 提供样式；输入框接入 `TextInputState::set_focused`，
-  筛选框/表单文本框/命令面板输入在失焦时显示 canvat 原生静态灰光标。v0.12.0 的 `TextInputState` 鼠标选择（点击定位光标、拖动选区、
+  筛选框/表单文本框/命令面板输入在失焦时显示 canvat 原生静态灰光标。
+  v0.14.0 的表格自动列宽已接入：`reload_table` 用 `tables::content_widths` 计算每列
+  含左右各 1 格渲染内边距的最大内容宽度，通过 `TableState::set_column_content_widths`
+  交给 canvat 并调用 `auto_fit_columns`；双击表头列分隔线由 canvat 原生按该内容宽度
+  自动调整分隔线左侧列宽，不误触发排序。v0.12.0 的 `TextInputState` 鼠标选择（点击定位光标、拖动选区、
   双击选词/三击全选、块光标保留底层字形）已接入筛选框、命令面板输入框与模态表单
   文本框，宿主转发拖动期间事件并显示 IBeam 光标。
 - 导入格式支持 ARXML、DBC 与 ASAM FIBEX 3.x XML（`.xml` 后缀，按根元素识别）；FIBEX 读取簇时序、通道/frame triggering、PDU/signal 实例、CODING/UNIT-SPEC 与 ECU connector 端口方向，详细说明见 README。

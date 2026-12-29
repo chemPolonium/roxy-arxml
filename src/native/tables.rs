@@ -2261,6 +2261,23 @@ pub fn row_matches(row: &TableRow, query: &str) -> bool {
     })
 }
 
+/// Measured content width (including the one-cell render padding on each
+/// side) for every column, used by `TableState` auto-fit and double-click
+/// divider auto-fit.
+pub fn content_widths(data: &TableData) -> Vec<u16> {
+    let mut widths = vec![0u16; data.columns.len()];
+    for row in &data.rows {
+        for (index, cell) in row.cells.iter().enumerate() {
+            let Some(slot) = widths.get_mut(index) else {
+                break;
+            };
+            let width = text_width(&format!(" {} ", cell.text));
+            *slot = (*slot).max(width);
+        }
+    }
+    widths
+}
+
 /// Cheap lookup used by the native shell status line.
 pub fn snapshot_summary(snapshot: &Snapshot) -> String {
     let counts = &snapshot.counts;
@@ -2285,6 +2302,20 @@ pub fn snapshot_summary(snapshot: &Snapshot) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_widths_measure_padded_cell_text() {
+        let data = TableData {
+            columns: vec![column("名称", 20), column("描述", 20)],
+            rows: vec![row(
+                None,
+                vec![Cell::new("短"), Cell::new("long description")],
+            )],
+        };
+        let widths = content_widths(&data);
+        assert_eq!(widths[0], text_width(" 短 "));
+        assert_eq!(widths[1], text_width(" long description "));
+    }
 
     #[test]
     fn desc_capable_pages_show_a_description_column() {

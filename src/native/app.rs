@@ -525,7 +525,10 @@ impl NativeApp {
     fn reload_table(&mut self) {
         let previous_key = self.selected_key();
         let data = tables::build(self.session.project(), self.page);
+        let content_widths = tables::content_widths(&data);
         self.table.set_columns(table_columns(&data));
+        self.table.set_column_content_widths(content_widths);
+        self.table.auto_fit_columns();
         self.data = data;
         self.rebuild_display();
         if let Some(key) = previous_key
@@ -3424,9 +3427,11 @@ impl NativeApp {
             let outcome = menu.handle_key(ev.key);
             match outcome {
                 MenuOutcome::Close => self.close_layer(id),
-                MenuOutcome::Activate(item) => {
+                MenuOutcome::Activate(path) => {
                     self.close_layer(id);
-                    self.run_menu_action(menu_idx, item, ctx);
+                    if let Some(item) = path.leaf_index() {
+                        self.run_menu_action(menu_idx, item, ctx);
+                    }
                 }
                 _ => {}
             }
@@ -3436,9 +3441,11 @@ impl NativeApp {
             let outcome = self.context_menu.handle_key(ev.key);
             match outcome {
                 MenuOutcome::Close => self.close_layer(id),
-                MenuOutcome::Activate(item) => {
+                MenuOutcome::Activate(path) => {
                     self.close_layer(id);
-                    self.run_context_action(item, ctx);
+                    if let Some(item) = path.leaf_index() {
+                        self.run_context_action(item, ctx);
+                    }
                 }
                 _ => {}
             }
@@ -3562,9 +3569,11 @@ impl NativeApp {
             let outcome = menu.handle_mouse(rect, m);
             match outcome {
                 MenuOutcome::Close => self.close_layer(id),
-                MenuOutcome::Activate(item) => {
+                MenuOutcome::Activate(path) => {
                     self.close_layer(id);
-                    self.run_menu_action(menu_idx, item, ctx);
+                    if let Some(item) = path.leaf_index() {
+                        self.run_menu_action(menu_idx, item, ctx);
+                    }
                 }
                 _ => {}
             }
@@ -3574,9 +3583,11 @@ impl NativeApp {
             let outcome = self.context_menu.handle_mouse(rect, m);
             match outcome {
                 MenuOutcome::Close => self.close_layer(id),
-                MenuOutcome::Activate(item) => {
+                MenuOutcome::Activate(path) => {
                     self.close_layer(id);
-                    self.run_context_action(item, ctx);
+                    if let Some(item) = path.leaf_index() {
+                        self.run_context_action(item, ctx);
+                    }
                 }
                 _ => {}
             }
@@ -3836,9 +3847,11 @@ impl NativeApp {
                         .unwrap_or(MenuOutcome::Ignored);
                     match outcome {
                         MenuOutcome::Close => self.close_layer(id),
-                        MenuOutcome::Activate(item) => {
+                        MenuOutcome::Activate(path) => {
                             self.close_layer(id);
-                            self.run_menu_action(idx, item, ctx);
+                            if let Some(item) = path.leaf_index() {
+                                self.run_menu_action(idx, item, ctx);
+                            }
                         }
                         _ => {}
                     }
@@ -3861,9 +3874,11 @@ impl NativeApp {
                         .unwrap_or(MenuOutcome::Ignored);
                     match outcome {
                         MenuOutcome::Close => self.close_layer(id),
-                        MenuOutcome::Activate(item) => {
+                        MenuOutcome::Activate(path) => {
                             self.close_layer(id);
-                            self.run_menu_action(idx, item, ctx);
+                            if let Some(item) = path.leaf_index() {
+                                self.run_menu_action(idx, item, ctx);
+                            }
                         }
                         _ => {}
                     }
@@ -3889,9 +3904,11 @@ impl NativeApp {
                     let outcome = self.context_menu.handle_mouse(rect, m);
                     match outcome {
                         MenuOutcome::Close => self.close_layer(id),
-                        MenuOutcome::Activate(item) => {
+                        MenuOutcome::Activate(path) => {
                             self.close_layer(id);
-                            self.run_context_action(item, ctx);
+                            if let Some(item) = path.leaf_index() {
+                                self.run_context_action(item, ctx);
+                            }
                         }
                         _ => {}
                     }
@@ -6303,6 +6320,58 @@ mod tests {
             None
         );
         assert!(app.splits.bottom.is_dragging());
+    }
+
+    #[test]
+    fn table_columns_auto_fit_and_double_click_fits_the_left_column() {
+        let mut app = NativeApp::new();
+        app.session.load_sample();
+        app.page = Page::Signals;
+        app.reload_table();
+        let widths = app
+            .data
+            .columns
+            .iter()
+            .map(|column| column.width)
+            .collect::<Vec<_>>();
+        let fitted = app
+            .table
+            .columns()
+            .iter()
+            .map(|column| column.width)
+            .collect::<Vec<_>>();
+        assert_ne!(
+            fitted, widths,
+            "reload must auto-fit the columns to content"
+        );
+
+        let layout = base_layout(DEFAULT_W, DEFAULT_H, &app.splits);
+        let _ = app.table.layout(layout.table);
+        app.table.set_column_width(0, 5);
+        let table_layout = app.table.layout(layout.table);
+        let header = app
+            .table
+            .header_cell_rect(&table_layout, 0)
+            .expect("first header cell");
+        let event = MouseEvent {
+            x: header.x + header.w.saturating_sub(1),
+            y: header.y,
+            x_frac: 128,
+            y_frac: 0,
+            wheel_x: 0,
+            wheel_y: 0,
+            kind: MouseKind::Down(MouseButton::Left),
+            clicks: 2,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        let outcome = app.table.handle_mouse(layout.table, event);
+        assert!(
+            matches!(outcome, Some(TableEvent::ColumnResized { col: 0, .. })),
+            "double-click divider should auto-fit the left column, got {outcome:?}"
+        );
+        assert!(app.table.columns()[0].width > 5);
     }
 
     #[test]
