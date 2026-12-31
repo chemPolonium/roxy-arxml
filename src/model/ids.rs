@@ -113,3 +113,6 @@ id_type!(ParameterId);
 id_type!(MappingSetId);
 id_type!(SwcComponentId);
 id_type!(SwcPortId);
+id_type!(RunnableId);
+id_type!(RunnableEventId);
+id_type!(DataAccessId);

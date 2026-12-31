@@ -26,6 +26,8 @@ pub enum BridgeCommand {
     ImportComponent {
         arxml_path: String,
         model_path: String,
+        #[serde(default)]
+        component: Option<String>,
     },
     /// Read the model's current AUTOSAR state through official MATLAB APIs.
     ReadModel { model_path: String },
@@ -34,6 +36,8 @@ pub enum BridgeCommand {
     PreviewUpdate {
         arxml_path: String,
         model_path: String,
+        #[serde(default)]
+        component: Option<String>,
     },
     /// Apply a previously previewed update after writing a backup of the model.
     ApplyUpdate {
@@ -41,6 +45,8 @@ pub enum BridgeCommand {
         model_path: String,
         preview_token: String,
         backup_path: String,
+        #[serde(default)]
+        component: Option<String>,
     },
 }
 
@@ -145,10 +151,12 @@ impl BridgeRequest {
             BridgeCommand::ImportComponent {
                 arxml_path,
                 model_path,
+                ..
             }
             | BridgeCommand::PreviewUpdate {
                 arxml_path,
                 model_path,
+                ..
             } => vec![arxml_path.as_str(), model_path.as_str()],
             BridgeCommand::ReadModel { model_path } => vec![model_path.as_str()],
             BridgeCommand::ApplyUpdate {
@@ -156,6 +164,7 @@ impl BridgeRequest {
                 model_path,
                 preview_token,
                 backup_path,
+                ..
             } => vec![
                 arxml_path.as_str(),
                 model_path.as_str(),
@@ -192,6 +201,7 @@ mod tests {
                 model_path: "Swc.slx".into(),
                 preview_token: "preview-1".into(),
                 backup_path: "Swc.backup.slx".into(),
+                component: None,
             },
         };
         let text = serde_json::to_string(&request).expect("serialize");
@@ -211,6 +221,7 @@ mod tests {
                 model_path: "Swc.slx".into(),
                 preview_token: String::new(),
                 backup_path: "Swc.backup.slx".into(),
+                component: None,
             },
         };
         assert!(request.validate().is_err());

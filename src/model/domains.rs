@@ -34,7 +34,9 @@ mod tests {
         assert!(text.contains("\"dictionary\""), "{text}");
         assert!(text.contains("\"software\""), "{text}");
         assert!(text.contains("\"mapping\":{}"), "{text}");
-        assert!(text.contains("\"behavior\":{}"), "{text}");
+        assert!(text.contains("\"behavior\":"), "{text}");
+        assert!(text.contains("\"runnables\":[]"), "{text}");
+        assert!(text.contains("\"next_identity\":0"), "{text}");
         let back: ProjectDomains = serde_json::from_str(&text).expect("deserialize");
         assert_eq!(back, state);
     }

@@ -32,9 +32,10 @@ pub enum Page {
     DictionaryUnits,
     SoftwareComponents,
     SoftwarePorts,
+    Integration,
 }
 
-pub const ALL_PAGES: [Page; 27] = [
+pub const ALL_PAGES: [Page; 28] = [
     Page::Overview,
     Page::Communication,
     Page::Visualization,
@@ -59,6 +60,7 @@ pub const ALL_PAGES: [Page; 27] = [
     Page::DictionaryUnits,
     Page::SoftwareComponents,
     Page::SoftwarePorts,
+    Page::Integration,
     Page::Export,
     Page::Rules,
     Page::Help,
@@ -94,6 +96,7 @@ impl Page {
             Page::DictionaryUnits => "数据字典单位",
             Page::SoftwareComponents => "SWC 组件",
             Page::SoftwarePorts => "SWC 端口",
+            Page::Integration => "MATLAB 集成",
         }
     }
 
@@ -153,7 +156,12 @@ impl Page {
             Page::DictionaryUnits => snapshot.domains.dictionary.units.len(),
             Page::SoftwareComponents => snapshot.domains.software.components.len(),
             Page::SoftwarePorts => snapshot.domains.software.ports.len(),
-            Page::Overview | Page::Visualization | Page::Export | Page::Rules | Page::Help => {
+            Page::Overview
+            | Page::Visualization
+            | Page::Integration
+            | Page::Export
+            | Page::Rules
+            | Page::Help => {
                 return None;
             }
         })

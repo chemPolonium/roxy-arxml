@@ -5,6 +5,7 @@
 
 use crate::model::{ByteOrder, Comm, GenStatus, IfModel, Key, Kind, PduKind, Project};
 use crate::native::pages::Page;
+use crate::native::session::BridgeReport;
 use crate::snapshot::Snapshot;
 use canvat::text_width;
 use std::collections::{BTreeMap, BTreeSet};
@@ -370,6 +371,64 @@ pub fn build(project: &Project, page: Page) -> TableData {
         Page::DictionaryUnits => dictionary_units(project),
         Page::SoftwareComponents => software_components(project),
         Page::SoftwarePorts => software_ports(project),
+        Page::Integration => integration(project, &BridgeReport::default()),
+    }
+}
+
+pub fn integration(project: &Project, report: &BridgeReport) -> TableData {
+    let domains = &project.domains;
+    let mut rows = vec![];
+    let headline = if report.headline.trim().is_empty() {
+        "尚未探测 MATLAB；在命令面板运行「MATLAB Bridge：探测环境」或「MATLAB Bridge：读取模型」。"
+    } else {
+        report.headline.as_str()
+    };
+    rows.push(row(None, vec![Cell::new("状态"), Cell::new(headline)]));
+    let runnables = domains.behavior.runnables.len();
+    let events: usize = domains
+        .behavior
+        .runnables
+        .iter()
+        .map(|runnable| runnable.events.len())
+        .sum();
+    let accesses: usize = domains
+        .behavior
+        .runnables
+        .iter()
+        .map(|runnable| runnable.data_accesses.len())
+        .sum();
+    rows.push(row(
+        None,
+        vec![
+            Cell::new("设计 SWC"),
+            Cell::muted(format!(
+                "{} 组件 · {} 端口 · {} Runnable · {} Event · {} DataAccess",
+                domains.software.components.len(),
+                domains.software.ports.len(),
+                runnables,
+                events,
+                accesses
+            )),
+        ],
+    ));
+    for (label, value) in &report.rows {
+        rows.push(row(
+            None,
+            vec![Cell::new(label.clone()), Cell::new(value.clone())],
+        ));
+    }
+    rows.push(row(
+        None,
+        vec![
+            Cell::new("CLI / JSON"),
+            Cell::muted(
+                "roxy-arxml --matlab-probe | --matlab-import | --matlab-read | --matlab-preview | --matlab-apply",
+            ),
+        ],
+    ));
+    TableData {
+        columns: vec![column("项目", 22), column("报告", 90)],
+        rows,
     }
 }
 

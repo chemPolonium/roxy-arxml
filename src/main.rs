@@ -136,6 +136,13 @@ fn main() {
         };
         std::process::exit(sample_export(std::path::Path::new(out)));
     }
+    if let Some(index) = args.iter().position(|arg| arg == "--write-sample-domains") {
+        let Some(out) = args.get(index + 1) else {
+            eprintln!("--write-sample-domains needs <out.arxml>");
+            std::process::exit(2);
+        };
+        std::process::exit(write_sample_domains(std::path::Path::new(out)));
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--export-domains") {
         let Some(out) = args.get(index + 1) else {
             eprintln!("--export-domains needs <out.arxml>, then the broker/dictionary ARXML files");
@@ -148,10 +155,164 @@ fn main() {
         }
         std::process::exit(export_domains_check(std::path::Path::new(out), files));
     }
+    if args.iter().any(|arg| arg == "--matlab-probe") {
+        std::process::exit(matlab_probe_cli());
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--matlab-import") {
+        std::process::exit(matlab_import_cli(&args[index + 1..]));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--matlab-read") {
+        std::process::exit(matlab_read_cli(&args[index + 1..]));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--matlab-preview") {
+        std::process::exit(matlab_preview_cli(&args[index + 1..]));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--matlab-apply") {
+        std::process::exit(matlab_apply_cli(&args[index + 1..]));
+    }
     if let Err(error) = native::run() {
         eprintln!("{error}");
         std::process::exit(1);
     }
+}
+
+fn bridge_workspace() -> std::path::PathBuf {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    std::env::temp_dir()
+        .join("roxy-arxml-bridge")
+        .join(format!("run-{}-{millis}", std::process::id()))
+}
+
+fn parse_bridge_option(args: &[String], name: &str) -> Option<String> {
+    args.windows(2)
+        .find(|window| window[0] == name)
+        .map(|window| window[1].clone())
+}
+
+fn print_bridge_run(run: &bridge::runner::BridgeRun, extra: Option<serde_json::Value>) -> i32 {
+    let mut value = serde_json::json!({ "response": &run.response });
+    if let Some(extra) = extra {
+        value["preview"] = extra;
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".into())
+    );
+    match run.response.status {
+        bridge::protocol::BridgeStatus::Ok | bridge::protocol::BridgeStatus::NeedsReview => 0,
+        _ => 1,
+    }
+}
+
+fn matlab_probe_cli() -> i32 {
+    let runner = bridge::runner::BridgeRunner::new();
+    let run = runner.probe_environment(&bridge_workspace());
+    print_bridge_run(&run, None)
+}
+
+fn matlab_import_cli(args: &[String]) -> i32 {
+    let component = parse_bridge_option(args, "--component");
+    let positional: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter(|(index, arg)| {
+            !arg.starts_with("--") && !(*index > 0 && args[*index - 1] == "--component")
+        })
+        .map(|(_, arg)| arg)
+        .collect();
+    if positional.len() < 2 {
+        eprintln!("--matlab-import needs <arxml> <model.slx> [--component <path>]");
+        return 2;
+    }
+    let runner = bridge::runner::BridgeRunner::new();
+    let run = runner.import_component(
+        &bridge_workspace(),
+        std::path::Path::new(positional[0]),
+        std::path::Path::new(positional[1]),
+        component.as_deref(),
+    );
+    print_bridge_run(&run, None)
+}
+
+fn matlab_read_cli(args: &[String]) -> i32 {
+    let Some(model) = args.first().filter(|arg| !arg.starts_with("--")) else {
+        eprintln!("--matlab-read needs <model.slx>");
+        return 2;
+    };
+    let runner = bridge::runner::BridgeRunner::new();
+    let run = runner.read_model(&bridge_workspace(), std::path::Path::new(model));
+    print_bridge_run(&run, None)
+}
+
+fn matlab_preview_cli(args: &[String]) -> i32 {
+    let component = parse_bridge_option(args, "--component");
+    let positional: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter(|(index, arg)| {
+            !arg.starts_with("--") && !(*index > 0 && args[*index - 1] == "--component")
+        })
+        .map(|(_, arg)| arg)
+        .collect();
+    if positional.len() < 2 {
+        eprintln!("--matlab-preview needs <arxml> <model.slx> [--component <path>]");
+        return 2;
+    }
+    let arxml = std::path::Path::new(positional[0]);
+    let runner = bridge::runner::BridgeRunner::new();
+    let run = runner.preview_update(
+        &bridge_workspace(),
+        arxml,
+        std::path::Path::new(positional[1]),
+        component.as_deref(),
+    );
+    let extra = match bridge::sync::preview_from_response(arxml, &run.response) {
+        Ok(summary) => Some(serde_json::to_value(&summary).unwrap_or(serde_json::Value::Null)),
+        Err(error) => {
+            eprintln!("preview comparison failed: {error}");
+            None
+        }
+    };
+    print_bridge_run(&run, extra)
+}
+
+fn matlab_apply_cli(args: &[String]) -> i32 {
+    let component = parse_bridge_option(args, "--component");
+    let token = parse_bridge_option(args, "--token");
+    let backup = parse_bridge_option(args, "--backup");
+    let value_options = ["--component", "--token", "--backup"];
+    let positional: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter(|(index, arg)| {
+            !arg.starts_with("--")
+                && !(*index > 0 && value_options.contains(&args[*index - 1].as_str()))
+        })
+        .map(|(_, arg)| arg)
+        .collect();
+    if positional.len() < 2 || token.is_none() {
+        eprintln!(
+            "--matlab-apply needs <arxml> <model.slx> --token <preview-token> [--backup <backup.slx>] [--component <path>]"
+        );
+        return 2;
+    }
+    let model_path = std::path::Path::new(positional[1]);
+    let backup_path = backup
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| bridge::runner::default_backup_path(model_path));
+    let runner = bridge::runner::BridgeRunner::new();
+    let run = runner.apply_update(
+        &bridge_workspace(),
+        std::path::Path::new(positional[0]),
+        model_path,
+        token.as_deref().unwrap_or_default(),
+        &backup_path,
+        component.as_deref(),
+    );
+    print_bridge_run(&run, None)
 }
 
 /// Read the given files into (name, text) pairs; `-` reads stdin.
@@ -420,6 +581,28 @@ fn write_matrix_check(out_path: &std::path::Path, files: &[String]) -> i32 {
 fn write_sample_matrix(out_path: &std::path::Path) -> i32 {
     let project = mock::sample(Some("VehiclePlatform_Communication.arxml".into()));
     let (text, report) = matrix_write::arxml(&project);
+    println!("{}", report.headline());
+    if text.is_empty() {
+        println!("NOT WRITTEN");
+        return 1;
+    }
+    if let Err(error) = std::fs::write(out_path, &text) {
+        println!("Could not write {}: {error}", out_path.display());
+        return 1;
+    }
+    let problems = export::check_references(&text);
+    println!(
+        "wrote {} bytes to {}; unresolved references: {}",
+        text.len(),
+        out_path.display(),
+        problems.len()
+    );
+    if problems.is_empty() { 0 } else { 1 }
+}
+
+fn write_sample_domains(out_path: &std::path::Path) -> i32 {
+    let project = crate::domain_export::sample_domain_project(model::SchemaVersion::R21_11);
+    let (text, report) = crate::domain_export::arxml(&project);
     println!("{}", report.headline());
     if text.is_empty() {
         println!("NOT WRITTEN");

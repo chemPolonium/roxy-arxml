@@ -4,11 +4,13 @@
 在 MATLAB System Composer、DaVinci Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、
 FIBEX Explorer）的验收步骤与结果。目标、范围与进度见 [PLAN.md](PLAN.md)。
 
-> **范围说明**：下面的已有记录覆盖通信矩阵/接口材料和已实现的基础数据字典/SWC 作者能力的
-> 既有外部验收；独立数据字典与 SWC ARXML 写出目前只有仓库内 XSD/严格语义测试，真实
-> MATLAB/Vector/DaVinci 对 domain writer 的验收尚未执行。Composition、系统映射、
-> InternalBehavior、完整 System Description/ECU Extract、MATLAB Bridge 和 Pre-Build
-> Validation 仍待后续阶段实现与验收。未执行的项目不能写成已经通过。
+> **范围说明**：下面的记录覆盖通信矩阵/接口材料、基础数据字典/SWC ARXML、最小
+> InternalBehavior 和 Phase 2 MATLAB Bridge 最小闭环在真实 MATLAB 上的验收；合成 SWC
+> 样例已通过 MATLAB R2026b `arxml.importer`/`createComponentAsModel` 导入、模型读取、
+> 预览/增量更新和算法保留检查（见 1.1.2）。Composition、系统映射、完整 System
+> Description/ECU Extract、完整 InternalBehavior（ServerCallPoint/PIM/IRV/Parameter
+> Access/BSW Service Needs）、Pre-Build Validation 以及 Vector/DaVinci 对 domain writer 的
+> 验收仍待后续阶段实现与验收。未执行的项目不能写成已经通过。
 
 > **环境更新（2026-11）**：本机 MATLAB 已升级到 **R2026b**（R2025b 仍保留）。下面记录的
 > MATLAB 实验结果除非另行注明，都是在 R2025b 上做的；R2026b 的数组/record 接口复验见 1.1.1。
@@ -81,6 +83,56 @@ OK: array = ByteIdt [4 1], record = Bus: SpeedRecordIdt 1
   不是 `<SUB-ELEMENTS>`；`IMPLEMENTATION-DATA-TYPE` 的 record 仍用 `<SUB-ELEMENTS>`；
 - `BASE-TYPE-REF` 指向的 `SW-BASE-TYPE` 必须在本文件内定义，MATLAB 不会从平台包补；
 - `SENDER-RECEIVER-INTERFACE` 需要 `<IS-SERVICE>false</IS-SERVICE>`。
+
+### 1.1.2 R2026b 最小 MATLAB/Simulink 集成闭环（Phase 2，2026-12-31，已通过）
+
+环境：MATLAB R2026b Update 3（`26.2.0.3476561 (R2026b)`），Simulink 26.2，AUTOSAR Blockset
+26.2，平台 `win64`，`license('test','AUTOSAR_Blockset')` 与 `license('test','Simulink')`
+均返回可用。验收使用本机 `matlab -batch`，不直接编辑 `.slx`。
+
+夹具：仓库内合成样例 [samples/dictionary-swc.arxml](../samples/dictionary-swc.arxml)，
+由 `target\debug\roxy-arxml.exe --write-sample-domains` 生成。它包含 Application SWC
+`/SoftwareComponents/Controller`、5 个端口（含 P/R/PR 和 Client-Server 服务端口）、
+`SpeedRunnable`（Init/Timing/DataReceived 事件 + Receive/Send DataAccess）和
+`ServiceRunnable`（OperationInvoked 事件 + Read DataAccess）、数据类型映射集
+`SpeedMappings` 和 `*_types.sldd` 数据字典支持。
+
+执行命令（临时目录已脱敏为 `<work>`）：
+
+```powershell
+roxy-arxml.exe --matlab-probe
+roxy-arxml.exe --matlab-import samples\dictionary-swc.arxml <work>\Controller.slx --component /SoftwareComponents/Controller
+roxy-arxml.exe --matlab-read <work>\Controller.slx
+roxy-arxml.exe --matlab-preview <work>\updated.arxml <work>\Controller.slx
+roxy-arxml.exe --matlab-apply <work>\updated.arxml <work>\Controller.slx --token <preview_token> --backup <work>\Controller.before-update.slx
+```
+
+结果：
+
+- `--matlab-probe` 返回 `status: ok`，环境为 MATLAB R2026b / Simulink / AUTOSAR Blockset，
+  capabilities 列出 `arxml.importer`、`createComponentAsModel`、`updateModel`、
+  `updateAUTOSARProperties`、`autosar.api.getAUTOSARProperties`、
+  `autosar.api.getSimulinkMapping`、`autosar.api.validateModel`；
+- `--matlab-import` 成功创建 `Controller.slx` 和 `Controller_types.sldd`；模型包含 5 个端口、
+  2 个设计 Runnable（MATLAB 另生成 `Controller_Init` 初始化包装）、4 个 Event、3 个 DataAccess，
+  Simulink 映射正确读出 `SpeedIn`/`SpeedOut` 数据端口和 `SpeedRunnable`/`ServiceRunnable`
+  函数映射，`autosar.api.validateModel` 无问题；
+- 在 Simulink 模型中手工添加算法块 `Controller/SpeedRunnable_sys/ManualAlgo`（Constant，
+  值 `7`）并保存，模拟用户算法实现；
+- 将设计 ARXML 中 `CyclicEvent` 的周期从 0.01 s 改为 0.02 s 后，`--matlab-preview` 返回
+  `changes: [changed event CyclicEvent: period 0.01 s → 0.02 s]`、`requires_review: false`
+  和 `preview_token`，不写模型；
+- `--matlab-apply` 校验令牌、先写显式备份 `Controller.before-update.slx`，调用
+  `updateModel` 后 `status: ok`：before 状态周期为 0.01 s，after 状态为 0.02 s；更新后再次
+  加载模型确认 `ManualAlgo` 块及其值 `7` 仍保留，模型编译与 `autosar.api.validateModel`
+  均通过；
+- 失败诊断实测：过期/错误令牌返回 `RXB-1032` 且不写备份/不改模型；备份目录不存在返回
+  `RXB-1033` 且中止更新；`ROXY_MATLAB` 指向不存在的可执行文件返回 `RXB-0001`，核心 CLI
+  仍可离线运行。
+
+结论：Phase 2 的最小“设计 → SWC ARXML → 真实 Simulink 模型 → 手工算法修改 → 读取/预览 →
+备份/增量更新且保留算法”闭环在 MATLAB R2026b 上通过。真实依赖已记录为 MATLAB R2026b
+Update 3 + Simulink 26.2 + AUTOSAR Blockset 26.2；其他 MATLAB 版本尚未验收。
 
 ### 1.2 Vector 工具验收
 
@@ -244,20 +296,22 @@ target\release\roxy-arxml.exe --export-dbc <夹具目录>\VehiclePlatform_CanPt.
   G4 的 schema 选项。
 - 需要 R23-11：在 Export Preview 的 `Schema` 选择 R23-11；目标工具要求其他模式时再扩展选项。
 
-## 8. 新定位下的待验收项（尚未执行）
+## 8. 新定位下的待验收项（尚未执行/部分执行）
 
-以下能力目前只是 [PLAN.md](PLAN.md) 的规划，尚无验收结果；实现后必须用真实工具补记录，
-不得用合成 XML 或 XSD 通过代替真实导入/同步验收：
+以下能力尚无完整验收结果；实现后必须用真实工具补记录，不得用合成 XML 或 XSD 通过代替
+真实导入/同步验收：
 
-- **Phase 1 数据字典/SWC ARXML**：手工 ADT/IDT、固定数组/record、独立接口、SWC Type/Port
-  在 MATLAB/System Composer 和下游 BSW 工具中的导入、重开与往返。
-- **Phase 2 MATLAB / Simulink Bridge**：按具体 MATLAB + AUTOSAR Blockset 版本验证
-  `arxml.importer`、`createComponentAsModel`、`createCompositionAsModel`、`updateModel`、
-  `updateAUTOSARProperties`、`autosar.api.getAUTOSARProperties`、
-  `autosar.api.getSimulinkMapping`、`autosar.api.validateModel`；验证模型修订/算法保护/失败
-  回滚。
+- **Phase 1 数据字典/SWC ARXML**：合成样例已在 MATLAB R2026b 通过
+  `arxml.importer`/`createComponentAsModel`（见 1.1.2）；手工 ADT/IDT、固定数组/record、
+  独立接口、SWC Type/Port 在 System Composer 和下游 BSW 工具中的导入、重开与往返仍未全部
+  验收，Vector/DaVinci 对 domain writer 也未验收。
+- **Phase 2 MATLAB / Simulink Bridge**：MATLAB R2026b Update 3 的最小闭环已通过（见
+  1.1.2）；`createCompositionAsModel` 仍需 Phase 3 Composition 完成后才能验收，
+  `updateAUTOSARProperties` 的组件级属性更新与许可/版本差异、跨版本 MATLAB 兼容性仍未验收。
 - **Phase 3 完整 System Description / ECU Extract**：包含 SWC/Composition/Deployment/系统
   映射的 ECU Extract 在 DaVinci/下游 BSW 工具中的导入与对象过滤。
-- **Phase 4 InternalBehavior/增量同步/影响分析**：真实 Simulink 模型往返和跨领域影响报告。
+- **Phase 4 InternalBehavior/增量同步/影响分析**：完整 InternalBehavior（ServerCallPoint/
+  PIM/IRV/Parameter Access/BSW Service Needs）、选择性同步、跨领域影响报告和真实 Simulink
+  模型往返仍待实现与验收。
 - **Phase 5 Pre-Build Validation**：统一校验覆盖范围、Error/Warning/Info/Needs Review
   分级和下游工具兼容性；通过校验不等于保证代码生成/编译成功。

@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 
 use crate::arxml::package_tree::PackageTree;
 use crate::export::{base_type_shape, check_references, escape, identifier_ok, number};
+use crate::model::behavior::{BehaviorState, DataAccessKind, RunnableEntity, RunnableEventKind};
 use crate::model::dictionary::{
     DataTypeCategory, DataTypeRole, DictionaryCompuMethodCategory, DictionaryDataType,
     DictionaryInterface, DictionaryInterfaceKind, DictionaryState, DictionaryTypeRef,
@@ -187,6 +188,18 @@ fn compu_method_body(
     )
 }
 
+fn indent_block(text: &str, indent: &str) -> String {
+    text.lines()
+        .map(|line| {
+            if line.trim().is_empty() {
+                String::new()
+            } else {
+                format!("{indent}{line}\n")
+            }
+        })
+        .collect()
+}
+
 fn data_constraint_body(
     name: &str,
     min: Option<f64>,
@@ -236,6 +249,7 @@ fn unit_ref_path(
 struct Writer<'a> {
     dictionary: &'a DictionaryState,
     software: &'a SoftwareState,
+    behavior: &'a BehaviorState,
     tree: PackageTree,
     compu_names: BTreeSet<String>,
     constraint_names: BTreeSet<String>,
@@ -289,6 +303,7 @@ impl<'a> Writer<'a> {
         Self {
             dictionary: &project.domains.dictionary,
             software: &project.domains.software,
+            behavior: &project.domains.behavior,
             tree: PackageTree::default(),
             compu_names: BTreeSet::new(),
             constraint_names: BTreeSet::new(),
@@ -840,13 +855,15 @@ impl<'a> Writer<'a> {
                 SwcKind::SensorActuator => "SENSOR-ACTUATOR-SW-COMPONENT-TYPE",
                 SwcKind::Service => "SERVICE-SW-COMPONENT-TYPE",
             };
+            let behavior_xml = self.component_behavior_xml(component);
             let body = format!(
-                "      <{tag}>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <PORTS>\n{}        </PORTS>\n      </{tag}>",
+                "      <{tag}>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <PORTS>\n{}        </PORTS>\n{behavior_xml}      </{tag}>",
                 escape(&component.name),
                 description_xml(component.description.as_deref(), "        "),
                 ports
             );
-            self.tree.push(&component_path(component), body);
+            let package = normalize_package(&component.package, "SoftwareComponents");
+            self.tree.push(&package, body);
             self.lines.push(ReportLine::new(
                 ReportKind::Created,
                 "RXA-4206",
@@ -855,6 +872,194 @@ impl<'a> Writer<'a> {
                 format!("Written as {} at {}.", tag, component_path(component)),
             ));
         }
+    }
+
+    fn component_behavior_xml(&self, component: &SwcComponent) -> String {
+        let runnables: Vec<RunnableEntity> = self
+            .behavior
+            .runnables
+            .iter()
+            .filter(|runnable| runnable.component == component.id)
+            .cloned()
+            .collect();
+        if runnables.is_empty() {
+            return String::new();
+        }
+        let behavior_name = format!("{}Behavior", component.name);
+        let behavior_path = format!("{}/{}", component_path(component), behavior_name);
+        let mut events = String::new();
+        let mut runnable_xml = String::new();
+        for runnable in &runnables {
+            let runnable_path = format!("{}/{}", behavior_path, runnable.name);
+            for event in &runnable.events {
+                let start_ref = format!(
+                    "          <START-ON-EVENT-REF DEST=\"RUNNABLE-ENTITY\">{}</START-ON-EVENT-REF>\n",
+                    escape(&runnable_path)
+                );
+                let body = match &event.kind {
+                    RunnableEventKind::Init => format!(
+                        "        <INIT-EVENT>\n          <SHORT-NAME>{}</SHORT-NAME>\n{start_ref}        </INIT-EVENT>\n",
+                        escape(&event.name)
+                    ),
+                    RunnableEventKind::Timing { period_ms } => format!(
+                        "        <TIMING-EVENT>\n          <SHORT-NAME>{}</SHORT-NAME>\n{start_ref}          <PERIOD>{}</PERIOD>\n        </TIMING-EVENT>\n",
+                        escape(&event.name),
+                        number(period_ms / 1000.0)
+                    ),
+                    RunnableEventKind::DataReceived { port, data_element } => {
+                        let port_path = self.port_path(component, *port);
+                        let interface_path = self
+                            .software
+                            .port(*port)
+                            .and_then(|port| port.interface)
+                            .and_then(|id| self.dictionary.interface(id))
+                            .map(interface_path)
+                            .unwrap_or_default();
+                        let element = data_element
+                            .clone()
+                            .or_else(|| self.first_interface_element(*port))
+                            .unwrap_or_default();
+                        let target = if element.is_empty() {
+                            interface_path
+                        } else {
+                            format!("{interface_path}/{element}")
+                        };
+                        format!(
+                            "        <DATA-RECEIVED-EVENT>\n          <SHORT-NAME>{}</SHORT-NAME>\n{start_ref}          <DATA-IREF>\n            <CONTEXT-R-PORT-REF DEST=\"R-PORT-PROTOTYPE\">{}</CONTEXT-R-PORT-REF>\n            <TARGET-DATA-ELEMENT-REF DEST=\"VARIABLE-DATA-PROTOTYPE\">{}</TARGET-DATA-ELEMENT-REF>\n          </DATA-IREF>\n        </DATA-RECEIVED-EVENT>\n",
+                            escape(&event.name),
+                            escape(&port_path),
+                            escape(&target)
+                        )
+                    }
+                    RunnableEventKind::OperationInvoked { port, operation } => {
+                        let port_path = self.port_path(component, *port);
+                        let interface_path = self
+                            .software
+                            .port(*port)
+                            .and_then(|port| port.interface)
+                            .and_then(|id| self.dictionary.interface(id))
+                            .map(interface_path)
+                            .unwrap_or_default();
+                        let operation = operation
+                            .clone()
+                            .or_else(|| self.first_interface_operation(*port))
+                            .unwrap_or_default();
+                        let target = if operation.is_empty() {
+                            interface_path
+                        } else {
+                            format!("{interface_path}/{operation}")
+                        };
+                        format!(
+                            "        <OPERATION-INVOKED-EVENT>\n          <SHORT-NAME>{}</SHORT-NAME>\n{start_ref}          <OPERATION-IREF>\n            <CONTEXT-P-PORT-REF DEST=\"P-PORT-PROTOTYPE\">{}</CONTEXT-P-PORT-REF>\n            <TARGET-PROVIDED-OPERATION-REF DEST=\"CLIENT-SERVER-OPERATION\">{}</TARGET-PROVIDED-OPERATION-REF>\n          </OPERATION-IREF>\n        </OPERATION-INVOKED-EVENT>\n",
+                            escape(&event.name),
+                            escape(&port_path),
+                            escape(&target)
+                        )
+                    }
+                };
+                events.push_str(&body);
+            }
+            let mut accesses = String::new();
+            for access in &runnable.data_accesses {
+                let container = match access.kind {
+                    DataAccessKind::Read => "DATA-READ-ACCESSS",
+                    DataAccessKind::Write => "DATA-WRITE-ACCESSS",
+                    DataAccessKind::Send => "DATA-SEND-POINTS",
+                    DataAccessKind::Receive => "DATA-RECEIVE-POINT-BY-VALUES",
+                };
+                let port_path = self.port_path(component, access.port);
+                let interface_path = self
+                    .software
+                    .port(access.port)
+                    .and_then(|port| port.interface)
+                    .and_then(|id| self.dictionary.interface(id))
+                    .map(interface_path)
+                    .unwrap_or_default();
+                let element = access
+                    .data_element
+                    .clone()
+                    .or_else(|| self.first_interface_element(access.port))
+                    .unwrap_or_default();
+                let target = if element.is_empty() {
+                    interface_path
+                } else {
+                    format!("{interface_path}/{element}")
+                };
+                let _ = write!(
+                    accesses,
+                    "          <{container}>\n            <VARIABLE-ACCESS>\n              <SHORT-NAME>{}</SHORT-NAME>\n              <ACCESSED-VARIABLE>\n                <AUTOSAR-VARIABLE-IREF>\n                  <PORT-PROTOTYPE-REF DEST=\"{}\">{}</PORT-PROTOTYPE-REF>\n                  <TARGET-DATA-PROTOTYPE-REF DEST=\"VARIABLE-DATA-PROTOTYPE\">{}</TARGET-DATA-PROTOTYPE-REF>\n                </AUTOSAR-VARIABLE-IREF>\n              </ACCESSED-VARIABLE>\n            </VARIABLE-ACCESS>\n          </{container}>\n",
+                    escape(&access.name),
+                    match access.kind {
+                        DataAccessKind::Send => "P-PORT-PROTOTYPE",
+                        _ => "R-PORT-PROTOTYPE",
+                    },
+                    escape(&port_path),
+                    escape(&target)
+                );
+            }
+            let _ = write!(
+                runnable_xml,
+                "        <RUNNABLE-ENTITY>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <CAN-BE-INVOKED-CONCURRENTLY>false</CAN-BE-INVOKED-CONCURRENTLY>\n{accesses}        </RUNNABLE-ENTITY>\n",
+                escape(&runnable.name),
+                description_xml(runnable.description.as_deref(), "          ")
+            );
+        }
+        let _ = runnable_xml;
+        let mapping_refs: String = self
+            .dictionary
+            .mapping_sets
+            .iter()
+            .filter(|set| !set.maps.is_empty())
+            .map(|set| {
+                let path = format!(
+                    "{}/{}",
+                    normalize_package(&set.package, "DataDictionary/Mappings"),
+                    set.name
+                );
+                format!(
+                    "            <DATA-TYPE-MAPPING-REF DEST=\"DATA-TYPE-MAPPING-SET\">{}</DATA-TYPE-MAPPING-REF>\n",
+                    escape(&path)
+                )
+            })
+            .collect();
+        let mapping_block = if mapping_refs.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "            <DATA-TYPE-MAPPING-REFS>\n{mapping_refs}            </DATA-TYPE-MAPPING-REFS>\n"
+            )
+        };
+        format!(
+            "        <INTERNAL-BEHAVIORS>\n          <SWC-INTERNAL-BEHAVIOR>\n            <SHORT-NAME>{}</SHORT-NAME>\n{mapping_block}            <EVENTS>\n{}            </EVENTS>\n            <RUNNABLES>\n{}            </RUNNABLES>\n          </SWC-INTERNAL-BEHAVIOR>\n        </INTERNAL-BEHAVIORS>\n",
+            escape(&behavior_name),
+            indent_block(&events, "            "),
+            indent_block(&runnable_xml, "            ")
+        )
+    }
+
+    fn port_path(&self, component: &SwcComponent, port_id: crate::model::SwcPortId) -> String {
+        self.software
+            .port(port_id)
+            .map(|port| format!("{}/{}", component_path(component), port.name))
+            .unwrap_or_else(|| "#missing".into())
+    }
+
+    fn first_interface_element(&self, port_id: crate::model::SwcPortId) -> Option<String> {
+        let port = self.software.port(port_id)?;
+        let interface = self.dictionary.interface(port.interface?)?;
+        interface
+            .elements
+            .first()
+            .map(|element| element.name.clone())
+    }
+
+    fn first_interface_operation(&self, port_id: crate::model::SwcPortId) -> Option<String> {
+        let port = self.software.port(port_id)?;
+        let interface = self.dictionary.interface(port.interface?)?;
+        interface
+            .operations
+            .first()
+            .map(|operation| operation.name.clone())
     }
 
     fn port_xml(&self, port: &SwcPort) -> String {
@@ -872,13 +1077,28 @@ impl<'a> Writer<'a> {
         });
         let has_com_spec = interface_kind == Some(DictionaryInterfaceKind::SenderReceiver)
             && (port.com_spec.init_value.is_some() || port.com_spec.is_queued);
-        let sender_com = if has_com_spec {
-            self.com_spec_xml(port, true)
+        let interface_path_text = interface.map(interface_path).unwrap_or_default();
+        let data_elements: Vec<String> = interface
+            .map(|item| {
+                item.elements
+                    .iter()
+                    .map(|element| format!("{interface_path_text}/{}", element.name))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let sender_com = if has_com_spec && !data_elements.is_empty() {
+            data_elements
+                .iter()
+                .map(|path| self.com_spec_xml(port, true, path))
+                .collect::<String>()
         } else {
             String::new()
         };
-        let receiver_com = if has_com_spec {
-            self.com_spec_xml(port, false)
+        let receiver_com = if has_com_spec && !data_elements.is_empty() {
+            data_elements
+                .iter()
+                .map(|path| self.com_spec_xml(port, false, path))
+                .collect::<String>()
         } else {
             String::new()
         };
@@ -941,7 +1161,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn com_spec_xml(&self, port: &SwcPort, provided: bool) -> String {
+    fn com_spec_xml(&self, port: &SwcPort, provided: bool, data_element_path: &str) -> String {
         let tag = match (provided, port.com_spec.is_queued) {
             (true, false) => "NONQUEUED-SENDER-COM-SPEC",
             (true, true) => "QUEUED-SENDER-COM-SPEC",
@@ -962,7 +1182,8 @@ impl<'a> Writer<'a> {
             String::new()
         };
         format!(
-            "          <{tag}>\n            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>\n{init}          </{tag}>\n"
+            "          <{tag}>\n            <DATA-ELEMENT-REF DEST=\"VARIABLE-DATA-PROTOTYPE\">{}</DATA-ELEMENT-REF>\n            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>\n{init}          </{tag}>\n",
+            escape(data_element_path)
         )
     }
 }
@@ -1038,6 +1259,19 @@ pub fn arxml(project: &Project) -> (String, DomainExportReport) {
             "RXA-4209",
             None,
             "Software model",
+            issue,
+        ));
+    }
+    for issue in project
+        .domains
+        .behavior
+        .validate(&project.domains.dictionary, &project.domains.software)
+    {
+        lines.push(ReportLine::new(
+            ReportKind::Blocked,
+            "RXA-4209",
+            None,
+            "SWC behavior",
             issue,
         ));
     }
@@ -1137,8 +1371,10 @@ pub fn write_to(project: &Project, path: &std::path::Path) -> Result<DomainExpor
     Ok(report)
 }
 
-#[cfg(test)]
 pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Project {
+    use crate::model::behavior::{
+        DataAccessKind, RunnableDataAccess, RunnableEntity, RunnableEvent, RunnableEventKind,
+    };
     use crate::model::dictionary::{
         ConstantSpecification, DataConstraint, DataTypeMap, DataTypeMappingSet, DictionaryArgument,
         DictionaryArgumentDirection, DictionaryCompuMethod, DictionaryCompuMethodCategory,
@@ -1147,7 +1383,10 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
     };
     use crate::model::ownership::ObjectMetadata;
     use crate::model::software::{SwcPortComSpec, SwcPortDirection};
-    use crate::model::{DictionaryInterfaceId, DictionaryTypeId, MappingSetId};
+    use crate::model::{
+        DataAccessId, DictionaryInterfaceId, DictionaryTypeId, MappingSetId, RunnableEventId,
+        RunnableId,
+    };
 
     let mut project = crate::mock::sample(None);
     project.schema = schema;
@@ -1479,6 +1718,91 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
             is_queued: true,
         },
     });
+    software.ports.push(SwcPort {
+        id: crate::model::SwcPortId(4),
+        metadata: meta("sp4"),
+        component: crate::model::SwcComponentId(1),
+        name: "ServiceServer".into(),
+        direction: SwcPortDirection::Provide,
+        interface: Some(DictionaryInterfaceId(2)),
+        description: None,
+        com_spec: SwcPortComSpec::default(),
+    });
+    software.ports.push(SwcPort {
+        id: crate::model::SwcPortId(5),
+        metadata: meta("sp5"),
+        component: crate::model::SwcComponentId(1),
+        name: "SpeedIn".into(),
+        direction: SwcPortDirection::Require,
+        interface: Some(DictionaryInterfaceId(1)),
+        description: None,
+        com_spec: SwcPortComSpec::default(),
+    });
+    project.domains.behavior.runnables.push(RunnableEntity {
+        id: RunnableId(1),
+        metadata: meta("r1"),
+        component: crate::model::SwcComponentId(1),
+        name: "SpeedRunnable".into(),
+        description: Some("Main speed runnable".into()),
+        events: vec![
+            RunnableEvent {
+                id: RunnableEventId(1),
+                name: "InitEvent".into(),
+                kind: RunnableEventKind::Init,
+            },
+            RunnableEvent {
+                id: RunnableEventId(2),
+                name: "CyclicEvent".into(),
+                kind: RunnableEventKind::Timing { period_ms: 10.0 },
+            },
+            RunnableEvent {
+                id: RunnableEventId(3),
+                name: "SpeedReceived".into(),
+                kind: RunnableEventKind::DataReceived {
+                    port: crate::model::SwcPortId(5),
+                    data_element: Some("Speed".into()),
+                },
+            },
+        ],
+        data_accesses: vec![
+            RunnableDataAccess {
+                id: DataAccessId(1),
+                name: "ReadSpeed".into(),
+                kind: DataAccessKind::Receive,
+                port: crate::model::SwcPortId(5),
+                data_element: Some("Speed".into()),
+            },
+            RunnableDataAccess {
+                id: DataAccessId(2),
+                name: "WriteSpeed".into(),
+                kind: DataAccessKind::Send,
+                port: crate::model::SwcPortId(1),
+                data_element: Some("Speed".into()),
+            },
+        ],
+    });
+    project.domains.behavior.runnables.push(RunnableEntity {
+        id: RunnableId(2),
+        metadata: meta("r2"),
+        component: crate::model::SwcComponentId(1),
+        name: "ServiceRunnable".into(),
+        description: Some("Handles GetSpeed service calls".into()),
+        events: vec![RunnableEvent {
+            id: RunnableEventId(4),
+            name: "GetSpeedInvoked".into(),
+            kind: RunnableEventKind::OperationInvoked {
+                port: crate::model::SwcPortId(4),
+                operation: Some("GetSpeed".into()),
+            },
+        }],
+        data_accesses: vec![RunnableDataAccess {
+            id: DataAccessId(3),
+            name: "ReadSpeedForService".into(),
+            kind: DataAccessKind::Read,
+            port: crate::model::SwcPortId(5),
+            data_element: Some("Speed".into()),
+        }],
+    });
     project
 }
 
@@ -1510,7 +1834,32 @@ mod tests {
         assert_eq!(back.dictionary.parameters.len(), 1);
         assert_eq!(back.dictionary.mapping_sets.len(), 1);
         assert_eq!(back.software.components.len(), 3);
-        assert_eq!(back.software.ports.len(), 3);
+        assert_eq!(back.software.ports.len(), 5);
+        assert_eq!(back.behavior.runnables.len(), 2);
+        let speed_runnable = back
+            .behavior
+            .runnables
+            .iter()
+            .find(|item| item.name == "SpeedRunnable")
+            .expect("speed runnable");
+        assert_eq!(speed_runnable.events.len(), 3);
+        assert_eq!(speed_runnable.data_accesses.len(), 2);
+        assert!(speed_runnable.events.iter().any(|event| matches!(
+            event.kind,
+            RunnableEventKind::Timing { period_ms } if (period_ms - 10.0).abs() < 1e-9
+        )));
+        let service_runnable = back
+            .behavior
+            .runnables
+            .iter()
+            .find(|item| item.name == "ServiceRunnable")
+            .expect("service runnable");
+        assert_eq!(service_runnable.events.len(), 1);
+        assert!(service_runnable.events.iter().any(|event| matches!(
+            &event.kind,
+            RunnableEventKind::OperationInvoked { operation, .. } if operation.as_deref() == Some("GetSpeed")
+        )));
+        assert_eq!(service_runnable.data_accesses.len(), 1);
         let record = back
             .dictionary
             .data_types
@@ -1541,7 +1890,7 @@ mod tests {
             .find(|item| item.name == "Controller")
             .expect("component");
         let ports = back.software.ports_of(component.id);
-        assert_eq!(ports.len(), 3);
+        assert_eq!(ports.len(), 5);
         assert!(
             ports
                 .iter()
@@ -1561,7 +1910,17 @@ mod tests {
         assert_eq!(domains.dictionary.interfaces.len(), 2);
         assert_eq!(domains.dictionary.mapping_sets.len(), 1);
         assert_eq!(domains.software.components.len(), 3);
-        assert_eq!(domains.software.ports.len(), 3);
+        assert_eq!(domains.software.ports.len(), 5);
+        assert_eq!(domains.behavior.runnables.len(), 2);
+        assert_eq!(
+            domains
+                .behavior
+                .runnables
+                .iter()
+                .map(|runnable| runnable.events.len())
+                .sum::<usize>(),
+            4
+        );
     }
 
     #[test]
@@ -1586,6 +1945,7 @@ mod tests {
         assert_eq!(import.domains.dictionary.data_types.len(), 11);
         assert_eq!(import.domains.dictionary.interfaces.len(), 2);
         assert_eq!(import.domains.software.components.len(), 3);
-        assert_eq!(import.domains.software.ports.len(), 3);
+        assert_eq!(import.domains.software.ports.len(), 5);
+        assert_eq!(import.domains.behavior.runnables.len(), 2);
     }
 }

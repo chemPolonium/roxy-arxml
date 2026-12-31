@@ -16,11 +16,18 @@ use crate::{append, export, import, matrix, matrix_write, mock, model};
 
 const HISTORY_LIMIT: usize = 50;
 
+#[derive(Clone, Debug, Default)]
+pub struct BridgeReport {
+    pub headline: String,
+    pub rows: Vec<(String, String)>,
+}
+
 pub struct Session {
     project: Project,
     past: Vec<Project>,
     future: Vec<Project>,
     snapshot: Snapshot,
+    bridge_report: BridgeReport,
 }
 
 impl Default for Session {
@@ -38,7 +45,16 @@ impl Session {
             past: vec![],
             future: vec![],
             snapshot,
+            bridge_report: BridgeReport::default(),
         }
+    }
+
+    pub fn bridge_report(&self) -> &BridgeReport {
+        &self.bridge_report
+    }
+
+    pub fn set_bridge_report(&mut self, report: BridgeReport) {
+        self.bridge_report = report;
     }
 
     pub fn project(&self) -> &Project {

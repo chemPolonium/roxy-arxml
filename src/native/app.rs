@@ -27,7 +27,7 @@ use crate::model::{Key as ObjectKey, Kind, PduKind, Project, SchemaVersion, Stag
 use crate::native::editors::{self, FormPurpose};
 use crate::native::form::{FormAction, FormModal};
 use crate::native::pages::{ALL_PAGES, Page};
-use crate::native::session::Session;
+use crate::native::session::{BridgeReport, Session};
 use crate::native::tables::{self, RowTarget, TableData, TableRow, Tone};
 use crate::native::theme::{
     self, UiTheme, dialog_style, menu_bar_style, palette, popup_style, scrollbar_style,
@@ -77,6 +77,8 @@ enum Command {
     ExportInterface,
     ExportMatrix,
     ExportDomains,
+    BridgeProbe,
+    BridgeReadModel,
     ExportScoped,
     ExportCsv,
     ExportDbc,
@@ -229,6 +231,10 @@ enum TaskMessage {
     Project {
         before: Project,
         after: Project,
+        message: String,
+    },
+    Bridge {
+        report: BridgeReport,
         message: String,
     },
 }
@@ -524,7 +530,11 @@ impl NativeApp {
 
     fn reload_table(&mut self) {
         let previous_key = self.selected_key();
-        let data = tables::build(self.session.project(), self.page);
+        let data = if self.page == Page::Integration {
+            tables::integration(self.session.project(), self.session.bridge_report())
+        } else {
+            tables::build(self.session.project(), self.page)
+        };
         let content_widths = tables::content_widths(&data);
         self.table.set_columns(table_columns(&data));
         self.table.set_column_content_widths(content_widths);
@@ -2370,6 +2380,67 @@ impl NativeApp {
         }
     }
 
+    fn action_bridge_probe(&mut self, ctx: &mut Context) {
+        self.action_page(Page::Integration, ctx);
+        if self.task_running {
+            self.last_action = "后台任务正在进行…".into();
+            return;
+        }
+        self.start_bridge_task(ctx, "正在探测 MATLAB 环境…", || {
+            let runner = crate::bridge::runner::BridgeRunner::new();
+            let workspace = native_bridge_workspace();
+            let run = runner.probe_environment(&workspace);
+            bridge_probe_report(&run)
+        });
+    }
+
+    fn action_bridge_read_model(&mut self, ctx: &mut Context) {
+        let Some(paths) = self.open_files(
+            ctx,
+            "选择 Simulink 模型 / Select Simulink Model",
+            vec![
+                ("Simulink 模型 (*.slx, *.mdl)", "*.slx;*.mdl"),
+                ("所有文件 All files", "*.*"),
+            ],
+            false,
+        ) else {
+            return;
+        };
+        let Some(path) = paths.first().cloned() else {
+            return;
+        };
+        self.action_page(Page::Integration, ctx);
+        if self.task_running {
+            self.last_action = "后台任务正在进行…".into();
+            return;
+        }
+        self.start_bridge_task(ctx, "正在读取 Simulink 模型…", move || {
+            let runner = crate::bridge::runner::BridgeRunner::new();
+            let workspace = native_bridge_workspace();
+            let run = runner.read_model(&workspace, &path);
+            bridge_read_report(&run)
+        });
+    }
+
+    fn start_bridge_task(
+        &mut self,
+        ctx: &mut Context,
+        busy: &str,
+        work: impl FnOnce() -> (BridgeReport, String) + Send + 'static,
+    ) {
+        let wake = self.wake.clone().unwrap_or_else(|| ctx.repaint_handle());
+        let (tx, rx) = mpsc::channel();
+        self.task_rx = Some(rx);
+        self.task_running = true;
+        self.task_progress.set_value(0.0);
+        self.last_action = busy.to_string();
+        std::thread::spawn(move || {
+            let (report, message) = work();
+            let _ = tx.send(TaskMessage::Bridge { report, message });
+            wake.request_repaint();
+        });
+    }
+
     fn action_export_dbc(&mut self, ctx: &mut Context) {
         let comm = &self.session.project().comm;
         let selected = match self.selected_key() {
@@ -3069,26 +3140,37 @@ impl NativeApp {
                 }
             }
         }
-        if let Some(TaskMessage::Project {
-            before,
-            after,
-            message,
-        }) = result
-        {
-            self.task_rx = None;
-            self.task_running = false;
-            self.task_progress.set_value(100.0);
-            self.session.apply_project_task(before, after);
-            self.last_action = message;
-            self.reload_table();
-            if self.task_kind_is_validate() {
-                self.report_tabs.select(1);
+        match result {
+            Some(TaskMessage::Project {
+                before,
+                after,
+                message,
+            }) => {
+                self.task_rx = None;
+                self.task_running = false;
+                self.task_progress.set_value(100.0);
+                self.session.apply_project_task(before, after);
+                self.last_action = message;
+                self.reload_table();
+                if self.task_kind_is_validate() {
+                    self.report_tabs.select(1);
+                }
             }
-        } else if disconnected {
-            self.task_rx = None;
-            self.task_running = false;
-            self.task_progress.set_value(100.0);
-            self.last_action = "后台任务意外结束".into();
+            Some(TaskMessage::Bridge { report, message }) => {
+                self.task_rx = None;
+                self.task_running = false;
+                self.task_progress.set_value(100.0);
+                self.session.set_bridge_report(report);
+                self.last_action = message;
+                self.reload_table();
+            }
+            None if disconnected => {
+                self.task_rx = None;
+                self.task_running = false;
+                self.task_progress.set_value(100.0);
+                self.last_action = "后台任务意外结束".into();
+            }
+            _ => {}
         }
     }
 
@@ -3413,6 +3495,8 @@ impl NativeApp {
             Command::ExportInterface => self.action_export_interface(ctx),
             Command::ExportMatrix => self.action_export_matrix(ctx),
             Command::ExportDomains => self.action_export_domains(ctx),
+            Command::BridgeProbe => self.action_bridge_probe(ctx),
+            Command::BridgeReadModel => self.action_bridge_read_model(ctx),
             Command::ExportScoped => self.open_form(ctx, FormPurpose::ExportScope),
             Command::ExportCsv => self.action_export_csv(ctx),
             Command::ExportDbc => self.open_form(ctx, FormPurpose::PickDbcNetwork),
@@ -4624,6 +4708,261 @@ fn pick_save_file(
     Err("原生文件对话框需要 Windows 窗口后端".into())
 }
 
+fn native_bridge_workspace() -> PathBuf {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    std::env::temp_dir()
+        .join("roxy-arxml-bridge")
+        .join(format!("ui-{}-{millis}", std::process::id()))
+}
+
+fn bridge_status_text(status: crate::bridge::protocol::BridgeStatus) -> &'static str {
+    match status {
+        crate::bridge::protocol::BridgeStatus::Ok => "成功",
+        crate::bridge::protocol::BridgeStatus::NeedsReview => "需复核",
+        crate::bridge::protocol::BridgeStatus::Failed => "失败",
+        crate::bridge::protocol::BridgeStatus::Unsupported => "不支持",
+        crate::bridge::protocol::BridgeStatus::Cancelled => "已取消",
+    }
+}
+
+fn bridge_diagnostic_rows(run: &crate::bridge::runner::BridgeRun) -> Vec<(String, String)> {
+    run.response
+        .diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let mut value = diagnostic.message.clone();
+            if let Some(suggestion) = &diagnostic.suggestion {
+                value.push_str(" — ");
+                value.push_str(suggestion);
+            }
+            (
+                format!("诊断 {} [{:?}]", diagnostic.code, diagnostic.severity),
+                value,
+            )
+        })
+        .collect()
+}
+
+fn bridge_tail_row(run: &crate::bridge::runner::BridgeRun, rows: &mut Vec<(String, String)>) {
+    let text = if !run.stderr.trim().is_empty() {
+        run.stderr.trim()
+    } else {
+        run.stdout.trim()
+    };
+    if text.is_empty() {
+        return;
+    }
+    let tail: String = {
+        let count = text.chars().count();
+        if count > 600 {
+            text.chars().skip(count - 600).collect()
+        } else {
+            text.to_string()
+        }
+    };
+    rows.push(("MATLAB 输出".into(), tail));
+}
+
+fn bridge_probe_report(run: &crate::bridge::runner::BridgeRun) -> (BridgeReport, String) {
+    let mut rows = vec![];
+    if let Some(environment) = &run.response.environment {
+        rows.push((
+            "MATLAB 版本".into(),
+            format!(
+                "{} ({}, {})",
+                environment.matlab_version, environment.matlab_release, environment.platform
+            ),
+        ));
+        rows.push((
+            "Simulink / AUTOSAR Blockset".into(),
+            format!(
+                "Simulink {} · AUTOSAR Blockset {} · License {}",
+                if environment.simulink {
+                    "可用"
+                } else {
+                    "缺失"
+                },
+                if environment.autosar_blockset {
+                    "可用"
+                } else {
+                    "缺失"
+                },
+                if environment.license_ok {
+                    "有效"
+                } else {
+                    "不可用"
+                }
+            ),
+        ));
+        rows.push((
+            "官方 API 能力".into(),
+            if environment.capabilities.is_empty() {
+                "—".into()
+            } else {
+                environment.capabilities.join(", ")
+            },
+        ));
+    }
+    rows.extend(bridge_diagnostic_rows(run));
+    if !run.response.is_success()
+        && !run
+            .response
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::bridge::protocol::BridgeSeverity::Error)
+    {
+        bridge_tail_row(run, &mut rows);
+    }
+    let headline = format!(
+        "MATLAB Bridge {} — {}",
+        bridge_status_text(run.response.status),
+        if run.response.is_success() {
+            "环境与官方 API 可用"
+        } else {
+            "请查看诊断行"
+        }
+    );
+    (
+        BridgeReport {
+            headline: headline.clone(),
+            rows,
+        },
+        format!("MATLAB 探测完成：{headline}"),
+    )
+}
+
+fn bridge_read_report(run: &crate::bridge::runner::BridgeRun) -> (BridgeReport, String) {
+    let mut rows = vec![];
+    let snapshot = run.response.payload.as_ref().and_then(|payload| {
+        serde_json::from_value::<crate::bridge::sync::ModelSnapshot>(payload.clone()).ok()
+    });
+    let headline = if let Some(snapshot) = &snapshot {
+        rows.push(("模型".into(), snapshot.model.clone()));
+        rows.push((
+            "模型路径".into(),
+            if snapshot.model_path.is_empty() {
+                "—".into()
+            } else {
+                snapshot.model_path.clone()
+            },
+        ));
+        rows.push((
+            "AUTOSAR 组件".into(),
+            if snapshot.component_path.is_empty() {
+                "—".into()
+            } else {
+                snapshot.component_path.clone()
+            },
+        ));
+        rows.push((
+            "端口".into(),
+            snapshot
+                .ports
+                .iter()
+                .map(|port| {
+                    format!(
+                        "{} ({}, {})",
+                        port.name,
+                        port.direction,
+                        if port.interface.is_empty() {
+                            "—"
+                        } else {
+                            port.interface.as_str()
+                        }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; "),
+        ));
+        rows.push((
+            "Runnable".into(),
+            snapshot
+                .runnables
+                .iter()
+                .map(|runnable| runnable.name.clone())
+                .collect::<Vec<_>>()
+                .join(", "),
+        ));
+        rows.push((
+            "Event".into(),
+            snapshot
+                .events
+                .iter()
+                .map(|event| format!("{} [{}]", event.name, event.kind))
+                .collect::<Vec<_>>()
+                .join("; "),
+        ));
+        rows.push((
+            "Data Access".into(),
+            snapshot
+                .data_accesses
+                .iter()
+                .map(|access| format!("{} [{}]", access.name, access.kind))
+                .collect::<Vec<_>>()
+                .join("; "),
+        ));
+        rows.push((
+            "Simulink 映射".into(),
+            snapshot
+                .mappings
+                .iter()
+                .map(|mapping| {
+                    format!(
+                        "{} → {}.{}",
+                        mapping.simulink_port, mapping.ar_port, mapping.data_element
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; "),
+        ));
+        rows.push((
+            "AUTOSAR 校验".into(),
+            if snapshot.validation.is_empty() {
+                "无问题".into()
+            } else {
+                snapshot
+                    .validation
+                    .iter()
+                    .map(|entry| format!("[{}] {}", entry.severity, entry.message))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            },
+        ));
+        format!(
+            "模型读取{}：{} 端口 · {} Runnable · {} Event · {} 映射",
+            bridge_status_text(run.response.status),
+            snapshot.ports.len(),
+            snapshot.runnables.len(),
+            snapshot.events.len(),
+            snapshot.mappings.len()
+        )
+    } else {
+        format!(
+            "模型读取{}：{}",
+            bridge_status_text(run.response.status),
+            run.response
+                .diagnostics
+                .first()
+                .map(|diagnostic| diagnostic.message.clone())
+                .unwrap_or_else(|| "响应中没有模型状态".into())
+        )
+    };
+    rows.extend(bridge_diagnostic_rows(run));
+    if snapshot.is_none() {
+        bridge_tail_row(run, &mut rows);
+    }
+    (
+        BridgeReport {
+            headline: headline.clone(),
+            rows,
+        },
+        format!("MATLAB 模型读取完成：{headline}"),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Palette/command helpers
 // ---------------------------------------------------------------------------
@@ -4641,6 +4980,8 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         Command::ExportInterface,
         Command::ExportMatrix,
         Command::ExportDomains,
+        Command::BridgeProbe,
+        Command::BridgeReadModel,
         Command::ExportScoped,
         Command::ExportCsv,
         Command::ExportDbc,
@@ -4676,6 +5017,8 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         CommandItem::new("导出接口 ARXML… / Export interface").group("导出"),
         CommandItem::new("导出矩阵 ARXML… / Export matrix").group("导出"),
         CommandItem::new("导出数据字典 / SWC ARXML… / Export domains").group("导出"),
+        CommandItem::new("MATLAB Bridge：探测环境 / Probe MATLAB").group("集成"),
+        CommandItem::new("MATLAB Bridge：读取模型… / Read model").group("集成"),
         CommandItem::new("按网络导出矩阵 ARXML… / Export scoped matrix").group("导出"),
         CommandItem::new("导出当前表 CSV… / Export CSV").group("导出"),
         CommandItem::new("导出 DBC… / Export DBC").group("导出"),
@@ -6310,7 +6653,7 @@ mod tests {
     fn filter_and_palette_commands_are_consistent() {
         let app = NativeApp::new();
         assert_eq!(app.palette_commands.len(), app.palette.items().len());
-        assert_eq!(app.palette_commands.len(), 33 + ALL_PAGES.len());
+        assert_eq!(app.palette_commands.len(), 35 + ALL_PAGES.len());
     }
 
     #[test]

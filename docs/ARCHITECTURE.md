@@ -1,17 +1,19 @@
 # Phase 0 架构决策与接口契约
 
 本文件记录 Phase 0（现状审查与架构准备）定稿的架构决策、领域模块边界、所有权/稳定身份
-规则、工程格式版本策略和 MATLAB Bridge 协议草案。**它不表示新功能已经实现**；当前产品
-实际能力仍以 [README](../README.md) 为准，阶段目标和验收见 [PLAN.md](PLAN.md)。
+规则、工程格式版本策略和 MATLAB Bridge 协议契约，并随 Phase 1/2 实现更新。当前产品实际
+能力仍以 [README](../README.md) 为准，阶段目标和验收见 [PLAN.md](PLAN.md)。
 
-Phase 0 的代码契约对应：
+代码契约对应：
 
 - `src/model/ownership.rs`：稳定身份、对象来源/所有权和更新决策表。
-- `src/model/domains.rs` 与 `src/model/{dictionary,software,mapping,behavior}.rs`：后续领域
-  的模块边界与空状态容器。
-- `src/project.rs`：`.raproj` 工程后缀和当前 `format_version` 8 的 `domains` 容器（Phase 0
-  建立容器，Phase 1 填充数据字典与 SWC 状态），只接受当前格式版本。
-- `src/bridge/protocol.rs`：MATLAB Bridge JSON 协议 v1 的数据结构、版本检查与失败语义。
+- `src/model/domains.rs` 与 `src/model/{dictionary,software,mapping,behavior}.rs`：领域模块
+  边界；`dictionary`/`software`/`behavior` 已填充领域对象，`mapping` 仍是后续阶段占位。
+- `src/project.rs`：`.raproj` 工程后缀和当前 `format_version` 9 的 `domains` 容器（v7 建立
+  容器，v8 填充数据字典与 SWC，v9 填充最小 InternalBehavior），只接受当前格式版本。
+- `src/bridge/protocol.rs`、`src/bridge/roxy_bridge.m`、`src/bridge/runner.rs` 与
+  `src/bridge/sync.rs`：MATLAB Bridge JSON 协议 v1、MATLAB 侧官方 API 脚本、进程运行器与
+  Rust 侧模型/设计差异比较。
 
 项目处于 Alpha 阶段：公共 API 和工程格式不做向后兼容；旧格式、旧后缀与 legacy 兼容层
 不再保留，旧的 `src/server/` 测试期 HTTP 契约夹具和不必要的兼容分支已移除。
@@ -23,7 +25,7 @@ Phase 0 的代码契约对应：
 ### 1.1 `Project` 与 `ProjectFile`
 
 现有工程由内存 `model::Project` 和落盘 `project::ProjectFile` 组成。落盘格式是 JSON，
-当前 `format_version = 8`，扩展名为 `.raproj`。Alpha 阶段只读取当前格式版本，其他版本
+当前 `format_version = 9`，扩展名为 `.raproj`。Alpha 阶段只读取当前格式版本，其他版本
 直接拒绝，不做迁移。
 
 | 区域 | 现有字段 | 所有权/持久化事实 |
@@ -34,7 +36,7 @@ Phase 0 的代码契约对应：
 | 生成接口 | `model` (`IfModel`), `rules`, `confirmed_types`, `generation` | 由通信矩阵生成的接口/数据元素/类型投影，保留手工编辑状态 |
 | 映射/基线 | `mapping_baseline`, `export_report`, `matrix_report`, `last_export`, `supplier_files`, `layout` | 导出与对比记录、表格布局均随工程保存 |
 | 诊断 | `diagnostics`, `logs`, `provenance` | `provenance` 是导入时重建的运行时映射，不落盘 |
-| 新领域 | `domains` | Phase 0 建立容器；Phase 1 填充 `dictionary`/`software`，`mapping`/`behavior` 仍为空 |
+| 新领域 | `domains` | `dictionary`/`software`（Phase 1）和 `behavior`（Phase 2 最小 Runnable/Event/DataAccess）；`mapping` 留待后续阶段 |
 
 当前 `IfModel` 中的 `DataElement.status`（`GenStatus`）和 `Interface.edited`、`DataType.edited`
 已经表达了“生成对象被手工修改/冲突/孤立”的局部规则；`Project::matrix_origin` 与导入
@@ -42,9 +44,12 @@ Phase 0 的代码契约对应：
 
 ### 1.2 当前未实现的部分
 
-`IfModel` 只服务通信矩阵生成的接口材料，不是独立数据字典；`Comm` 没有 SWC/Composition/
-Deployment/InternalBehavior 对象；`src/arxml/swc_diff.rs` 仅只读对比外部 SWC ARXML 端口。
-`domains` 中的空状态容器和 `src/bridge/` 协议结构不代表对应功能已经实现。
+`IfModel` 只服务通信矩阵生成的接口材料，独立数据字典与 SWC 已位于 `domains`；`Comm` 仍
+没有 Composition/Deployment/系统映射对象；`src/arxml/swc_diff.rs` 仍只读对比外部 SWC ARXML
+端口。Phase 2 已把最小 Runnable/Event/DataAccess 写入 `domains.behavior`，并实现 MATLAB
+Bridge runner 与官方 API 脚本；Composition、完整 InternalBehavior（ServerCallPoint/PIM/
+IRV/Parameter Access/BSW Service Needs）、完整 System Description/ECU Extract 与 Pre-Build
+Validation 仍属于后续阶段。
 
 ---
 
@@ -70,7 +75,7 @@ Deployment/InternalBehavior 对象；`src/arxml/swc_diff.rs` 仅只读对比外�
 | `Manual` | 工程师在 roxy 手工创建/编辑 | 否 |
 | `Generated` | roxy 生成器产生（例如通信/接口生成） | 仅在未手工修改时 |
 | `Imported` | 从外部 ARXML 导入并由源文件拥有 | 仅在未手工修改时 |
-| `ExternalSync` | 外部工具（例如未来 MATLAB Bridge）同步维护 | 仅在未手工修改时 |
+| `ExternalSync` | 外部工具（例如后续 MATLAB 同步）维护 | 仅在未手工修改时 |
 
 `Ownership` 还保存 `source_file`、`arxml_path`、`generator` 和 `baseline`（所有者上次写入
 内容的指纹）。当前内容与 `baseline` 不同即视为本地已修改；不使用“最后一次编辑时间”猜测。
@@ -113,7 +118,7 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 | `model::dictionary` | 独立 ADT/IDT、DataTypeMappingSet、CompuMethod/Unit/BaseType/Constant/Parameter、独立 Sender-Receiver/Client-Server 接口 | 通信矩阵信号布局、生成接口投影 |
 | `model::software` | SWC Type、Port/PortInterface/ComSpec、Composition、Prototype、Connector、Deployment | 算法实现、Simulink 框图、OS Task/BSW 配置 |
 | `model::mapping` | SystemSignal ↔ DataElement ↔ Port/ComSpec ↔ Runnable DataAccess ↔ Simulink 元素的显式多对多关系 | 用名称/扁平字段隐式推断关系 |
-| `model::behavior` | Runnable、Event、DataAccess、ServerCallPoint/PIM/IRV、Parameter Access、BSW Service Needs | OS 调度/优先级、BSW/MCAL 实现 |
+| `model::behavior` | Runnable、Event、DataAccess（Phase 2 最小集合）；后续 ServerCallPoint/PIM/IRV、Parameter Access、BSW Service Needs | OS 调度/优先级、BSW/MCAL 实现 |
 | `model::ownership` | 稳定身份、所有权、更新决策纯规则 | 文件读写、编辑器、进程调用 |
 | `bridge` | MATLAB Bridge 进程边界与 JSON 协议 DTO | AUTOSAR 领域语义、`.slx` 解析/修改 |
 
@@ -149,7 +154,7 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 
 ---
 
-## 4. 工程格式 `.raproj` v8 与版本策略
+## 4. 工程格式 `.raproj` v9 与版本策略
 
 ### 4.1 后缀
 
@@ -159,19 +164,20 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 
 ### 4.2 版本与字段
 
-`FORMAT_VERSION = 8` 使用强制的顶层 `domains` 字段；Phase 0 的 version 7 建立容器，
-Phase 1 的 version 8 将 `dictionary`/`software` 状态持久化：
+`FORMAT_VERSION = 9` 使用强制的顶层 `domains` 字段；Phase 0 的 version 7 建立容器，
+Phase 1 的 version 8 将 `dictionary`/`software` 状态持久化，Phase 2 的 version 9 在
+`behavior` 中持久化 Runnable/Event/DataAccess：
 
 ```json
 {
-  "format_version": 8,
+  "format_version": 9,
   "name": "Example",
   "model": { "interfaces": [], "elements": [], "types": [] },
   "domains": {
     "dictionary": {},
     "software": {},
     "mapping": {},
-    "behavior": {}
+    "behavior": { "runnables": [], "next_identity": 0 }
   }
 }
 ```
@@ -195,7 +201,7 @@ Phase 1 的 version 8 将 `dictionary`/`software` 状态持久化：
 
 ---
 
-## 5. MATLAB Bridge 契约（Phase 0 草案）
+## 5. MATLAB Bridge 实现契约（Phase 2）
 
 ### 5.1 进程边界
 
@@ -203,10 +209,21 @@ Phase 1 的 version 8 将 `dictionary`/`software` 状态持久化：
   和 Pre-Build Validation 不依赖 MATLAB 运行。
 - Rust 侧只生成请求 JSON、启动 MATLAB 批处理进程并读取响应 JSON；不链接 MATLAB 库、不
   解析/修改 `.slx`、不把 MATLAB 对象模型塞进 AUTOSAR 领域模型。
-- 调用形态为生成的临时 `.m` 脚本 + `matlab -batch`（工作目录/临时工作区由调用方传入），
-  stdout/stderr 只作为诊断附件；真实结果以响应 JSON 为准。Phase 2 再实现 runner 与脚本。
+- 调用形态为工作区内生成的 `roxy_bridge.m` + `request.json` + `matlab -batch`，stdout/stderr
+  写入工作区日志只作为诊断附件；真实结果以响应 JSON 为准。runner 支持 `ROXY_MATLAB` 指定
+  可执行文件、`ROXY_MATLAB_TIMEOUT_SECS` 超时、缺失可执行文件/超时/无响应 JSON 的合成
+  `RXB-000x` 诊断。
 - 每次调用前通过 `ProbeEnvironment` 检测 MATLAB 版本/release、平台、AUTOSAR Blockset、
   Simulink 与许可证状态；能力缺失或版本不支持返回 `Unsupported`，不得假设所有环境一致。
+- `src/bridge/roxy_bridge.m` 只调用官方 API（`arxml.importer`、`createComponentAsModel`、
+  `updateModel`、`autosar.api.getAUTOSARProperties`、`autosar.api.getSimulinkMapping`、
+  `autosar.api.validateModel`）。创建模型时使用 `FunctionCallSubsystem`、`UseValueTypes=true`
+  和同目录 `*_types.sldd` 数据字典，并在保存前 `saveChanges`，确保重开/更新可编译。
+- `src/bridge/sync.rs` 将 MATLAB 读回快照与 Rust 解析的 SWC 设计 ARXML 对比，生成端口/
+  Runnable/Event/DataAccess 的 added/changed/removed 差异；`preview_update` 只读并返回
+  SHA-256 预览令牌（ARXML + 模型 + 组件路径）。`apply_update` 重算令牌，令牌过期返回
+  `RXB-1032`；先写显式备份，备份失败返回 `RXB-1033`；`updateModel` 失败时回滚备份并返回
+  `RXB-1035`。真实 MATLAB R2026b 验收结果见 [ACCEPTANCE](ACCEPTANCE.md) 1.1.2。
 
 ### 5.2 协议 v1
 
@@ -214,7 +231,7 @@ Phase 1 的 version 8 将 `dictionary`/`software` 状态持久化：
 
 - `BridgeRequest { protocol_version, request_id, workspace, command }`
 - `BridgeCommand`：`probe_environment`、`import_component`、`read_model`、`preview_update`、
-  `apply_update`。
+  `apply_update`；导入/预览/应用命令可带可选 `component` 指定 ARXML 中的组件路径。
 - `BridgeResponse { protocol_version, request_id, status, environment?, diagnostics[], payload? }`
 - `BridgeStatus`：`Ok` / `NeedsReview` / `Failed` / `Unsupported` / `Cancelled`；只有 `Ok`
   是成功。
@@ -233,8 +250,12 @@ Phase 1 的 version 8 将 `dictionary`/`software` 状态持久化：
   保留用户模型并提示重新预览；算法实现冲突不能静默覆盖。
 - 协议版本不匹配由 `check_protocol_version`/`BridgeRequest::validate` 在任何 MATLAB 调用前
   拒绝；缺失路径、空 token 等请求同样在调用前失败。
-- 失败语义与错误码在实现阶段固定并在 `docs/ACCEPTANCE.md` 记录真实 MATLAB 版本/许可证
-  验证结果；未执行前只属于待验收契约。
+- 当前固定诊断码包含：`RXB-0001` MATLAB 缺失/启动失败、`RXB-0002` 无有效响应、`RXB-0003`
+  协议/请求不匹配、`RXB-0004` 超时、`RXB-1001` 许可证/Blockset 缺失、`RXB-1002..1014`
+  导入/数据字典错误、`RXB-1020/1021` 模型读取/加载失败、`RXB-1032` 预览令牌过期、
+  `RXB-1033/1034` 备份路径/写入失败、`RXB-1035` 更新失败并回滚、`RXB-2002` 模型校验
+  需要复核；错误检查与真实 MATLAB 版本/许可证验证结果记录在
+  [ACCEPTANCE.md](ACCEPTANCE.md) 1.1.2。
 
 ---
 
@@ -246,8 +267,9 @@ Phase 1 的 version 8 将 `dictionary`/`software` 状态持久化：
 | 所有权/来源/稳定身份与冲突处理 | `model/ownership.rs` + 契约测试；本文件第 2 节 |
 | 跨模块边界与类型化 ID 计划 | `model/domains.rs` 及四个领域占位模块；本文件第 3 节 |
 | 统一搜索/Inspector 投影方式 | 本文件第 3.3 节 |
-| 当前工程版本与严格校验/往返测试 | `.raproj` v8 严格字段与 `domains` 容器；非当前版本拒绝测试 |
-| MATLAB Bridge 进程边界/JSON/检测/失败语义 | `bridge/protocol.rs` + 契约测试；本文件第 5 节 |
+| 当前工程版本与严格校验/往返测试 | `.raproj` v9 严格字段与 `domains` 容器；非当前版本拒绝测试 |
+| MATLAB Bridge 进程边界/JSON/检测/失败语义 | `bridge/{protocol,runner,sync}.rs` + `bridge/roxy_bridge.m` + 契约/真实 MATLAB 测试；本文件第 5 节 |
 | 旧待办保留与映射 | [PLAN.md](PLAN.md) 第 5 节 |
 
-当前全量回归仍须通过；Phase 1 起才按 PLAN 添加独立数据字典和 SWC 真实对象。
+当前全量回归仍须通过；Phase 1/2 已按 PLAN 落地独立数据字典、SWC 对象、最小 InternalBehavior
+和 MATLAB Bridge，后续阶段继续复用这些契约。

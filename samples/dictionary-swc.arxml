@@ -501,10 +501,7 @@
       </AR-PACKAGE>
       <AR-PACKAGE>
         <SHORT-NAME>SoftwareComponents</SHORT-NAME>
-        <AR-PACKAGES>
-          <AR-PACKAGE>
-            <SHORT-NAME>Controller</SHORT-NAME>
-            <ELEMENTS>
+        <ELEMENTS>
       <APPLICATION-SW-COMPONENT-TYPE>
         <SHORT-NAME>Controller</SHORT-NAME>
         <PORTS>
@@ -512,6 +509,22 @@
           <SHORT-NAME>SpeedOut</SHORT-NAME>
         <PROVIDED-COM-SPECS>
           <NONQUEUED-SENDER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Speed</DATA-ELEMENT-REF>
+            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
+            <INIT-VALUE><NUMERICAL-VALUE-SPECIFICATION><VALUE>0</VALUE></NUMERICAL-VALUE-SPECIFICATION></INIT-VALUE>
+          </NONQUEUED-SENDER-COM-SPEC>
+          <NONQUEUED-SENDER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Record</DATA-ELEMENT-REF>
+            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
+            <INIT-VALUE><NUMERICAL-VALUE-SPECIFICATION><VALUE>0</VALUE></NUMERICAL-VALUE-SPECIFICATION></INIT-VALUE>
+          </NONQUEUED-SENDER-COM-SPEC>
+          <NONQUEUED-SENDER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Mode</DATA-ELEMENT-REF>
+            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
+            <INIT-VALUE><NUMERICAL-VALUE-SPECIFICATION><VALUE>0</VALUE></NUMERICAL-VALUE-SPECIFICATION></INIT-VALUE>
+          </NONQUEUED-SENDER-COM-SPEC>
+          <NONQUEUED-SENDER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Temperature</DATA-ELEMENT-REF>
             <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
             <INIT-VALUE><NUMERICAL-VALUE-SPECIFICATION><VALUE>0</VALUE></NUMERICAL-VALUE-SPECIFICATION></INIT-VALUE>
           </NONQUEUED-SENDER-COM-SPEC>
@@ -526,41 +539,147 @@
           <SHORT-NAME>ModePort</SHORT-NAME>
         <PROVIDED-COM-SPECS>
           <QUEUED-SENDER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Speed</DATA-ELEMENT-REF>
+            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
+          </QUEUED-SENDER-COM-SPEC>
+          <QUEUED-SENDER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Record</DATA-ELEMENT-REF>
+            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
+          </QUEUED-SENDER-COM-SPEC>
+          <QUEUED-SENDER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Mode</DATA-ELEMENT-REF>
+            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
+          </QUEUED-SENDER-COM-SPEC>
+          <QUEUED-SENDER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Temperature</DATA-ELEMENT-REF>
             <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
           </QUEUED-SENDER-COM-SPEC>
         </PROVIDED-COM-SPECS>
         <REQUIRED-COM-SPECS>
           <QUEUED-RECEIVER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Speed</DATA-ELEMENT-REF>
+            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
+          </QUEUED-RECEIVER-COM-SPEC>
+          <QUEUED-RECEIVER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Record</DATA-ELEMENT-REF>
+            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
+          </QUEUED-RECEIVER-COM-SPEC>
+          <QUEUED-RECEIVER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Mode</DATA-ELEMENT-REF>
+            <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
+          </QUEUED-RECEIVER-COM-SPEC>
+          <QUEUED-RECEIVER-COM-SPEC>
+            <DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Temperature</DATA-ELEMENT-REF>
             <USES-END-TO-END-PROTECTION>false</USES-END-TO-END-PROTECTION>
           </QUEUED-RECEIVER-COM-SPEC>
         </REQUIRED-COM-SPECS>
         <PROVIDED-REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/DataDictionary/Interfaces/SpeedInterface</PROVIDED-REQUIRED-INTERFACE-TREF>
         </PR-PORT-PROTOTYPE>
+        <P-PORT-PROTOTYPE>
+          <SHORT-NAME>ServiceServer</SHORT-NAME>
+        <PROVIDED-INTERFACE-TREF DEST="CLIENT-SERVER-INTERFACE">/DataDictionary/Interfaces/SpeedService</PROVIDED-INTERFACE-TREF>
+        </P-PORT-PROTOTYPE>
+        <R-PORT-PROTOTYPE>
+          <SHORT-NAME>SpeedIn</SHORT-NAME>
+        <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/DataDictionary/Interfaces/SpeedInterface</REQUIRED-INTERFACE-TREF>
+        </R-PORT-PROTOTYPE>
         </PORTS>
+        <INTERNAL-BEHAVIORS>
+          <SWC-INTERNAL-BEHAVIOR>
+            <SHORT-NAME>ControllerBehavior</SHORT-NAME>
+            <DATA-TYPE-MAPPING-REFS>
+            <DATA-TYPE-MAPPING-REF DEST="DATA-TYPE-MAPPING-SET">/DataDictionary/Mappings/SpeedMappings</DATA-TYPE-MAPPING-REF>
+            </DATA-TYPE-MAPPING-REFS>
+            <EVENTS>
+                    <INIT-EVENT>
+                      <SHORT-NAME>InitEvent</SHORT-NAME>
+                      <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/SoftwareComponents/Controller/ControllerBehavior/SpeedRunnable</START-ON-EVENT-REF>
+                    </INIT-EVENT>
+                    <TIMING-EVENT>
+                      <SHORT-NAME>CyclicEvent</SHORT-NAME>
+                      <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/SoftwareComponents/Controller/ControllerBehavior/SpeedRunnable</START-ON-EVENT-REF>
+                      <PERIOD>0.01</PERIOD>
+                    </TIMING-EVENT>
+                    <DATA-RECEIVED-EVENT>
+                      <SHORT-NAME>SpeedReceived</SHORT-NAME>
+                      <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/SoftwareComponents/Controller/ControllerBehavior/SpeedRunnable</START-ON-EVENT-REF>
+                      <DATA-IREF>
+                        <CONTEXT-R-PORT-REF DEST="R-PORT-PROTOTYPE">/SoftwareComponents/Controller/SpeedIn</CONTEXT-R-PORT-REF>
+                        <TARGET-DATA-ELEMENT-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Speed</TARGET-DATA-ELEMENT-REF>
+                      </DATA-IREF>
+                    </DATA-RECEIVED-EVENT>
+                    <OPERATION-INVOKED-EVENT>
+                      <SHORT-NAME>GetSpeedInvoked</SHORT-NAME>
+                      <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/SoftwareComponents/Controller/ControllerBehavior/ServiceRunnable</START-ON-EVENT-REF>
+                      <OPERATION-IREF>
+                        <CONTEXT-P-PORT-REF DEST="P-PORT-PROTOTYPE">/SoftwareComponents/Controller/ServiceServer</CONTEXT-P-PORT-REF>
+                        <TARGET-PROVIDED-OPERATION-REF DEST="CLIENT-SERVER-OPERATION">/DataDictionary/Interfaces/SpeedService/GetSpeed</TARGET-PROVIDED-OPERATION-REF>
+                      </OPERATION-IREF>
+                    </OPERATION-INVOKED-EVENT>
+            </EVENTS>
+            <RUNNABLES>
+                    <RUNNABLE-ENTITY>
+                      <SHORT-NAME>SpeedRunnable</SHORT-NAME>
+                      <DESC>
+                        <L-2 L="FOR-ALL">Main speed runnable</L-2>
+                      </DESC>
+                      <CAN-BE-INVOKED-CONCURRENTLY>false</CAN-BE-INVOKED-CONCURRENTLY>
+                      <DATA-RECEIVE-POINT-BY-VALUES>
+                        <VARIABLE-ACCESS>
+                          <SHORT-NAME>ReadSpeed</SHORT-NAME>
+                          <ACCESSED-VARIABLE>
+                            <AUTOSAR-VARIABLE-IREF>
+                              <PORT-PROTOTYPE-REF DEST="R-PORT-PROTOTYPE">/SoftwareComponents/Controller/SpeedIn</PORT-PROTOTYPE-REF>
+                              <TARGET-DATA-PROTOTYPE-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Speed</TARGET-DATA-PROTOTYPE-REF>
+                            </AUTOSAR-VARIABLE-IREF>
+                          </ACCESSED-VARIABLE>
+                        </VARIABLE-ACCESS>
+                      </DATA-RECEIVE-POINT-BY-VALUES>
+                      <DATA-SEND-POINTS>
+                        <VARIABLE-ACCESS>
+                          <SHORT-NAME>WriteSpeed</SHORT-NAME>
+                          <ACCESSED-VARIABLE>
+                            <AUTOSAR-VARIABLE-IREF>
+                              <PORT-PROTOTYPE-REF DEST="P-PORT-PROTOTYPE">/SoftwareComponents/Controller/SpeedOut</PORT-PROTOTYPE-REF>
+                              <TARGET-DATA-PROTOTYPE-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Speed</TARGET-DATA-PROTOTYPE-REF>
+                            </AUTOSAR-VARIABLE-IREF>
+                          </ACCESSED-VARIABLE>
+                        </VARIABLE-ACCESS>
+                      </DATA-SEND-POINTS>
+                    </RUNNABLE-ENTITY>
+                    <RUNNABLE-ENTITY>
+                      <SHORT-NAME>ServiceRunnable</SHORT-NAME>
+                      <DESC>
+                        <L-2 L="FOR-ALL">Handles GetSpeed service calls</L-2>
+                      </DESC>
+                      <CAN-BE-INVOKED-CONCURRENTLY>false</CAN-BE-INVOKED-CONCURRENTLY>
+                      <DATA-READ-ACCESSS>
+                        <VARIABLE-ACCESS>
+                          <SHORT-NAME>ReadSpeedForService</SHORT-NAME>
+                          <ACCESSED-VARIABLE>
+                            <AUTOSAR-VARIABLE-IREF>
+                              <PORT-PROTOTYPE-REF DEST="R-PORT-PROTOTYPE">/SoftwareComponents/Controller/SpeedIn</PORT-PROTOTYPE-REF>
+                              <TARGET-DATA-PROTOTYPE-REF DEST="VARIABLE-DATA-PROTOTYPE">/DataDictionary/Interfaces/SpeedInterface/Speed</TARGET-DATA-PROTOTYPE-REF>
+                            </AUTOSAR-VARIABLE-IREF>
+                          </ACCESSED-VARIABLE>
+                        </VARIABLE-ACCESS>
+                      </DATA-READ-ACCESSS>
+                    </RUNNABLE-ENTITY>
+            </RUNNABLES>
+          </SWC-INTERNAL-BEHAVIOR>
+        </INTERNAL-BEHAVIORS>
       </APPLICATION-SW-COMPONENT-TYPE>
-            </ELEMENTS>
-          </AR-PACKAGE>
-          <AR-PACKAGE>
-            <SHORT-NAME>SpeedSensor</SHORT-NAME>
-            <ELEMENTS>
       <SENSOR-ACTUATOR-SW-COMPONENT-TYPE>
         <SHORT-NAME>SpeedSensor</SHORT-NAME>
         <PORTS>
         </PORTS>
       </SENSOR-ACTUATOR-SW-COMPONENT-TYPE>
-            </ELEMENTS>
-          </AR-PACKAGE>
-          <AR-PACKAGE>
-            <SHORT-NAME>SpeedServiceSwc</SHORT-NAME>
-            <ELEMENTS>
       <SERVICE-SW-COMPONENT-TYPE>
         <SHORT-NAME>SpeedServiceSwc</SHORT-NAME>
         <PORTS>
         </PORTS>
       </SERVICE-SW-COMPONENT-TYPE>
-            </ELEMENTS>
-          </AR-PACKAGE>
-        </AR-PACKAGES>
+        </ELEMENTS>
       </AR-PACKAGE>
     </AR-PACKAGES>
 </AUTOSAR>

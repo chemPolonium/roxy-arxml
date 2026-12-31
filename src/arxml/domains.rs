@@ -4,6 +4,10 @@ use std::collections::BTreeMap;
 
 use roxmltree::{Document, Node};
 
+use crate::model::behavior::{
+    BehaviorState, DataAccessKind, RunnableDataAccess, RunnableEntity, RunnableEvent,
+    RunnableEventKind,
+};
 use crate::model::dictionary::{
     ConstantSpecification, DataConstraint, DataTypeCategory, DataTypeMap, DataTypeMappingSet,
     DataTypeRole, DictionaryArgument, DictionaryArgumentDirection, DictionaryCompuMethod,
@@ -16,8 +20,8 @@ use crate::model::software::{
     SoftwareState, SwcComponent, SwcKind, SwcPort, SwcPortComSpec, SwcPortDirection,
 };
 use crate::model::{
-    DictionaryCompuMethodId, DictionaryElementId, DictionaryInterfaceId, DictionaryTypeId,
-    DictionaryUnitId, ProjectDomains,
+    DataAccessId, DictionaryCompuMethodId, DictionaryElementId, DictionaryInterfaceId,
+    DictionaryTypeId, DictionaryUnitId, ProjectDomains, RunnableEventId, RunnableId, SwcPortId,
 };
 
 fn package_of(path: &str) -> String {
@@ -74,6 +78,26 @@ fn metadata_software(
         stable_id: state.take_identity(prefix),
         ownership: Ownership::imported(file.to_string(), Some(path.to_string()), ""),
     }
+}
+
+fn metadata_behavior(
+    state: &mut BehaviorState,
+    file: &str,
+    path: &str,
+    prefix: &str,
+) -> ObjectMetadata {
+    ObjectMetadata {
+        stable_id: state.take_identity(prefix),
+        ownership: Ownership::imported(file.to_string(), Some(path.to_string()), ""),
+    }
+}
+
+fn ref_last_segment(node: Node<'_, '_>, path: &str) -> Option<String> {
+    direct_child(node, path)
+        .and_then(|child| child.text())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| text.rsplit('/').next().unwrap_or(text).to_string())
 }
 
 fn type_ref_from_path(
@@ -690,6 +714,7 @@ fn parse(entries: &[(String, String)]) -> ProjectDomains {
         }
     }
     component_nodes.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut port_paths: BTreeMap<String, SwcPortId> = BTreeMap::new();
     for (path, tag) in component_nodes {
         let node = objects[&path];
         let name = child_text(node, "SHORT-NAME").unwrap_or_default();
@@ -787,9 +812,206 @@ fn parse(entries: &[(String, String)]) -> ProjectDomains {
                 },
             };
             meta.ownership.arxml_path = Some(path.clone());
+            let port_id = port.id;
+            let port_name_for_map = port.name.clone();
             let mut port = port;
             port.metadata = meta;
             domains.software.ports.push(port);
+            port_paths.insert(format!("{path}/{port_name_for_map}"), port_id);
+        }
+        // InternalBehavior: runnables, events and data access.
+        for internal in node
+            .children()
+            .filter(|child| child.is_element() && child.has_tag_name("INTERNAL-BEHAVIORS"))
+        {
+            for behavior in internal
+                .children()
+                .filter(|child| child.is_element() && child.has_tag_name("SWC-INTERNAL-BEHAVIOR"))
+            {
+                let behavior_name = child_text(behavior, "SHORT-NAME").unwrap_or_default();
+                let behavior_path = if behavior_name.is_empty() {
+                    path.clone()
+                } else {
+                    format!("{path}/{behavior_name}")
+                };
+                let behavior_file = file_for(&behavior_path);
+                let mut next_event = domains
+                    .behavior
+                    .runnables
+                    .iter()
+                    .flat_map(|item| item.events.iter().map(|event| event.id.get()))
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+                let mut next_access = domains
+                    .behavior
+                    .runnables
+                    .iter()
+                    .flat_map(|item| item.data_accesses.iter().map(|access| access.id.get()))
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+                let mut parsed_events: BTreeMap<String, Vec<(String, RunnableEventKind)>> =
+                    BTreeMap::new();
+                if let Some(event_container) = direct_child(behavior, "EVENTS") {
+                    for event_node in event_container
+                        .children()
+                        .filter(|child| child.is_element())
+                    {
+                        let Some(event_name) = child_text(event_node, "SHORT-NAME") else {
+                            continue;
+                        };
+                        let Some(start_ref) = reference_path(event_node, "START-ON-EVENT-REF")
+                        else {
+                            continue;
+                        };
+                        let runnable_name = start_ref
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or(start_ref.as_str())
+                            .to_string();
+                        let kind = match event_node.tag_name().name() {
+                            "INIT-EVENT" => Some(RunnableEventKind::Init),
+                            "TIMING-EVENT" => Some(RunnableEventKind::Timing {
+                                period_ms: descendant_text(event_node, "PERIOD")
+                                    .and_then(|text| text.parse::<f64>().ok())
+                                    .map(|seconds| seconds * 1000.0)
+                                    .unwrap_or(0.0),
+                            }),
+                            "DATA-RECEIVED-EVENT" => direct_child(event_node, "DATA-IREF")
+                                .and_then(|iref| {
+                                    let port_ref =
+                                        direct_child(iref, "CONTEXT-R-PORT-REF")?.text()?.trim();
+                                    let port = *port_paths.get(port_ref)?;
+                                    Some(RunnableEventKind::DataReceived {
+                                        port,
+                                        data_element: ref_last_segment(
+                                            iref,
+                                            "TARGET-DATA-ELEMENT-REF",
+                                        ),
+                                    })
+                                }),
+                            "OPERATION-INVOKED-EVENT" => direct_child(event_node, "OPERATION-IREF")
+                                .and_then(|iref| {
+                                    let port_ref =
+                                        direct_child(iref, "CONTEXT-P-PORT-REF")?.text()?.trim();
+                                    let port = *port_paths.get(port_ref)?;
+                                    Some(RunnableEventKind::OperationInvoked {
+                                        port,
+                                        operation: ref_last_segment(
+                                            iref,
+                                            "TARGET-PROVIDED-OPERATION-REF",
+                                        ),
+                                    })
+                                }),
+                            _ => None,
+                        };
+                        if let Some(kind) = kind {
+                            parsed_events
+                                .entry(runnable_name)
+                                .or_default()
+                                .push((event_name, kind));
+                        }
+                    }
+                }
+                if let Some(runnables) = direct_child(behavior, "RUNNABLES") {
+                    for runnable_node in runnables
+                        .children()
+                        .filter(|child| child.is_element() && child.has_tag_name("RUNNABLE-ENTITY"))
+                    {
+                        let Some(runnable_name) = child_text(runnable_node, "SHORT-NAME") else {
+                            continue;
+                        };
+                        let runnable_path = format!("{behavior_path}/{runnable_name}");
+                        let mut meta = metadata_behavior(
+                            &mut domains.behavior,
+                            &behavior_file,
+                            &runnable_path,
+                            "import-runnable",
+                        );
+                        let runnable_id = RunnableId(
+                            domains
+                                .behavior
+                                .runnables
+                                .iter()
+                                .map(|item| item.id.get())
+                                .max()
+                                .unwrap_or(0)
+                                + 1,
+                        );
+                        let mut events = vec![];
+                        if let Some(items) = parsed_events.remove(&runnable_name) {
+                            for (name, kind) in items {
+                                events.push(RunnableEvent {
+                                    id: RunnableEventId(next_event),
+                                    name,
+                                    kind,
+                                });
+                                next_event += 1;
+                            }
+                        }
+                        let mut data_accesses = vec![];
+                        for (container_tag, kind) in [
+                            ("DATA-READ-ACCESSS", DataAccessKind::Read),
+                            ("DATA-WRITE-ACCESSS", DataAccessKind::Write),
+                            ("DATA-SEND-POINTS", DataAccessKind::Send),
+                            ("DATA-RECEIVE-POINT-BY-VALUES", DataAccessKind::Receive),
+                        ] {
+                            for container in runnable_node.children().filter(|child| {
+                                child.is_element() && child.has_tag_name(container_tag)
+                            }) {
+                                for variable in container.children().filter(|child| {
+                                    child.is_element() && child.has_tag_name("VARIABLE-ACCESS")
+                                }) {
+                                    let Some(access_name) = child_text(variable, "SHORT-NAME")
+                                    else {
+                                        continue;
+                                    };
+                                    let Some(iref) = variable
+                                        .descendants()
+                                        .find(|child| child.has_tag_name("AUTOSAR-VARIABLE-IREF"))
+                                    else {
+                                        continue;
+                                    };
+                                    let Some(port_path) = direct_child(iref, "PORT-PROTOTYPE-REF")
+                                        .and_then(|child| child.text())
+                                        .map(str::trim)
+                                    else {
+                                        continue;
+                                    };
+                                    let Some(port) = port_paths.get(port_path).copied() else {
+                                        continue;
+                                    };
+                                    data_accesses.push(RunnableDataAccess {
+                                        id: DataAccessId(next_access),
+                                        name: access_name,
+                                        kind,
+                                        port,
+                                        data_element: ref_last_segment(
+                                            iref,
+                                            "TARGET-DATA-PROTOTYPE-REF",
+                                        ),
+                                    });
+                                    next_access += 1;
+                                }
+                            }
+                        }
+                        let mut runnable = RunnableEntity {
+                            id: runnable_id,
+                            metadata: meta.clone(),
+                            component: component_id,
+                            name: runnable_name,
+                            description: desc(runnable_node),
+                            events,
+                            data_accesses,
+                        };
+                        let fp = runnable.content_fingerprint();
+                        meta.ownership.baseline = Some(fp);
+                        runnable.metadata = meta;
+                        domains.behavior.runnables.push(runnable);
+                    }
+                }
+            }
         }
     }
 
