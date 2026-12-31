@@ -147,6 +147,10 @@ pub struct InterRunnableVariable {
     pub ty: Option<DictionaryTypeRef>,
     pub init_value: Option<String>,
     pub explicit: bool,
+    /// Runnables that read this explicit/inter-runnable variable.
+    pub read_by: Vec<RunnableId>,
+    /// Runnables that write this explicit/inter-runnable variable.
+    pub written_by: Vec<RunnableId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -579,10 +583,10 @@ impl BehaviorState {
                 }
                 if let Some(interface) = port.interface.and_then(|id| dictionary.interface(id)) {
                     if interface.kind
-                        != crate::model::dictionary::DictionaryInterfaceKind::SenderReceiver
+                        != crate::model::dictionary::DictionaryInterfaceKind::Parameter
                     {
                         issues.push(format!(
-                            "Parameter access {} needs a Sender-Receiver interface",
+                            "Parameter access {} needs a Parameter interface",
                             access.name
                         ));
                     }
@@ -656,6 +660,40 @@ impl BehaviorState {
                     "Inter-runnable variable {} references a missing type",
                     variable.name
                 ));
+            }
+            for runnable_id in variable.read_by.iter().chain(variable.written_by.iter()) {
+                match self.runnable(*runnable_id) {
+                    None => issues.push(format!(
+                        "Inter-runnable variable {} references missing runnable #{}",
+                        variable.name,
+                        runnable_id.get()
+                    )),
+                    Some(runnable) if runnable.component != variable.component => {
+                        issues.push(format!(
+                            "Inter-runnable variable {} is accessed by runnable {} of another component",
+                            variable.name, runnable.name
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            if variable.explicit {
+                if variable.written_by.is_empty() || variable.read_by.is_empty() {
+                    issues.push(format!(
+                        "Explicit inter-runnable variable {} needs at least one writer and one reader runnable",
+                        variable.name
+                    ));
+                }
+                let mut accessors: std::collections::BTreeSet<u32> =
+                    std::collections::BTreeSet::new();
+                accessors.extend(variable.read_by.iter().map(|id| id.get()));
+                accessors.extend(variable.written_by.iter().map(|id| id.get()));
+                if accessors.len() < 2 {
+                    issues.push(format!(
+                        "Explicit inter-runnable variable {} must be accessed by at least two runnables",
+                        variable.name
+                    ));
+                }
             }
         }
         let mut service_names = std::collections::BTreeSet::new();
@@ -1262,7 +1300,7 @@ mod tests {
                 .iter()
                 .all(|runnable| runnable.server_call_points.is_empty())
         );
-        cleaned.delete_for_port(crate::model::SwcPortId(5));
+        cleaned.delete_for_port(crate::model::SwcPortId(12));
         assert!(
             cleaned
                 .runnables
@@ -1270,7 +1308,12 @@ mod tests {
                 .all(|runnable| runnable.parameter_accesses.is_empty())
         );
         cleaned.delete_for_component(crate::model::SwcComponentId(1));
-        assert!(cleaned.runnables.is_empty());
+        assert!(
+            cleaned
+                .runnables
+                .iter()
+                .all(|runnable| runnable.component == crate::model::SwcComponentId(4))
+        );
         assert!(cleaned.per_instance_memories.is_empty());
         assert!(cleaned.inter_runnable_variables.is_empty());
         assert!(cleaned.bsw_service_needs.is_empty());

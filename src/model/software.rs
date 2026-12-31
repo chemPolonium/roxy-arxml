@@ -839,7 +839,15 @@ impl SoftwareState {
         if check_unconnected {
             for prototype in &composition.prototypes {
                 for port in self.ports_of_type(prototype.ty) {
-                    if !connected_ports.contains(&port.id) {
+                    // Parameter ports represent calibration parameters and do
+                    // not need an assembly connector to another prototype.
+                    let is_parameter = port
+                        .interface
+                        .and_then(|id| dictionary.interface(id))
+                        .is_some_and(|interface| {
+                            interface.kind == DictionaryInterfaceKind::Parameter
+                        });
+                    if !connected_ports.contains(&port.id) && !is_parameter {
                         issues.push(format!(
                             "Unconnected port {}.{} in composition {}",
                             prototype.name, port.name, composition.name

@@ -1134,6 +1134,7 @@ fn build_dictionary_interface(
         .map(|item| match item.kind {
             DictionaryInterfaceKind::SenderReceiver => 0u32,
             DictionaryInterfaceKind::ClientServer => 1u32,
+            DictionaryInterfaceKind::Parameter => 2u32,
         })
         .unwrap_or(0);
     FormModal::new(
@@ -1145,7 +1146,7 @@ fn build_dictionary_interface(
         vec![
             FormField::note(
                 "note",
-                "Sender-Receiver 元素写 名称:类型；Client-Server 操作写 Name(arg:IN:Type, ret:OUT:Type)->ReturnType。",
+                "Sender-Receiver / Parameter 元素写 名称:类型；Client-Server 操作写 Name(arg:IN:Type, ret:OUT:Type)->ReturnType。",
             ),
             FormField::text(
                 "name",
@@ -1165,13 +1166,14 @@ fn build_dictionary_interface(
                 vec![
                     (Some(0), "Sender-Receiver".into()),
                     (Some(1), "Client-Server".into()),
+                    (Some(2), "Parameter".into()),
                 ],
                 Some(Some(kind_index)),
                 "",
             ),
             FormField::text(
                 "elements",
-                "SR 数据元素",
+                "SR / Parameter 元素",
                 interface
                     .map(|item| format_dictionary_interface_elements(project, item))
                     .unwrap_or_default(),
@@ -2300,6 +2302,13 @@ fn build_inter_runnable_variable(
 ) -> FormModal {
     let variable = id.and_then(|id| project.domains.behavior.inter_runnable_variable(id));
     let components = software_component_options(project);
+    let runnables = runnable_options(project);
+    let read_checked: Vec<u32> = variable
+        .map(|item| item.read_by.iter().map(|id| id.get()).collect())
+        .unwrap_or_default();
+    let written_checked: Vec<u32> = variable
+        .map(|item| item.written_by.iter().map(|id| id.get()).collect())
+        .unwrap_or_default();
     FormModal::new(
         if id.is_some() {
             "编辑 InterRunnableVariable / Edit IRV"
@@ -2341,6 +2350,22 @@ fn build_inter_runnable_variable(
                 "explicit",
                 "Explicit（否则 Implicit）",
                 variable.map(|item| item.explicit).unwrap_or(false),
+            ),
+            FormField::multi(
+                "read_by",
+                "读取 Runnable",
+                runnables.clone(),
+                &read_checked,
+                "（未选择）",
+                "全部 Runnable",
+            ),
+            FormField::multi(
+                "written_by",
+                "写入 Runnable",
+                runnables,
+                &written_checked,
+                "（未选择）",
+                "全部 Runnable",
             ),
             FormField::text(
                 "description",
@@ -4689,9 +4714,13 @@ pub fn apply(
             use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
             let kind = match form.selected_index("kind") {
                 Some(1) => DictionaryInterfaceKind::ClientServer,
+                Some(2) => DictionaryInterfaceKind::Parameter,
                 _ => DictionaryInterfaceKind::SenderReceiver,
             };
-            let elements = if kind == DictionaryInterfaceKind::SenderReceiver {
+            let elements = if matches!(
+                kind,
+                DictionaryInterfaceKind::SenderReceiver | DictionaryInterfaceKind::Parameter
+            ) {
                 parse_dictionary_interface_elements(&project, &text(form, "elements"))?
             } else {
                 vec![]
@@ -5191,6 +5220,14 @@ pub fn apply(
                 ty,
                 init_value: optional_text(text(form, "init_value")),
                 explicit: flag(form, "explicit"),
+                read_by: checked(form, "read_by")
+                    .into_iter()
+                    .map(crate::model::RunnableId)
+                    .collect(),
+                written_by: checked(form, "written_by")
+                    .into_iter()
+                    .map(crate::model::RunnableId)
+                    .collect(),
             };
             let saved = session.save_inter_runnable_variable(*id, draft)?;
             Ok(SavedForm {

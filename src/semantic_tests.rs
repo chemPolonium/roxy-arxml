@@ -144,13 +144,13 @@ fn domain_arxml_strictly_loads_with_typed_semantics() {
         assert!(!text.is_empty(), "{}", report.headline());
         let model = load_strict("domains.arxml", &text);
         let types = package_elements(&model, "/DataDictionary/Types");
-        assert_eq!(types.len(), 11, "{schema:?}");
+        assert_eq!(types.len(), 12, "{schema:?}");
         let record: ApplicationRecordDataType = typed(&model, "/DataDictionary/Types/SpeedRecord");
         assert_eq!(record.name().as_deref(), Some("SpeedRecord"), "{schema:?}");
         let array: ApplicationArrayDataType = typed(&model, "/DataDictionary/Types/ByteArray4");
         assert_eq!(array.name().as_deref(), Some("ByteArray4"), "{schema:?}");
         let interfaces = package_elements(&model, "/DataDictionary/Interfaces");
-        assert_eq!(interfaces.len(), 2, "{schema:?}");
+        assert_eq!(interfaces.len(), 3, "{schema:?}");
         let _: SenderReceiverInterface = typed(&model, "/DataDictionary/Interfaces/SpeedInterface");
         let _: ClientServerInterface = typed(&model, "/DataDictionary/Interfaces/SpeedService");
         assert!(

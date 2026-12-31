@@ -92,6 +92,23 @@ impl BridgeRunner {
         )
     }
 
+    pub fn import_composition(
+        &self,
+        workspace: &Path,
+        arxml_path: &Path,
+        model_path: &Path,
+        composition: &str,
+    ) -> BridgeRun {
+        self.run_command(
+            workspace,
+            BridgeCommand::ImportComposition {
+                arxml_path: path_text(arxml_path),
+                model_path: path_text(model_path),
+                composition: Some(composition.to_string()),
+            },
+        )
+    }
+
     pub fn read_model(&self, workspace: &Path, model_path: &Path) -> BridgeRun {
         self.run_command(
             workspace,
@@ -157,6 +174,29 @@ impl BridgeRunner {
                 backup_path: path_text(backup_path),
                 component: component.map(str::to_string),
                 effective_arxml_path: effective_arxml_path.map(path_text),
+            },
+        )
+    }
+
+    pub fn update_properties(
+        &self,
+        workspace: &Path,
+        arxml_path: &Path,
+        model_path: &Path,
+        backup_path: &Path,
+        root_path: Option<&str>,
+        category: Option<&str>,
+        package: Option<&str>,
+    ) -> BridgeRun {
+        self.run_command(
+            workspace,
+            BridgeCommand::UpdateProperties {
+                arxml_path: path_text(arxml_path),
+                model_path: path_text(model_path),
+                backup_path: path_text(backup_path),
+                root_path: root_path.map(str::to_string),
+                category: category.map(str::to_string),
+                package: package.map(str::to_string),
             },
         )
     }

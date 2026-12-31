@@ -530,8 +530,19 @@ fn parse(entries: &[(String, String)], comm: &Comm) -> ProjectDomains {
     // Interfaces.
     let mut interface_paths: BTreeMap<String, DictionaryInterfaceId> = BTreeMap::new();
     let mut interface_nodes: Vec<(String, &str)> = vec![];
-    for tag in ["SENDER-RECEIVER-INTERFACE", "CLIENT-SERVER-INTERFACE"] {
+    for tag in [
+        "SENDER-RECEIVER-INTERFACE",
+        "CLIENT-SERVER-INTERFACE",
+        "PARAMETER-INTERFACE",
+    ] {
         for path in paths_by_tag.get(tag).into_iter().flatten() {
+            if tag == "PARAMETER-INTERFACE"
+                && path == "/DataDictionary/Parameters/DataDictionaryParameters"
+            {
+                // The global data-dictionary parameter interface is stored in
+                // `dictionary.parameters`, not as a port interface.
+                continue;
+            }
             interface_nodes.push((path.clone(), tag));
         }
     }
@@ -545,18 +556,33 @@ fn parse(entries: &[(String, String)], comm: &Comm) -> ProjectDomains {
         let id = domains.dictionary.next_interface_id();
         let file = file_for(path);
         let mut meta = metadata(&mut domains.dictionary, &file, path, "import-interface");
-        let kind = if *tag == "CLIENT-SERVER-INTERFACE" {
-            DictionaryInterfaceKind::ClientServer
-        } else {
-            DictionaryInterfaceKind::SenderReceiver
+        let kind = match *tag {
+            "CLIENT-SERVER-INTERFACE" => DictionaryInterfaceKind::ClientServer,
+            "PARAMETER-INTERFACE" => DictionaryInterfaceKind::Parameter,
+            _ => DictionaryInterfaceKind::SenderReceiver,
         };
         let mut elements = vec![];
         let mut operations = vec![];
-        let mut next_element = 1u32;
-        if kind == DictionaryInterfaceKind::SenderReceiver {
+        let mut next_element = domains
+            .dictionary
+            .interfaces
+            .iter()
+            .flat_map(|interface| interface.elements.iter().map(|element| element.id.get()))
+            .max()
+            .unwrap_or(0)
+            + 1;
+        if matches!(
+            kind,
+            DictionaryInterfaceKind::SenderReceiver | DictionaryInterfaceKind::Parameter
+        ) {
+            let element_tag = if kind == DictionaryInterfaceKind::Parameter {
+                "PARAMETER-DATA-PROTOTYPE"
+            } else {
+                "VARIABLE-DATA-PROTOTYPE"
+            };
             for element in node
                 .descendants()
-                .filter(|child| child.is_element() && child.has_tag_name("VARIABLE-DATA-PROTOTYPE"))
+                .filter(|child| child.is_element() && child.has_tag_name(element_tag))
             {
                 let Some(element_name) = child_text(element, "SHORT-NAME") else {
                     continue;
@@ -1240,8 +1266,77 @@ fn parse(entries: &[(String, String)], comm: &Comm) -> ProjectDomains {
                                     ty: type_ref,
                                     init_value: descendant_text(variable_node, "VALUE"),
                                     explicit,
+                                    read_by: vec![],
+                                    written_by: vec![],
                                 },
                             );
+                        }
+                    }
+                }
+                // IRV read/write access points belong to runnables.
+                let mut irv_accesses: Vec<(String, u32, bool)> = vec![];
+                if let Some(runnables_node) = direct_child(behavior, "RUNNABLES") {
+                    for runnable_node in runnables_node
+                        .children()
+                        .filter(|child| child.is_element() && child.has_tag_name("RUNNABLE-ENTITY"))
+                    {
+                        let Some(runnable_name) = child_text(runnable_node, "SHORT-NAME") else {
+                            continue;
+                        };
+                        let Some(runnable_id) = domains
+                            .behavior
+                            .runnables
+                            .iter()
+                            .find(|runnable| {
+                                runnable.component == component_id
+                                    && runnable.name.eq_ignore_ascii_case(&runnable_name)
+                            })
+                            .map(|runnable| runnable.id.get())
+                        else {
+                            continue;
+                        };
+                        for (container_tag, is_write) in [
+                            ("READ-LOCAL-VARIABLES", false),
+                            ("WRITTEN-LOCAL-VARIABLES", true),
+                        ] {
+                            let Some(container) = direct_child(runnable_node, container_tag) else {
+                                continue;
+                            };
+                            for access in container.children().filter(|child| {
+                                child.is_element() && child.has_tag_name("VARIABLE-ACCESS")
+                            }) {
+                                let Some(reference) = descendant_text(access, "LOCAL-VARIABLE-REF")
+                                else {
+                                    continue;
+                                };
+                                let variable_name = reference
+                                    .rsplit('/')
+                                    .next()
+                                    .unwrap_or(reference.as_str())
+                                    .to_string();
+                                irv_accesses.push((variable_name, runnable_id, is_write));
+                            }
+                        }
+                    }
+                }
+                for (variable_name, runnable_id, is_write) in irv_accesses {
+                    if let Some(variable) = domains
+                        .behavior
+                        .inter_runnable_variables
+                        .iter_mut()
+                        .find(|variable| {
+                            variable.component == component_id
+                                && variable.name.eq_ignore_ascii_case(&variable_name)
+                        })
+                    {
+                        let list = if is_write {
+                            &mut variable.written_by
+                        } else {
+                            &mut variable.read_by
+                        };
+                        let runnable_id = RunnableId(runnable_id);
+                        if !list.contains(&runnable_id) {
+                            list.push(runnable_id);
                         }
                     }
                 }

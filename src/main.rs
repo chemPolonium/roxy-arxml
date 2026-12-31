@@ -268,6 +268,18 @@ fn main() {
     if let Some(index) = args.iter().position(|arg| arg == "--matlab-import") {
         std::process::exit(matlab_import_cli(&args[index + 1..]));
     }
+    if let Some(index) = args
+        .iter()
+        .position(|arg| arg == "--matlab-import-composition")
+    {
+        std::process::exit(matlab_import_composition_cli(&args[index + 1..]));
+    }
+    if let Some(index) = args
+        .iter()
+        .position(|arg| arg == "--matlab-update-properties")
+    {
+        std::process::exit(matlab_update_properties_cli(&args[index + 1..]));
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--matlab-read") {
         std::process::exit(matlab_read_cli(&args[index + 1..]));
     }
@@ -340,6 +352,117 @@ fn matlab_import_cli(args: &[String]) -> i32 {
         std::path::Path::new(positional[0]),
         std::path::Path::new(positional[1]),
         component.as_deref(),
+    );
+    print_bridge_run(&run, None)
+}
+
+fn resolve_composition_path(arxml: &str, model_stem: Option<&str>) -> Result<String, String> {
+    let imported = crate::import::parse_files(&[std::path::PathBuf::from(arxml)])?;
+    let compositions = &imported.domains.software.compositions;
+    if compositions.is_empty() {
+        return Err(format!(
+            "No COMPOSITION-SW-COMPONENT-TYPE was found in {arxml}."
+        ));
+    }
+    let selected = model_stem
+        .and_then(|stem| {
+            compositions
+                .iter()
+                .find(|composition| composition.name.eq_ignore_ascii_case(stem))
+        })
+        .or_else(|| (compositions.len() == 1).then(|| &compositions[0]))
+        .ok_or_else(|| {
+            format!(
+                "The ARXML file contains multiple compositions ({}); specify --composition.",
+                compositions
+                    .iter()
+                    .map(|composition| composition.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
+    Ok(format!(
+        "{}/{}",
+        selected.package.trim_end_matches('/'),
+        selected.name
+    ))
+}
+
+fn matlab_import_composition_cli(args: &[String]) -> i32 {
+    let composition = parse_bridge_option(args, "--composition");
+    let positional: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter(|(index, arg)| {
+            !arg.starts_with("--") && !(*index > 0 && args[*index - 1] == "--composition")
+        })
+        .map(|(_, arg)| arg)
+        .collect();
+    if positional.len() < 2 {
+        eprintln!(
+            "--matlab-import-composition needs <system.arxml> <composition.slx> [--composition <path>]"
+        );
+        return 2;
+    }
+    let arxml = positional[0];
+    let model = positional[1];
+    let stem = std::path::Path::new(model)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned());
+    let composition = match composition {
+        Some(value) => value,
+        None => match resolve_composition_path(arxml, stem.as_deref()) {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("Could not resolve composition: {error}");
+                return 2;
+            }
+        },
+    };
+    let runner = bridge::runner::BridgeRunner::new();
+    let run = runner.import_composition(
+        &bridge_workspace(),
+        std::path::Path::new(arxml),
+        std::path::Path::new(model),
+        &composition,
+    );
+    print_bridge_run(&run, None)
+}
+
+fn matlab_update_properties_cli(args: &[String]) -> i32 {
+    let backup = parse_bridge_option(args, "--backup");
+    let root = parse_bridge_option(args, "--root");
+    let category = parse_bridge_option(args, "--category");
+    let package = parse_bridge_option(args, "--package");
+    let value_options = ["--backup", "--root", "--category", "--package"];
+    let positional: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter(|(index, arg)| {
+            !arg.starts_with("--")
+                && !(*index > 0 && value_options.contains(&args[*index - 1].as_str()))
+        })
+        .map(|(_, arg)| arg)
+        .collect();
+    if positional.len() < 2 {
+        eprintln!(
+            "--matlab-update-properties needs <arxml> <model.slx> [--backup <backup.slx>] [--root <path>] [--category <category>] [--package <package>]"
+        );
+        return 2;
+    }
+    let model_path = std::path::Path::new(positional[1]);
+    let backup_path = backup
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| bridge::runner::default_backup_path(model_path));
+    let runner = bridge::runner::BridgeRunner::new();
+    let run = runner.update_properties(
+        &bridge_workspace(),
+        std::path::Path::new(positional[0]),
+        model_path,
+        &backup_path,
+        root.as_deref(),
+        category.as_deref(),
+        package.as_deref(),
     );
     print_bridge_run(&run, None)
 }

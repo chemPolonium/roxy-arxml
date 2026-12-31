@@ -46,12 +46,16 @@ function roxy_bridge(request_file, response_file)
                 response.status = 'ok';
             case 'import_component'
                 response = handle_import(request, command, env, response);
+            case 'import_composition'
+                response = handle_import_composition(request, command, env, response);
             case 'read_model'
                 response = handle_read(command, response);
             case 'preview_update'
                 response = handle_preview(command, response);
             case 'apply_update'
                 response = handle_apply(command, response);
+            case 'update_properties'
+                response = handle_update_properties(command, response);
             otherwise
                 response.status = 'failed';
                 response.diagnostics{end+1} = make_diag('RXB-0005', 'error', ...
@@ -76,13 +80,13 @@ function response = handle_import(request, command, env, response)
             'ImportComponent needs an ARXML path and a model path.', '', '');
         return;
     end
-    if exist(arxml_path, 'file') ~= 2
+    if exist(arxml_path, 'file') == 0
         response.status = 'failed';
         response.diagnostics{end+1} = make_diag('RXB-1003', 'error', ...
             ['ARXML file does not exist: ' arxml_path], arxml_path, '');
         return;
     end
-    if exist(model_path, 'file') == 2
+    if exist(model_path, 'file') ~= 0
         response.status = 'failed';
         response.diagnostics{end+1} = make_diag('RXB-1004', 'error', ...
             ['Model already exists: ' model_path], model_path, ...
@@ -106,7 +110,7 @@ function response = handle_import(request, command, env, response)
     cleanup_path = onCleanup(@() rmpath(model_dir));
     [~, model_stem] = fileparts(model_path);
     dictionary_path = fullfile(model_dir, [model_stem '_types.sldd']);
-    if exist(dictionary_path, 'file') ~= 2
+    if exist(dictionary_path, 'file') == 0
         try
             dictionary = Simulink.data.dictionary.create(dictionary_path);
             close(dictionary);
@@ -165,10 +169,20 @@ function response = handle_import(request, command, env, response)
         close_system(model_name, 0);
         return;
     end
-    snapshot = read_model_snapshot(model_name, model_path);
+    try
+        close_system(model_name, 0);
+    catch
+    end
+    loaded_name = model_name;
+    try
+        loaded_handle = load_system(model_path);
+        loaded_name = char(get_param(loaded_handle, 'Name'));
+    catch
+    end
+    snapshot = read_model_snapshot(loaded_name, model_path);
     payload = struct();
     payload.component_path = char(component_path);
-    payload.model_name = model_name;
+    payload.model_name = loaded_name;
     payload.model_path = char(model_path);
     payload.model_state = snapshot;
     response.payload = payload;
@@ -176,6 +190,289 @@ function response = handle_import(request, command, env, response)
     if isfield(env, 'license_ok') && ~env.license_ok
         response.status = 'unsupported';
     end
+    try
+        close_system(loaded_name, 0);
+    catch
+    end
+end
+
+function response = handle_import_composition(request, command, env, response)
+    arxml_path = require_field(command, 'arxml_path');
+    model_path = require_field(command, 'model_path');
+    composition = optional_field(command, 'composition');
+    if isempty(arxml_path) || isempty(model_path)
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1002', 'error', ...
+            'ImportComposition needs an ARXML path and a model path.', '', '');
+        return;
+    end
+    if isempty(composition)
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1011', 'error', ...
+            'ImportComposition needs an AUTOSAR composition path.', arxml_path, ...
+            'Specify --composition <package/CompositionName>.');
+        return;
+    end
+    if exist(arxml_path, 'file') == 0
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1003', 'error', ...
+            ['ARXML file does not exist: ' arxml_path], arxml_path, '');
+        return;
+    end
+    if exist(model_path, 'file') ~= 0
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1004', 'error', ...
+            ['Model already exists: ' model_path], model_path, ...
+            'Use PreviewUpdate and ApplyUpdate to change an existing model.');
+        return;
+    end
+    model_dir = fileparts(model_path);
+    if isempty(model_dir)
+        model_dir = pwd;
+    end
+    if exist(model_dir, 'dir') ~= 7
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1005', 'error', ...
+            ['Model directory does not exist: ' model_dir], model_dir, '');
+        return;
+    end
+    old_dir = pwd;
+    cleanup = onCleanup(@() cd(old_dir));
+    cd(model_dir);
+    addpath(model_dir);
+    cleanup_path = onCleanup(@() rmpath(model_dir));
+    try
+        imp = arxml.importer(arxml_path);
+    catch err
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1002', 'error', ...
+            ['Could not read ARXML: ' getReport(err, 'basic')], arxml_path, '');
+        return;
+    end
+    existing_models = {};
+    component_names = imp.getComponentNames();
+    for i = 1:numel(component_names)
+        stem = last_segment(component_names{i});
+        if exist(fullfile(model_dir, [stem '.slx']), 'file') ~= 0
+            existing_models{end+1} = stem;
+        end
+    end
+    [~, model_stem] = fileparts(model_path);
+    dictionary_path = fullfile(model_dir, [model_stem '_types.sldd']);
+    used_dictionary = false;
+    if isempty(existing_models)
+        if exist(dictionary_path, 'file') == 0
+            try
+                dictionary = Simulink.data.dictionary.create(dictionary_path);
+                close(dictionary);
+            catch err
+                response.status = 'failed';
+                response.diagnostics{end+1} = make_diag('RXB-1014', 'error', ...
+                    ['Could not create the data dictionary: ' getReport(err, 'basic')], ...
+                    dictionary_path, '');
+                return;
+            end
+        end
+        used_dictionary = true;
+    end
+    try
+        if isempty(existing_models)
+            [model_handle, created] = createCompositionAsModel(imp, composition, ...
+                'ModelPeriodicRunnablesAs', 'FunctionCallSubsystem', ...
+                'UseValueTypes', true, 'DataDictionary', dictionary_path, ...
+                'OpenModel', false);
+        else
+            [model_handle, created] = createCompositionAsModel(imp, composition, ...
+                'ComponentModels', existing_models, ...
+                'ModelPeriodicRunnablesAs', 'FunctionCallSubsystem', ...
+                'OpenModel', false);
+        end
+    catch err
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1012', 'error', ...
+            ['createCompositionAsModel failed: ' getReport(err, 'basic')], ...
+            composition, ...
+            'Verify the composition path and DATA-TYPE-MAP entries for every application data type.');
+        return;
+    end
+    if ~created
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1012', 'error', ...
+            'createCompositionAsModel reported failure.', composition, '');
+        return;
+    end
+    model_name = char(get_param(model_handle, 'Name'));
+    try
+        save_system(model_name, model_path);
+        if used_dictionary
+            [dictionary_ok, dictionary_message] = save_dictionary(dictionary_path);
+            if ~dictionary_ok
+                error('roxy:bridge:dictionary', '%s', dictionary_message);
+            end
+        end
+    catch err
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1013', 'error', ...
+            ['Could not save the new composition model: ' getReport(err, 'basic')], ...
+            model_path, '');
+        try
+            close_system(model_name, 0);
+        catch
+        end
+        return;
+    end
+    try
+        close_system(model_name, 0);
+    catch
+    end
+    loaded_name = model_name;
+    try
+        loaded_handle = load_system(model_path);
+        loaded_name = char(get_param(loaded_handle, 'Name'));
+    catch
+    end
+    snapshot = read_model_snapshot(loaded_name, model_path);
+    payload = struct();
+    payload.component_path = char(composition);
+    payload.model_name = loaded_name;
+    payload.model_path = char(model_path);
+    payload.model_state = snapshot;
+    payload.composition_import = true;
+    response.payload = payload;
+    response.status = 'ok';
+    if isfield(env, 'license_ok') && ~env.license_ok
+        response.status = 'unsupported';
+    end
+    try
+        close_system(loaded_name, 0);
+    catch
+    end
+end
+
+function response = handle_update_properties(command, response)
+    arxml_path = require_field(command, 'arxml_path');
+    model_path = require_field(command, 'model_path');
+    backup_path = require_field(command, 'backup_path');
+    root_path_value = optional_field(command, 'root_path');
+    category = optional_field(command, 'category');
+    package = optional_field(command, 'package');
+    if isempty(arxml_path) || isempty(model_path) || isempty(backup_path)
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1030', 'error', ...
+            'UpdateProperties needs an ARXML path, model path and backup path.', '', '');
+        return;
+    end
+    if exist(arxml_path, 'file') == 0
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1003', 'error', ...
+            ['ARXML file does not exist: ' arxml_path], arxml_path, '');
+        return;
+    end
+    if exist(model_path, 'file') == 0
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1003', 'error', ...
+            ['Model file does not exist: ' model_path], model_path, '');
+        return;
+    end
+    if same_path(arxml_path, model_path) || same_path(backup_path, model_path)
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1031', 'error', ...
+            'The backup path must differ from the model path.', backup_path, '');
+        return;
+    end
+    model_dir = fileparts(model_path);
+    if isempty(model_dir)
+        model_dir = pwd;
+    end
+    old_dir = pwd;
+    cleanup = onCleanup(@() cd(old_dir));
+    cd(model_dir);
+    try
+        model_handle = load_system(model_path);
+        model_name = char(get_param(model_handle, 'Name'));
+    catch err
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1021', 'error', ...
+            ['Could not load model: ' getReport(err, 'basic')], model_path, '');
+        return;
+    end
+    backup_dir = fileparts(backup_path);
+    if ~isempty(backup_dir) && exist(backup_dir, 'dir') ~= 7
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1033', 'error', ...
+            ['Backup directory does not exist: ' backup_dir], backup_path, '');
+        return;
+    end
+    try
+        [copied, copy_message] = copyfile(model_path, backup_path);
+    catch err
+        copied = false;
+        copy_message = getReport(err, 'basic');
+    end
+    if ~copied
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1034', 'error', ...
+            ['Could not write the model backup: ' char(string(copy_message))], ...
+            backup_path, 'Check permissions and free disk space.');
+        return;
+    end
+    snapshot_before = read_model_snapshot(model_name, model_path);
+    try
+        imp = arxml.importer(arxml_path);
+        args = {'OpenReport', 'off'};
+        if ~isempty(root_path_value)
+            args = [args, {'RootPath', {root_path_value}}];
+        end
+        if ~isempty(category)
+            args = [args, {'Category', {category}}];
+        end
+        if ~isempty(package)
+            args = [args, {'Package', {package}}];
+        end
+        updateAUTOSARProperties(imp, model_name, args{:});
+        save_system(model_name, model_path);
+        dictionary_path = '';
+        try
+            dictionary_path = char(get_param(model_name, 'DataDictionary'));
+        catch
+        end
+        if ~isempty(dictionary_path)
+            if exist(dictionary_path, 'file') == 0
+                dictionary_path = fullfile(model_dir, dictionary_path);
+            end
+            [dictionary_ok, dictionary_message] = save_dictionary(dictionary_path);
+            if ~dictionary_ok
+                error('roxy:bridge:dictionary', '%s', dictionary_message);
+            end
+        end
+    catch err
+        detail = getReport(err, 'basic');
+        try
+            close_system(model_name, 0);
+        catch
+        end
+        try
+            copyfile(backup_path, model_path);
+        catch
+        end
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1035', 'error', ...
+            ['updateAUTOSARProperties failed; the original model was restored from backup: ' detail], ...
+            model_path, 'Inspect the ARXML, AUTOSAR property paths and update report.');
+        return;
+    end
+    snapshot_after = read_model_snapshot(model_name, model_path);
+    payload = struct();
+    payload.model_state_before = snapshot_before;
+    payload.model_state_after = snapshot_after;
+    payload.backup_path = char(backup_path);
+    payload.model_path = char(model_path);
+    payload.root_path = char(root_path_value);
+    payload.category = char(category);
+    payload.package = char(package);
+    payload.updated = true;
+    response.payload = payload;
+    response.status = 'ok';
     close_system(model_name, 0);
 end
 
@@ -187,7 +484,7 @@ function response = handle_read(command, response)
             'ReadModel needs a model path.', '', '');
         return;
     end
-    if exist(model_path, 'file') ~= 2
+    if exist(model_path, 'file') == 0
         response.status = 'failed';
         response.diagnostics{end+1} = make_diag('RXB-1003', 'error', ...
             ['Model file does not exist: ' model_path], model_path, '');
@@ -230,13 +527,13 @@ function response = handle_preview(command, response)
             'PreviewUpdate needs an ARXML path and a model path.', '', '');
         return;
     end
-    if exist(arxml_path, 'file') ~= 2
+    if exist(arxml_path, 'file') == 0
         response.status = 'failed';
         response.diagnostics{end+1} = make_diag('RXB-1003', 'error', ...
             ['ARXML file does not exist: ' arxml_path], arxml_path, '');
         return;
     end
-    if exist(model_path, 'file') ~= 2
+    if exist(model_path, 'file') == 0
         response.status = 'failed';
         response.diagnostics{end+1} = make_diag('RXB-1003', 'error', ...
             ['Model file does not exist: ' model_path], model_path, '');
@@ -291,13 +588,13 @@ function response = handle_apply(command, response)
             'ApplyUpdate needs an ARXML path, model path, preview token and backup path.', '', '');
         return;
     end
-    if exist(arxml_path, 'file') ~= 2
+    if exist(arxml_path, 'file') == 0
         response.status = 'failed';
         response.diagnostics{end+1} = make_diag('RXB-1003', 'error', ...
             ['ARXML file does not exist: ' arxml_path], arxml_path, '');
         return;
     end
-    if exist(model_path, 'file') ~= 2
+    if exist(model_path, 'file') == 0
         response.status = 'failed';
         response.diagnostics{end+1} = make_diag('RXB-1003', 'error', ...
             ['Model file does not exist: ' model_path], model_path, '');
@@ -362,7 +659,7 @@ function response = handle_apply(command, response)
     if isempty(effective_arxml_path)
         effective_arxml_path = arxml_path;
     end
-    if exist(effective_arxml_path, 'file') ~= 2
+    if exist(effective_arxml_path, 'file') == 0
         response.status = 'failed';
         response.diagnostics{end+1} = make_diag('RXB-1003', 'error', ...
             ['Effective ARXML file does not exist: ' effective_arxml_path], effective_arxml_path, '');
@@ -378,7 +675,7 @@ function response = handle_apply(command, response)
         catch
         end
         if ~isempty(dictionary_path)
-            if exist(dictionary_path, 'file') ~= 2
+            if exist(dictionary_path, 'file') == 0
                 dictionary_path = fullfile(model_dir, dictionary_path);
             end
             [dictionary_ok, dictionary_message] = save_dictionary(dictionary_path);
@@ -432,31 +729,129 @@ function snapshot = read_model_snapshot(model_name, model_path)
     snapshot.data_accesses = {};
     snapshot.mappings = {};
     snapshot.validation = {};
+    snapshot.parameter_accesses = {};
+    snapshot.per_instance_memories = {};
+    snapshot.service_needs = {};
+    snapshot.irv_accesses = {};
     arProps = autosar.api.getAUTOSARProperties(model_name);
-    components = find(arProps, '', 'Component', 'PathType', 'FullyQualified');
+    candidate_list = find_paths(arProps, 'Component');
+    composition_paths = find_paths(arProps, 'CompositionComponent');
     component_path = '';
-    if ~isempty(components)
-        if iscell(components)
-            candidate_list = components;
-        else
-            candidate_list = {components};
+    for i = 1:numel(candidate_list)
+        candidate = char(candidate_list{i});
+        if strcmp(last_segment(candidate), char(model_name))
+            component_path = candidate;
+            break;
         end
-        for i = 1:numel(candidate_list)
-            candidate = char(candidate_list{i});
-            if strcmp(last_segment(candidate), char(model_name))
-                component_path = candidate;
+    end
+    if isempty(component_path)
+        for i = 1:numel(composition_paths)
+            if strcmp(last_segment(composition_paths{i}), char(model_name))
+                component_path = composition_paths{i};
                 break;
             end
         end
-        if isempty(component_path)
-            component_path = char(candidate_list{1});
-        end
+    end
+    if isempty(component_path) && ~isempty(candidate_list)
+        component_path = candidate_list{1};
     end
     snapshot.component_path = component_path;
     if isempty(component_path)
         return;
     end
     prefix = [component_path '/'];
+    is_composition = ismember(component_path, composition_paths);
+    if is_composition
+        comp = struct();
+        comp.name = last_segment(component_path);
+        comp.path = component_path;
+        comp.prototypes = {};
+        prototypes = find_paths(arProps, 'ComponentPrototype');
+        for i = 1:numel(prototypes)
+            proto_path = prototypes{i};
+            if ~starts_with(proto_path, prefix)
+                continue;
+            end
+            item = struct('name', last_segment(proto_path), 'path', proto_path, 'type_name', '');
+            try
+                value = get(arProps, proto_path, 'Type');
+                if ~isempty(value)
+                    item.type_name = char(string(value));
+                end
+            catch
+            end
+            comp.prototypes{end+1} = item;
+        end
+        comp.connectors = {};
+        assembly_connectors = find_paths(arProps, 'AssemblyConnector');
+        delegation_connectors = find_paths(arProps, 'DelegationConnector');
+        all_connectors = find_paths(arProps, 'Connector');
+        for i = 1:numel(all_connectors)
+            conn_path = all_connectors{i};
+            if ~starts_with(conn_path, prefix)
+                continue;
+            end
+            if ismember(conn_path, delegation_connectors)
+                kind = 'Delegation';
+            elseif ismember(conn_path, assembly_connectors)
+                kind = 'Assembly';
+            else
+                kind = 'Other';
+            end
+            comp.connectors{end+1} = struct('name', last_segment(conn_path), ...
+                'path', conn_path, 'kind', kind);
+        end
+        comp.deployments = {};
+        mappings = find_paths(arProps, 'SwcToEcuMapping');
+        for i = 1:numel(mappings)
+            map_path = mappings{i};
+            item = struct('name', last_segment(map_path), 'path', map_path, ...
+                'ecu', '', 'components', {{}});
+            try
+                value = get(arProps, map_path, 'EcuInstance');
+                if ~isempty(value)
+                    item.ecu = char(string(value));
+                end
+            catch
+            end
+            try
+                value = get(arProps, map_path, 'Component');
+                item.components = to_string_cell(value);
+            catch
+            end
+            comp.deployments{end+1} = item;
+        end
+        comp.system_mappings = {};
+        system_mappings = find_paths(arProps, 'SystemMapping');
+        for i = 1:numel(system_mappings)
+            comp.system_mappings{end+1} = last_segment(system_mappings{i});
+        end
+        root_paths = find_paths(arProps, 'RootSwCompositionPrototype');
+        comp.root = '';
+        if ~isempty(root_paths)
+            comp.root = root_paths{1};
+        end
+        snapshot.composition = comp;
+    end
+    collection_specs = { ...
+        'ParameterAccess', 'parameter_accesses'; ...
+        'PerInstanceMemory', 'per_instance_memories'; ...
+        'ServiceDependency', 'service_needs'; ...
+        'IrvAccess', 'irv_accesses' ...
+    };
+    for s = 1:size(collection_specs, 1)
+        paths = find_paths(arProps, collection_specs{s, 1});
+        field = collection_specs{s, 2};
+        for i = 1:numel(paths)
+            item_path = paths{i};
+            if ~starts_with(item_path, prefix)
+                continue;
+            end
+            item = struct('name', last_segment(item_path), 'path', item_path, ...
+                'kind', collection_specs{s, 1});
+            snapshot.(field){end+1} = item;
+        end
+    end
     provided_required = find_paths(arProps, 'ProvidedRequiredPort');
     provided = find_paths(arProps, 'ProvidedPort');
     required = find_paths(arProps, 'RequiredPort');
@@ -565,9 +960,14 @@ function snapshot = read_model_snapshot(model_name, model_path)
         snapshot.events{end+1} = item;
     end
     accesses = find_paths(arProps, 'DataAccess');
+    parameter_access_paths = find_paths(arProps, 'ParameterAccess');
+    irv_access_paths = find_paths(arProps, 'IrvAccess');
     for i = 1:numel(accesses)
         access_path = accesses{i};
         if ~starts_with(access_path, prefix)
+            continue;
+        end
+        if ismember(access_path, parameter_access_paths) || ismember(access_path, irv_access_paths)
             continue;
         end
         item = struct();
@@ -626,23 +1026,37 @@ function snapshot = read_model_snapshot(model_name, model_path)
     catch
     end
     lastwarn('');
-    try
-        captured = evalc('autosar.api.validateModel(model_name);');
-        captured = strtrim(captured);
-        if ~isempty(captured)
-            entry = struct('severity', 'warning', 'message', captured);
+    if ~is_composition
+        try
+            captured = evalc('autosar.api.validateModel(model_name);');
+            captured = strtrim(captured);
+            if ~isempty(captured)
+                entry = struct('severity', 'warning', 'message', captured);
+                snapshot.validation{end+1} = entry;
+            end
+        catch err
+            entry = struct('severity', 'error', ...
+                'message', getReport(err, 'basic'));
             snapshot.validation{end+1} = entry;
         end
-    catch err
-        entry = struct('severity', 'error', ...
-            'message', getReport(err, 'basic'));
-        snapshot.validation{end+1} = entry;
+        [warning_message, warning_id] = lastwarn();
+        if ~isempty(warning_message)
+            entry = struct('severity', 'warning', ...
+                'message', [warning_message ' [' warning_id ']']);
+            snapshot.validation{end+1} = entry;
+        end
     end
-    [warning_message, warning_id] = lastwarn();
-    if ~isempty(warning_message)
-        entry = struct('severity', 'warning', ...
-            'message', [warning_message ' [' warning_id ']']);
-        snapshot.validation{end+1} = entry;
+end
+
+function list = to_string_cell(value)
+    if ischar(value)
+        list = {value};
+    elseif isstring(value)
+        list = cellstr(value(:));
+    elseif iscell(value)
+        list = cellfun(@(item) char(string(item)), value, 'UniformOutput', false);
+    else
+        list = {};
     end
 end
 

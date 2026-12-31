@@ -688,6 +688,35 @@ impl<'a> Writer<'a> {
                         elements
                     )
                 }
+                DictionaryInterfaceKind::Parameter => {
+                    let mut parameters = String::new();
+                    for element in &interface.elements {
+                        let type_ref = element
+                            .ty
+                            .as_ref()
+                            .map(|reference| {
+                                format!(
+                                    "          <TYPE-TREF DEST=\"{}\">{}</TYPE-TREF>\n",
+                                    ref_dest(self.dictionary, reference),
+                                    escape(&ref_path(self.dictionary, reference))
+                                )
+                            })
+                            .unwrap_or_default();
+                        let _ = write!(
+                            parameters,
+                            "        <PARAMETER-DATA-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <SW-DATA-DEF-PROPS>\n            <SW-DATA-DEF-PROPS-VARIANTS>\n              <SW-DATA-DEF-PROPS-CONDITIONAL/>\n            </SW-DATA-DEF-PROPS-VARIANTS>\n          </SW-DATA-DEF-PROPS>\n{}        </PARAMETER-DATA-PROTOTYPE>\n",
+                            escape(&element.name),
+                            description_xml(element.description.as_deref(), "          "),
+                            type_ref
+                        );
+                    }
+                    format!(
+                        "      <PARAMETER-INTERFACE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <IS-SERVICE>false</IS-SERVICE>\n        <PARAMETERS>\n{}        </PARAMETERS>\n      </PARAMETER-INTERFACE>",
+                        escape(&interface.name),
+                        desc,
+                        parameters
+                    )
+                }
                 DictionaryInterfaceKind::ClientServer => {
                     let mut operations = String::new();
                     for operation in &interface.operations {
@@ -1106,7 +1135,7 @@ impl<'a> Writer<'a> {
                     .unwrap_or("R-PORT-PROTOTYPE");
                 let _ = write!(
                     parameter_accesses,
-                    "          <PARAMETER-ACCESS>\n            <SHORT-NAME>{}</SHORT-NAME>\n            <ACCESSED-PARAMETER>\n              <AUTOSAR-PARAMETER-IREF>\n                <PORT-PROTOTYPE-REF DEST=\"{}\">{}</PORT-PROTOTYPE-REF>\n                <TARGET-DATA-PROTOTYPE-REF DEST=\"VARIABLE-DATA-PROTOTYPE\">{}</TARGET-DATA-PROTOTYPE-REF>\n              </AUTOSAR-PARAMETER-IREF>\n            </ACCESSED-PARAMETER>\n          </PARAMETER-ACCESS>\n",
+                    "          <PARAMETER-ACCESS>\n            <SHORT-NAME>{}</SHORT-NAME>\n            <ACCESSED-PARAMETER>\n              <AUTOSAR-PARAMETER-IREF>\n                <PORT-PROTOTYPE-REF DEST=\"{}\">{}</PORT-PROTOTYPE-REF>\n                <TARGET-DATA-PROTOTYPE-REF DEST=\"PARAMETER-DATA-PROTOTYPE\">{}</TARGET-DATA-PROTOTYPE-REF>\n              </AUTOSAR-PARAMETER-IREF>\n            </ACCESSED-PARAMETER>\n          </PARAMETER-ACCESS>\n",
                     escape(&access.name),
                     dest,
                     escape(&port_path),
@@ -1169,9 +1198,60 @@ impl<'a> Writer<'a> {
                     indent_block(&server_calls, "  ")
                 )
             };
+            let local_access_block =
+                |variables: &[&crate::model::behavior::InterRunnableVariable],
+                 runnable_id: crate::model::RunnableId,
+                 is_write: bool| {
+                    let selected: Vec<_> = variables
+                        .iter()
+                        .filter(|variable| {
+                            let list = if is_write {
+                                &variable.written_by
+                            } else {
+                                &variable.read_by
+                            };
+                            list.contains(&runnable_id)
+                        })
+                        .collect();
+                    if selected.is_empty() {
+                        return String::new();
+                    }
+                    let tag = if is_write {
+                        "WRITTEN-LOCAL-VARIABLES"
+                    } else {
+                        "READ-LOCAL-VARIABLES"
+                    };
+                    let mut accesses = String::new();
+                    for variable in selected {
+                        let variable_path = format!(
+                            "{}/{}/{}",
+                            component_path(component),
+                            behavior_name,
+                            variable.name
+                        );
+                        let access_name = format!(
+                            "{}{}{}",
+                            if is_write { "Write" } else { "Read" },
+                            runnable.name,
+                            variable.name
+                        );
+                        let _ = write!(
+                            accesses,
+                            "            <VARIABLE-ACCESS>\n              <SHORT-NAME>{}</SHORT-NAME>\n              <ACCESSED-VARIABLE>\n                <LOCAL-VARIABLE-REF DEST=\"VARIABLE-DATA-PROTOTYPE\">{}</LOCAL-VARIABLE-REF>\n              </ACCESSED-VARIABLE>\n            </VARIABLE-ACCESS>\n",
+                            escape(&access_name),
+                            escape(&variable_path)
+                        );
+                    }
+                    format!(
+                        "          <{tag}>\n{}          </{tag}>\n",
+                        indent_block(&accesses, "  ")
+                    )
+                };
+            let read_local_block = local_access_block(&variables, runnable.id, false);
+            let written_local_block = local_access_block(&variables, runnable.id, true);
             let _ = write!(
                 runnable_xml,
-                "        <RUNNABLE-ENTITY>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <CAN-BE-INVOKED-CONCURRENTLY>false</CAN-BE-INVOKED-CONCURRENTLY>\n{accesses}{parameter_block}{server_call_block}        </RUNNABLE-ENTITY>\n",
+                "        <RUNNABLE-ENTITY>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <CAN-BE-INVOKED-CONCURRENTLY>false</CAN-BE-INVOKED-CONCURRENTLY>\n{accesses}{parameter_block}{read_local_block}{server_call_block}{written_local_block}        </RUNNABLE-ENTITY>\n",
                 escape(&runnable.name),
                 description_xml(runnable.description.as_deref(), "          ")
             );
@@ -1702,10 +1782,10 @@ impl<'a> Writer<'a> {
             let prototype_path = format!("{}/{}", composition_path(composition), prototype.name);
             let _ = write!(
                 mappings_xml,
-                "        <SENDER-RECEIVER-TO-SIGNAL-MAPPING>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n          <DATA-ELEMENT-IREF>\n            <CONTEXT-COMPOSITION-REF DEST=\"ROOT-SW-COMPOSITION-PROTOTYPE\">{}</CONTEXT-COMPOSITION-REF>\n            <CONTEXT-COMPONENT-REF DEST=\"SW-COMPONENT-PROTOTYPE\">{}</CONTEXT-COMPONENT-REF>\n            <CONTEXT-PORT-REF DEST=\"{}\">{}</CONTEXT-PORT-REF>\n            <TARGET-DATA-PROTOTYPE-REF DEST=\"VARIABLE-DATA-PROTOTYPE\">{}</TARGET-DATA-PROTOTYPE-REF>\n          </DATA-ELEMENT-IREF>\n          <SYSTEM-SIGNAL-REF DEST=\"SYSTEM-SIGNAL\">{}</SYSTEM-SIGNAL-REF>\n        </SENDER-RECEIVER-TO-SIGNAL-MAPPING>\n",
+                "        <SENDER-RECEIVER-TO-SIGNAL-MAPPING>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n          <DATA-ELEMENT-IREF>\n            <CONTEXT-COMPONENT-REF DEST=\"SW-COMPONENT-PROTOTYPE\">{}</CONTEXT-COMPONENT-REF>\n            <CONTEXT-COMPOSITION-REF DEST=\"ROOT-SW-COMPOSITION-PROTOTYPE\">{}</CONTEXT-COMPOSITION-REF>\n            <CONTEXT-PORT-REF DEST=\"{}\">{}</CONTEXT-PORT-REF>\n            <TARGET-DATA-PROTOTYPE-REF DEST=\"VARIABLE-DATA-PROTOTYPE\">{}</TARGET-DATA-PROTOTYPE-REF>\n          </DATA-ELEMENT-IREF>\n          <SYSTEM-SIGNAL-REF DEST=\"SYSTEM-SIGNAL\">{}</SYSTEM-SIGNAL-REF>\n        </SENDER-RECEIVER-TO-SIGNAL-MAPPING>\n",
                 direction.label(),
-                escape(&root_path),
                 escape(&prototype_path),
+                escape(&root_path),
                 port.direction.xml_tag(),
                 escape(&port_path),
                 escape(&element_path),
@@ -1772,6 +1852,7 @@ impl<'a> Writer<'a> {
                 match item.kind {
                     DictionaryInterfaceKind::SenderReceiver => "SENDER-RECEIVER-INTERFACE",
                     DictionaryInterfaceKind::ClientServer => "CLIENT-SERVER-INTERFACE",
+                    DictionaryInterfaceKind::Parameter => "PARAMETER-INTERFACE",
                 },
                 interface_path(item),
             )
@@ -2314,6 +2395,13 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
         },
     ];
     dictionary.data_types.push(record_idt);
+    dictionary.data_types.push(push_type(
+        12,
+        "TemperatureIdt",
+        DataTypeRole::Implementation,
+        DataTypeCategory::Primitive,
+        "sint16",
+    ));
     dictionary.compu_methods.push(DictionaryCompuMethod {
         id: crate::model::DictionaryCompuMethodId(1),
         metadata: meta("cm1"),
@@ -2357,13 +2445,22 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
         package: "/DataDictionary/Interfaces".into(),
         kind: DictionaryInterfaceKind::SenderReceiver,
         description: Some("Speed signals".into()),
+        elements: vec![DictionaryElement {
+            id: crate::model::DictionaryElementId(1),
+            name: "Speed".into(),
+            ty: Some(DictionaryTypeRef::Type(DictionaryTypeId(2))),
+            description: None,
+        }],
+        operations: vec![],
+    });
+    dictionary.interfaces.push(DictionaryInterface {
+        id: DictionaryInterfaceId(3),
+        metadata: meta("i3"),
+        name: "ExtendedInterface".into(),
+        package: "/DataDictionary/Interfaces".into(),
+        kind: DictionaryInterfaceKind::SenderReceiver,
+        description: Some("Structured and enumerated data elements".into()),
         elements: vec![
-            DictionaryElement {
-                id: crate::model::DictionaryElementId(1),
-                name: "Speed".into(),
-                ty: Some(DictionaryTypeRef::Type(DictionaryTypeId(2))),
-                description: None,
-            },
             DictionaryElement {
                 id: crate::model::DictionaryElementId(2),
                 name: "Record".into(),
@@ -2422,6 +2519,10 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
             DataTypeMap {
                 application: DictionaryTypeId(3),
                 implementation: DictionaryTypeId(9),
+            },
+            DataTypeMap {
+                application: DictionaryTypeId(4),
+                implementation: DictionaryTypeId(12),
             },
             DataTypeMap {
                 application: DictionaryTypeId(5),
@@ -2599,6 +2700,25 @@ pub(crate) fn sample_system_project(schema: crate::model::SchemaVersion) -> Proj
         stable_id: crate::model::ownership::StableId::new(id),
         ownership: crate::model::ownership::Ownership::manual(),
     };
+    project
+        .domains
+        .dictionary
+        .interfaces
+        .push(DictionaryInterface {
+            id: DictionaryInterfaceId(4),
+            metadata: meta("i4"),
+            name: "SpeedParameterInterface".into(),
+            package: "/DataDictionary/Interfaces".into(),
+            kind: DictionaryInterfaceKind::Parameter,
+            description: Some("Speed calibration parameter".into()),
+            elements: vec![crate::model::dictionary::DictionaryElement {
+                id: DictionaryElementId(5),
+                name: "Speed".into(),
+                ty: Some(DictionaryTypeRef::Type(DictionaryTypeId(2))),
+                description: None,
+            }],
+            operations: vec![],
+        });
     project.domains.software.components.push(SwcComponent {
         id: SwcComponentId(4),
         metadata: meta("sc4"),
@@ -2624,6 +2744,16 @@ pub(crate) fn sample_system_project(schema: crate::model::SchemaVersion) -> Proj
     push_port(8, "ServiceClient", SwcPortDirection::Require, 2);
     push_port(9, "ServiceServer", SwcPortDirection::Provide, 2);
     push_port(10, "ModePort", SwcPortDirection::ProvideRequire, 1);
+    project.domains.software.ports.push(SwcPort {
+        id: SwcPortId(12),
+        metadata: meta("sp12"),
+        owner: SwcPortOwner::Component(SwcComponentId(1)),
+        name: "SpeedParamIn".into(),
+        direction: SwcPortDirection::Require,
+        interface: Some(DictionaryInterfaceId(4)),
+        description: Some("Speed calibration parameter provider/consumer".into()),
+        com_spec: SwcPortComSpec::default(),
+    });
     project.domains.software.ports.push(SwcPort {
         id: SwcPortId(11),
         metadata: meta("sp11"),
@@ -2794,11 +2924,11 @@ pub(crate) fn sample_system_project(schema: crate::model::SchemaVersion) -> Proj
     });
     use crate::model::behavior::{
         BswServiceNeed, DataAccessKind, InterRunnableVariable, ParameterAccess, PerInstanceMemory,
-        ServerCallKind, ServerCallPoint,
+        RunnableEntity, RunnableEvent, RunnableEventKind, ServerCallKind, ServerCallPoint,
     };
     use crate::model::{
         BswServiceNeedId, DictionaryTypeId, InterRunnableVariableId, ParameterAccessId,
-        PerInstanceMemoryId, ServerCallPointId,
+        PerInstanceMemoryId, RunnableEventId, RunnableId, ServerCallPointId,
     };
     if let Some(runnable) = project
         .domains
@@ -2819,7 +2949,7 @@ pub(crate) fn sample_system_project(schema: crate::model::SchemaVersion) -> Proj
             id: ParameterAccessId(1),
             name: "ReadSpeedParameter".into(),
             kind: DataAccessKind::Read,
-            port: SwcPortId(5),
+            port: SwcPortId(12),
             data_element: Some("Speed".into()),
         });
     }
@@ -2853,6 +2983,8 @@ pub(crate) fn sample_system_project(schema: crate::model::SchemaVersion) -> Proj
             )),
             init_value: Some("0".into()),
             explicit: true,
+            read_by: vec![crate::model::RunnableId(2)],
+            written_by: vec![crate::model::RunnableId(1)],
         });
     project
         .domains
@@ -2865,6 +2997,21 @@ pub(crate) fn sample_system_project(schema: crate::model::SchemaVersion) -> Proj
             name: "SpeedServiceNeed".into(),
             service: "Diagnostics".into(),
         });
+    project.domains.behavior.runnables.push(RunnableEntity {
+        id: RunnableId(3),
+        metadata: meta("r3"),
+        component: SwcComponentId(4),
+        name: "DisplayRunnable".into(),
+        description: Some("Display refresh runnable".into()),
+        events: vec![RunnableEvent {
+            id: RunnableEventId(5),
+            name: "DisplayCyclic".into(),
+            kind: RunnableEventKind::Timing { period_ms: 20.0 },
+        }],
+        data_accesses: vec![],
+        server_call_points: vec![],
+        parameter_accesses: vec![],
+    });
     project
 }
 
@@ -2881,7 +3028,7 @@ mod tests {
         let back = crate::arxml::domains::parse_entries(&entries);
         assert_eq!(
             back.dictionary.data_types.len(),
-            11,
+            12,
             "{:?}",
             back.dictionary
                 .data_types
@@ -2889,7 +3036,7 @@ mod tests {
                 .map(|item| (&item.name, &item.package))
                 .collect::<Vec<_>>()
         );
-        assert_eq!(back.dictionary.interfaces.len(), 2);
+        assert_eq!(back.dictionary.interfaces.len(), 3);
         assert_eq!(back.dictionary.units.len(), 1);
         assert_eq!(back.dictionary.compu_methods.len(), 3);
         assert_eq!(back.dictionary.constants.len(), 1);
@@ -3004,10 +3151,51 @@ mod tests {
         assert!(!text.is_empty(), "{}", report.headline());
         let import = crate::import::parse_entries(&[("domains.arxml".to_string(), text)])
             .expect("parse via the common import entry point");
-        assert_eq!(import.domains.dictionary.data_types.len(), 11);
-        assert_eq!(import.domains.dictionary.interfaces.len(), 2);
+        assert_eq!(import.domains.dictionary.data_types.len(), 12);
+        assert_eq!(import.domains.dictionary.interfaces.len(), 3);
         assert_eq!(import.domains.software.components.len(), 3);
         assert_eq!(import.domains.software.ports.len(), 5);
         assert_eq!(import.domains.behavior.runnables.len(), 2);
+    }
+
+    #[test]
+    fn simulink_parameter_and_irv_access_shapes_are_exported() {
+        let project = sample_system_project(crate::model::SchemaVersion::R21_11);
+        let (text, report) = crate::system_export::arxml(&project);
+        assert!(!text.is_empty(), "{}", report.headline());
+        assert!(text.contains("<PARAMETER-INTERFACE>"));
+        assert!(text.contains("DEST=\"PARAMETER-DATA-PROTOTYPE\""));
+        assert!(text.contains("<READ-LOCAL-VARIABLES>"));
+        assert!(text.contains("<WRITTEN-LOCAL-VARIABLES>"));
+        assert!(text.contains("<LOCAL-VARIABLE-REF DEST=\"VARIABLE-DATA-PROTOTYPE\">"));
+        let first_runnable = text.find("<RUNNABLE-ENTITY>").expect("first runnable");
+        let first_end = text[first_runnable..]
+            .find("</RUNNABLE-ENTITY>")
+            .map(|offset| first_runnable + offset)
+            .expect("first runnable end");
+        let speed_runnable = &text[first_runnable..first_end];
+        let call_pos = speed_runnable
+            .find("<SERVER-CALL-POINTS>")
+            .expect("server call points");
+        let written_pos = speed_runnable
+            .find("<WRITTEN-LOCAL-VARIABLES>")
+            .expect("written local vars");
+        assert!(call_pos < written_pos);
+        assert!(!speed_runnable.contains("<READ-LOCAL-VARIABLES>"));
+        let second_runnable = text[first_end..]
+            .find("<RUNNABLE-ENTITY>")
+            .map(|offset| first_end + offset)
+            .expect("second runnable");
+        let rest = &text[second_runnable..];
+        assert!(rest.contains("<READ-LOCAL-VARIABLES>"));
+        let iref = text.find("<DATA-ELEMENT-IREF>").expect("data element iref");
+        let tail = &text[iref..iref + 600];
+        let component = tail
+            .find("<CONTEXT-COMPONENT-REF")
+            .expect("context component");
+        let composition = tail
+            .find("<CONTEXT-COMPOSITION-REF")
+            .expect("context composition");
+        assert!(component < composition);
     }
 }

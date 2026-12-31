@@ -33,6 +33,76 @@ pub struct ModelSnapshot {
     pub mappings: Vec<ModelMapping>,
     #[serde(default)]
     pub validation: Vec<ModelValidation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composition: Option<ModelComposition>,
+    #[serde(default)]
+    pub parameter_accesses: Vec<ModelNamedObject>,
+    #[serde(default)]
+    pub per_instance_memories: Vec<ModelNamedObject>,
+    #[serde(default)]
+    pub service_needs: Vec<ModelNamedObject>,
+    #[serde(default)]
+    pub irv_accesses: Vec<ModelNamedObject>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelNamedObject {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelPrototype {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub type_name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelConnector {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelDeployment {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub ecu: String,
+    #[serde(default)]
+    pub components: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelComposition {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub prototypes: Vec<ModelPrototype>,
+    #[serde(default)]
+    pub connectors: Vec<ModelConnector>,
+    #[serde(default)]
+    pub deployments: Vec<ModelDeployment>,
+    #[serde(default)]
+    pub system_mappings: Vec<String>,
+    #[serde(default)]
+    pub root: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -177,8 +247,8 @@ pub fn preview_from_response(
         .unwrap_or_else(|| "design.arxml".into());
     let text = std::fs::read_to_string(arxml_path)
         .map_err(|error| format!("Could not read {}: {error}", arxml_path.display()))?;
-    let domains = crate::arxml::domains::parse_entries(&[(name, text)]);
-    let changes = compute_changes(&domains, &snapshot)?;
+    let imported = crate::import::parse_entries(&[(name, text)])?;
+    let changes = compute_changes(&imported.domains, &snapshot)?;
     let conflicts = changes.iter().filter(|change| change.conflict).count();
     let requires_review = conflicts > 0
         || snapshot
@@ -201,6 +271,9 @@ pub fn compute_changes(
     domains: &ProjectDomains,
     snapshot: &ModelSnapshot,
 ) -> Result<Vec<PreviewChange>, String> {
+    if let Some(composition) = &snapshot.composition {
+        return compute_composition_changes(domains, snapshot, composition);
+    }
     let component = select_component(&domains.dictionary, &domains.software.components, snapshot)?;
     let mut changes = vec![];
     compare_ports(domains, component, snapshot, &mut changes);
@@ -213,7 +286,428 @@ pub fn compute_changes(
         &mut changes,
     );
     compare_data_accesses(&domains.behavior, component, snapshot, &mut changes);
+    compare_extended_behavior(domains, component, snapshot, &mut changes);
     Ok(changes)
+}
+
+fn composition_path(composition: &crate::model::software::SwComposition) -> String {
+    format!(
+        "{}/{}",
+        composition.package.trim_end_matches('/'),
+        composition.name
+    )
+}
+
+fn prototype_type_name(
+    software: &crate::model::software::SoftwareState,
+    prototype: &crate::model::software::SwComponentPrototype,
+) -> String {
+    match prototype.ty {
+        crate::model::software::SwComponentTypeRef::Component(id) => software
+            .component(id)
+            .map(|item| item.name.clone())
+            .unwrap_or_else(|| format!("#{}", id.get())),
+        crate::model::software::SwComponentTypeRef::Composition(id) => software
+            .composition(id)
+            .map(|item| item.name.clone())
+            .unwrap_or_else(|| format!("#{}", id.get())),
+    }
+}
+
+fn select_composition<'a>(
+    domains: &'a ProjectDomains,
+    snapshot: &ModelSnapshot,
+    composition: &ModelComposition,
+) -> Result<&'a crate::model::software::SwComposition, String> {
+    let wanted = if composition.name.is_empty() {
+        composition
+            .path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&snapshot.component_path)
+            .to_string()
+    } else {
+        composition.name.clone()
+    };
+    if !wanted.is_empty()
+        && let Some(found) = domains
+            .software
+            .compositions
+            .iter()
+            .find(|item| item.name.eq_ignore_ascii_case(&wanted))
+    {
+        return Ok(found);
+    }
+    if domains.software.compositions.len() == 1 {
+        return Ok(&domains.software.compositions[0]);
+    }
+    Err(format!(
+        "Composition '{wanted}' was not found in the ARXML design."
+    ))
+}
+
+fn compute_composition_changes(
+    domains: &ProjectDomains,
+    snapshot: &ModelSnapshot,
+    model_composition: &ModelComposition,
+) -> Result<Vec<PreviewChange>, String> {
+    let composition = select_composition(domains, snapshot, model_composition)?;
+    let base = composition_path(composition);
+    let mut changes = vec![];
+    // Prototypes.
+    for prototype in &composition.prototypes {
+        let path = format!("{base}/{}", prototype.name);
+        let expected_type = prototype_type_name(&domains.software, prototype);
+        match model_composition
+            .prototypes
+            .iter()
+            .find(|item| item.name.eq_ignore_ascii_case(&prototype.name))
+        {
+            None => push_change(
+                &mut changes,
+                "added",
+                "prototype",
+                path,
+                format!("Prototype {} : {expected_type}", prototype.name),
+            ),
+            Some(actual) => {
+                if !actual.type_name.is_empty()
+                    && !actual.type_name.eq_ignore_ascii_case(&expected_type)
+                {
+                    push_change(
+                        &mut changes,
+                        "changed",
+                        "prototype",
+                        path,
+                        format!("type {} → {expected_type}", actual.type_name),
+                    );
+                }
+            }
+        }
+    }
+    for prototype in &model_composition.prototypes {
+        if !composition
+            .prototypes
+            .iter()
+            .any(|item| item.name.eq_ignore_ascii_case(&prototype.name))
+        {
+            push_change(
+                &mut changes,
+                "removed",
+                "prototype",
+                if prototype.path.is_empty() {
+                    format!("{base}/{}", prototype.name)
+                } else {
+                    prototype.path.clone()
+                },
+                format!("Model prototype {} is not in the design.", prototype.name),
+            );
+        }
+    }
+    // Connectors.
+    for connector in &composition.connectors {
+        let path = format!("{base}/{}", connector.name());
+        let kind = match connector {
+            crate::model::software::SwConnector::Assembly { .. } => "Assembly",
+            crate::model::software::SwConnector::Delegation { .. } => "Delegation",
+        };
+        match model_composition
+            .connectors
+            .iter()
+            .find(|item| item.name.eq_ignore_ascii_case(connector.name()))
+        {
+            None => push_change(
+                &mut changes,
+                "added",
+                "connector",
+                path,
+                format!("{kind} connector {}", connector.name()),
+            ),
+            Some(actual) if !actual.kind.is_empty() && actual.kind != kind => push_change(
+                &mut changes,
+                "changed",
+                "connector",
+                path,
+                format!("kind {} → {kind}", actual.kind),
+            ),
+            _ => {}
+        }
+    }
+    for connector in &model_composition.connectors {
+        if !composition
+            .connectors
+            .iter()
+            .any(|item| item.name().eq_ignore_ascii_case(&connector.name))
+        {
+            push_change(
+                &mut changes,
+                "removed",
+                "connector",
+                if connector.path.is_empty() {
+                    format!("{base}/{}", connector.name)
+                } else {
+                    connector.path.clone()
+                },
+                format!(
+                    "Model {} connector {} is not in the design.",
+                    connector.kind, connector.name
+                ),
+            );
+        }
+    }
+    // ECU deployments.
+    for deployment in &domains.software.deployments {
+        match model_composition
+            .deployments
+            .iter()
+            .find(|item| item.name.eq_ignore_ascii_case(&deployment.name))
+        {
+            None => push_change(
+                &mut changes,
+                "added",
+                "deployment",
+                format!("/System/SystemMapping/{}", deployment.name),
+                format!("SWC-to-ECU deployment {}", deployment.name),
+            ),
+            _ => {}
+        }
+    }
+    for deployment in &model_composition.deployments {
+        if !domains
+            .software
+            .deployments
+            .iter()
+            .any(|item| item.name.eq_ignore_ascii_case(&deployment.name))
+        {
+            push_change(
+                &mut changes,
+                "removed",
+                "deployment",
+                if deployment.path.is_empty() {
+                    format!("/System/SystemMapping/{}", deployment.name)
+                } else {
+                    deployment.path.clone()
+                },
+                format!(
+                    "Model SWC-to-ECU deployment {} is not in the design.",
+                    deployment.name
+                ),
+            );
+        }
+    }
+    Ok(changes)
+}
+
+fn compare_extended_behavior(
+    domains: &ProjectDomains,
+    component: &SwcComponent,
+    snapshot: &ModelSnapshot,
+    changes: &mut Vec<PreviewChange>,
+) {
+    let component_path = if snapshot.component_path.is_empty() {
+        format!("/SoftwareComponents/{}", component.name)
+    } else {
+        snapshot.component_path.clone()
+    };
+    let mut parameter_names = std::collections::BTreeSet::new();
+    for runnable in domains.behavior.runnables_of(component.id) {
+        for access in &runnable.parameter_accesses {
+            parameter_names.insert(access.name.clone());
+            let path = format!(
+                "{component_path}/{}Behavior/{}/{}",
+                component.name, runnable.name, access.name
+            );
+            if !snapshot
+                .parameter_accesses
+                .iter()
+                .any(|item| item.name.eq_ignore_ascii_case(&access.name))
+            {
+                push_change(
+                    changes,
+                    "added",
+                    "parameter_access",
+                    path,
+                    format!("Parameter access {} on {}", access.name, runnable.name),
+                );
+            }
+        }
+    }
+    for item in &snapshot.parameter_accesses {
+        if !parameter_names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&item.name))
+        {
+            push_change(
+                changes,
+                "removed",
+                "parameter_access",
+                if item.path.is_empty() {
+                    format!("{component_path}/{}Behavior/{}", component.name, item.name)
+                } else {
+                    item.path.clone()
+                },
+                format!("Model parameter access {} is not in the design.", item.name),
+            );
+        }
+    }
+    let mut pim_names = std::collections::BTreeSet::new();
+    for memory in domains
+        .behavior
+        .per_instance_memories
+        .iter()
+        .filter(|item| item.component == component.id)
+    {
+        pim_names.insert(memory.name.clone());
+        let path = format!(
+            "{component_path}/{}Behavior/{}",
+            component.name, memory.name
+        );
+        if !snapshot
+            .per_instance_memories
+            .iter()
+            .any(|item| item.name.eq_ignore_ascii_case(&memory.name))
+        {
+            push_change(
+                changes,
+                "added",
+                "per_instance_memory",
+                path,
+                format!("Per-instance memory {}", memory.name),
+            );
+        }
+    }
+    for item in &snapshot.per_instance_memories {
+        if !pim_names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&item.name))
+        {
+            push_change(
+                changes,
+                "removed",
+                "per_instance_memory",
+                if item.path.is_empty() {
+                    format!("{component_path}/{}Behavior/{}", component.name, item.name)
+                } else {
+                    item.path.clone()
+                },
+                format!(
+                    "Model per-instance memory {} is not in the design.",
+                    item.name
+                ),
+            );
+        }
+    }
+    let mut need_names = std::collections::BTreeSet::new();
+    for need in domains
+        .behavior
+        .bsw_service_needs
+        .iter()
+        .filter(|item| item.component == component.id)
+    {
+        need_names.insert(need.name.clone());
+        let path = format!("{component_path}/{}Behavior/{}", component.name, need.name);
+        if !snapshot
+            .service_needs
+            .iter()
+            .any(|item| item.name.eq_ignore_ascii_case(&need.name))
+        {
+            push_change(
+                changes,
+                "added",
+                "service_need",
+                path,
+                format!("SWC service dependency {}", need.name),
+            );
+        }
+    }
+    for item in &snapshot.service_needs {
+        if !need_names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&item.name))
+        {
+            push_change(
+                changes,
+                "removed",
+                "service_need",
+                if item.path.is_empty() {
+                    format!("{component_path}/{}Behavior/{}", component.name, item.name)
+                } else {
+                    item.path.clone()
+                },
+                format!(
+                    "Model service dependency {} is not in the design.",
+                    item.name
+                ),
+            );
+        }
+    }
+    let mut irv_access_names = std::collections::BTreeSet::new();
+    for variable in domains
+        .behavior
+        .inter_runnable_variables
+        .iter()
+        .filter(|item| item.component == component.id)
+    {
+        for (is_write, runnable_id) in variable
+            .read_by
+            .iter()
+            .map(|id| (false, *id))
+            .chain(variable.written_by.iter().map(|id| (true, *id)))
+        {
+            let runnable_name = domains
+                .behavior
+                .runnable(runnable_id)
+                .map(|runnable| runnable.name.clone())
+                .unwrap_or_else(|| format!("#{}", runnable_id.get()));
+            let access_name = format!(
+                "{}{}{}",
+                if is_write { "Write" } else { "Read" },
+                runnable_name,
+                variable.name
+            );
+            irv_access_names.insert(access_name.clone());
+            let path = format!(
+                "{component_path}/{}Behavior/{}/{}",
+                component.name, runnable_name, access_name
+            );
+            if !snapshot
+                .irv_accesses
+                .iter()
+                .any(|item| item.name.eq_ignore_ascii_case(&access_name))
+            {
+                push_change(
+                    changes,
+                    "added",
+                    "irv_access",
+                    path,
+                    format!(
+                        "{} access {} for IRV {}",
+                        if is_write { "Write" } else { "Read" },
+                        runnable_name,
+                        variable.name
+                    ),
+                );
+            }
+        }
+    }
+    for item in &snapshot.irv_accesses {
+        if !irv_access_names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&item.name))
+        {
+            push_change(
+                changes,
+                "removed",
+                "irv_access",
+                if item.path.is_empty() {
+                    format!("{component_path}/{}Behavior/{}", component.name, item.name)
+                } else {
+                    item.path.clone()
+                },
+                format!("Model IRV access {} is not in the design.", item.name),
+            );
+        }
+    }
 }
 
 fn select_component<'a>(
@@ -602,17 +1096,27 @@ pub fn selective_arxml(
             return Err(format!("Unknown MATLAB change id '{id}'."));
         }
     }
-    let component = select_component(
-        &project.domains.dictionary,
-        &project.domains.software.components,
-        snapshot,
-    )?
-    .id;
-    for change in &changes {
-        if selected.contains(&change.id) {
-            continue;
+    if let Some(model_composition) = &snapshot.composition {
+        let composition = select_composition(&project.domains, snapshot, model_composition)?.id;
+        for change in &changes {
+            if selected.contains(&change.id) {
+                continue;
+            }
+            keep_model_composition_change(&mut project, composition, model_composition, change)?;
         }
-        keep_model_change(&mut project, component, snapshot, change)?;
+    } else {
+        let component = select_component(
+            &project.domains.dictionary,
+            &project.domains.software.components,
+            snapshot,
+        )?
+        .id;
+        for change in &changes {
+            if selected.contains(&change.id) {
+                continue;
+            }
+            keep_model_change(&mut project, component, snapshot, change)?;
+        }
     }
     let (text, report) = crate::domain_export::arxml_fragment(&project, false);
     if report.blocked() || text.is_empty() {
@@ -622,6 +1126,285 @@ pub fn selective_arxml(
         ));
     }
     Ok(text)
+}
+
+fn keep_model_composition_change(
+    project: &mut crate::model::Project,
+    composition_id: crate::model::SwCompositionId,
+    model_composition: &ModelComposition,
+    change: &PreviewChange,
+) -> Result<(), String> {
+    let name = change_tail(change).to_string();
+    match change.area.as_str() {
+        "prototype" => match change.kind.as_str() {
+            "added" => {
+                let software = &mut project.domains.software;
+                let Some(removed) = software
+                    .composition_mut(composition_id)
+                    .map(|composition| {
+                        composition
+                            .prototypes
+                            .iter()
+                            .find(|prototype| prototype.name.eq_ignore_ascii_case(&name))
+                            .map(|prototype| prototype.id)
+                            .map(|prototype_id| {
+                                composition.connectors.retain(|connector| {
+                                    !connector.references_prototype(prototype_id)
+                                });
+                                composition
+                                    .prototypes
+                                    .retain(|prototype| prototype.id != prototype_id);
+                                prototype_id
+                            })
+                    })
+                    .flatten()
+                else {
+                    return Ok(());
+                };
+                software.deployments.retain(|deployment| {
+                    deployment.target
+                        != crate::model::software::SwcDeploymentTarget::Prototype {
+                            prototype: removed,
+                        }
+                });
+                project.domains.mapping.delete_for_prototype(removed);
+                Ok(())
+            }
+            "removed" => {
+                let exists = project
+                    .domains
+                    .software
+                    .composition(composition_id)
+                    .is_some_and(|composition| {
+                        composition
+                            .prototypes
+                            .iter()
+                            .any(|prototype| prototype.name.eq_ignore_ascii_case(&name))
+                    });
+                if exists {
+                    return Ok(());
+                }
+                let model_proto = model_composition
+                    .prototypes
+                    .iter()
+                    .find(|prototype| prototype.name.eq_ignore_ascii_case(&name))
+                    .ok_or_else(|| {
+                        format!("Model prototype {name} is missing from the snapshot.")
+                    })?;
+                let type_name = if model_proto.type_name.is_empty() {
+                    name.clone()
+                } else {
+                    model_proto.type_name.clone()
+                };
+                let ty = if let Some(component) = project
+                    .domains
+                    .software
+                    .components
+                    .iter()
+                    .find(|component| component.name.eq_ignore_ascii_case(&type_name))
+                {
+                    crate::model::software::SwComponentTypeRef::Component(component.id)
+                } else if let Some(nested) = project
+                    .domains
+                    .software
+                    .compositions
+                    .iter()
+                    .find(|composition| composition.name.eq_ignore_ascii_case(&type_name))
+                {
+                    crate::model::software::SwComponentTypeRef::Composition(nested.id)
+                } else {
+                    return Err(format!(
+                        "Cannot keep model prototype {name}: component type {type_name} is not in the design."
+                    ));
+                };
+                let software = &mut project.domains.software;
+                let id = software.next_prototype_id();
+                let metadata = crate::model::ownership::ObjectMetadata {
+                    stable_id: software.take_identity("sw-prototype"),
+                    ownership: crate::model::ownership::Ownership::external_sync(
+                        "matlab-bridge",
+                        "",
+                    ),
+                };
+                software
+                    .composition_mut(composition_id)
+                    .ok_or_else(|| "Composition disappeared.".to_string())?
+                    .prototypes
+                    .push(crate::model::software::SwComponentPrototype {
+                        id,
+                        metadata,
+                        name: model_proto.name.clone(),
+                        ty,
+                    });
+                Ok(())
+            }
+            "changed" => {
+                let model_proto = model_composition
+                    .prototypes
+                    .iter()
+                    .find(|prototype| prototype.name.eq_ignore_ascii_case(&name))
+                    .ok_or_else(|| {
+                        format!("Model prototype {name} is missing from the snapshot.")
+                    })?;
+                let ty = if let Some(component) = project
+                    .domains
+                    .software
+                    .components
+                    .iter()
+                    .find(|component| component.name.eq_ignore_ascii_case(&model_proto.type_name))
+                {
+                    crate::model::software::SwComponentTypeRef::Component(component.id)
+                } else if let Some(nested) =
+                    project
+                        .domains
+                        .software
+                        .compositions
+                        .iter()
+                        .find(|composition| {
+                            composition
+                                .name
+                                .eq_ignore_ascii_case(&model_proto.type_name)
+                        })
+                {
+                    crate::model::software::SwComponentTypeRef::Composition(nested.id)
+                } else {
+                    return Err(format!(
+                        "Cannot keep model prototype {name}: component type {} is not in the design.",
+                        model_proto.type_name
+                    ));
+                };
+                let prototype = project
+                    .domains
+                    .software
+                    .composition_mut(composition_id)
+                    .and_then(|composition| {
+                        composition
+                            .prototypes
+                            .iter_mut()
+                            .find(|prototype| prototype.name.eq_ignore_ascii_case(&name))
+                    })
+                    .ok_or_else(|| format!("Design prototype {name} was not found."))?;
+                prototype.ty = ty;
+                Ok(())
+            }
+            _ => Ok(()),
+        },
+        "connector" => match change.kind.as_str() {
+            "added" => {
+                if let Some(composition) = project.domains.software.composition_mut(composition_id)
+                {
+                    composition
+                        .connectors
+                        .retain(|connector| !connector.name().eq_ignore_ascii_case(&name));
+                }
+                Ok(())
+            }
+            "removed" | "changed" => Err(format!(
+                "Cannot reconstruct model-only connector {name} from the snapshot; select this conflict to apply the design or edit the model first."
+            )),
+            _ => Ok(()),
+        },
+        "deployment" => match change.kind.as_str() {
+            "added" => {
+                project
+                    .domains
+                    .software
+                    .deployments
+                    .retain(|deployment| !deployment.name.eq_ignore_ascii_case(&name));
+                Ok(())
+            }
+            "removed" => {
+                let existing = project
+                    .domains
+                    .software
+                    .deployments
+                    .iter()
+                    .any(|deployment| deployment.name.eq_ignore_ascii_case(&name));
+                if existing {
+                    return Ok(());
+                }
+                let model_deployment = model_composition
+                    .deployments
+                    .iter()
+                    .find(|deployment| deployment.name.eq_ignore_ascii_case(&name))
+                    .ok_or_else(|| {
+                        format!("Model deployment {name} is missing from the snapshot.")
+                    })?;
+                let ecu = project
+                    .comm
+                    .ecus
+                    .iter()
+                    .find(|ecu| ecu.name.eq_ignore_ascii_case(&model_deployment.ecu))
+                    .map(|ecu| ecu.id)
+                    .ok_or_else(|| {
+                        format!(
+                            "Cannot keep model deployment {name}: ECU {} is not in the communication matrix.",
+                            model_deployment.ecu
+                        )
+                    })?;
+                let target_proto_name = model_deployment
+                    .components
+                    .iter()
+                    .filter_map(|component| component.rsplit('/').next())
+                    .find(|segment| !segment.trim().is_empty())
+                    .ok_or_else(|| {
+                        format!("Cannot keep model deployment {name}: target component is missing.")
+                    })?;
+                let prototype = project
+                    .domains
+                    .software
+                    .compositions
+                    .iter()
+                    .flat_map(|composition| composition.prototypes.iter())
+                    .find(|prototype| prototype.name.eq_ignore_ascii_case(target_proto_name))
+                    .map(|prototype| prototype.id)
+                    .ok_or_else(|| {
+                        format!(
+                            "Cannot keep model deployment {name}: prototype {target_proto_name} is not in the design."
+                        )
+                    })?;
+                let software = &mut project.domains.software;
+                let id = software.next_deployment_id();
+                let metadata = crate::model::ownership::ObjectMetadata {
+                    stable_id: software.take_identity("sw-deployment"),
+                    ownership: crate::model::ownership::Ownership::external_sync(
+                        "matlab-bridge",
+                        "",
+                    ),
+                };
+                software
+                    .deployments
+                    .push(crate::model::software::SwcDeployment {
+                        id,
+                        metadata,
+                        name: model_deployment.name.clone(),
+                        target: crate::model::software::SwcDeploymentTarget::Prototype {
+                            prototype,
+                        },
+                        ecu,
+                    });
+                Ok(())
+            }
+            _ => Ok(()),
+        },
+        "system_mapping" => match change.kind.as_str() {
+            "added" => {
+                project
+                    .domains
+                    .mapping
+                    .mappings
+                    .retain(|mapping| !mapping.name.eq_ignore_ascii_case(&name));
+                Ok(())
+            }
+            "removed" => Err(format!(
+                "Cannot reconstruct model-only system mapping {name} from the snapshot; select this conflict to apply the design or edit the model first."
+            )),
+            _ => Ok(()),
+        },
+        other => Err(format!(
+            "Unsupported selective composition sync area '{other}'."
+        )),
+    }
 }
 
 fn change_tail(change: &PreviewChange) -> &str {
@@ -1103,6 +1886,11 @@ mod tests {
             ],
             mappings: vec![],
             validation: vec![],
+            composition: None,
+            parameter_accesses: vec![],
+            per_instance_memories: vec![],
+            service_needs: vec![],
+            irv_accesses: vec![],
         }
     }
 
@@ -1293,6 +2081,151 @@ mod tests {
                 .flat_map(|runnable| runnable.events.iter())
                 .any(|event| event.name == "GetSpeedInvoked")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn composition_preview_and_selective_merge_track_prototypes_and_connectors() {
+        let project = crate::domain_export::sample_system_project(SchemaVersion::R21_11);
+        let composition = &project.domains.software.compositions[0];
+        let mut prototypes: Vec<ModelPrototype> = composition
+            .prototypes
+            .iter()
+            .map(|prototype| ModelPrototype {
+                name: prototype.name.clone(),
+                path: format!("/SoftwareComponents/VehicleComposition/{}", prototype.name),
+                type_name: match prototype.ty {
+                    crate::model::software::SwComponentTypeRef::Component(id) => project
+                        .domains
+                        .software
+                        .component(id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_default(),
+                    crate::model::software::SwComponentTypeRef::Composition(id) => project
+                        .domains
+                        .software
+                        .composition(id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_default(),
+                },
+            })
+            .collect();
+        prototypes.push(ModelPrototype {
+            name: "ExtraProto".into(),
+            path: "/SoftwareComponents/VehicleComposition/ExtraProto".into(),
+            type_name: "Display".into(),
+        });
+        let connectors = composition
+            .connectors
+            .iter()
+            .filter(|connector| connector.name() != "ModeLink")
+            .map(|connector| ModelConnector {
+                name: connector.name().to_string(),
+                path: format!(
+                    "/SoftwareComponents/VehicleComposition/{}",
+                    connector.name()
+                ),
+                kind: match connector {
+                    crate::model::software::SwConnector::Assembly { .. } => "Assembly".into(),
+                    crate::model::software::SwConnector::Delegation { .. } => "Delegation".into(),
+                },
+            })
+            .collect();
+        let deployments = project
+            .domains
+            .software
+            .deployments
+            .iter()
+            .map(|deployment| ModelDeployment {
+                name: deployment.name.clone(),
+                path: format!(
+                    "/System/VehiclePlatformSystem/SystemMapping/{}",
+                    deployment.name
+                ),
+                ecu: project
+                    .comm
+                    .ecu(deployment.ecu)
+                    .map(|ecu| ecu.name.clone())
+                    .unwrap_or_default(),
+                components: vec![],
+            })
+            .collect();
+        let snapshot = ModelSnapshot {
+            model: "VehicleComposition".into(),
+            model_path: "VehicleComposition.slx".into(),
+            component_path: "/SoftwareComponents/VehicleComposition".into(),
+            composition: Some(ModelComposition {
+                name: "VehicleComposition".into(),
+                path: "/SoftwareComponents/VehicleComposition".into(),
+                prototypes,
+                connectors,
+                deployments,
+                system_mappings: vec!["SystemMapping".into()],
+                root: "/System/VehiclePlatformSystem/VehicleCompositionRoot".into(),
+            }),
+            ..Default::default()
+        };
+        let changes = compute_changes(&project.domains, &snapshot).expect("changes");
+        let added_connector = changes
+            .iter()
+            .find(|change| change.area == "connector" && change.kind == "added")
+            .expect("added connector");
+        let removed_prototype = changes
+            .iter()
+            .find(|change| change.area == "prototype" && change.kind == "removed")
+            .expect("removed prototype");
+        assert!(removed_prototype.conflict);
+        assert_eq!(changes.len(), 2, "{changes:?}");
+
+        let dir =
+            std::env::temp_dir().join(format!("roxy-bridge-composition-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let arxml_path = dir.join("system.arxml");
+        let (text, report) = crate::system_export::arxml(&project);
+        assert!(!report.blocked(), "{}", report.headline());
+        std::fs::write(&arxml_path, text).expect("write arxml");
+
+        let keep_model = std::collections::BTreeSet::new();
+        let merged = selective_arxml(&arxml_path, &snapshot, &keep_model).expect("keep model");
+        let imported =
+            crate::import::parse_entries(&[("selective.arxml".into(), merged)]).expect("parse");
+        let composition = &imported.domains.software.compositions[0];
+        assert!(
+            composition
+                .prototypes
+                .iter()
+                .any(|prototype| prototype.name == "ExtraProto")
+        );
+        assert!(
+            !composition
+                .connectors
+                .iter()
+                .any(|connector| connector.name() == "ModeLink")
+        );
+        assert_eq!(composition.connectors.len(), 5);
+
+        let selected: std::collections::BTreeSet<String> =
+            [added_connector.id.clone(), removed_prototype.id.clone()]
+                .into_iter()
+                .collect();
+        let merged = selective_arxml(&arxml_path, &snapshot, &selected).expect("select all");
+        let imported =
+            crate::import::parse_entries(&[("selective.arxml".into(), merged)]).expect("parse");
+        let composition = &imported.domains.software.compositions[0];
+        assert!(
+            !composition
+                .prototypes
+                .iter()
+                .any(|prototype| prototype.name == "ExtraProto")
+        );
+        assert!(
+            composition
+                .connectors
+                .iter()
+                .any(|connector| connector.name() == "ModeLink")
+        );
+        assert_eq!(composition.connectors.len(), 6);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

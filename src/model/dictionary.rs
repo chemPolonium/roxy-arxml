@@ -277,6 +277,7 @@ impl DictionaryParameter {
 pub enum DictionaryInterfaceKind {
     SenderReceiver,
     ClientServer,
+    Parameter,
 }
 
 impl DictionaryInterfaceKind {
@@ -284,6 +285,7 @@ impl DictionaryInterfaceKind {
         match self {
             Self::SenderReceiver => "Sender-Receiver",
             Self::ClientServer => "Client-Server",
+            Self::Parameter => "Parameter",
         }
     }
 }

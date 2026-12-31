@@ -10,13 +10,14 @@
 - `src/model/domains.rs` 与 `src/model/{dictionary,software,mapping,behavior,diff,pre_build}.rs`：
   领域模块边界；`dictionary`/`software`/`mapping`/`behavior` 已填充领域对象，`diff` 提供跨
   领域语义差异，`pre_build` 统一汇总领域/导出诊断。
-- `src/project.rs`：`.raproj` 工程后缀和当前 `format_version` 11 的 `domains` 容器（v7 建立
+- `src/project.rs`：`.raproj` 工程后缀和当前 `format_version` 12 的 `domains` 容器（v7 建立
   容器，v8 填充数据字典与 SWC，v9 填充最小 InternalBehavior，v10 填充组合/部署与系统映射，
-  v11 填充扩展 InternalBehavior），只接受当前格式版本。
+  v11 填充扩展 InternalBehavior，v12 增加 InterRunnableVariable Read/Write 访问列表），
+  只接受当前格式版本。
 - `src/bridge/protocol.rs`、`src/bridge/roxy_bridge.m`、`src/bridge/runner.rs` 与
-  `src/bridge/sync.rs`：MATLAB Bridge JSON 协议 v1（`ApplyUpdate` 可带可选
-  `effective_arxml_path`）、MATLAB 侧官方 API 脚本、进程运行器与 Rust 侧模型/设计差异比较、
-  稳定变更 ID、冲突标记及选择性合并 ARXML 生成。
+  `src/bridge/sync.rs`：MATLAB Bridge JSON 协议 v1（`ImportComposition`、`UpdateProperties`、
+  `ApplyUpdate` 可带可选 `effective_arxml_path`）、MATLAB 侧官方 API 脚本、进程运行器与
+  Rust 侧模型/设计差异比较、稳定变更 ID、冲突标记及选择性合并 ARXML 生成。
 
 项目处于 Alpha 阶段：公共 API 和工程格式不做向后兼容；旧格式、旧后缀与 legacy 兼容层
 不再保留，旧的 `src/server/` 测试期 HTTP 契约夹具和不必要的兼容分支已移除。
@@ -28,7 +29,7 @@
 ### 1.1 `Project` 与 `ProjectFile`
 
 现有工程由内存 `model::Project` 和落盘 `project::ProjectFile` 组成。落盘格式是 JSON，
-当前 `format_version = 11`，扩展名为 `.raproj`。Alpha 阶段只读取当前格式版本，其他版本
+当前 `format_version = 12`，扩展名为 `.raproj`。Alpha 阶段只读取当前格式版本，其他版本
 直接拒绝，不做迁移。
 
 | 区域 | 现有字段 | 所有权/持久化事实 |
@@ -58,8 +59,10 @@ InterRunnableVariable、SWC Service Dependency/BSW Service Need 加入 `domains.
 `model/pre_build.rs` 统一 Pre-Build Validation 和 `autosave.rs` 崩溃恢复草稿；Phase 6 已
 新增交互式组合/映射/行为表单、`model/diff.rs` 语义差异、`native/graph.rs` 文字节点连线式
 图形追溯，以及 `bridge/sync.rs::selective_arxml`/`--select`/`--keep-model` 选择性同步与
-冲突保留。更复杂图形架构编辑器、系统级 MATLAB 同步和外部工具兼容矩阵仍属于后续/待验收
-阶段（R2026b 选择性同步已在 ACCEPTANCE 1.1.6 复验）。
+冲突保留。Phase 7 已增加 `createCompositionAsModel` 系统级导入/快照/预览/更新、
+`updateAUTOSARProperties` 属性更新、ParameterInterface/ParameterAccess 与显式 IRV Read/Write
+访问，以及 Composition 原型/连接器/部署变化跟踪；R2026b 验收记录在 ACCEPTANCE 1.1.6/1.1.7。
+大型图形化架构编辑器不做；DaVinci/Vector/下游工具由用户后续自测。
 
 ---
 
@@ -164,7 +167,7 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 
 ---
 
-## 4. 工程格式 `.raproj` v11 与版本策略
+## 4. 工程格式 `.raproj` v12 与版本策略
 
 ### 4.1 后缀
 
@@ -174,16 +177,17 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 
 ### 4.2 版本与字段
 
-`FORMAT_VERSION = 11` 使用强制的顶层 `domains` 字段；Phase 0 的 version 7 建立容器，
+`FORMAT_VERSION = 12` 使用强制的顶层 `domains` 字段；Phase 0 的 version 7 建立容器，
 Phase 1 的 version 8 将 `dictionary`/`software` 状态持久化，Phase 2 的 version 9 在
 `behavior` 中持久化 Runnable/Event/DataAccess，Phase 3 的 version 10 在 `software` 中
 增加 Composition/Prototype/连接器/Deployment 并在 `mapping` 中持久化多对多 SystemMapping，
 Phase 4 的 version 11 在 `behavior` 中增加 ServerCallPoint/ParameterAccess 以及
-PerInstanceMemory/InterRunnableVariable/BSW Service Need：
+PerInstanceMemory/InterRunnableVariable/BSW Service Need，Phase 7 的 version 12 为
+InterRunnableVariable 增加 `read_by`/`written_by` 访问列表：
 
 ```json
 {
-  "format_version": 11,
+  "format_version": 12,
   "name": "Example",
   "model": { "interfaces": [], "elements": [], "types": [] },
   "domains": {
@@ -271,7 +275,17 @@ PerInstanceMemory/InterRunnableVariable/BSW Service Need：
   结果误当作新设计令牌。
 - `apply_update` 必须带有效 `preview_token` 和 `backup_path`，MATLAB 侧先确认备份成功，
   再调用官方 API（`arxml.importer` 读取原始/合并 ARXML、`updateModel`、
-  `updateAUTOSARProperties`、`autosar.api.*` 等）应用更新；备份失败即中止。
+  `updateAUTOSARProperties`、`autosar.api.*` 等）应用更新；备份失败即中止。该流程同时覆盖
+  组件模型与 Composition 模型；Composition 快照/差异覆盖 ComponentPrototype、Connector、
+  SwcToEcuMapping，并展示 SystemMapping/Root。
+- `import_composition` 调用 `createCompositionAsModel`：空目录用 `UseValueTypes` 和
+  `*_types.sldd` 创建组合及组件模型；目录内已有组件 `.slx` 时通过 `ComponentModels` 复用。
+- `update_properties` 先备份，再按可选 `RootPath`/`Category`/`Package` 调用
+  `updateAUTOSARProperties`；失败恢复备份并返回 `RXB-1035`。只读 Parameter 数据与宽范围更新
+  同时出现时 MATLAB 可能报只读错误，因此调用方应给出精确 `RootPath`/`Category`。
+- `read_model` 快照包含端口/Runnable/Event/DataAccess、扩展行为对象（ParameterAccess、
+  PerInstanceMemory、ServiceDependency、IrvAccess）以及 Composition 原型/连接器/部署；
+  DataAccess 列表中过滤 ParameterAccess 与 IrvAccess 子类路径。
 - 模型已变化、`preview_token` 过期或存在无法自动合并的手工修改时返回 `Failed` + 冲突诊断，
   保留用户模型并提示重新预览；算法实现冲突不能静默覆盖。
 - 协议版本不匹配由 `check_protocol_version`/`BridgeRequest::validate` 在任何 MATLAB 调用前
@@ -293,7 +307,7 @@ PerInstanceMemory/InterRunnableVariable/BSW Service Need：
 | 所有权/来源/稳定身份与冲突处理 | `model/ownership.rs` + 契约测试；本文件第 2 节 |
 | 跨模块边界与类型化 ID 计划 | `model/domains.rs` 及四个领域占位模块；本文件第 3 节 |
 | 统一搜索/Inspector 投影方式 | 本文件第 3.3 节 |
-| 当前工程版本与严格校验/往返测试 | `.raproj` v11 严格字段与 `domains` 容器；非当前版本拒绝测试 |
+| 当前工程版本与严格校验/往返测试 | `.raproj` v12 严格字段与 `domains` 容器；非当前版本拒绝测试 |
 | MATLAB Bridge 进程边界/JSON/检测/失败语义 | `bridge/{protocol,runner,sync}.rs` + `bridge/roxy_bridge.m` + 契约/真实 MATLAB 测试；本文件第 5 节 |
 | 旧待办保留与映射 | [PLAN.md](PLAN.md) 第 5 节 |
 

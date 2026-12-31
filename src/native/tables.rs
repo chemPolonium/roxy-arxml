@@ -1124,9 +1124,11 @@ fn dictionary_interfaces(project: &Project) -> TableData {
         .iter()
         .map(|interface| {
             let key = Key::new(Kind::DictionaryInterface, interface.id.get());
-            let members: Vec<String> = if interface.kind
-                == crate::model::dictionary::DictionaryInterfaceKind::SenderReceiver
-            {
+            let members: Vec<String> = if matches!(
+                interface.kind,
+                crate::model::dictionary::DictionaryInterfaceKind::SenderReceiver
+                    | crate::model::dictionary::DictionaryInterfaceKind::Parameter
+            ) {
                 interface
                     .elements
                     .iter()

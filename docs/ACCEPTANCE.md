@@ -10,14 +10,16 @@ Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、FIBEX Explorer）的
 > 样例已通过 MATLAB R2026b `arxml.importer`/`createComponentAsModel` 导入、模型读取、
 > 预览/增量更新和算法保留检查（见 1.1.2）。Phase 3 的组合/系统映射/完整 System
 > Description/ECU Extract 已通过仓库内 R21-11/R23-11/R4.3.1 XSD、严格语义/引用和导出→
-> 导入往返测试（见 1.1.3），但尚未在真实 MATLAB/DaVinci/下游 BSW 工具上验收；Phase 4
+> 导入往返测试（见 1.1.3），且已在真实 MATLAB R2026b 验收（见 1.1.7）；DaVinci/下游 BSW
+> 工具未验收（DaVinci 由用户后续自测）；Phase 4
 > 扩展 InternalBehavior（ServerCallPoint/PIM/IRV/ParameterAccess/BSW Service Need）和
 > 跨层追溯/影响分析已通过仓库级 Schema/语义/往返与查询测试（见 1.1.4），Phase 5 统一
 > Pre-Build Validation、CLI 报告/退出码与 autosave 恢复已通过仓库级夹具测试（见 1.1.5）；
 > Phase 6 交互式编辑器、差异/图形视图已通过仓库级测试，选择性 MATLAB 同步合并 ARXML 已在
-> 真实 MATLAB R2026b 复验（见 1.1.6）；但 `createCompositionAsModel`/系统级同步、外部工具
-> 兼容矩阵以及 Vector/DaVinci 对 domain writer 的验收仍待后续验收。未执行的项目不能写成
-> 已经通过。
+> 真实 MATLAB R2026b 复验（见 1.1.6）；完整 System Description / ECU Extract 导入、
+> `createCompositionAsModel`、系统级预览/更新、扩展 InternalBehavior 和
+> `updateAUTOSARProperties` 已于 2027-01-01 在 MATLAB R2026b 通过（见 1.1.7）。DaVinci
+> 由用户后续自行验收，Vector/下游 BSW 兼容矩阵仍未执行；未执行的项目不能写成已经通过。
 
 > **环境更新（2026-11）**：本机 MATLAB 已升级到 **R2026b**（R2025b 仍保留）。下面记录的
 > MATLAB 实验结果除非另行注明，都是在 R2025b 上做的；R2026b 的数组/record 接口复验见 1.1.1。
@@ -165,8 +167,8 @@ SystemSignal 通过两条 SenderReceiver-Signal 映射扇出到 Controller 发�
 - `--signal-impact EngineSpeed` 输出受影响映射 2 条、接口/数据类型、组件 2 个、端口 2 个、
   Composition 1 个和 ECU 2 个。
 
-待验收：真实 MATLAB（含 `createCompositionAsModel`）、System Composer/Vector 工具及
-DaVinci/下游 BSW 工具对完整 System Description / ECU Extract 的导入、对象过滤和依赖完整性。
+真实 MATLAB R2026b 已完成完整 System Description/ECU Extract 导入与 `createCompositionAsModel`
+验收（见 1.1.7）；Vector/DaVinci/下游 BSW 工具由用户后续按需验收。
 
 ### 1.1.4 Phase 4 InternalBehavior / 跨层追溯仓库级验证（2026-12-31，通过；外部待验收）
 
@@ -174,8 +176,9 @@ DaVinci/下游 BSW 工具对完整 System Description / ECU Extract 的导入、
 
 - 合成 System Description 在 `Controller` 的 `SpeedRunnable` 上包含同步
   `SYNCHRONOUS-SERVER-CALL-POINT`（`ServiceClient.GetSpeed`，timeout 100 ms）、
-  `PARAMETER-ACCESSS`（`SpeedIn.Speed` Read）；组件含 `PER-INSTANCE-MEMORY` `SpeedPim`、
-  `EXPLICIT-INTER-RUNNABLE-VARIABLES` `SpeedIrv`、`SWC-SERVICE-DEPENDENCY`
+  `PARAMETER-ACCESSS`（`SpeedParamIn.Speed` Read，指向 ParameterInterface）；
+  组件含 `PER-INSTANCE-MEMORY` `SpeedPim`、`EXPLICIT-INTER-RUNNABLE-VARIABLES` `SpeedIrv`
+  （`SpeedRunnable` 写、`ServiceRunnable` 读）、`SWC-SERVICE-DEPENDENCY`
   `SpeedServiceNeed`（service `Diagnostics`）；
 - 生成 ARXML 通过 R21-11/R23-11/AUTOSAR 4.3.1 XSD、`autosar-data-abstraction` strict load
   和导出→导入往返，往返后上述对象、类型、timeout/init 值保留；
@@ -186,8 +189,8 @@ DaVinci/下游 BSW 工具对完整 System Description / ECU Extract 的导入、
   Simulink 元素和 ECU；`--system-trace`/`--signal-impact` CLI 与原生「SWC 内部行为」「跨层
   追溯」只读页面使用同一模型查询。
 
-待验收：真实 MATLAB 动画/模型同步中这些行为对象的同步/选择性更新、人工修改保护与冲突
-合并，以及下游工具对扩展 InternalBehavior 的消费。
+真实 MATLAB R2026b 已验收这些扩展行为的导入、模型快照读取和 validateModel（见 1.1.7）；
+下游工具对扩展 InternalBehavior 的消费与人工修改冲突合并仍待验收。
 
 ### 1.1.5 Phase 5 Pre-Build Validation / CLI / autosave 仓库级验证（2026-12-31，通过）
 
@@ -240,8 +243,51 @@ DaVinci/下游 BSW 工具对完整 System Description / ECU Extract 的导入、
   Runnable DataAccess 顺序问题，并加入 `domain_arxml_roundtrip_preserves_record_field_types_and_access_order`
   回归测试。
 
-待验收：真实 `createCompositionAsModel`/系统级同步（Composition/Deployment/SystemMapping）
-及外部下游工具兼容矩阵；这些未执行项不得写成已通过。
+待验收：外部下游工具兼容矩阵（DaVinci 由用户后续自行验收）；这些未执行项不得写成已通过。
+
+### 1.1.7 Phase 7 MATLAB 系统级集成 / 扩展行为 / 属性更新真实验证（2027-01-01，通过）
+
+环境：MATLAB R2026b Update 3（`26.2.0.3476561 (R2026b)`）、Simulink 26.2、AUTOSAR Blockset
+26.2、System Composer 26.2；使用 MATLAB MCP 与 `roxy-arxml` Bridge 共同验证，全程不直接编辑
+`.slx`。
+
+- **完整 System Description / ECU Extract 导入**：修复 System Mapping/部署 IREF 顺序后，
+  `arxml.importer` 接受完整合成系统 ARXML；`EngineControl` ECU Extract 只暴露
+  `/SoftwareComponents/Controller` 一个组件，不含 Display/SpeedSensor。
+- **扩展 InternalBehavior 真实验证**：
+  - 新增 `ParameterInterface`（`SpeedParameterInterface`，`PARAMETER-DATA-PROTOTYPE`）与
+    Controller 的 R-Port `SpeedParamIn`；ParameterAccess 指向该 Parameter 接口；
+  - 显式 IRV `SpeedIrv` 带有 Read/Write Runnable 访问点（`READ-LOCAL-VARIABLES` /
+    `WRITTEN-LOCAL-VARIABLES`），跨 `SpeedRunnable` 写、`ServiceRunnable` 读；
+  - `createComponentAsModel` 导入完整 `Controller`（含 ParameterAccess、PIM `SpeedPim`、
+    ServiceDependency `SpeedServiceNeed`、显式 IRV 及两个访问点）成功，
+    `autosar.api.validateModel` 无错误；`--matlab-read` 返回 ParameterAccess=1、PIM=1、
+    ServiceDependency=1、IrvAccess=2、DataAccess=3，数据访问未混入 Parameter/IRV 访问。
+  - 发现并修复：ParameterAccess 曾错误指向 Sender/Receiver 的 VariableData；IRV 无
+    Read/Write 访问导致仿真验证失败；重新解析字典时类型 ID 冲突；接口元素 ID 跨接口冲突；
+    DataAccess 输出顺序不满足 XSD 顺序。均加入仓库回归测试。
+- **`createCompositionAsModel` 系统级导入**：
+  - 仓库内合成 System Description（2 个原型、6 个连接器、2 个部署和 SystemMapping）在空目录
+    通过 `--matlab-import-composition` 创建 `VehicleComposition.slx` 及
+    `Controller.slx`/`Display.slx`，共享 `VehicleComposition_types.sldd`；
+  - `--matlab-read` 读取组合快照：2 个 ComponentPrototype、6 个 Connector（Assembly/Delegation）、
+    2 个 SwcToEcuMapping（EngineControl / ClusterDisplay）和 SystemMapping/Root；
+  - 复用目录中已存在的组件模型（先 `--matlab-import` Controller，再导入组合）也能完成；
+  - 组合预览对连接器重命名给出 added connector（新名）+ removed connector（旧名，conflict）；
+    注意部署/SystemMapping 不再误报 removed；用预览令牌执行 `--matlab-apply` 后响应 `ok`，
+    组合模型连接器改为 `SpeedToDisplayRenamed`，再次预览为 0 变更、0 冲突；显式备份文件存在。
+  - `EngineControl` ECU Extract 在真实 MATLAB 上成功 `createComponentAsModel` 且验证无错误，
+    并以已有 Controller 模型成功 `createCompositionAsModel` 创建单原型组合模型。
+- **`updateAUTOSARProperties` 属性更新**：
+  - 构造 `SpeedInterface` 的 `IS-SERVICE` 从 false 改为 true 的 ARXML，对 Controller 模型执行
+    `--matlab-update-properties ... --root /DataDictionary/Interfaces/SpeedInterface
+    --category SenderReceiverInterface` 返回 `ok`、生成备份；回到 MATLAB 用
+    `autosar.api.getAUTOSARProperties` 读取 `IsService` 由 0 变为 1。
+  - 注：当更新范围同时包含只读 Parameter 数据时 MATLAB 可能抛出只读对象错误；CLI 通过
+    `--root`/`--category` 精确指定范围，失败时按备份回滚并返回 `RXB-1035`。
+- **范围确认**：用户明确只需 CAN/CAN FD/FlexRay/Ethernet，算法在 Simulink；不新增 LIN 等
+  非目标协议，不做 Simulink 不支持的特殊 CompuMethod 或不实现的图形化编辑器；DaVinci 由用户
+  后续自测，性能优化延后。
 
 ### 1.2 Vector 工具验收
 
@@ -418,23 +464,23 @@ Phase 6 又补充 `--diff` 与选择性 MATLAB 同步；真实外部工具验收
   `arxml.importer`/`createComponentAsModel`（见 1.1.2）；手工 ADT/IDT、固定数组/record、
   独立接口、SWC Type/Port 在 System Composer 和下游 BSW 工具中的导入、重开与往返仍未全部
   验收，Vector/DaVinci 对 domain writer 也未验收。
-- **Phase 2 MATLAB / Simulink Bridge**：MATLAB R2026b Update 3 的最小闭环已通过（见
-  1.1.2）；`createCompositionAsModel` 仍需 Phase 3 Composition 完成后才能验收，
-  `updateAUTOSARProperties` 的组件级属性更新与许可/版本差异、跨版本 MATLAB 兼容性仍未验收。
+- **Phase 2 MATLAB / Simulink Bridge**：MATLAB R2026b Update 3 的最小闭环、选择性同步与
+  系统级 `createCompositionAsModel`/`updateAUTOSARProperties` 已通过（见 1.1.2、1.1.6、1.1.7）；
+  跨 MATLAB 版本/许可证差异未执行（当前以 R2026b Update 3 + Blockset/System Composer 26.2
+  为验收环境）。
 - **Phase 3 完整 System Description / ECU Extract**：合成组合/部署/映射系统及目标 ECU
-  Extract 已通过仓库级 3 Schema XSD、严格语义和往返测试（见 1.1.3）；在真实 MATLAB
-  `createCompositionAsModel`/System Composer、Vector 与 DaVinci/下游 BSW 工具中的导入、
-  对象过滤和依赖完整性仍待验收；交互式组合/映射编辑器、差异视图和图形追溯已通过仓库级
-  测试（见 1.1.6）。
+  Extract 已通过仓库级 3 Schema XSD、严格语义和往返测试（见 1.1.3）；完整 System
+  Description/ECU Extract 与 `createCompositionAsModel` 已在 MATLAB R2026b 验收（见 1.1.7）；
+  Vector 与 DaVinci/下游 BSW 工具对完整 System Extract 的导入、对象过滤和依赖完整性仍未
+  验收（DaVinci 由用户后续自测）。
 - **Phase 4 InternalBehavior/增量同步/影响分析**：扩展 InternalBehavior（ServerCallPoint/
   PIM/IRV/ParameterAccess/BSW Service Need）、跨层追溯和 SignalImpact 已通过仓库级
-  Schema/语义/往返/查询测试（见 1.1.4）；交互式行为编辑器、差异/图形追溯和选择性同步合并
-  ARXML 已通过仓库级测试，真实 MATLAB 对选择性周期更新/冲突端口保留已复验（见 1.1.6）；
-  扩展 InternalBehavior 对象在真实模型同步中的完整往返仍待复验。
+  Schema/语义/往返/查询测试（见 1.1.4）；交互式行为编辑器、差异/图形追溯、选择性同步以及
+  扩展 InternalBehavior 的真实 MATLAB 导入/验证/快照读取已通过（见 1.1.6、1.1.7）。
 - **Phase 5 Pre-Build Validation**：统一校验、分级、对象定位/建议动作、文本/JSON/CSV 和
   稳定退出码已通过仓库级夹具测试（见 1.1.5）；真实下游工具兼容矩阵、双视口/明暗回归和
   更大规模性能基准仍待验收；通过校验不等于保证代码生成/编译成功。
-- **Phase 6 交互式编辑/差异/图形追溯/选择性同步**：仓库级验证与真实 MATLAB R2026b
-  选择性 `--matlab-apply --select` 的模型值保留、冲突端口不删除、备份与恢复已通过（见
-  1.1.6）；真实 `createCompositionAsModel`/系统级同步、跨 MATLAB 版本验证，以及更复杂的
-  图形化架构/部署图仍属待验收/后续增强。
+- **Phase 6/7 交互式编辑/差异/图形追溯/选择性同步/系统级 MATLAB 集成**：仓库级验证与真实
+  MATLAB R2026b 选择性同步、`createCompositionAsModel` 系统级同步、扩展 InternalBehavior
+  和 `updateAUTOSARProperties` 已通过（见 1.1.6、1.1.7）；跨 MATLAB 版本与外部下游工具
+  兼容矩阵未执行，DaVinci 由用户后续自测；不做复杂图形化架构编辑器或 LIN 等其他协议。

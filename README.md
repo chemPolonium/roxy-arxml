@@ -9,8 +9,9 @@ SensorActuator / Service 组件、P/ R/ PR 端口、ComSpec）、最小 SWC Inte
 （RunnableEntity、Init/Timing/DataReceived/OperationInvoked Event、基础 Data Access）、
 Composition 架构（原型、Assembly/Delegation 连接器）、SWC-to-ECU 部署和多对多系统映射
 （SystemSignal ↔ DataElement ↔ Port ↔ Runnable DataAccess ↔ Simulink 元素），以及扩展
-InternalBehavior（ServerCallPoint、PerInstanceMemory、Explicit/Implicit InterRunnableVariable、
-ParameterAccess、SWC Service Dependency/BSW Service Need），提供可交互的组合/原型/连接器/
+InternalBehavior（ServerCallPoint、PerInstanceMemory、Explicit/Implicit InterRunnableVariable
+及其 Read/Write 访问、ParameterAccess 与 ParameterInterface、SWC Service Dependency/BSW
+Service Need），提供可交互的组合/原型/连接器/
 部署、系统映射和内部行为编辑器，跨层正向/反向追溯、文字节点连线式图形追溯视图、工程语义
 差异视图与 CLI、SystemSignal 影响分析、统一 Pre-Build Validation（Error/Warning/NeedsReview/
 Info 分级、对象定位与建议动作、文本/JSON/CSV 报告）、工程自动保存/恢复和基准计时 CLI；
@@ -43,12 +44,20 @@ SWC 基础模型、Composition/Prototype/连接器、SWC-to-ECU 部署、系统�
 InternalBehavior（Runnable/Event/DataAccess/ServerCallPoint/PIM/IRV/ParameterAccess/BSW
 Service Needs）的设计、ARXML 读写、完整 System Description / ECU Extract 合并导出、跨层
 追溯/影响分析、交互式组合/映射/行为编辑器、差异视图、图形追溯、统一 Pre-Build Validation、
-自动保存/恢复和原生页面，以及基于官方 API 的 MATLAB/Simulink Bridge（含选择性同步与冲突
-处理；Phase 2 真实 MATLAB R2026b 最小闭环记录见 [ACCEPTANCE](docs/ACCEPTANCE.md)）。
-真实下游/多工具 System Extract 验收、`createCompositionAsModel`/系统级 MATLAB 同步和外部
-工具兼容矩阵仍属于 [目标、范围与开发计划](docs/PLAN.md) 中的待验收工作（R2026b 最小闭环与
-选择性同步复验见 ACCEPTANCE）；README 不把规划项或未执行的真实工具验收写成已通过。外部 System Composer 导出的 SWC ARXML 只读端口对比仍保留作为兼容检查
-路径；图形化架构/部署图仍是可在后续增强的视图，不改变底层领域模型。
+自动保存/恢复和原生页面，以及基于官方 API 的 MATLAB/Simulink Bridge（最小闭环、选择性同步
+与冲突处理、`createCompositionAsModel` 系统级导入/预览/更新、
+`updateAUTOSARProperties` 属性更新，以及扩展 InternalBehavior 验证；真实 MATLAB R2026b
+验收记录见 [ACCEPTANCE](docs/ACCEPTANCE.md)）。DaVinci/Vector/下游 BSW 兼容矩阵不在当前
+自动验收范围（DaVinci 由用户后续自测）；README 不把未执行的真实工具验收写成已通过。外部
+System Composer 导出的 SWC ARXML 只读端口对比仍保留作为兼容检查路径；不做大型图形化架构
+/部署编辑器，保持 canvat 表格/表单/文字节点连线风格。
+
+**范围约束（2027-01-01）**：通信侧只围绕 **CAN / CAN FD / FlexRay / Ethernet** 深化；不新增
+LIN/LDF 或其他非目标通信协议。应用算法全部留在 Simulink，因此只做 Simulink/AUTOSAR Blockset
+能消费的 SWC/ARXML 字段与行为对象（支持 ParameterInterface/ParameterAccess、显式/隐式 IRV
+及 Read/Write Runnable 访问、PIM、ServerCallPoint、ServiceDependency），不实现 Simulink
+不支持的特殊 CompuMethod 变体或下游 BSW/RTE/OS 生成。图形界面保持 canvat 的字符/表格/表单/
+文字节点连线风格，不做大型拖拽图形编辑器；性能优化延后，DaVinci 验收由用户后续自行执行。
 
 - [目标、范围与进度](docs/PLAN.md)
 - [Phase 0 架构决策与契约](docs/ARCHITECTURE.md)
@@ -110,9 +119,11 @@ roxy-arxml.exe --autosave-recover <Project.raproj>
 roxy-arxml.exe --benchmark <matrix/dictionary/SWC.arxml…|Project.raproj>
 roxy-arxml.exe --matlab-probe
 roxy-arxml.exe --matlab-import <SWC.arxml> <Model.slx> [--component <组件路径>]
+roxy-arxml.exe --matlab-import-composition <System.arxml> <Composition.slx> [--composition <组件路径>]
+roxy-arxml.exe --matlab-update-properties <arxml> <Model.slx> [--backup <备份.slx>] [--root <路径>] [--category <类别>] [--package <包>]
 roxy-arxml.exe --matlab-read <Model.slx>
-roxy-arxml.exe --matlab-preview <SWC.arxml> <Model.slx> [--component <组件路径>]
-roxy-arxml.exe --matlab-apply <SWC.arxml> <Model.slx> --token <预览令牌> [--backup <备份.slx>] [--component <组件路径>] [--select <变更ID,变更ID|all>] [--keep-model <变更ID,变更ID>]
+roxy-arxml.exe --matlab-preview <SWC.arxml|System.arxml> <Model.slx> [--component <组件路径>]
+roxy-arxml.exe --matlab-apply <SWC.arxml|System.arxml> <Model.slx> --token <预览令牌> [--backup <备份.slx>] [--component <组件路径>] [--select <变更ID,变更ID|all>] [--keep-model <变更ID,变更ID>]
 ```
 
 `--import` 在存在 Error 级诊断时以退出码 1 结束，可用作回归检查。多份文件按给出顺序合并成
@@ -134,18 +145,25 @@ Added/Changed/Removed 与字段变化，支持文本/JSON/CSV。`--autosave-reco
 毫秒耗时 JSON。原生窗口每 30 秒对已保存且已修改的工程写自动保存草稿，并在再次打开时自动
 恢复；保存工程会清除草稿。Pre-Build 通过不等于保证下游代码生成/编译成功。
 
-`--matlab-*` 命令输出与 `src/bridge/protocol.rs` 一致的 JSON 响应（诊断码 `RXB-*`）；可用
-`--matlab-preview` 输出的 `preview_token` 和 `preview.changes` 检查差异后再用 `--matlab-apply`
-应用更新。每条 preview change 都有稳定 `id` 和 `conflict` 标记；`--matlab-apply` 同时带
-`--select`/`--keep-model` 时，Rust 生成一份把未选/保留冲突项还原为模型当前值的合并 ARXML，
-再交给 MATLAB `arxml.importer`/`updateModel`，因此只应用所选变更，`removed` 冲突默认可通过
-取消勾选来保留模型对象，勾选则显式应用设计删除。原生「MATLAB 集成」页也提供「预览更新…」和
-「选择性应用…」后台动作，使用同一套变更 ID、令牌和冲突规则。Bridge 默认调用 `matlab`，
-可用环境变量 `ROXY_MATLAB` 指定 `matlab.exe` / 批处理入口，`ROXY_MATLAB_TIMEOUT_SECS` 调整
-超时。更新前会先写显式备份；模型或 ARXML 在预览后变化会以 `RXB-1032` 拒绝应用。不直接
-解析或修改 `.slx`，也不链接 MATLAB 运行时；未安装 MATLAB 时返回 `RXB-0001` 诊断而核心功能
-不受影响。MATLAB 侧生成的 `*_types.sldd` 数据字典与模型一起保存，以便 `UseValueTypes` 类型
-在重开/更新时可编译。
+`--matlab-*` 命令输出与 `src/bridge/protocol.rs` 一致的 JSON 响应（诊断码 `RXB-*`）；
+`--matlab-import-composition` 通过 `createCompositionAsModel` 创建系统组合模型（可复用已存在的
+组件 `.slx`），`--matlab-update-properties` 通过 `updateAUTOSARProperties` 更新组件/数据字典
+属性（可指定 `--root`、`--category`、`--package` 并先写备份）。`--matlab-preview`/`--matlab-apply`
+同时支持组件 SWC 模型和 Composition 模型；Composition 预览/同步覆盖原型、Assembly/Delegation
+连接器、SWC-to-ECU 部署，并读取 SystemMapping/Root 信息。可用 `--matlab-preview` 输出的
+`preview_token` 和 `preview.changes` 检查差异后再用 `--matlab-apply` 应用更新。每条 preview
+change 都有稳定 `id` 和 `conflict` 标记；`--matlab-apply` 同时带 `--select`/`--keep-model` 时，
+Rust 生成一份把未选/保留冲突项还原为模型当前值的合并 ARXML，再交给 MATLAB
+`arxml.importer`/`updateModel`，因此只应用所选变更，`removed` 冲突默认可通过取消勾选来保留
+模型对象，勾选则显式应用设计删除。原生「MATLAB 集成」页也提供「预览更新…」和「选择性应用…」
+后台动作，使用同一套变更 ID、令牌和冲突规则。Bridge 默认调用 `matlab`，可用环境变量
+`ROXY_MATLAB` 指定 `matlab.exe` / 批处理入口，`ROXY_MATLAB_TIMEOUT_SECS` 调整超时。更新前会
+先写显式备份；模型或 ARXML 在预览后变化会以 `RXB-1032` 拒绝应用。不直接解析或修改 `.slx`，
+也不链接 MATLAB 运行时；未安装 MATLAB 时返回 `RXB-0001` 诊断而核心功能不受影响。组件导入
+生成的 `*_types.sldd` / Composition 导入生成的 `*_types.sldd` 与模型一起保存，以便
+`UseValueTypes` 类型在重开/更新时可编译。`--matlab-read` 的快照还列出 ParameterAccess、
+PerInstanceMemory、ServiceDependency、IRV Read/Write 访问，以及 Composition 的原型/连接器/
+部署/SystemMapping 信息。
 
 ## 使用流程
 
@@ -199,12 +217,12 @@ Info 级事实留在对应的日志里。
 | 单位（Units） | 维护单位、显示名和 SI 换算；短名仅大小写冲突时可合并到另一个单位。 |
 | 接口 / 数据元素 / 数据类型 | 检查生成结果、确认需要复核的类型、修改数据元素和类型引用。 |
 | 数据字典类型 | 新建/编辑 ADT/IDT：Primitive、Enumeration、Fixed-point、固定数组、Record；查看所有权、包和描述；受引用保护的删除/重命名。 |
-| 数据字典接口 | 新建/编辑 Sender-Receiver 元素和 Client-Server 操作/参数/返回值，解析字典型引用并检查 SWC 端口引用。 |
+| 数据字典接口 | 新建/编辑 Sender-Receiver 元素、Client-Server 操作/参数/返回值和 Parameter 接口元素，解析字典型引用并检查 SWC 端口引用；ParameterAccess 通过 R/P 端口绑定 ParameterInterface。 |
 | 数据字典单位 | 维护独立数据字典单位、显示名、SI 换算和描述；删除时清理引用。 |
 | SWC 组件 / SWC 端口 | 维护 Application/SensorActuator/Service 组件及 P/R/PR 端口、接口绑定、ComSpec 队列与初始值。 |
 | SWC 组合 | 交互式页面：新建/编辑/删除 Composition；维护 ComponentPrototype（组件或嵌套组合）、Assembly/Delegation 连接器（provider/requester 或 outer port/inner endpoint）。右键菜单提供组合、原型、连接器的新建/编辑/删除，全部进入撤销/重做。 |
 | 系统映射 / 部署 | 交互式页面：新建/编辑/删除 SWC-to-ECU Deployment（组件/组合/原型目标 + ECU）和多对多 SystemMapping（SystemSignal、DataElement、Composition/Prototype、Port、Runnable/DataAccess、方向、Simulink 元素）。使用 CLI `--export-system` / `--export-ecu-system` 和命令面板「导出完整 System Description ARXML」输出完整系统/ECU Extract。 |
-| SWC 内部行为 | 交互式页面：新建/编辑/删除 Runnable、Init/Timing/DataReceived/OperationInvoked Event、DataAccess、ServerCallPoint、ParameterAccess、PerInstanceMemory、Explicit/Implicit InterRunnableVariable 和 BSW Service Need；右键菜单按 Runnable 新增子对象，全部进入撤销/重做。 |
+| SWC 内部行为 | 交互式页面：新建/编辑/删除 Runnable、Init/Timing/DataReceived/OperationInvoked Event、DataAccess、ServerCallPoint、ParameterAccess、PerInstanceMemory、Explicit/Implicit InterRunnableVariable（含 Read/Write Runnable 访问，显式 IRV 需至少一个写者、一个读者且跨两个 Runnable）和 BSW Service Need；右键菜单按 Runnable 新增子对象，全部进入撤销/重做。 |
 | 跨层追溯 | 只读表格：按 SystemSignal/SystemMapping 把通信网络、帧、PDU、接口元素、SWC 端口/实例、Runnable DataAccess、Simulink 元素和 ECU 连成一行，同时显示未映射 SystemSignal；CLI `--system-trace` 提供同源 JSON 查询。 |
 | 图形追溯 | 图形化追溯视图：选中一条追溯行后，把 Communication → SystemSignal → 接口/端口 → Composition/Prototype → Runnable/DataAccess → Simulink/ECU 画成文字节点—连线图；Up/Down 切换追溯行，Enter 跳转到对应通信信号，未映射 SystemSignal 在图中以警告标出。 |
 | 差异视图 | 语义差异视图：通过命令面板「对比工程文件…」选择另一个 `.raproj`/ARXML/DBC/FIBEX，按通信/字典/软件/部署/映射/行为列出 Added/Changed/Removed 及字段变化；CLI `--diff` 提供同源文本/JSON/CSV。 |

@@ -29,6 +29,14 @@ pub enum BridgeCommand {
         #[serde(default)]
         component: Option<String>,
     },
+    /// Create a System Composer / Software Composition model from an exported
+    /// System Description or Composition ARXML file.
+    ImportComposition {
+        arxml_path: String,
+        model_path: String,
+        #[serde(default)]
+        composition: Option<String>,
+    },
     /// Read the model's current AUTOSAR state through official MATLAB APIs.
     ReadModel { model_path: String },
     /// Ask MATLAB for a read-only update plan and preview token; never writes
@@ -51,6 +59,19 @@ pub enum BridgeCommand {
         /// still covers the original `arxml_path` and model.
         #[serde(default)]
         effective_arxml_path: Option<String>,
+    },
+    /// Update AUTOSAR properties (component properties, data dictionary
+    /// metadata, etc.) from ARXML without changing the Simulink architecture.
+    UpdateProperties {
+        arxml_path: String,
+        model_path: String,
+        backup_path: String,
+        #[serde(default)]
+        root_path: Option<String>,
+        #[serde(default)]
+        category: Option<String>,
+        #[serde(default)]
+        package: Option<String>,
     },
 }
 
@@ -157,12 +178,27 @@ impl BridgeRequest {
                 model_path,
                 ..
             }
+            | BridgeCommand::ImportComposition {
+                arxml_path,
+                model_path,
+                ..
+            }
             | BridgeCommand::PreviewUpdate {
                 arxml_path,
                 model_path,
                 ..
             } => vec![arxml_path.as_str(), model_path.as_str()],
             BridgeCommand::ReadModel { model_path } => vec![model_path.as_str()],
+            BridgeCommand::UpdateProperties {
+                arxml_path,
+                model_path,
+                backup_path,
+                ..
+            } => vec![
+                arxml_path.as_str(),
+                model_path.as_str(),
+                backup_path.as_str(),
+            ],
             BridgeCommand::ApplyUpdate {
                 arxml_path,
                 model_path,
@@ -241,6 +277,45 @@ mod tests {
         request.command = BridgeCommand::ProbeEnvironment;
         assert!(request.validate().is_ok());
         request.protocol_version = PROTOCOL_VERSION + 1;
+        assert!(request.validate().is_err());
+    }
+
+    #[test]
+    fn composition_and_property_commands_validate_required_paths() {
+        let mut request = BridgeRequest {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "req-comp".into(),
+            workspace: "bridge-work".into(),
+            command: BridgeCommand::ImportComposition {
+                arxml_path: "System.arxml".into(),
+                model_path: "Composition.slx".into(),
+                composition: Some("/SoftwareComponents/VehicleComposition".into()),
+            },
+        };
+        assert!(request.validate().is_ok());
+        request.command = BridgeCommand::ImportComposition {
+            arxml_path: "System.arxml".into(),
+            model_path: String::new(),
+            composition: None,
+        };
+        assert!(request.validate().is_err());
+        request.command = BridgeCommand::UpdateProperties {
+            arxml_path: "System.arxml".into(),
+            model_path: "Controller.slx".into(),
+            backup_path: "Controller.backup.slx".into(),
+            root_path: Some("/DataDictionary/Interfaces/SpeedInterface".into()),
+            category: Some("SenderReceiverInterface".into()),
+            package: None,
+        };
+        assert!(request.validate().is_ok());
+        request.command = BridgeCommand::UpdateProperties {
+            arxml_path: "System.arxml".into(),
+            model_path: "Controller.slx".into(),
+            backup_path: String::new(),
+            root_path: None,
+            category: None,
+            package: None,
+        };
         assert!(request.validate().is_err());
     }
 
