@@ -314,7 +314,6 @@ fn arxml_samples_match_the_autosar_specification() {
         }
     }
 }
-
 #[test]
 fn the_schema_validator_rejects_invalid_arxml() {
     let valid = sample("comfort-matrix.arxml");
@@ -389,6 +388,38 @@ fn generated_domain_arxml_matches_the_autosar_specification() {
                 errors.len(),
                 errors.join("\n")
             );
+        }
+    }
+}
+
+#[test]
+fn generated_system_arxml_matches_the_autosar_specification() {
+    for schema in [
+        crate::model::SchemaVersion::R21_11,
+        crate::model::SchemaVersion::R23_11,
+        crate::model::SchemaVersion::R4_3_1,
+    ] {
+        let project = crate::domain_export::sample_system_project(schema);
+        let (text, report) = crate::system_export::arxml(&project);
+        assert!(!text.is_empty(), "{}", report.headline());
+        if let Err(errors) = validate_arxml(&text) {
+            panic!(
+                "system ARXML for {schema:?} has {} schema violations:\n{}",
+                errors.len(),
+                errors.join("\n")
+            );
+        }
+        for ecu in project.comm.ecus.iter().take(2) {
+            let (extract, report) = crate::system_export::ecu_extract(&project, ecu.id);
+            assert!(!extract.is_empty(), "{}", report.headline());
+            if let Err(errors) = validate_arxml(&extract) {
+                panic!(
+                    "ECU {} system extract for {schema:?} has {} schema violations:\n{}",
+                    ecu.name,
+                    errors.len(),
+                    errors.join("\n")
+                );
+            }
         }
     }
 }

@@ -1203,7 +1203,8 @@ fn build_software_port(project: &Project, id: Option<crate::model::SwcPortId>) -
     use crate::model::software::SwcPortDirection;
     let port = id.and_then(|id| project.domains.software.port(id));
     let component_options = software_component_options(project);
-    let component_selected = port.map(|port| Some(port.component.get()));
+    let component_selected =
+        port.map(|port| Some(port.component().map(|id| id.get()).unwrap_or(0)));
     let interface_options = dictionary_interface_options(project);
     let interface_selected = port.map(|port| port.interface.map(|id| id.get()));
     let direction_index = port
@@ -3672,7 +3673,9 @@ pub fn apply(
                     stable_id: StableId::new(""),
                     ownership: Ownership::manual(),
                 },
-                component: crate::model::SwcComponentId(component),
+                owner: crate::model::software::SwcPortOwner::Component(
+                    crate::model::SwcComponentId(component),
+                ),
                 name: text(form, "name"),
                 direction,
                 interface: optional_id(form, "interface").map(crate::model::DictionaryInterfaceId),

@@ -33,7 +33,8 @@ mod tests {
         let text = serde_json::to_string(&state).expect("serialize");
         assert!(text.contains("\"dictionary\""), "{text}");
         assert!(text.contains("\"software\""), "{text}");
-        assert!(text.contains("\"mapping\":{}"), "{text}");
+        assert!(text.contains("\"mapping\":"), "{text}");
+        assert!(text.contains("\"mappings\":[]"), "{text}");
         assert!(text.contains("\"behavior\":"), "{text}");
         assert!(text.contains("\"runnables\":[]"), "{text}");
         assert!(text.contains("\"next_identity\":0"), "{text}");

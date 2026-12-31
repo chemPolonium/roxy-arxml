@@ -371,7 +371,245 @@ pub fn build(project: &Project, page: Page) -> TableData {
         Page::DictionaryUnits => dictionary_units(project),
         Page::SoftwareComponents => software_components(project),
         Page::SoftwarePorts => software_ports(project),
+        Page::Compositions => compositions(project),
+        Page::SystemMappings => system_mappings(project),
         Page::Integration => integration(project, &BridgeReport::default()),
+    }
+}
+
+fn compositions(project: &Project) -> TableData {
+    let software = &project.domains.software;
+    let mut rows = vec![];
+    for composition in &software.compositions {
+        let prototypes = composition
+            .prototypes
+            .iter()
+            .map(|prototype| {
+                let ty = match prototype.ty {
+                    crate::model::software::SwComponentTypeRef::Component(id) => software
+                        .component(id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                    crate::model::software::SwComponentTypeRef::Composition(id) => software
+                        .composition(id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                };
+                format!("{}: {}", prototype.name, ty)
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        rows.push(row(
+            None,
+            vec![
+                Cell::new("组合").tone(Tone::Accent),
+                Cell::new(composition.name.clone()),
+                Cell::muted(composition.package.clone()),
+                Cell::muted(format!("{} 原型", composition.prototypes.len())),
+                Cell::new(prototypes),
+            ],
+        ));
+        for prototype in &composition.prototypes {
+            let ty = match prototype.ty {
+                crate::model::software::SwComponentTypeRef::Component(id) => software
+                    .component(id)
+                    .map(|item| item.name.clone())
+                    .unwrap_or_else(|| format!("#{}", id.get())),
+                crate::model::software::SwComponentTypeRef::Composition(id) => software
+                    .composition(id)
+                    .map(|item| item.name.clone())
+                    .unwrap_or_else(|| format!("#{}", id.get())),
+            };
+            rows.push(row(
+                None,
+                vec![
+                    Cell::new("原型"),
+                    Cell::new(prototype.name.clone()),
+                    Cell::muted(composition.name.clone()),
+                    Cell::new(ty),
+                    Cell::muted(format!("id {}", prototype.id.get())),
+                ],
+            ));
+        }
+        for connector in &composition.connectors {
+            let (kind, detail) = match connector {
+                crate::model::software::SwConnector::Assembly {
+                    provider,
+                    requester,
+                    ..
+                } => (
+                    "Assembly",
+                    format!(
+                        "{} -> {} ({} / {})",
+                        endpoint_label(project, composition.id, provider),
+                        endpoint_label(project, composition.id, requester),
+                        provider.port.get(),
+                        requester.port.get()
+                    ),
+                ),
+                crate::model::software::SwConnector::Delegation {
+                    outer_port, inner, ..
+                } => (
+                    "Delegation",
+                    format!(
+                        "outer {} -> {}",
+                        software
+                            .port(*outer_port)
+                            .map(|port| port.name.clone())
+                            .unwrap_or_else(|| format!("#{}", outer_port.get())),
+                        endpoint_label(project, composition.id, inner)
+                    ),
+                ),
+            };
+            rows.push(row(
+                None,
+                vec![
+                    Cell::new("连接器").tone(Tone::Success),
+                    Cell::new(connector.name().to_string()),
+                    Cell::muted(composition.name.clone()),
+                    Cell::new(kind),
+                    Cell::muted(detail),
+                ],
+            ));
+        }
+    }
+    TableData {
+        columns: vec![
+            column("类别", 10),
+            column("名称", 26),
+            column("所属", 24),
+            column("类型 / 计数", 16),
+            column("原型 / 连接", 60),
+        ],
+        rows,
+    }
+}
+
+fn endpoint_label(
+    project: &Project,
+    composition: crate::model::SwCompositionId,
+    endpoint: &crate::model::software::PortEndpoint,
+) -> String {
+    let prototype = project
+        .domains
+        .software
+        .composition(composition)
+        .and_then(|item| item.prototype(endpoint.prototype))
+        .map(|item| item.name.clone())
+        .unwrap_or_else(|| format!("#{}", endpoint.prototype.get()));
+    let port = project
+        .domains
+        .software
+        .port(endpoint.port)
+        .map(|item| item.name.clone())
+        .unwrap_or_else(|| format!("#{}", endpoint.port.get()));
+    format!("{prototype}.{port}")
+}
+
+fn system_mappings(project: &Project) -> TableData {
+    let software = &project.domains.software;
+    let comm = &project.comm;
+    let dictionary = &project.domains.dictionary;
+    let mut rows = vec![];
+    for deployment in &software.deployments {
+        let target = match deployment.target {
+            crate::model::software::SwcDeploymentTarget::Component { component } => software
+                .component(component)
+                .map(|item| item.name.clone())
+                .unwrap_or_else(|| format!("component #{}", component.get())),
+            crate::model::software::SwcDeploymentTarget::Composition { composition } => software
+                .composition(composition)
+                .map(|item| item.name.clone())
+                .unwrap_or_else(|| format!("composition #{}", composition.get())),
+            crate::model::software::SwcDeploymentTarget::Prototype { prototype } => software
+                .prototype(prototype)
+                .map(|(composition, prototype)| format!("{}.{}", composition.name, prototype.name))
+                .unwrap_or_else(|| format!("prototype #{}", prototype.get())),
+        };
+        let ecu = comm
+            .ecu(deployment.ecu)
+            .map(|item| item.name.clone())
+            .unwrap_or_else(|| format!("#{}", deployment.ecu.get()));
+        rows.push(row(
+            None,
+            vec![
+                Cell::new("部署").tone(Tone::Accent),
+                Cell::new(deployment.name.clone()),
+                Cell::new(target),
+                Cell::new(ecu),
+                Cell::muted(format!("ECU #{}", deployment.ecu.get())),
+            ],
+        ));
+    }
+    for mapping in &project.domains.mapping.mappings {
+        let signal = comm
+            .system_signal(mapping.signal)
+            .map(|item| item.name.clone())
+            .unwrap_or_else(|| format!("#{}", mapping.signal.get()));
+        let port = mapping
+            .port
+            .and_then(|id| software.port(id))
+            .map(|port| port.name.clone())
+            .unwrap_or_else(|| "—".into());
+        let element = mapping
+            .data_element
+            .and_then(|id| {
+                dictionary
+                    .interfaces
+                    .iter()
+                    .flat_map(|interface| interface.elements.iter())
+                    .find(|element| element.id == id)
+                    .map(|element| element.name.clone())
+            })
+            .unwrap_or_else(|| "—".into());
+        let context = match (mapping.composition, mapping.prototype) {
+            (Some(composition), Some(prototype)) => {
+                let comp = software
+                    .composition(composition)
+                    .map(|item| item.name.clone())
+                    .unwrap_or_else(|| format!("#{}", composition.get()));
+                let proto = software
+                    .prototype(prototype)
+                    .map(|(_, item)| item.name.clone())
+                    .unwrap_or_else(|| format!("#{}", prototype.get()));
+                format!("{comp}.{proto}")
+            }
+            _ => "—".into(),
+        };
+        let mut detail = format!(
+            "{} -> {}.{}",
+            signal,
+            context,
+            if port == "—" { "—" } else { port.as_str() }
+        );
+        if let Some(simulink) = &mapping.simulink_element {
+            detail.push_str(" · Simulink ");
+            detail.push_str(simulink);
+        }
+        rows.push(row(
+            None,
+            vec![
+                Cell::new("映射").tone(Tone::Success),
+                Cell::new(mapping.name.clone()),
+                Cell::new(if element == "—" {
+                    "—".into()
+                } else {
+                    format!("{} ({})", element, signal)
+                }),
+                Cell::new(context),
+                Cell::muted(detail),
+            ],
+        ));
+    }
+    TableData {
+        columns: vec![
+            column("类别", 10),
+            column("名称", 28),
+            column("目标 / 数据元素", 28),
+            column("ECU / 实例", 26),
+            column("信号 / 端口 / Simulink", 60),
+        ],
+        rows,
     }
 }
 
@@ -648,9 +886,9 @@ fn software_ports(project: &Project) -> TableData {
         .map(|port| {
             let key = Key::new(Kind::SoftwarePort, port.id.get());
             let component = software
-                .component(port.component)
+                .component(port.component().unwrap_or(crate::model::SwcComponentId(0)))
                 .map(|component| component.name.clone())
-                .unwrap_or_else(|| format!("#{}", port.component));
+                .unwrap_or_else(|| format!("#{}", port.owner.label()));
             let interface = port
                 .interface
                 .and_then(|id| dictionary.interface(id))

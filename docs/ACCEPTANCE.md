@@ -1,16 +1,19 @@
 # MATLAB / DaVinci / Vector 验收
 
-本文件记录当前工具输出（Interface ARXML、matrix ARXML、通信子集 ECU Extract、DBC、FIBEX）
-在 MATLAB System Composer、DaVinci Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、
-FIBEX Explorer）的验收步骤与结果。目标、范围与进度见 [PLAN.md](PLAN.md)。
+本文件记录当前工具输出（Interface ARXML、matrix ARXML、通信子集/完整 System ECU Extract、
+SWC/数据字典/System Description ARXML、DBC、FIBEX）在 MATLAB System Composer、DaVinci
+Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、FIBEX Explorer）的验收步骤与结果。
+目标、范围与进度见 [PLAN.md](PLAN.md)。
 
 > **范围说明**：下面的记录覆盖通信矩阵/接口材料、基础数据字典/SWC ARXML、最小
 > InternalBehavior 和 Phase 2 MATLAB Bridge 最小闭环在真实 MATLAB 上的验收；合成 SWC
 > 样例已通过 MATLAB R2026b `arxml.importer`/`createComponentAsModel` 导入、模型读取、
-> 预览/增量更新和算法保留检查（见 1.1.2）。Composition、系统映射、完整 System
-> Description/ECU Extract、完整 InternalBehavior（ServerCallPoint/PIM/IRV/Parameter
-> Access/BSW Service Needs）、Pre-Build Validation 以及 Vector/DaVinci 对 domain writer 的
-> 验收仍待后续阶段实现与验收。未执行的项目不能写成已经通过。
+> 预览/增量更新和算法保留检查（见 1.1.2）。Phase 3 的组合/系统映射/完整 System
+> Description/ECU Extract 已通过仓库内 R21-11/R23-11/R4.3.1 XSD、严格语义/引用和导出→
+> 导入往返测试（见 1.1.3），但尚未在真实 MATLAB/DaVinci/下游 BSW 工具上验收；完整
+> InternalBehavior（ServerCallPoint/PIM/IRV/Parameter Access/BSW Service Needs）、
+> Pre-Build Validation 以及 Vector/DaVinci 对 domain writer 的验收仍待后续阶段实现与验收。
+> 未执行的项目不能写成已经通过。
 
 > **环境更新（2026-11）**：本机 MATLAB 已升级到 **R2026b**（R2025b 仍保留）。下面记录的
 > MATLAB 实验结果除非另行注明，都是在 R2025b 上做的；R2026b 的数组/record 接口复验见 1.1.1。
@@ -134,6 +137,33 @@ roxy-arxml.exe --matlab-apply <work>\updated.arxml <work>\Controller.slx --token
 备份/增量更新且保留算法”闭环在 MATLAB R2026b 上通过。真实依赖已记录为 MATLAB R2026b
 Update 3 + Simulink 26.2 + AUTOSAR Blockset 26.2；其他 MATLAB 版本尚未验收。
 
+### 1.1.3 Phase 3 System Description / ECU Extract 仓库级验证（2026-12-31，通过；外部待验收）
+
+此节是仓库内 Schema/严格语义/往返验证，不代替真实 MATLAB、DaVinci 或下游 BSW 工具验收。
+
+夹具：`--write-sample-system` 从 `sample_system_project` 生成（合成矩阵 + 数据字典/SWC/
+InternalBehavior + Composition `VehicleComposition`：`ControllerInstance`/`DisplayInstance`
+两个原型、5 条 Assembly 连接器、1 条 Delegation；`ControllerInstance` 部署到
+`EngineControl`，`DisplayInstance` 部署到 `ClusterDisplay`；同一 `EngineSpeed`
+SystemSignal 通过两条 SenderReceiver-Signal 映射扇出到 Controller 发出端口与 Display 接收
+端口）。
+
+结果：
+
+- 完整 System Description 和 `EngineControl`/`ClusterDisplay` 目标 ECU Extract 在
+  R21-11、R23-11、AUTOSAR 4.3.1 三个 Schema 上通过仓库 XSD 校验；
+- `autosar-data-abstraction` strict load 验证通过：无未解析引用、无版本不兼容；
+- `EngineControl` Extract 只保留 `DeployController`、`ControllerInstance`、
+  `Controller/SpeedOut` 映射及依赖闭包，不包含 `DisplayInstance`/`DeployDisplay`/
+  `Display/SpeedIn`/`Display` 组件；`ClusterDisplay` Extract 反之；
+- 完整 System Description 和 Extract 经 `--import`/`import::parse_entries` 往返后，恢复
+  Composition 原型/连接器、端口、部署、系统映射和 SystemSignal；
+- `--signal-impact EngineSpeed` 输出受影响映射 2 条、接口/数据类型、组件 2 个、端口 2 个、
+  Composition 1 个和 ECU 2 个。
+
+待验收：真实 MATLAB（含 `createCompositionAsModel`）、System Composer/Vector 工具及
+DaVinci/下游 BSW 工具对完整 System Description / ECU Extract 的导入、对象过滤和依赖完整性。
+
 ### 1.2 Vector 工具验收
 
 环境：Vector CANoe 12.0 SP2（64 位）、Vector AUTOSAR Explorer 2.1、
@@ -248,11 +278,14 @@ FIBEX Explorer；随后启动测量。
 ```powershell
 target\release\roxy-arxml.exe --write-sample-matrix <夹具目录>\VehiclePlatform_Sample_Matrix.arxml
 target\release\roxy-arxml.exe --export-dbc <夹具目录>\VehiclePlatform_CanPt.dbc --network CanPt <夹具目录>\VehiclePlatform_Sample_Matrix.arxml
+target\release\roxy-arxml.exe --write-sample-system <夹具目录>\System.arxml
+target\release\roxy-arxml.exe --export-ecu-system <夹具目录>\Engine_SystemExtract.arxml --ecu EngineControl <夹具目录>\System.arxml
 ```
 
-当前发布程序只有原生窗口和 CLI；ECU Extract 和单 ECU DBC 请在原生窗口的 `概览` / `导出`
-面板生成，或使用 CLI/现有导出测试。示例数据与对象 ID 以测试夹具为准。新增的 CLI/CI
-工程入口列入 [PLAN.md](PLAN.md) Phase 5，尚未实现。
+当前发布程序提供原生窗口和 CLI；通信子集 ECU Extract、单 ECU DBC 可在原生窗口或现有导出
+测试生成；完整软件+通信 System Description/ECU Extract 使用 `--export-system`/
+`--export-ecu-system` 或命令面板「导出完整 System Description ARXML」。示例数据与对象 ID
+以测试夹具为准。新增的完整 CLI/CI 工程入口列入 [PLAN.md](PLAN.md) Phase 5，尚未实现。
 
 已知会被阻断的组合，不要当缺陷记录：任一帧携带 Short/Long header 的 ContainerIPdu 时，
 整网 DBC 不写出（`RXA-3402`；示例的 CanFd 含 SensorContainer，因此整网 CanFd DBC 被阻断，
@@ -308,8 +341,10 @@ target\release\roxy-arxml.exe --export-dbc <夹具目录>\VehiclePlatform_CanPt.
 - **Phase 2 MATLAB / Simulink Bridge**：MATLAB R2026b Update 3 的最小闭环已通过（见
   1.1.2）；`createCompositionAsModel` 仍需 Phase 3 Composition 完成后才能验收，
   `updateAUTOSARProperties` 的组件级属性更新与许可/版本差异、跨版本 MATLAB 兼容性仍未验收。
-- **Phase 3 完整 System Description / ECU Extract**：包含 SWC/Composition/Deployment/系统
-  映射的 ECU Extract 在 DaVinci/下游 BSW 工具中的导入与对象过滤。
+- **Phase 3 完整 System Description / ECU Extract**：合成组合/部署/映射系统及目标 ECU
+  Extract 已通过仓库级 3 Schema XSD、严格语义和往返测试（见 1.1.3）；在真实 MATLAB
+  `createCompositionAsModel`/System Composer、Vector 与 DaVinci/下游 BSW 工具中的导入、
+  对象过滤、依赖完整性和交互式编辑器/差异视图仍待验收。
 - **Phase 4 InternalBehavior/增量同步/影响分析**：完整 InternalBehavior（ServerCallPoint/
   PIM/IRV/Parameter Access/BSW Service Needs）、选择性同步、跨领域影响报告和真实 Simulink
   模型往返仍待实现与验收。

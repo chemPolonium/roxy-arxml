@@ -189,6 +189,26 @@ fn abstraction_strictly_loads_samples_and_generated_arxml() {
 }
 
 #[test]
+fn generated_system_description_strictly_loads() {
+    for schema in SCHEMAS {
+        let project = crate::domain_export::sample_system_project(schema);
+        let (text, report) = crate::system_export::arxml(&project);
+        assert!(!report.blocked(), "{schema:?}: {}", report.headline());
+        load_strict(&format!("system-{schema:?}.arxml"), &text);
+        for ecu in project.comm.ecus.iter().take(2) {
+            let (extract, report) = crate::system_export::ecu_extract(&project, ecu.id);
+            assert!(
+                !report.blocked(),
+                "{schema:?} ECU {}: {}",
+                ecu.name,
+                report.headline()
+            );
+            load_strict(&format!("system-{}-{schema:?}.arxml", ecu.name), &extract);
+        }
+    }
+}
+
+#[test]
 fn abstraction_strictly_loads_generated_flexray_matrix_arxml() {
     let text = read_sample("flexray-demo.arxml");
     let imported = crate::arxml::parse_all(&[("flexray-demo.arxml".to_string(), text)])

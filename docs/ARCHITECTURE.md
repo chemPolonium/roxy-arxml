@@ -9,8 +9,9 @@
 - `src/model/ownership.rs`：稳定身份、对象来源/所有权和更新决策表。
 - `src/model/domains.rs` 与 `src/model/{dictionary,software,mapping,behavior}.rs`：领域模块
   边界；`dictionary`/`software`/`behavior` 已填充领域对象，`mapping` 仍是后续阶段占位。
-- `src/project.rs`：`.raproj` 工程后缀和当前 `format_version` 9 的 `domains` 容器（v7 建立
-  容器，v8 填充数据字典与 SWC，v9 填充最小 InternalBehavior），只接受当前格式版本。
+- `src/project.rs`：`.raproj` 工程后缀和当前 `format_version` 10 的 `domains` 容器（v7 建立
+  容器，v8 填充数据字典与 SWC，v9 填充最小 InternalBehavior，v10 填充组合/部署与系统映射），
+  只接受当前格式版本。
 - `src/bridge/protocol.rs`、`src/bridge/roxy_bridge.m`、`src/bridge/runner.rs` 与
   `src/bridge/sync.rs`：MATLAB Bridge JSON 协议 v1、MATLAB 侧官方 API 脚本、进程运行器与
   Rust 侧模型/设计差异比较。
@@ -25,7 +26,7 @@
 ### 1.1 `Project` 与 `ProjectFile`
 
 现有工程由内存 `model::Project` 和落盘 `project::ProjectFile` 组成。落盘格式是 JSON，
-当前 `format_version = 9`，扩展名为 `.raproj`。Alpha 阶段只读取当前格式版本，其他版本
+当前 `format_version = 10`，扩展名为 `.raproj`。Alpha 阶段只读取当前格式版本，其他版本
 直接拒绝，不做迁移。
 
 | 区域 | 现有字段 | 所有权/持久化事实 |
@@ -44,12 +45,13 @@
 
 ### 1.2 当前未实现的部分
 
-`IfModel` 只服务通信矩阵生成的接口材料，独立数据字典与 SWC 已位于 `domains`；`Comm` 仍
-没有 Composition/Deployment/系统映射对象；`src/arxml/swc_diff.rs` 仍只读对比外部 SWC ARXML
-端口。Phase 2 已把最小 Runnable/Event/DataAccess 写入 `domains.behavior`，并实现 MATLAB
-Bridge runner 与官方 API 脚本；Composition、完整 InternalBehavior（ServerCallPoint/PIM/
-IRV/Parameter Access/BSW Service Needs）、完整 System Description/ECU Extract 与 Pre-Build
-Validation 仍属于后续阶段。
+`IfModel` 只服务通信矩阵生成的接口材料，独立数据字典、SWC、Composition/Prototype/连接器、
+Deployment 已位于 `domains.software`，多对多系统映射位于 `domains.mapping`；`src/arxml/swc_diff.rs`
+仍只读对比外部 SWC ARXML 端口。Phase 2 已把最小 Runnable/Event/DataAccess 写入
+`domains.behavior`，并实现 MATLAB Bridge runner 与官方 API 脚本；Phase 3 已实现完整
+System Description/目标 ECU System Extract（`system_export.rs` 合并软件与通信 ARXML）。
+完整 InternalBehavior（ServerCallPoint/PIM/IRV/Parameter Access/BSW Service Needs）、交互式
+架构/映射编辑器、图形视图与 Pre-Build Validation 仍属于后续阶段。
 
 ---
 
@@ -154,7 +156,7 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 
 ---
 
-## 4. 工程格式 `.raproj` v9 与版本策略
+## 4. 工程格式 `.raproj` v10 与版本策略
 
 ### 4.1 后缀
 
@@ -164,19 +166,20 @@ incoming)`；`incoming = None` 表示来源不再产生该对象。
 
 ### 4.2 版本与字段
 
-`FORMAT_VERSION = 9` 使用强制的顶层 `domains` 字段；Phase 0 的 version 7 建立容器，
+`FORMAT_VERSION = 10` 使用强制的顶层 `domains` 字段；Phase 0 的 version 7 建立容器，
 Phase 1 的 version 8 将 `dictionary`/`software` 状态持久化，Phase 2 的 version 9 在
-`behavior` 中持久化 Runnable/Event/DataAccess：
+`behavior` 中持久化 Runnable/Event/DataAccess，Phase 3 的 version 10 在 `software` 中
+增加 Composition/Prototype/连接器/Deployment 并在 `mapping` 中持久化多对多 SystemMapping：
 
 ```json
 {
-  "format_version": 9,
+  "format_version": 10,
   "name": "Example",
   "model": { "interfaces": [], "elements": [], "types": [] },
   "domains": {
     "dictionary": {},
-    "software": {},
-    "mapping": {},
+    "software": { "components": [], "ports": [], "compositions": [], "deployments": [], "next_identity": 0 },
+    "mapping": { "mappings": [], "next_identity": 0 },
     "behavior": { "runnables": [], "next_identity": 0 }
   }
 }
@@ -267,7 +270,7 @@ Phase 1 的 version 8 将 `dictionary`/`software` 状态持久化，Phase 2 的 
 | 所有权/来源/稳定身份与冲突处理 | `model/ownership.rs` + 契约测试；本文件第 2 节 |
 | 跨模块边界与类型化 ID 计划 | `model/domains.rs` 及四个领域占位模块；本文件第 3 节 |
 | 统一搜索/Inspector 投影方式 | 本文件第 3.3 节 |
-| 当前工程版本与严格校验/往返测试 | `.raproj` v9 严格字段与 `domains` 容器；非当前版本拒绝测试 |
+| 当前工程版本与严格校验/往返测试 | `.raproj` v10 严格字段与 `domains` 容器；非当前版本拒绝测试 |
 | MATLAB Bridge 进程边界/JSON/检测/失败语义 | `bridge/{protocol,runner,sync}.rs` + `bridge/roxy_bridge.m` + 契约/真实 MATLAB 测试；本文件第 5 节 |
 | 旧待办保留与映射 | [PLAN.md](PLAN.md) 第 5 节 |
 

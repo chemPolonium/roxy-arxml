@@ -64,6 +64,24 @@ impl MatrixReport {
     }
 }
 
+/// Absolute paths the matrix writer uses for each ECU instance.
+pub fn ecu_paths(project: &Project) -> BTreeMap<EcuId, String> {
+    let mut writer = MatrixWriter::new(project);
+    writer.run();
+    writer.ecu_paths.into_iter().collect()
+}
+
+/// Absolute paths the matrix writer uses for each logical SystemSignal.
+pub fn system_signal_paths(project: &Project) -> BTreeMap<SystemSignalId, String> {
+    let mut writer = MatrixWriter::new(project);
+    writer.run();
+    writer
+        .system_short
+        .into_iter()
+        .map(|(id, short)| (id, format!("/Matrix/SystemSignals/{short}")))
+        .collect()
+}
+
 /// The file name the save dialog offers.
 pub fn default_name(project: &str) -> String {
     format!("{}_Matrix.arxml", identifier(project))

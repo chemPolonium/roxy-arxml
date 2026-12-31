@@ -5,12 +5,15 @@
 可追加）；按规则生成 MATLAB System Composer 可导入的 Sender-Receiver / Client-Server
 接口、数据元素和数据类型；提供独立数据字典（ADT/IDT、固定数组、Record、枚举、单位、
 CompuMethod、DataConstr、常量、参数、接口与类型映射集）、SWC 基础模型（Application /
-SensorActuator / Service 组件、P/ R/ PR 端口、ComSpec）和最小 SWC InternalBehavior
-（RunnableEntity、Init/Timing/DataReceived/OperationInvoked Event、基础 Data Access），
-检查问题并输出 DBC、FIBEX、matrix ARXML、接口 ARXML 或数据字典/SWC ARXML。另提供可选
-MATLAB/Simulink Bridge：通过生成的 `.m` 脚本和 `matlab -batch` 调用官方 AUTOSAR Blockset
-API，完成环境探测、SWC ARXML → 模型创建、模型状态/映射读取、只读更新预览、令牌校验、
-备份和增量更新；没有 MATLAB 时核心设计/导出仍可用。
+SensorActuator / Service 组件、P/ R/ PR 端口、ComSpec）、最小 SWC InternalBehavior
+（RunnableEntity、Init/Timing/DataReceived/OperationInvoked Event、基础 Data Access）、
+Composition 架构（原型、Assembly/Delegation 连接器）、SWC-to-ECU 部署和多对多系统映射
+（SystemSignal ↔ DataElement ↔ Port ↔ Runnable DataAccess ↔ Simulink 元素），检查问题并输出
+DBC、FIBEX、matrix ARXML、接口 ARXML、数据字典/SWC ARXML，或合并软件与通信的完整 System
+Description / 目标 ECU System Extract。另提供可选 MATLAB/Simulink Bridge：通过生成的 `.m`
+脚本和 `matlab -batch` 调用官方 AUTOSAR Blockset API，完成环境探测、SWC ARXML → 模型创建、
+模型状态/映射读取、只读更新预览、令牌校验、备份和增量更新；没有 MATLAB 时核心设计/导出
+仍可用。
 
 **发展目标**：**A Vendor-Neutral AUTOSAR Classic Engineering Workbench**。在保留通信矩阵
 能力的基础上，逐步支持独立数据字典、SWC/组合架构、系统映射、SWC 内部行为、完整
@@ -30,14 +33,15 @@ Roxy ARXML → System Description / ECU Extract
 ```
 
 **当前版本的实际能力仍以本文后续的功能、页面和 CLI 说明为准**。当前已实现独立数据字典、
-SWC 基础模型与最小 InternalBehavior（Runnable/Event/DataAccess）的设计、ARXML 读写和原生
-页面，以及基于官方 API 的 MATLAB/Simulink Bridge 最小闭环（真实 MATLAB R2026b 验收记录见
-[ACCEPTANCE](docs/ACCEPTANCE.md)）；Composition/Connector/Deployment、系统映射、完整
-InternalBehavior（ServerCallPoint/PIM/IRV/Parameter Access/BSW Service Needs）、完整系统级
-System Description/ECU Extract 和统一 Pre-Build Validation 属于
-[目标、范围与开发计划](docs/PLAN.md) 中的后续阶段，尚未实现；README 不把规划项写成已实现
-能力。外部 System Composer 导出的 SWC ARXML 只读端口对比仍保留作为兼容检查路径；当前不实现
-完整 Composition/内部行为编辑器。
+SWC 基础模型、Composition/Prototype/连接器、SWC-to-ECU 部署、系统映射、最小
+InternalBehavior（Runnable/Event/DataAccess）的设计、ARXML 读写、完整 System Description /
+ECU Extract 合并导出和原生页面，以及基于官方 API 的 MATLAB/Simulink Bridge 最小闭环（真实
+MATLAB R2026b 验收记录见 [ACCEPTANCE](docs/ACCEPTANCE.md)）；完整 InternalBehavior
+（ServerCallPoint/PIM/IRV/Parameter Access/BSW Service Needs）、交互式 Composition/映射编辑
+器与差异视图、真实下游/多工具 System Extract 验收和统一 Pre-Build Validation 属于
+[目标、范围与开发计划](docs/PLAN.md) 中的后续阶段，尚未完全实现；README 不把规划项写成已
+实现能力。外部 System Composer 导出的 SWC ARXML 只读端口对比仍保留作为兼容检查路径；当前
+不实现完整 Composition/内部行为编辑器或图形化架构视图。
 
 - [目标、范围与进度](docs/PLAN.md)
 - [Phase 0 架构决策与契约](docs/ARCHITECTURE.md)
@@ -88,6 +92,10 @@ roxy-arxml.exe --export-dbc <出.dbc> [--network <名称>] <矩阵.arxml|dbc|fib
 roxy-arxml.exe --export-sample <出.arxml>
 roxy-arxml.exe --write-matrix <出.arxml> <矩阵.arxml|dbc|fibex.xml…>
 roxy-arxml.exe --write-sample-domains <出.arxml>
+roxy-arxml.exe --write-sample-system <出.arxml>
+roxy-arxml.exe --export-system <出.arxml> <matrix/dictionary/SWC.arxml…>
+roxy-arxml.exe --export-ecu-system <出.arxml> --ecu <ECU名> <matrix/dictionary/SWC.arxml…>
+roxy-arxml.exe --signal-impact <SystemSignal名> <matrix/dictionary/SWC.arxml…>
 roxy-arxml.exe --matlab-probe
 roxy-arxml.exe --matlab-import <SWC.arxml> <Model.slx> [--component <组件路径>]
 roxy-arxml.exe --matlab-read <Model.slx>
@@ -98,7 +106,11 @@ roxy-arxml.exe --matlab-apply <SWC.arxml> <Model.slx> --token <预览令牌> [--
 `--import` 在存在 Error 级诊断时以退出码 1 结束，可用作回归检查。多份文件按给出顺序合并成
 一张矩阵，对象按 ARXML 路径去重；跨文件引用在全部文件里查找。`--export-domains` 读取
 ARXML 中的数据字典/SWC 对象并写出经过引用检查的 domain ARXML；`--write-sample-domains`
-写出合成 SWC/字典样例。
+写出合成 SWC/字典样例。`--write-sample-system` 写出含组合、部署和系统映射的完整合成 System
+Description；`--export-system` 把通信矩阵与软件/字典/行为/组合/部署/映射合并成一个自包含
+ARXML；`--export-ecu-system` 只保留目标 ECU 部署的组件/原型及其组合、端口、行为、映射和
+通信子集并输出范围说明；`--signal-impact` 输出一个 SystemSignal 影响到的映射、字典类型、
+接口、组件、端口、组合和 ECU 的 JSON。
 
 `--matlab-*` 命令输出与 `src/bridge/protocol.rs` 一致的 JSON 响应（诊断码 `RXB-*`）；可用
 `--matlab-preview` 输出的 `preview_token` 和 `preview.changes` 检查差异后再用 `--matlab-apply`
@@ -163,6 +175,7 @@ Info 级事实留在对应的日志里。
 | 数据字典接口 | 新建/编辑 Sender-Receiver 元素和 Client-Server 操作/参数/返回值，解析字典型引用并检查 SWC 端口引用。 |
 | 数据字典单位 | 维护独立数据字典单位、显示名、SI 换算和描述；删除时清理引用。 |
 | SWC 组件 / SWC 端口 | 维护 Application/SensorActuator/Service 组件及 P/R/PR 端口、接口绑定、ComSpec 队列与初始值。 |
+| SWC 组合 / 系统映射与部署 | 只读报告页：查看 Composition 原型、Assembly/Delegation 连接器及 outer port/endpoint 引用；查看 SWC-to-ECU 部署和 SystemSignal ↔ DataElement ↔ Port/Prototype ↔ Simulink 映射。使用 CLI `--export-system` / `--export-ecu-system` 和命令面板「导出完整 System Description ARXML」输出完整系统/ECU Extract。 |
 | MATLAB 集成 | 只读报告页：显示 MATLAB/Simulink/AUTOSAR Blockset 许可证与 API 探测结果、模型读取摘要（端口、Runnable、Event、DataAccess、Simulink 映射、校验）和诊断；命令面板提供「探测环境」与「读取模型」后台动作。完整导入/预览/应用请使用 `--matlab-*` CLI/JSON。 |
 | 导出预览（Export Preview） | 检查将写出的对象、排除项、ECU 端口映射、网关路由、基线变化和 interface drift；选择 AUTOSAR schema 后导出 ARXML。 |
 | 映射规则（Mapping Rules） | 设置接口分组、命名、包路径、接口前缀、类型映射和排除的 PDU。 |
@@ -938,6 +951,13 @@ Frame 后按 `Enter`、或右键 `在信号布局中打开` / `查看 FlexRay �
 | RXA-4211 | 字典接口名称或包路径不是合法 AUTOSAR 标识，文件不写 |
 | RXA-4212 | SWC 组件名称或包路径不是合法 AUTOSAR 标识，文件不写 |
 | RXA-4213 | 写出数据字典/SWC ARXML 后存在未解析引用，文件不写 |
+| RXA-4214 | SWC 部署引用缺失 ECU、部署冲突或不是组件原型，文件不写 |
+| RXA-4215 | 系统映射缺少信号/数据元素/端口/原型/组合、方向冲突或引用不存在的对象，文件不写 |
+| RXA-4216 | 写出 COMPOSITION-SW-COMPONENT-TYPE、原型和装配/委派连接器 |
+| RXA-4217 | 写出 SWC-TO-ECU-MAPPING 部署或 SENDER-RECEIVER-TO-SIGNAL-MAPPING 系统映射 |
+| RXA-4300 | 完整 System Description / ECU Extract 缺少目标 ECU 或没有可写出的 ARXML |
+| RXA-4301 | ECU Extract 范围说明：被裁掉的组件、其他 ECU 部署和映射 |
+| RXA-4302 | System Description/ECU Extract 合并失败或写出后存在未解析引用，文件不写 |
 
 ### 校验与导出
 
@@ -1020,11 +1040,13 @@ src/
   model/               当前领域模型（通信矩阵/接口材料）、规则、生成、校验、导出计划、属性面板数据
   model/ownership.rs   对象所有权/稳定身份/更新决策契约
   model/dictionary.rs  独立数据字典：类型/接口/单位/CompuMethod/约束/常量/参数/映射集与生成同步
-  model/software.rs    SWC 组件、P/R/PR 端口和 ComSpec 基础模型
+  model/software.rs    SWC 组件/端口、Composition/Prototype/连接器、SWC-to-ECU 部署
+  model/mapping.rs     多对多系统映射、校验、反向查询和 SystemSignal 影响分析
   model/behavior.rs    RunnableEntity、Event（Init/Timing/DataReceived/OperationInvoked）和基础 Data Access
   model/domains.rs     领域状态容器（随 `.raproj` 持久化）
-  domain_export.rs     数据字典、SWC 与 InternalBehavior 的 ARXML 写出
-  arxml/domains.rs     数据字典、SWC 与 InternalBehavior 的 ARXML 读取
+  domain_export.rs     数据字典、SWC、Composition、部署、系统映射与 SYSTEM 的 ARXML 写出
+  arxml/domains.rs     数据字典、SWC、Composition、部署和系统映射的 ARXML 读取
+  system_export.rs     合并软件与通信的完整 System Description / 目标 ECU System Extract
   bridge/              MATLAB Bridge：JSON 协议、MATLAB 脚本、进程 runner、模型/设计差异比较
   model/baseline.rs    Interface/矩阵/ECU 端口的基线差异
   model/load.rs        网络周期负载估算

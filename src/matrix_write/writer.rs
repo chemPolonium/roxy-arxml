@@ -3726,7 +3726,12 @@ impl<'a> MatrixWriter<'a> {
                     !network.medium.eq_ignore_ascii_case("Ethernet")
                         && !network.medium.eq_ignore_ascii_case("FlexRay")
                 })
-            }) || (ecu_networks.is_empty() && !has_ethernet && !has_flexray);
+            }) || (ecu_networks.is_empty() && !has_ethernet && !has_flexray)
+                || self.comm.networks.iter().any(|network| {
+                    !network.medium.eq_ignore_ascii_case("Ethernet")
+                        && !network.medium.eq_ignore_ascii_case("FlexRay")
+                        && self.channel_connectors(network, None).contains(&ecu.id)
+                });
             let ports: Vec<(FrameId, String)> =
                 self.ecu_ports.get(&ecu.id).cloned().unwrap_or_default();
             let ethernet_ports: Vec<_> = ports

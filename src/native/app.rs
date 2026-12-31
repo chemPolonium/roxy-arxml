@@ -77,6 +77,7 @@ enum Command {
     ExportInterface,
     ExportMatrix,
     ExportDomains,
+    ExportSystem,
     BridgeProbe,
     BridgeReadModel,
     ExportScoped,
@@ -2380,6 +2381,28 @@ impl NativeApp {
         }
     }
 
+    fn action_export_system(&mut self, ctx: &mut Context) {
+        let file = self.session.export_system();
+        let headline = file.report.headline();
+        self.reload_table();
+        self.report_tabs.select(2);
+        self.sync_title(ctx);
+        if file.content.is_empty() {
+            self.last_action = format!("完整 System Description 停止：{headline}");
+            return;
+        }
+        if self.write_file(
+            ctx,
+            "导出完整 System Description / Export System",
+            &file.filename,
+            "arxml",
+            "ARXML (*.arxml)",
+            &file.content,
+        ) {
+            self.last_action = format!("{} · {headline}", self.last_action);
+        }
+    }
+
     fn action_bridge_probe(&mut self, ctx: &mut Context) {
         self.action_page(Page::Integration, ctx);
         if self.task_running {
@@ -3495,6 +3518,7 @@ impl NativeApp {
             Command::ExportInterface => self.action_export_interface(ctx),
             Command::ExportMatrix => self.action_export_matrix(ctx),
             Command::ExportDomains => self.action_export_domains(ctx),
+            Command::ExportSystem => self.action_export_system(ctx),
             Command::BridgeProbe => self.action_bridge_probe(ctx),
             Command::BridgeReadModel => self.action_bridge_read_model(ctx),
             Command::ExportScoped => self.open_form(ctx, FormPurpose::ExportScope),
@@ -4980,6 +5004,7 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         Command::ExportInterface,
         Command::ExportMatrix,
         Command::ExportDomains,
+        Command::ExportSystem,
         Command::BridgeProbe,
         Command::BridgeReadModel,
         Command::ExportScoped,
@@ -5017,6 +5042,7 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         CommandItem::new("导出接口 ARXML… / Export interface").group("导出"),
         CommandItem::new("导出矩阵 ARXML… / Export matrix").group("导出"),
         CommandItem::new("导出数据字典 / SWC ARXML… / Export domains").group("导出"),
+        CommandItem::new("导出完整 System Description ARXML… / Export system").group("导出"),
         CommandItem::new("MATLAB Bridge：探测环境 / Probe MATLAB").group("集成"),
         CommandItem::new("MATLAB Bridge：读取模型… / Read model").group("集成"),
         CommandItem::new("按网络导出矩阵 ARXML… / Export scoped matrix").group("导出"),
@@ -6653,7 +6679,7 @@ mod tests {
     fn filter_and_palette_commands_are_consistent() {
         let app = NativeApp::new();
         assert_eq!(app.palette_commands.len(), app.palette.items().len());
-        assert_eq!(app.palette_commands.len(), 35 + ALL_PAGES.len());
+        assert_eq!(app.palette_commands.len(), 36 + ALL_PAGES.len());
     }
 
     #[test]

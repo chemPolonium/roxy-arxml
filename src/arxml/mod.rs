@@ -273,7 +273,7 @@ pub fn parse_all(entries: &[(String, String)]) -> Result<Import, String> {
         });
     }
     let provenance = std::mem::take(&mut reader.provenance);
-    let domains = domains::parse_entries(entries);
+    let domains = domains::parse_entries_with_comm(entries, &comm);
     Ok(Import {
         format: SourceFormat::Arxml,
         comm,

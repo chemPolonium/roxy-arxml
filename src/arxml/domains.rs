@@ -15,13 +15,17 @@ use crate::model::dictionary::{
     DictionaryInterface, DictionaryInterfaceKind, DictionaryOperation, DictionaryParameter,
     DictionaryRecordField, DictionaryState, DictionaryTypeRef, DictionaryUnit,
 };
+use crate::model::mapping::{MappingDirection, SystemMapping};
 use crate::model::ownership::{ObjectMetadata, Ownership};
 use crate::model::software::{
-    SoftwareState, SwcComponent, SwcKind, SwcPort, SwcPortComSpec, SwcPortDirection,
+    PortEndpoint, SoftwareState, SwComponentPrototype, SwComponentTypeRef, SwComposition,
+    SwConnector, SwcComponent, SwcDeployment, SwcDeploymentTarget, SwcKind, SwcPort,
+    SwcPortComSpec, SwcPortDirection, SwcPortOwner,
 };
 use crate::model::{
-    DataAccessId, DictionaryCompuMethodId, DictionaryElementId, DictionaryInterfaceId,
-    DictionaryTypeId, DictionaryUnitId, ProjectDomains, RunnableEventId, RunnableId, SwcPortId,
+    Comm, DataAccessId, DictionaryCompuMethodId, DictionaryElementId, DictionaryInterfaceId,
+    DictionaryTypeId, DictionaryUnitId, EcuId, ProjectDomains, RunnableEventId, RunnableId,
+    SwComponentPrototypeId, SwCompositionId, SwcComponentId, SwcPortId, SystemSignalId,
 };
 
 fn package_of(path: &str) -> String {
@@ -113,7 +117,52 @@ fn type_ref_from_path(
     DictionaryTypeRef::Base(name)
 }
 
-fn parse(entries: &[(String, String)]) -> ProjectDomains {
+fn parse_endpoint_ref(
+    iref: Node<'_, '_>,
+    prototype_paths: &BTreeMap<
+        String,
+        (SwCompositionId, SwComponentPrototypeId, SwComponentTypeRef),
+    >,
+    port_paths: &BTreeMap<String, SwcPortId>,
+) -> Option<PortEndpoint> {
+    let context = reference_path(iref, "CONTEXT-COMPONENT-REF")?;
+    let prototype = prototype_paths.get(&context)?.1;
+    let port = iref
+        .children()
+        .filter(|child| child.is_element())
+        .find(|child| {
+            let name = child.tag_name().name();
+            name != "CONTEXT-COMPONENT-REF" && name.ends_with("-PORT-REF")
+        })
+        .and_then(|child| child.text())
+        .map(str::trim)
+        .and_then(|path| port_paths.get(path).copied())?;
+    Some(PortEndpoint { prototype, port })
+}
+
+fn resolve_ecu(comm: &Comm, path: &str) -> Option<EcuId> {
+    let short = path.rsplit('/').next()?;
+    comm.ecus
+        .iter()
+        .find(|ecu| {
+            ecu.name.eq_ignore_ascii_case(short)
+                || crate::export::identifier(&ecu.name).eq_ignore_ascii_case(short)
+        })
+        .map(|ecu| ecu.id)
+}
+
+fn resolve_system_signal(comm: &Comm, path: &str) -> Option<SystemSignalId> {
+    let short = path.rsplit('/').next()?;
+    comm.system_signals
+        .iter()
+        .find(|signal| {
+            signal.name.eq_ignore_ascii_case(short)
+                || crate::export::identifier(&signal.name).eq_ignore_ascii_case(short)
+        })
+        .map(|signal| signal.id)
+}
+
+fn parse(entries: &[(String, String)], comm: &Comm) -> ProjectDomains {
     let mut domains = ProjectDomains::default();
     let mut documents: Vec<(String, Document<'_>)> = vec![];
     for (file, text) in entries {
@@ -715,6 +764,7 @@ fn parse(entries: &[(String, String)]) -> ProjectDomains {
     }
     component_nodes.sort_by(|a, b| a.0.cmp(&b.0));
     let mut port_paths: BTreeMap<String, SwcPortId> = BTreeMap::new();
+    let mut component_paths: BTreeMap<String, SwcComponentId> = BTreeMap::new();
     for (path, tag) in component_nodes {
         let node = objects[&path];
         let name = child_text(node, "SHORT-NAME").unwrap_or_default();
@@ -741,6 +791,7 @@ fn parse(entries: &[(String, String)]) -> ProjectDomains {
         let component_id = component.id;
         let mut component = component;
         component.metadata = meta;
+        component_paths.insert(path.clone(), component_id);
         domains.software.components.push(component);
         for port_node in node.descendants().filter(|child| {
             child.is_element()
@@ -801,7 +852,7 @@ fn parse(entries: &[(String, String)]) -> ProjectDomains {
             let port = SwcPort {
                 id: domains.software.next_port_id(),
                 metadata: meta.clone(),
-                component: component_id,
+                owner: SwcPortOwner::Component(component_id),
                 name: port_name,
                 direction,
                 interface,
@@ -1015,6 +1066,446 @@ fn parse(entries: &[(String, String)]) -> ProjectDomains {
         }
     }
 
+    let mut element_paths: BTreeMap<String, DictionaryElementId> = BTreeMap::new();
+    for interface in &domains.dictionary.interfaces {
+        let path = format!(
+            "{}/{}",
+            interface.package.trim_end_matches('/'),
+            interface.name
+        );
+        for element in &interface.elements {
+            element_paths.insert(format!("{path}/{}", element.name), element.id);
+        }
+    }
+
+    // Compositions (types, prototypes, ports and connectors).
+    let composition_nodes: Vec<String> = paths_by_tag
+        .get("COMPOSITION-SW-COMPONENT-TYPE")
+        .cloned()
+        .unwrap_or_default();
+    let mut composition_paths: BTreeMap<String, SwCompositionId> = BTreeMap::new();
+    for path in &composition_nodes {
+        let node = objects[path];
+        let Some(name) = child_text(node, "SHORT-NAME") else {
+            continue;
+        };
+        let file = file_for(path);
+        let mut meta = metadata_software(&mut domains.software, &file, path, "import-composition");
+        let id = domains.software.next_composition_id();
+        let composition = SwComposition {
+            id,
+            metadata: meta.clone(),
+            name,
+            package: package_of(path),
+            description: desc(node),
+            prototypes: vec![],
+            connectors: vec![],
+        };
+        let fp = composition.content_fingerprint();
+        meta.ownership.baseline = Some(fp);
+        let mut composition = composition;
+        composition.metadata = meta;
+        domains.software.compositions.push(composition);
+        composition_paths.insert(path.clone(), id);
+        for port_node in node.descendants().filter(|child| {
+            child.is_element()
+                && matches!(
+                    child.tag_name().name(),
+                    "P-PORT-PROTOTYPE" | "R-PORT-PROTOTYPE" | "PR-PORT-PROTOTYPE"
+                )
+        }) {
+            let Some(port_name) = child_text(port_node, "SHORT-NAME") else {
+                continue;
+            };
+            let direction = match port_node.tag_name().name() {
+                "R-PORT-PROTOTYPE" => SwcPortDirection::Require,
+                "PR-PORT-PROTOTYPE" => SwcPortDirection::ProvideRequire,
+                _ => SwcPortDirection::Provide,
+            };
+            let interface_ref = port_node
+                .children()
+                .find(|child| {
+                    child.is_element()
+                        && matches!(
+                            child.tag_name().name(),
+                            "PROVIDED-INTERFACE-TREF"
+                                | "REQUIRED-INTERFACE-TREF"
+                                | "PROVIDED-REQUIRED-INTERFACE-TREF"
+                                | "PORT-INTERFACE-TREF"
+                                | "SERVICE-INTERFACE-TREF"
+                        )
+                })
+                .and_then(|child| child.text())
+                .map(str::trim)
+                .map(str::to_string);
+            let interface = interface_ref
+                .as_deref()
+                .and_then(|reference| interface_paths.get(reference).copied());
+            let mut init_value = None;
+            let mut is_queued = false;
+            for com_spec in port_node.children().filter(|child| {
+                child.is_element()
+                    && matches!(
+                        child.tag_name().name(),
+                        "PROVIDED-COM-SPECS" | "REQUIRED-COM-SPECS"
+                    )
+            }) {
+                for spec in com_spec.children().filter(|child| child.is_element()) {
+                    let tag = spec.tag_name().name();
+                    if tag.contains("QUEUED") && !tag.contains("NONQUEUED") {
+                        is_queued = true;
+                    }
+                    if let Some(value) =
+                        descendant_text(spec, "VALUE").and_then(|text| text.parse::<f64>().ok())
+                    {
+                        init_value = Some(value);
+                    }
+                }
+            }
+            let mut meta = metadata_software(
+                &mut domains.software,
+                &file,
+                &format!("{path}/{port_name}"),
+                "import-port",
+            );
+            let port = SwcPort {
+                id: domains.software.next_port_id(),
+                metadata: meta.clone(),
+                owner: SwcPortOwner::Composition(id),
+                name: port_name.clone(),
+                direction,
+                interface,
+                description: desc(port_node),
+                com_spec: SwcPortComSpec {
+                    init_value,
+                    is_queued,
+                },
+            };
+            let port_id = port.id;
+            meta.ownership.arxml_path = Some(path.clone());
+            let mut port = port;
+            port.metadata = meta;
+            domains.software.ports.push(port);
+            port_paths.insert(format!("{path}/{port_name}"), port_id);
+        }
+    }
+    let mut prototype_paths: BTreeMap<
+        String,
+        (SwCompositionId, SwComponentPrototypeId, SwComponentTypeRef),
+    > = BTreeMap::new();
+    for path in &composition_nodes {
+        let node = objects[path];
+        let Some(composition_id) = composition_paths.get(path).copied() else {
+            continue;
+        };
+        let file = file_for(path);
+        let Some(prototypes) = direct_child(node, "COMPONENTS") else {
+            continue;
+        };
+        for prototype_node in prototypes
+            .children()
+            .filter(|child| child.is_element() && child.has_tag_name("SW-COMPONENT-PROTOTYPE"))
+        {
+            let Some(name) = child_text(prototype_node, "SHORT-NAME") else {
+                continue;
+            };
+            let Some(type_path) = reference_path(prototype_node, "TYPE-TREF") else {
+                continue;
+            };
+            let ty = if let Some(id) = component_paths.get(&type_path) {
+                SwComponentTypeRef::Component(*id)
+            } else if let Some(id) = composition_paths.get(&type_path) {
+                SwComponentTypeRef::Composition(*id)
+            } else {
+                continue;
+            };
+            let prototype_path = format!("{path}/{name}");
+            let meta = metadata_software(
+                &mut domains.software,
+                &file,
+                &prototype_path,
+                "import-prototype",
+            );
+            let id = domains.software.next_prototype_id();
+            prototype_paths.insert(prototype_path, (composition_id, id, ty));
+            if let Some(composition) = domains.software.composition_mut(composition_id) {
+                composition.prototypes.push(SwComponentPrototype {
+                    id,
+                    metadata: meta,
+                    name,
+                    ty,
+                });
+            }
+        }
+    }
+    for path in &composition_nodes {
+        let node = objects[path];
+        let Some(composition_id) = composition_paths.get(path).copied() else {
+            continue;
+        };
+        let file = file_for(path);
+        let Some(connectors) = direct_child(node, "CONNECTORS") else {
+            continue;
+        };
+        for connector_node in connectors.children().filter(|child| child.is_element()) {
+            let Some(name) = child_text(connector_node, "SHORT-NAME") else {
+                continue;
+            };
+            let connector = match connector_node.tag_name().name() {
+                "ASSEMBLY-SW-CONNECTOR" => {
+                    let Some(provider_node) = direct_child(connector_node, "PROVIDER-IREF") else {
+                        continue;
+                    };
+                    let Some(requester_node) = direct_child(connector_node, "REQUESTER-IREF")
+                    else {
+                        continue;
+                    };
+                    let Some(provider) =
+                        parse_endpoint_ref(provider_node, &prototype_paths, &port_paths)
+                    else {
+                        continue;
+                    };
+                    let Some(requester) =
+                        parse_endpoint_ref(requester_node, &prototype_paths, &port_paths)
+                    else {
+                        continue;
+                    };
+                    let meta = metadata_software(
+                        &mut domains.software,
+                        &file,
+                        &format!("{path}/{name}"),
+                        "import-connector",
+                    );
+                    let id = domains.software.next_connector_id();
+                    SwConnector::Assembly {
+                        id,
+                        metadata: meta,
+                        name,
+                        provider,
+                        requester,
+                    }
+                }
+                "DELEGATION-SW-CONNECTOR" => {
+                    let Some(inner_node) = direct_child(connector_node, "INNER-PORT-IREF")
+                        .and_then(|node| {
+                            node.children().find(|child| {
+                                child.is_element()
+                                    && child.tag_name().name().contains("PORT-IN-COMPOSITION")
+                            })
+                        })
+                    else {
+                        continue;
+                    };
+                    let Some(inner) = parse_endpoint_ref(inner_node, &prototype_paths, &port_paths)
+                    else {
+                        continue;
+                    };
+                    let Some(outer_port) = reference_path(connector_node, "OUTER-PORT-REF")
+                        .and_then(|reference| port_paths.get(&reference).copied())
+                    else {
+                        continue;
+                    };
+                    let meta = metadata_software(
+                        &mut domains.software,
+                        &file,
+                        &format!("{path}/{name}"),
+                        "import-connector",
+                    );
+                    let id = domains.software.next_connector_id();
+                    SwConnector::Delegation {
+                        id,
+                        metadata: meta,
+                        name,
+                        outer_port,
+                        inner,
+                    }
+                }
+                _ => continue,
+            };
+            if let Some(composition) = domains.software.composition_mut(composition_id) {
+                composition.connectors.push(connector);
+            }
+        }
+    }
+
+    // System root composition prototypes, SWC-to-ECU deployments and
+    // SenderReceiver-to-SystemSignal mappings.
+    let system_nodes: Vec<String> = paths_by_tag.get("SYSTEM").cloned().unwrap_or_default();
+    let mut root_prototype_paths: BTreeMap<String, SwCompositionId> = BTreeMap::new();
+    for system_path in &system_nodes {
+        let node = objects[system_path];
+        if let Some(roots) = direct_child(node, "ROOT-SOFTWARE-COMPOSITIONS") {
+            for root in roots.children().filter(|child| {
+                child.is_element() && child.has_tag_name("ROOT-SW-COMPOSITION-PROTOTYPE")
+            }) {
+                let Some(root_name) = child_text(root, "SHORT-NAME") else {
+                    continue;
+                };
+                let Some(composition_path) = reference_path(root, "SOFTWARE-COMPOSITION-TREF")
+                else {
+                    continue;
+                };
+                if let Some(composition_id) = composition_paths.get(&composition_path) {
+                    root_prototype_paths
+                        .insert(format!("{system_path}/{root_name}"), *composition_id);
+                }
+            }
+        }
+    }
+    let mut deployment_names: BTreeMap<String, u32> = BTreeMap::new();
+    for system_path in &system_nodes {
+        let node = objects[system_path];
+        let file = file_for(system_path);
+        let Some(mappings_node) = direct_child(node, "MAPPINGS") else {
+            continue;
+        };
+        for system_mapping in mappings_node
+            .children()
+            .filter(|child| child.is_element() && child.has_tag_name("SYSTEM-MAPPING"))
+        {
+            if let Some(sw_mappings) = direct_child(system_mapping, "SW-MAPPINGS") {
+                for mapping_node in sw_mappings
+                    .children()
+                    .filter(|child| child.is_element() && child.has_tag_name("SWC-TO-ECU-MAPPING"))
+                {
+                    let base_name = child_text(mapping_node, "SHORT-NAME")
+                        .unwrap_or_else(|| "Deployment".into());
+                    let Some(ecu) = reference_path(mapping_node, "ECU-INSTANCE-REF")
+                        .and_then(|path| resolve_ecu(comm, &path))
+                    else {
+                        continue;
+                    };
+                    let irefs = direct_child(mapping_node, "COMPONENT-IREFS")
+                        .into_iter()
+                        .flat_map(|container| {
+                            container.children().filter(|child| {
+                                child.is_element() && child.has_tag_name("COMPONENT-IREF")
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    let multiple = irefs.len() > 1;
+                    for (index, iref) in irefs.iter().enumerate() {
+                        let context = reference_path(*iref, "CONTEXT-COMPONENT-REF")
+                            .and_then(|path| prototype_paths.get(&path).map(|entry| entry.1));
+                        let target = reference_path(*iref, "TARGET-COMPONENT-REF")
+                            .and_then(|path| prototype_paths.get(&path).map(|entry| entry.1));
+                        let Some(prototype) = target.or(context) else {
+                            continue;
+                        };
+                        let mut name = if multiple {
+                            format!("{base_name}_{}", index + 1)
+                        } else {
+                            base_name.clone()
+                        };
+                        let count = deployment_names.entry(name.clone()).or_default();
+                        *count += 1;
+                        if *count > 1 {
+                            name = format!("{name}_{count}");
+                        }
+                        let meta = metadata_software(
+                            &mut domains.software,
+                            &file,
+                            &format!("{system_path}/{}", name),
+                            "import-deployment",
+                        );
+                        let id = domains.software.next_deployment_id();
+                        domains.software.deployments.push(SwcDeployment {
+                            id,
+                            metadata: meta,
+                            name,
+                            target: SwcDeploymentTarget::Prototype { prototype },
+                            ecu,
+                        });
+                    }
+                }
+            }
+            if let Some(data_mappings) = direct_child(system_mapping, "DATA-MAPPINGS") {
+                for mapping_node in data_mappings.children().filter(|child| {
+                    child.is_element() && child.has_tag_name("SENDER-RECEIVER-TO-SIGNAL-MAPPING")
+                }) {
+                    let Some(iref) = direct_child(mapping_node, "DATA-ELEMENT-IREF") else {
+                        continue;
+                    };
+                    let Some(port) = reference_path(iref, "CONTEXT-PORT-REF")
+                        .and_then(|path| port_paths.get(&path).copied())
+                    else {
+                        continue;
+                    };
+                    let Some(prototype) = reference_path(iref, "CONTEXT-COMPONENT-REF")
+                        .and_then(|path| prototype_paths.get(&path).map(|entry| entry.1))
+                    else {
+                        continue;
+                    };
+                    let Some(composition) = reference_path(iref, "CONTEXT-COMPOSITION-REF")
+                        .and_then(|path| root_prototype_paths.get(&path).copied())
+                    else {
+                        continue;
+                    };
+                    let Some(data_element) = reference_path(iref, "TARGET-DATA-PROTOTYPE-REF")
+                        .and_then(|path| element_paths.get(&path).copied())
+                    else {
+                        continue;
+                    };
+                    let Some(signal) = reference_path(mapping_node, "SYSTEM-SIGNAL-REF")
+                        .and_then(|path| resolve_system_signal(comm, &path))
+                    else {
+                        continue;
+                    };
+                    let direction =
+                        match child_text(mapping_node, "COMMUNICATION-DIRECTION").as_deref() {
+                            Some("IN") => Some(MappingDirection::In),
+                            Some("OUT") => Some(MappingDirection::Out),
+                            _ => None,
+                        };
+                    let port_name = domains
+                        .software
+                        .port(port)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| "Port".into());
+                    let signal_name = comm
+                        .system_signal(signal)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("Signal{}", signal.get()));
+                    let base = format!("{signal_name}_{port_name}");
+                    let mut name = base.clone();
+                    let mut suffix = 2;
+                    while domains
+                        .mapping
+                        .mappings
+                        .iter()
+                        .any(|item| item.name.eq_ignore_ascii_case(&name))
+                    {
+                        name = format!("{base}_{suffix}");
+                        suffix += 1;
+                    }
+                    let id = domains.mapping.next_mapping_id();
+                    let metadata = ObjectMetadata {
+                        stable_id: domains.mapping.take_identity("import-mapping"),
+                        ownership: Ownership::imported(
+                            file.clone(),
+                            Some(format!("{system_path}/{name}")),
+                            "",
+                        ),
+                    };
+                    domains.mapping.mappings.push(SystemMapping {
+                        id,
+                        metadata,
+                        name,
+                        signal,
+                        data_element: Some(data_element),
+                        port: Some(port),
+                        prototype: Some(prototype),
+                        composition: Some(composition),
+                        runnable: None,
+                        data_access: None,
+                        simulink_element: None,
+                        direction,
+                    });
+                }
+            }
+        }
+    }
+
     domains
 }
 
@@ -1028,5 +1519,9 @@ fn scale_text_value(scale: Node<'_, '_>) -> Option<String> {
 }
 
 pub(crate) fn parse_entries(entries: &[(String, String)]) -> ProjectDomains {
-    parse(entries)
+    parse(entries, &Comm::default())
+}
+
+pub(crate) fn parse_entries_with_comm(entries: &[(String, String)], comm: &Comm) -> ProjectDomains {
+    parse(entries, comm)
 }

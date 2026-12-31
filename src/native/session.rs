@@ -962,6 +962,33 @@ impl Session {
         }
     }
 
+    pub fn export_system(&self) -> ExportFile<crate::system_export::SystemExportReport> {
+        let (content, report) = crate::system_export::arxml(&self.project);
+        ExportFile {
+            filename: crate::system_export::default_name(&self.project.name),
+            content,
+            report,
+        }
+    }
+
+    pub fn export_system_ecu(
+        &self,
+        ecu: EcuId,
+    ) -> ExportFile<crate::system_export::SystemExportReport> {
+        let (content, report) = crate::system_export::ecu_extract(&self.project, ecu);
+        let ecu_name = self
+            .project
+            .comm
+            .ecu(ecu)
+            .map(|item| item.name.as_str())
+            .unwrap_or("ECU");
+        ExportFile {
+            filename: crate::system_export::default_extract_name(&self.project.name, ecu_name),
+            content,
+            report,
+        }
+    }
+
     pub fn update_description(&mut self, key: Key, text: &str) -> Result<(), String> {
         let before = self.project.clone();
         let mut trial = before.clone();

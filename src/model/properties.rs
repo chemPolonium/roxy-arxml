@@ -411,9 +411,9 @@ fn dictionary_or_software_properties(project: &Project, key: Key) -> Vec<Group> 
                 return vec![];
             };
             let component = software
-                .component(port.component)
+                .component(port.component().unwrap_or(crate::model::SwcComponentId(0)))
                 .map(|component| component.name.clone())
-                .unwrap_or_else(|| format!("#{}", port.component));
+                .unwrap_or_else(|| format!("#{}", port.owner.label()));
             let interface = port
                 .interface
                 .and_then(|id| dictionary.interface(id))

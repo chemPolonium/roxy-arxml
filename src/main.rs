@@ -42,6 +42,7 @@ mod supplier_add;
 mod supplier_add_tests;
 mod supplier_diff;
 mod supplier_merge;
+mod system_export;
 
 use std::io::Write as _;
 
@@ -154,6 +155,67 @@ fn main() {
             std::process::exit(2);
         }
         std::process::exit(export_domains_check(std::path::Path::new(out), files));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--write-sample-system") {
+        let Some(out) = args.get(index + 1) else {
+            eprintln!("--write-sample-system needs <out.arxml>");
+            std::process::exit(2);
+        };
+        std::process::exit(write_sample_system(std::path::Path::new(out)));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--export-system") {
+        let Some(out) = args.get(index + 1) else {
+            eprintln!("--export-system needs <out.arxml>, then the matrix/dictionary ARXML files");
+            std::process::exit(2);
+        };
+        let files = &args[index + 2..];
+        if files.is_empty() {
+            eprintln!("--export-system needs at least one ARXML file");
+            std::process::exit(2);
+        }
+        std::process::exit(export_system_check(std::path::Path::new(out), files));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--export-ecu-system") {
+        let Some(out) = args.get(index + 1) else {
+            eprintln!(
+                "--export-ecu-system needs <out.arxml> --ecu <name> <matrix/dictionary ARXML files>"
+            );
+            std::process::exit(2);
+        };
+        let ecu = parse_bridge_option(&args[index + 2..], "--ecu");
+        let files: Vec<String> = args[index + 2..]
+            .iter()
+            .enumerate()
+            .filter(|(offset, arg)| {
+                !arg.starts_with("--") && !(*offset > 0 && args[index + 1 + *offset] == "--ecu")
+            })
+            .map(|(_, arg)| arg.clone())
+            .collect();
+        let Some(ecu) = ecu else {
+            eprintln!("--export-ecu-system needs --ecu <name>");
+            std::process::exit(2);
+        };
+        if files.is_empty() {
+            eprintln!("--export-ecu-system needs at least one ARXML file");
+            std::process::exit(2);
+        }
+        std::process::exit(export_ecu_system_check(
+            std::path::Path::new(out),
+            &ecu,
+            &files,
+        ));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--signal-impact") {
+        let Some(signal) = args.get(index + 1) else {
+            eprintln!("--signal-impact needs <signal-name> <matrix/dictionary ARXML files>");
+            std::process::exit(2);
+        };
+        let files = &args[index + 2..];
+        if files.is_empty() {
+            eprintln!("--signal-impact needs at least one ARXML file");
+            std::process::exit(2);
+        }
+        std::process::exit(signal_impact_check(signal, files));
     }
     if args.iter().any(|arg| arg == "--matlab-probe") {
         std::process::exit(matlab_probe_cli());
@@ -620,6 +682,171 @@ fn write_sample_domains(out_path: &std::path::Path) -> i32 {
         problems.len()
     );
     if problems.is_empty() { 0 } else { 1 }
+}
+
+fn project_from_files(files: &[String]) -> Result<model::Project, String> {
+    let entries = read_entries(files)?;
+    let import = crate::import::parse_entries(&entries)?;
+    let mut project = model::Project::default();
+    project.name = files
+        .first()
+        .and_then(|file| {
+            std::path::Path::new(file)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "system".into());
+    project.comm = import.comm;
+    project.domains = import.domains;
+    project.schema = if import.schema.contains("00052") {
+        model::SchemaVersion::R23_11
+    } else if import.schema.contains("00044") {
+        model::SchemaVersion::R4_3_1
+    } else {
+        model::SchemaVersion::R21_11
+    };
+    Ok(project)
+}
+
+fn write_sample_system(out_path: &std::path::Path) -> i32 {
+    let project = crate::domain_export::sample_system_project(model::SchemaVersion::R21_11);
+    let (text, report) = crate::system_export::arxml(&project);
+    println!("{}", report.headline());
+    for line in &report.lines {
+        if line.kind != model::ReportKind::Note {
+            println!(
+                "  {} {}: {} — {}",
+                line.kind.label(),
+                line.code,
+                line.subject,
+                line.reason
+            );
+        }
+    }
+    if text.is_empty() {
+        return 1;
+    }
+    match std::fs::write(out_path, &text) {
+        Ok(()) => {
+            println!("wrote {} bytes to {}", text.len(), out_path.display());
+            0
+        }
+        Err(error) => {
+            println!("Could not write {}: {error}", out_path.display());
+            1
+        }
+    }
+}
+
+fn export_system_check(out_path: &std::path::Path, files: &[String]) -> i32 {
+    let project = match project_from_files(files) {
+        Ok(project) => project,
+        Err(error) => {
+            println!("IMPORT FAILED: {error}");
+            return 1;
+        }
+    };
+    let (text, report) = crate::system_export::arxml(&project);
+    println!("{}", report.headline());
+    for line in report
+        .lines
+        .iter()
+        .filter(|line| line.kind != model::ReportKind::Note)
+    {
+        println!(
+            "  {} {}: {} — {}",
+            line.kind.label(),
+            line.code,
+            line.subject,
+            line.reason
+        );
+    }
+    if text.is_empty() {
+        return 1;
+    }
+    match std::fs::write(out_path, &text) {
+        Ok(()) => {
+            println!("wrote {} bytes to {}", text.len(), out_path.display());
+            0
+        }
+        Err(error) => {
+            println!("Could not write {}: {error}", out_path.display());
+            1
+        }
+    }
+}
+
+fn export_ecu_system_check(out_path: &std::path::Path, ecu_name: &str, files: &[String]) -> i32 {
+    let project = match project_from_files(files) {
+        Ok(project) => project,
+        Err(error) => {
+            println!("IMPORT FAILED: {error}");
+            return 1;
+        }
+    };
+    let Some(ecu) = project
+        .comm
+        .ecus
+        .iter()
+        .find(|ecu| ecu.name.eq_ignore_ascii_case(ecu_name))
+    else {
+        println!("ECU {ecu_name} is not in the imported project.");
+        return 1;
+    };
+    let (text, report) = crate::system_export::ecu_extract(&project, ecu.id);
+    println!("{}", report.headline());
+    for line in report.lines.iter().filter(|line| {
+        !matches!(
+            line.kind,
+            model::ReportKind::Note | model::ReportKind::Created
+        )
+    }) {
+        println!(
+            "  {} {}: {} — {}",
+            line.kind.label(),
+            line.code,
+            line.subject,
+            line.reason
+        );
+    }
+    if text.is_empty() {
+        return 1;
+    }
+    match std::fs::write(out_path, &text) {
+        Ok(()) => {
+            println!("wrote {} bytes to {}", text.len(), out_path.display());
+            0
+        }
+        Err(error) => {
+            println!("Could not write {}: {error}", out_path.display());
+            1
+        }
+    }
+}
+
+fn signal_impact_check(signal_name: &str, files: &[String]) -> i32 {
+    let project = match project_from_files(files) {
+        Ok(project) => project,
+        Err(error) => {
+            println!("IMPORT FAILED: {error}");
+            return 1;
+        }
+    };
+    let Some(signal) = project
+        .comm
+        .system_signals
+        .iter()
+        .find(|signal| signal.name.eq_ignore_ascii_case(signal_name))
+    else {
+        println!("System signal {signal_name} is not in the imported project.");
+        return 1;
+    };
+    let impact = crate::model::mapping::signal_impact(&project, signal.id);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&impact).unwrap_or_else(|_| "{}".into())
+    );
+    0
 }
 
 /// Generate the tool's own sample and write its export, so a file can be checked

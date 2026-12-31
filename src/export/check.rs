@@ -14,6 +14,11 @@ pub fn check_references(text: &str) -> Vec<String> {
         if !name.ends_with("-REF") || name == "SHORT-NAME" {
             continue;
         }
+        // Container IREF elements such as P-PORT-IN-COMPOSITION-INSTANCE-REF
+        // end in -REF but hold nested reference children instead of text.
+        if node.children().any(|child| child.is_element()) {
+            continue;
+        }
         let Some(target) = node.text().map(|text| text.trim().to_string()) else {
             continue;
         };

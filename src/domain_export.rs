@@ -14,8 +14,14 @@ use crate::model::dictionary::{
     DataTypeCategory, DataTypeRole, DictionaryCompuMethodCategory, DictionaryDataType,
     DictionaryInterface, DictionaryInterfaceKind, DictionaryState, DictionaryTypeRef,
 };
-use crate::model::software::{SoftwareState, SwcComponent, SwcKind, SwcPort, SwcPortDirection};
-use crate::model::{Key, Kind, Project, ReportKind, ReportLine};
+use crate::model::mapping::{MappingDirection, MappingState};
+use crate::model::software::{
+    PortEndpoint, SoftwareState, SwComponentTypeRef, SwComposition, SwConnector, SwcComponent,
+    SwcDeploymentTarget, SwcKind, SwcPort, SwcPortDirection, SwcPortOwner,
+};
+use crate::model::{
+    Comm, DictionaryElementId, Key, Kind, Project, ReportKind, ReportLine, SwCompositionId,
+};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DomainExportReport {
@@ -88,6 +94,47 @@ fn component_path(component: &SwcComponent) -> String {
         normalize_package(&component.package, "SoftwareComponents"),
         component.name
     )
+}
+
+fn component_tag(component: &SwcComponent) -> &'static str {
+    match component.kind {
+        SwcKind::Application => "APPLICATION-SW-COMPONENT-TYPE",
+        SwcKind::SensorActuator => "SENSOR-ACTUATOR-SW-COMPONENT-TYPE",
+        SwcKind::Service => "SERVICE-SW-COMPONENT-TYPE",
+    }
+}
+
+fn composition_path(composition: &SwComposition) -> String {
+    format!(
+        "{}/{}",
+        normalize_package(&composition.package, "SoftwareComponents"),
+        composition.name
+    )
+}
+
+fn interface_element_path(
+    dictionary: &DictionaryState,
+    element_id: DictionaryElementId,
+) -> Option<(String, String, DictionaryInterfaceKind)> {
+    for interface in &dictionary.interfaces {
+        if let Some(element) = interface.elements.iter().find(|item| item.id == element_id) {
+            return Some((
+                format!("{}/{}", interface_path(interface), element.name),
+                interface_path(interface),
+                interface.kind,
+            ));
+        }
+    }
+    None
+}
+
+fn system_name(project_name: &str) -> String {
+    let base = crate::export::identifier(project_name.trim());
+    if base.is_empty() {
+        "RoxySystem".into()
+    } else {
+        format!("{base}System")
+    }
 }
 
 fn type_desc(data_type: &DictionaryDataType) -> &'static str {
@@ -247,9 +294,12 @@ fn unit_ref_path(
 }
 
 struct Writer<'a> {
+    project: &'a Project,
     dictionary: &'a DictionaryState,
     software: &'a SoftwareState,
     behavior: &'a BehaviorState,
+    mapping: &'a MappingState,
+    comm: &'a Comm,
     tree: PackageTree,
     compu_names: BTreeSet<String>,
     constraint_names: BTreeSet<String>,
@@ -301,9 +351,12 @@ impl<'a> Writer<'a> {
             }
         }
         Self {
+            project,
             dictionary: &project.domains.dictionary,
             software: &project.domains.software,
             behavior: &project.domains.behavior,
+            mapping: &project.domains.mapping,
+            comm: &project.comm,
             tree: PackageTree::default(),
             compu_names: BTreeSet::new(),
             constraint_names: BTreeSet::new(),
@@ -837,7 +890,7 @@ impl<'a> Writer<'a> {
                 .software
                 .ports
                 .iter()
-                .filter(|port| port.component == component.id)
+                .filter(|port| port.component() == Some(component.id))
                 .collect();
             for port in &ports_for {
                 let body = self.port_xml(port);
@@ -850,11 +903,7 @@ impl<'a> Writer<'a> {
                     format!("Written as {}.", port.direction.label()),
                 ));
             }
-            let tag = match component.kind {
-                SwcKind::Application => "APPLICATION-SW-COMPONENT-TYPE",
-                SwcKind::SensorActuator => "SENSOR-ACTUATOR-SW-COMPONENT-TYPE",
-                SwcKind::Service => "SERVICE-SW-COMPONENT-TYPE",
-            };
+            let tag = component_tag(component);
             let behavior_xml = self.component_behavior_xml(component);
             let body = format!(
                 "      <{tag}>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <PORTS>\n{}        </PORTS>\n{behavior_xml}      </{tag}>",
@@ -1062,6 +1111,430 @@ impl<'a> Writer<'a> {
             .map(|operation| operation.name.clone())
     }
 
+    fn type_ref_path(&self, ty: SwComponentTypeRef) -> Option<String> {
+        match ty {
+            SwComponentTypeRef::Component(id) => self.software.component(id).map(component_path),
+            SwComponentTypeRef::Composition(id) => {
+                self.software.composition(id).map(composition_path)
+            }
+        }
+    }
+
+    fn type_ref_dest(&self, ty: SwComponentTypeRef) -> &'static str {
+        match ty {
+            SwComponentTypeRef::Component(id) => self
+                .software
+                .component(id)
+                .map(component_tag)
+                .unwrap_or("APPLICATION-SW-COMPONENT-TYPE"),
+            SwComponentTypeRef::Composition(_) => "COMPOSITION-SW-COMPONENT-TYPE",
+        }
+    }
+
+    fn root_compositions(&self) -> Vec<&SwComposition> {
+        let nested: BTreeSet<u32> = self
+            .software
+            .compositions
+            .iter()
+            .flat_map(|composition| composition.prototypes.iter())
+            .filter_map(|prototype| match prototype.ty {
+                SwComponentTypeRef::Composition(id) => Some(id.get()),
+                SwComponentTypeRef::Component(_) => None,
+            })
+            .collect();
+        let roots: Vec<&SwComposition> = self
+            .software
+            .compositions
+            .iter()
+            .filter(|composition| !nested.contains(&composition.id.get()))
+            .collect();
+        if roots.is_empty() {
+            self.software.compositions.iter().collect()
+        } else {
+            roots
+        }
+    }
+
+    fn composition_contains_type(
+        &self,
+        root: SwCompositionId,
+        target: SwCompositionId,
+        seen: &mut BTreeSet<u32>,
+    ) -> bool {
+        if root == target {
+            return true;
+        }
+        if !seen.insert(root.get()) {
+            return false;
+        }
+        let Some(composition) = self.software.composition(root) else {
+            return false;
+        };
+        composition
+            .prototypes
+            .iter()
+            .any(|prototype| match prototype.ty {
+                SwComponentTypeRef::Component(_) => false,
+                SwComponentTypeRef::Composition(next) => {
+                    self.composition_contains_type(next, target, seen)
+                }
+            })
+    }
+
+    fn root_prototype_path_for_composition(&self, composition: SwCompositionId) -> Option<String> {
+        let system = system_name(&self.project.name);
+        for root in self.root_compositions() {
+            if self.composition_contains_type(root.id, composition, &mut BTreeSet::new()) {
+                return Some(format!("/System/{system}/{}Root", root.name));
+            }
+        }
+        None
+    }
+
+    fn endpoint_ref(
+        &self,
+        composition: &SwComposition,
+        endpoint: &PortEndpoint,
+        provider_side: bool,
+    ) -> Option<(&'static str, &'static str, String, String)> {
+        let (owner, prototype) = self.software.prototype(endpoint.prototype)?;
+        if owner.id != composition.id {
+            return None;
+        }
+        let ty = self.software.prototype_type_ref(prototype)?;
+        let type_path = self.type_ref_path(ty)?;
+        let port = self.software.port(endpoint.port)?;
+        let port_path = format!("{type_path}/{}", port.name);
+        let prototype_path = format!("{}/{}", composition_path(composition), prototype.name);
+        let tag = match port.direction {
+            SwcPortDirection::Provide => "TARGET-P-PORT-REF",
+            SwcPortDirection::Require => "TARGET-R-PORT-REF",
+            SwcPortDirection::ProvideRequire => {
+                if provider_side {
+                    "TARGET-P-PORT-REF"
+                } else {
+                    "TARGET-R-PORT-REF"
+                }
+            }
+        };
+        Some((tag, port.direction.xml_tag(), port_path, prototype_path))
+    }
+
+    fn emit_compositions(&mut self) {
+        for composition in &self.software.compositions {
+            let composition_element_path = composition_path(composition);
+            let mut ports = String::new();
+            for port in self.software.ports_of_composition(composition.id) {
+                ports.push_str(&self.port_xml(port));
+                self.lines.push(ReportLine::new(
+                    ReportKind::Created,
+                    "RXA-4207",
+                    Some(Key::new(Kind::SoftwarePort, port.id.get())),
+                    format!("Port {} of {}", port.name, composition.name),
+                    format!("Written as {}.", port.direction.label()),
+                ));
+            }
+            let mut components = String::new();
+            for prototype in &composition.prototypes {
+                let Some(type_path) = self.type_ref_path(prototype.ty) else {
+                    continue;
+                };
+                let _ = write!(
+                    components,
+                    "        <SW-COMPONENT-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n          <TYPE-TREF DEST=\"{}\">{}</TYPE-TREF>\n        </SW-COMPONENT-PROTOTYPE>\n",
+                    escape(&prototype.name),
+                    self.type_ref_dest(prototype.ty),
+                    escape(&type_path)
+                );
+            }
+            let mut connectors = String::new();
+            for connector in &composition.connectors {
+                match connector {
+                    SwConnector::Assembly {
+                        name,
+                        provider,
+                        requester,
+                        ..
+                    } => {
+                        let (provider_tag, provider_dest, provider_path, provider_proto) =
+                            self.endpoint_ref(composition, provider, true).unwrap_or((
+                                "TARGET-P-PORT-REF",
+                                "P-PORT-PROTOTYPE",
+                                "#missing".into(),
+                                "#missing".into(),
+                            ));
+                        let (requester_tag, requester_dest, requester_path, requester_proto) =
+                            self.endpoint_ref(composition, requester, false).unwrap_or((
+                                "TARGET-R-PORT-REF",
+                                "R-PORT-PROTOTYPE",
+                                "#missing".into(),
+                                "#missing".into(),
+                            ));
+                        let _ = write!(
+                            connectors,
+                            "        <ASSEMBLY-SW-CONNECTOR>\n          <SHORT-NAME>{}</SHORT-NAME>\n          <PROVIDER-IREF>\n            <CONTEXT-COMPONENT-REF DEST=\"SW-COMPONENT-PROTOTYPE\">{}</CONTEXT-COMPONENT-REF>\n            <{provider_tag} DEST=\"{provider_dest}\">{}</{provider_tag}>\n          </PROVIDER-IREF>\n          <REQUESTER-IREF>\n            <CONTEXT-COMPONENT-REF DEST=\"SW-COMPONENT-PROTOTYPE\">{}</CONTEXT-COMPONENT-REF>\n            <{requester_tag} DEST=\"{requester_dest}\">{}</{requester_tag}>\n          </REQUESTER-IREF>\n        </ASSEMBLY-SW-CONNECTOR>\n",
+                            escape(name),
+                            escape(&provider_proto),
+                            escape(&provider_path),
+                            escape(&requester_proto),
+                            escape(&requester_path)
+                        );
+                    }
+                    SwConnector::Delegation {
+                        name,
+                        outer_port,
+                        inner,
+                        ..
+                    } => {
+                        let Some(outer) = self.software.port(*outer_port) else {
+                            continue;
+                        };
+                        let _ = composition_element_path;
+                        let outer_path = match outer.owner {
+                            SwcPortOwner::Component(component_id) => self
+                                .software
+                                .component(component_id)
+                                .map(|component| {
+                                    format!("{}/{}", component_path(component), outer.name)
+                                })
+                                .unwrap_or_else(|| "#missing".into()),
+                            SwcPortOwner::Composition(composition_id) => self
+                                .software
+                                .composition(composition_id)
+                                .map(|item| format!("{}/{}", composition_path(item), outer.name))
+                                .unwrap_or_else(|| "#missing".into()),
+                        };
+                        let (inner_tag, inner_dest, inner_path, inner_proto) =
+                            self.endpoint_ref(composition, inner, true).unwrap_or((
+                                "TARGET-P-PORT-REF",
+                                "P-PORT-PROTOTYPE",
+                                "#missing".into(),
+                                "#missing".into(),
+                            ));
+                        let inner_iref = if inner_tag == "TARGET-R-PORT-REF" {
+                            "R-PORT-IN-COMPOSITION-INSTANCE-REF"
+                        } else {
+                            "P-PORT-IN-COMPOSITION-INSTANCE-REF"
+                        };
+                        let _ = write!(
+                            connectors,
+                            "        <DELEGATION-SW-CONNECTOR>\n          <SHORT-NAME>{}</SHORT-NAME>\n          <INNER-PORT-IREF>\n            <{inner_iref}>\n              <CONTEXT-COMPONENT-REF DEST=\"SW-COMPONENT-PROTOTYPE\">{}</CONTEXT-COMPONENT-REF>\n              <{inner_tag} DEST=\"{inner_dest}\">{}</{inner_tag}>\n            </{inner_iref}>\n          </INNER-PORT-IREF>\n          <OUTER-PORT-REF DEST=\"{}\">{}</OUTER-PORT-REF>\n        </DELEGATION-SW-CONNECTOR>\n",
+                            escape(name),
+                            escape(&inner_proto),
+                            escape(&inner_path),
+                            outer.direction.xml_tag(),
+                            escape(&outer_path)
+                        );
+                    }
+                }
+            }
+            let body = format!(
+                "      <COMPOSITION-SW-COMPONENT-TYPE>\n        <SHORT-NAME>{}</SHORT-NAME>\n{}        <PORTS>\n{}        </PORTS>\n        <COMPONENTS>\n{}        </COMPONENTS>\n        <CONNECTORS>\n{}        </CONNECTORS>\n      </COMPOSITION-SW-COMPONENT-TYPE>",
+                escape(&composition.name),
+                description_xml(composition.description.as_deref(), "        "),
+                ports,
+                components,
+                connectors
+            );
+            let package = normalize_package(&composition.package, "SoftwareComponents");
+            self.tree.push(&package, body);
+            self.lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-4216",
+                None,
+                format!("Composition {}", composition.name),
+                format!(
+                    "Written with {} prototype(s) and {} connector(s) at {}.",
+                    composition.prototypes.len(),
+                    composition.connectors.len(),
+                    composition_path(composition)
+                ),
+            ));
+        }
+    }
+
+    fn port_path_any(&self, port_id: crate::model::SwcPortId) -> Option<String> {
+        let port = self.software.port(port_id)?;
+        match port.owner {
+            SwcPortOwner::Component(id) => self
+                .software
+                .component(id)
+                .map(|component| format!("{}/{}", component_path(component), port.name)),
+            SwcPortOwner::Composition(id) => self
+                .software
+                .composition(id)
+                .map(|composition| format!("{}/{}", composition_path(composition), port.name)),
+        }
+    }
+
+    fn emit_system(&mut self) {
+        if self.software.compositions.is_empty()
+            && self.software.deployments.is_empty()
+            && self.mapping.mappings.is_empty()
+        {
+            return;
+        }
+        let ecu_paths = crate::matrix_write::ecu_paths(self.project);
+        let signal_paths = crate::matrix_write::system_signal_paths(self.project);
+        let mut deployments_xml = String::new();
+        for deployment in &self.software.deployments {
+            let Some(ecu_path) = ecu_paths.get(&deployment.ecu) else {
+                continue;
+            };
+            let component_iref = match deployment.target {
+                SwcDeploymentTarget::Prototype { prototype } => {
+                    let Some((composition, prototype)) = self.software.prototype(prototype) else {
+                        continue;
+                    };
+                    let root_path = self
+                        .root_prototype_path_for_composition(composition.id)
+                        .unwrap_or_default();
+                    let prototype_path =
+                        format!("{}/{}", composition_path(composition), prototype.name);
+                    format!(
+                        "          <COMPONENT-IREF>\n            <CONTEXT-COMPOSITION-REF DEST=\"ROOT-SW-COMPOSITION-PROTOTYPE\">{}</CONTEXT-COMPOSITION-REF>\n            <CONTEXT-COMPONENT-REF DEST=\"SW-COMPONENT-PROTOTYPE\">{}</CONTEXT-COMPONENT-REF>\n            <TARGET-COMPONENT-REF DEST=\"SW-COMPONENT-PROTOTYPE\">{}</TARGET-COMPONENT-REF>\n          </COMPONENT-IREF>\n",
+                        escape(&root_path),
+                        escape(&prototype_path),
+                        escape(&prototype_path)
+                    )
+                }
+                SwcDeploymentTarget::Composition { composition } => {
+                    let Some(composition_item) = self.software.composition(composition) else {
+                        continue;
+                    };
+                    format!(
+                        "          <COMPONENT-IREF>\n            <TARGET-COMPONENT-REF DEST=\"COMPOSITION-SW-COMPONENT-TYPE\">{}</TARGET-COMPONENT-REF>\n          </COMPONENT-IREF>\n",
+                        escape(&composition_path(composition_item))
+                    )
+                }
+                SwcDeploymentTarget::Component { component } => {
+                    let Some(component_item) = self.software.component(component) else {
+                        continue;
+                    };
+                    format!(
+                        "          <COMPONENT-IREF>\n            <TARGET-COMPONENT-REF DEST=\"{}\">{}</TARGET-COMPONENT-REF>\n          </COMPONENT-IREF>\n",
+                        component_tag(component_item),
+                        escape(&component_path(component_item))
+                    )
+                }
+            };
+            let _ = write!(
+                deployments_xml,
+                "        <SWC-TO-ECU-MAPPING>\n          <SHORT-NAME>{}</SHORT-NAME>\n          <COMPONENT-IREFS>\n{}          </COMPONENT-IREFS>\n          <ECU-INSTANCE-REF DEST=\"ECU-INSTANCE\">{}</ECU-INSTANCE-REF>\n        </SWC-TO-ECU-MAPPING>\n",
+                escape(&deployment.name),
+                component_iref,
+                escape(ecu_path)
+            );
+            self.lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-4217",
+                None,
+                format!("Deployment {}", deployment.name),
+                format!("Written to ECU {}", deployment.ecu.get()),
+            ));
+        }
+        let mut mappings_xml = String::new();
+        for mapping in &self.mapping.mappings {
+            let Some((element_path, interface_path, _)) = mapping
+                .data_element
+                .and_then(|id| interface_element_path(self.dictionary, id))
+            else {
+                continue;
+            };
+            let Some(port) = mapping.port.and_then(|id| self.software.port(id)) else {
+                continue;
+            };
+            let Some(port_path) = mapping.port.and_then(|id| self.port_path_any(id)) else {
+                continue;
+            };
+            let (Some(composition_id), Some(prototype_id)) =
+                (mapping.composition, mapping.prototype)
+            else {
+                continue;
+            };
+            let Some(composition) = self.software.composition(composition_id) else {
+                continue;
+            };
+            let Some(prototype) = composition.prototype(prototype_id) else {
+                continue;
+            };
+            let Some(signal_path) = signal_paths.get(&mapping.signal) else {
+                continue;
+            };
+            let direction = mapping.direction.unwrap_or(match port.direction {
+                SwcPortDirection::Require => MappingDirection::In,
+                SwcPortDirection::Provide | SwcPortDirection::ProvideRequire => {
+                    MappingDirection::Out
+                }
+            });
+            let _ = interface_path;
+            let root_path = self
+                .root_prototype_path_for_composition(composition.id)
+                .unwrap_or_default();
+            let prototype_path = format!("{}/{}", composition_path(composition), prototype.name);
+            let _ = write!(
+                mappings_xml,
+                "        <SENDER-RECEIVER-TO-SIGNAL-MAPPING>\n          <COMMUNICATION-DIRECTION>{}</COMMUNICATION-DIRECTION>\n          <DATA-ELEMENT-IREF>\n            <CONTEXT-COMPOSITION-REF DEST=\"ROOT-SW-COMPOSITION-PROTOTYPE\">{}</CONTEXT-COMPOSITION-REF>\n            <CONTEXT-COMPONENT-REF DEST=\"SW-COMPONENT-PROTOTYPE\">{}</CONTEXT-COMPONENT-REF>\n            <CONTEXT-PORT-REF DEST=\"{}\">{}</CONTEXT-PORT-REF>\n            <TARGET-DATA-PROTOTYPE-REF DEST=\"VARIABLE-DATA-PROTOTYPE\">{}</TARGET-DATA-PROTOTYPE-REF>\n          </DATA-ELEMENT-IREF>\n          <SYSTEM-SIGNAL-REF DEST=\"SYSTEM-SIGNAL\">{}</SYSTEM-SIGNAL-REF>\n        </SENDER-RECEIVER-TO-SIGNAL-MAPPING>\n",
+                direction.label(),
+                escape(&root_path),
+                escape(&prototype_path),
+                port.direction.xml_tag(),
+                escape(&port_path),
+                escape(&element_path),
+                escape(signal_path)
+            );
+            self.lines.push(ReportLine::new(
+                ReportKind::Created,
+                "RXA-4217",
+                None,
+                format!("System mapping {}", mapping.name),
+                format!("Signal #{} -> port {}", mapping.signal.get(), port.name),
+            ));
+        }
+        let mut root_compositions = String::new();
+        if !self.software.compositions.is_empty() {
+            for composition in self.root_compositions() {
+                let _ = write!(
+                    root_compositions,
+                    "          <ROOT-SW-COMPOSITION-PROTOTYPE>\n            <SHORT-NAME>{}Root</SHORT-NAME>\n            <SOFTWARE-COMPOSITION-TREF DEST=\"COMPOSITION-SW-COMPONENT-TYPE\">{}</SOFTWARE-COMPOSITION-TREF>\n          </ROOT-SW-COMPOSITION-PROTOTYPE>\n",
+                    escape(&composition.name),
+                    escape(&composition_path(composition))
+                );
+            }
+        }
+        let mut body = format!(
+            "      <SYSTEM>\n        <SHORT-NAME>{}</SHORT-NAME>\n",
+            escape(&system_name(&self.project.name))
+        );
+        if !deployments_xml.is_empty() || !mappings_xml.is_empty() {
+            body.push_str("        <MAPPINGS>\n          <SYSTEM-MAPPING>\n            <SHORT-NAME>SystemMapping</SHORT-NAME>\n");
+            if !mappings_xml.is_empty() {
+                let _ = write!(
+                    body,
+                    "            <DATA-MAPPINGS>\n{}            </DATA-MAPPINGS>\n",
+                    indent_block(&mappings_xml, "            ")
+                );
+            }
+            if !deployments_xml.is_empty() {
+                let _ = write!(
+                    body,
+                    "            <SW-MAPPINGS>\n{}            </SW-MAPPINGS>\n",
+                    indent_block(&deployments_xml, "            ")
+                );
+            }
+            body.push_str("          </SYSTEM-MAPPING>\n        </MAPPINGS>\n");
+        }
+        if !root_compositions.is_empty() {
+            let _ = write!(
+                body,
+                "        <ROOT-SOFTWARE-COMPOSITIONS>\n{}        </ROOT-SOFTWARE-COMPOSITIONS>\n",
+                indent_block(&root_compositions, "        ")
+            );
+        }
+        body.push_str("      </SYSTEM>");
+        self.tree.push("/System", body);
+    }
+
     fn port_xml(&self, port: &SwcPort) -> String {
         let desc = description_xml(port.description.as_deref(), "        ");
         let interface = port.interface.and_then(|id| self.dictionary.interface(id));
@@ -1238,6 +1711,19 @@ fn package_ok(package: &str) -> bool {
 }
 
 pub fn arxml(project: &Project) -> (String, DomainExportReport) {
+    build(project, true, true)
+}
+
+/// Domain packages without the cross-file reference check, used when the
+/// caller merges them with a matrix/System Description document.
+pub(crate) fn arxml_fragment(
+    project: &Project,
+    check_wiring: bool,
+) -> (String, DomainExportReport) {
+    build(project, false, check_wiring)
+}
+
+fn build(project: &Project, check_refs: bool, check_wiring: bool) -> (String, DomainExportReport) {
     let mut lines = vec![];
     validate_names(project, &mut lines);
     for issue in project.domains.dictionary.validate() {
@@ -1249,11 +1735,18 @@ pub fn arxml(project: &Project) -> (String, DomainExportReport) {
             issue,
         ));
     }
-    for issue in project
-        .domains
-        .software
-        .validate(&project.domains.dictionary)
-    {
+    let software_issues = if check_wiring {
+        project
+            .domains
+            .software
+            .validate(&project.domains.dictionary)
+    } else {
+        project
+            .domains
+            .software
+            .validate_basic(&project.domains.dictionary)
+    };
+    for issue in software_issues {
         lines.push(ReportLine::new(
             ReportKind::Blocked,
             "RXA-4209",
@@ -1272,6 +1765,47 @@ pub fn arxml(project: &Project) -> (String, DomainExportReport) {
             "RXA-4209",
             None,
             "SWC behavior",
+            issue,
+        ));
+    }
+    for issue in project
+        .domains
+        .software
+        .validate_deployments_against_comm(&project.comm)
+    {
+        lines.push(ReportLine::new(
+            ReportKind::Blocked,
+            "RXA-4214",
+            None,
+            "SWC deployment",
+            issue,
+        ));
+    }
+    for deployment in &project.domains.software.deployments {
+        if !matches!(deployment.target, SwcDeploymentTarget::Prototype { .. }) {
+            lines.push(ReportLine::new(
+                ReportKind::Blocked,
+                "RXA-4214",
+                None,
+                "SWC deployment",
+                format!(
+                    "Deployment {} must target a component prototype for standard SWC-TO-ECU-MAPPING output.",
+                    deployment.name
+                ),
+            ));
+        }
+    }
+    for issue in project.domains.mapping.validate(
+        &project.comm,
+        &project.domains.dictionary,
+        &project.domains.software,
+        &project.domains.behavior,
+    ) {
+        lines.push(ReportLine::new(
+            ReportKind::Blocked,
+            "RXA-4215",
+            None,
+            "System mapping",
             issue,
         ));
     }
@@ -1317,6 +1851,8 @@ pub fn arxml(project: &Project) -> (String, DomainExportReport) {
     writer.emit_constants();
     writer.emit_parameters();
     writer.emit_components();
+    writer.emit_compositions();
+    writer.emit_system();
     let report_counts = (
         project.domains.dictionary.data_types.len(),
         project.domains.dictionary.interfaces.len(),
@@ -1328,7 +1864,9 @@ pub fn arxml(project: &Project) -> (String, DomainExportReport) {
         "Written by Roxy ARXML from the data dictionary and software model.",
     );
     let mut lines = writer.lines;
-    lines.extend(validate_lines_placeholder(&text));
+    if check_refs {
+        lines.extend(validate_lines_placeholder(&text));
+    }
     let blocked = lines.iter().any(|line| line.kind == ReportKind::Blocked);
     let text = if blocked { String::new() } else { text };
     (
@@ -1685,7 +2223,7 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
     software.ports.push(SwcPort {
         id: crate::model::SwcPortId(1),
         metadata: meta("sp1"),
-        component: crate::model::SwcComponentId(1),
+        owner: crate::model::software::SwcPortOwner::Component(crate::model::SwcComponentId(1)),
         name: "SpeedOut".into(),
         direction: SwcPortDirection::Provide,
         interface: Some(DictionaryInterfaceId(1)),
@@ -1698,7 +2236,7 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
     software.ports.push(SwcPort {
         id: crate::model::SwcPortId(2),
         metadata: meta("sp2"),
-        component: crate::model::SwcComponentId(1),
+        owner: crate::model::software::SwcPortOwner::Component(crate::model::SwcComponentId(1)),
         name: "ServiceClient".into(),
         direction: SwcPortDirection::Require,
         interface: Some(DictionaryInterfaceId(2)),
@@ -1708,7 +2246,7 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
     software.ports.push(SwcPort {
         id: crate::model::SwcPortId(3),
         metadata: meta("sp3"),
-        component: crate::model::SwcComponentId(1),
+        owner: crate::model::software::SwcPortOwner::Component(crate::model::SwcComponentId(1)),
         name: "ModePort".into(),
         direction: SwcPortDirection::ProvideRequire,
         interface: Some(DictionaryInterfaceId(1)),
@@ -1721,7 +2259,7 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
     software.ports.push(SwcPort {
         id: crate::model::SwcPortId(4),
         metadata: meta("sp4"),
-        component: crate::model::SwcComponentId(1),
+        owner: crate::model::software::SwcPortOwner::Component(crate::model::SwcComponentId(1)),
         name: "ServiceServer".into(),
         direction: SwcPortDirection::Provide,
         interface: Some(DictionaryInterfaceId(2)),
@@ -1731,7 +2269,7 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
     software.ports.push(SwcPort {
         id: crate::model::SwcPortId(5),
         metadata: meta("sp5"),
-        component: crate::model::SwcComponentId(1),
+        owner: crate::model::software::SwcPortOwner::Component(crate::model::SwcComponentId(1)),
         name: "SpeedIn".into(),
         direction: SwcPortDirection::Require,
         interface: Some(DictionaryInterfaceId(1)),
@@ -1802,6 +2340,221 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
             port: crate::model::SwcPortId(5),
             data_element: Some("Speed".into()),
         }],
+    });
+    project
+}
+
+pub(crate) fn sample_system_project(schema: crate::model::SchemaVersion) -> Project {
+    use crate::model::mapping::{MappingDirection, SystemMapping};
+    use crate::model::ownership::ObjectMetadata;
+    use crate::model::software::{
+        PortEndpoint, SwComponentPrototype, SwComponentTypeRef, SwComposition, SwConnector,
+        SwcComponent, SwcDeployment, SwcDeploymentTarget, SwcPort, SwcPortComSpec,
+        SwcPortDirection, SwcPortOwner,
+    };
+    use crate::model::{
+        DictionaryElementId, DictionaryInterfaceId, EcuId, SwComponentPrototypeId, SwCompositionId,
+        SwConnectorId, SwcComponentId, SwcDeploymentId, SwcPortId, SystemMappingId, SystemSignal,
+        SystemSignalId,
+    };
+
+    let mut project = sample_domain_project(schema);
+    let meta = |id: &str| ObjectMetadata {
+        stable_id: crate::model::ownership::StableId::new(id),
+        ownership: crate::model::ownership::Ownership::manual(),
+    };
+    project.domains.software.components.push(SwcComponent {
+        id: SwcComponentId(4),
+        metadata: meta("sc4"),
+        name: "Display".into(),
+        package: "/SoftwareComponents".into(),
+        kind: SwcKind::Application,
+        description: Some("Display component paired with Controller".into()),
+    });
+    let mut push_port = |id: u32, name: &str, direction: SwcPortDirection, interface: u32| {
+        project.domains.software.ports.push(SwcPort {
+            id: SwcPortId(id),
+            metadata: meta(&format!("sp{id}")),
+            owner: SwcPortOwner::Component(SwcComponentId(4)),
+            name: name.into(),
+            direction,
+            interface: Some(DictionaryInterfaceId(interface)),
+            description: None,
+            com_spec: SwcPortComSpec::default(),
+        });
+    };
+    push_port(6, "SpeedIn", SwcPortDirection::Require, 1);
+    push_port(7, "SpeedOut", SwcPortDirection::Provide, 1);
+    push_port(8, "ServiceClient", SwcPortDirection::Require, 2);
+    push_port(9, "ServiceServer", SwcPortDirection::Provide, 2);
+    push_port(10, "ModePort", SwcPortDirection::ProvideRequire, 1);
+    project.domains.software.ports.push(SwcPort {
+        id: SwcPortId(11),
+        metadata: meta("sp11"),
+        owner: SwcPortOwner::Composition(SwCompositionId(1)),
+        name: "VehicleSpeedOut".into(),
+        direction: SwcPortDirection::Provide,
+        interface: Some(DictionaryInterfaceId(1)),
+        description: None,
+        com_spec: SwcPortComSpec::default(),
+    });
+    project.domains.software.compositions.push(SwComposition {
+        id: SwCompositionId(1),
+        metadata: meta("comp1"),
+        name: "VehicleComposition".into(),
+        package: "/SoftwareComponents".into(),
+        description: Some("Vehicle software composition".into()),
+        prototypes: vec![
+            SwComponentPrototype {
+                id: SwComponentPrototypeId(1),
+                metadata: meta("proto1"),
+                name: "ControllerInstance".into(),
+                ty: SwComponentTypeRef::Component(SwcComponentId(1)),
+            },
+            SwComponentPrototype {
+                id: SwComponentPrototypeId(2),
+                metadata: meta("proto2"),
+                name: "DisplayInstance".into(),
+                ty: SwComponentTypeRef::Component(SwcComponentId(4)),
+            },
+        ],
+        connectors: vec![
+            SwConnector::Assembly {
+                id: SwConnectorId(1),
+                metadata: meta("cn1"),
+                name: "SpeedToDisplay".into(),
+                provider: PortEndpoint {
+                    prototype: SwComponentPrototypeId(1),
+                    port: SwcPortId(1),
+                },
+                requester: PortEndpoint {
+                    prototype: SwComponentPrototypeId(2),
+                    port: SwcPortId(6),
+                },
+            },
+            SwConnector::Assembly {
+                id: SwConnectorId(2),
+                metadata: meta("cn2"),
+                name: "DisplaySpeedToController".into(),
+                provider: PortEndpoint {
+                    prototype: SwComponentPrototypeId(2),
+                    port: SwcPortId(7),
+                },
+                requester: PortEndpoint {
+                    prototype: SwComponentPrototypeId(1),
+                    port: SwcPortId(5),
+                },
+            },
+            SwConnector::Assembly {
+                id: SwConnectorId(3),
+                metadata: meta("cn3"),
+                name: "ServiceToDisplay".into(),
+                provider: PortEndpoint {
+                    prototype: SwComponentPrototypeId(1),
+                    port: SwcPortId(4),
+                },
+                requester: PortEndpoint {
+                    prototype: SwComponentPrototypeId(2),
+                    port: SwcPortId(8),
+                },
+            },
+            SwConnector::Assembly {
+                id: SwConnectorId(4),
+                metadata: meta("cn4"),
+                name: "DisplayServiceToController".into(),
+                provider: PortEndpoint {
+                    prototype: SwComponentPrototypeId(2),
+                    port: SwcPortId(9),
+                },
+                requester: PortEndpoint {
+                    prototype: SwComponentPrototypeId(1),
+                    port: SwcPortId(2),
+                },
+            },
+            SwConnector::Assembly {
+                id: SwConnectorId(5),
+                metadata: meta("cn5"),
+                name: "ModeLink".into(),
+                provider: PortEndpoint {
+                    prototype: SwComponentPrototypeId(1),
+                    port: SwcPortId(3),
+                },
+                requester: PortEndpoint {
+                    prototype: SwComponentPrototypeId(2),
+                    port: SwcPortId(10),
+                },
+            },
+            SwConnector::Delegation {
+                id: SwConnectorId(6),
+                metadata: meta("cn6"),
+                name: "VehicleSpeedDelegation".into(),
+                outer_port: SwcPortId(11),
+                inner: PortEndpoint {
+                    prototype: SwComponentPrototypeId(1),
+                    port: SwcPortId(1),
+                },
+            },
+        ],
+    });
+    project.domains.software.deployments.push(SwcDeployment {
+        id: SwcDeploymentId(1),
+        metadata: meta("dep1"),
+        name: "DeployController".into(),
+        target: SwcDeploymentTarget::Prototype {
+            prototype: SwComponentPrototypeId(1),
+        },
+        ecu: EcuId(0),
+    });
+    project.domains.software.deployments.push(SwcDeployment {
+        id: SwcDeploymentId(2),
+        metadata: meta("dep2"),
+        name: "DeployDisplay".into(),
+        target: SwcDeploymentTarget::Prototype {
+            prototype: SwComponentPrototypeId(2),
+        },
+        ecu: EcuId(3),
+    });
+    project.comm.system_signals.push(SystemSignal {
+        id: SystemSignalId(1),
+        name: "EngineSpeed".into(),
+    });
+    if let Some(signal) = project
+        .comm
+        .signals
+        .iter_mut()
+        .find(|signal| signal.name == "EngineSpeed")
+    {
+        signal.system_signal = Some(SystemSignalId(1));
+    }
+    let mapping_id = SystemMappingId(0);
+    let _ = mapping_id;
+    project.domains.mapping.mappings.push(SystemMapping {
+        id: SystemMappingId(1),
+        metadata: meta("map1"),
+        name: "ControllerSpeedOutMap".into(),
+        signal: SystemSignalId(1),
+        data_element: Some(DictionaryElementId(1)),
+        port: Some(SwcPortId(1)),
+        prototype: Some(SwComponentPrototypeId(1)),
+        composition: Some(SwCompositionId(1)),
+        runnable: Some(crate::model::RunnableId(1)),
+        data_access: Some(crate::model::DataAccessId(2)),
+        simulink_element: Some("Controller/SpeedOut_Speed".into()),
+        direction: Some(MappingDirection::Out),
+    });
+    project.domains.mapping.mappings.push(SystemMapping {
+        id: SystemMappingId(2),
+        metadata: meta("map2"),
+        name: "DisplaySpeedInMap".into(),
+        signal: SystemSignalId(1),
+        data_element: Some(DictionaryElementId(1)),
+        port: Some(SwcPortId(6)),
+        prototype: Some(SwComponentPrototypeId(2)),
+        composition: Some(SwCompositionId(1)),
+        runnable: None,
+        data_access: None,
+        simulink_element: Some("Display/SpeedIn_Speed".into()),
+        direction: Some(MappingDirection::In),
     });
     project
 }

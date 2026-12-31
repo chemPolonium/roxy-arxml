@@ -6,8 +6,9 @@
 > **状态说明（2026-12-31）**：本文件包含后续阶段规划。除非明确标为“已完成/已通过”，
 > 下文的后续阶段目标、页面、模型、导出能力和 MATLAB Bridge 扩展都是**计划项，尚未实现**。
 > 当前已落地 Phase 0、Alpha 清理、Phase 1、Phase 2 最小 MATLAB/Simulink 集成闭环和基础
-> InternalBehavior；README 只描述当前真实可用的能力；不要因为本计划存在就提前把后续阶段
-> 写成已实现。
+> InternalBehavior、Phase 3 的组合/系统映射/完整 System Description/ECU Extract 核心后端、
+> ARXML 读写、CLI 与只读页面；README 只描述当前真实可用的能力；不要因为本计划存在就提前
+> 把后续交互编辑器、图形视图、完整 Phase 4/5 写成已实现。
 
 - 既有通信/接口工作包继续使用 **G1–G8** 编号，保留其状态和未完成项。
 - 新阶段路线使用 **Phase 0–5**，并有一个不设截止时间的 **Future** 区。
@@ -22,10 +23,11 @@ Roxy ARXML 的目标是成为 **A Vendor-Neutral AUTOSAR Classic Engineering Wor
 逐步连通“整车通信设计 → 软件架构与系统映射 → 应用软件代码生成前 → 下游 BSW/RTE 配置输入”
 的工程流程。
 
-当前已经稳定可用的是**通信矩阵与接口材料主线**、独立数据字典、SWC 基础模型/端口、最小
-SWC InternalBehavior（Runnable/Event/DataAccess）以及 MATLAB/Simulink Bridge 最小闭环；
-Composition/系统映射、完整 InternalBehavior、完整 System Description/ECU Extract 和统一
-Pre-Build Validation 是后续演进方向。
+当前已经稳定可用的是**通信矩阵与接口材料主线**、独立数据字典、SWC 基础模型/端口、
+Composition/Prototype/连接器、SWC-to-ECU 部署、多对多系统映射、最小 SWC InternalBehavior
+（Runnable/Event/DataAccess）、MATLAB/Simulink Bridge 最小闭环，以及合并软件与通信的完整
+System Description / 目标 ECU System Extract 导出；交互式架构编辑器、图形视图、完整
+InternalBehavior 和统一 Pre-Build Validation 是后续演进方向。
 
 ### 1.1 职责与工具链
 
@@ -108,8 +110,9 @@ Elektrobit、ETAS 等任一供应商。供应商适配逻辑与标准模型分�
   所有权规则。
 - 当前 `Kind`、`ids.rs`、原生页面、属性 Inspector 和导出计划主要覆盖通信与生成接口，没有
   SWC、Port、Composition、Prototype、Connector、Runnable、Event、Mapping 等领域对象。
-- 工程后缀为 `.raproj`，当前 `format_version` 为 9（Phase 1 填充 `dictionary`/`software`，
-  Phase 2 填充 `behavior` 的最小 Runnable/Event/DataAccess）；Alpha 阶段只接受当前格式版本，
+- 工程后缀为 `.raproj`，当前 `format_version` 为 10（Phase 1 填充 `dictionary`/`software`，
+  Phase 2 填充 `behavior` 的最小 Runnable/Event/DataAccess，Phase 3 填充组合/部署与
+  `mapping` 系统映射）；Alpha 阶段只接受当前格式版本，
   不保留旧后缀或旧版本迁移胶水；只按源路径重读或在工程内嵌矩阵的边界已经存在，可继续作为
   扩展工程状态的载体。
 
@@ -134,8 +137,9 @@ Elektrobit、ETAS 等任一供应商。供应商适配逻辑与标准模型分�
    完成前不删除现有接口生成链路。
 5. `Project` 新增领域状态时递增 `.raproj` `format_version` 并更新往返/拒绝测试；Phase 0
    的 version 7 加入独立 `domains` 容器，Phase 1 的 version 8 填充数据字典与 SWC 状态，
-   Phase 2 的 version 9 填充最小 InternalBehavior。Alpha 阶段不保留旧版本迁移胶水。新的
-   ARXML 读取/写出先做独立往返测试，再接入原生页面。
+   Phase 2 的 version 9 填充最小 InternalBehavior，Phase 3 的 version 10 填充组合/部署
+   和系统映射。Alpha 阶段不保留旧版本迁移胶水。新的 ARXML 读取/写出先做独立往返测试，
+   再接入原生页面。
 6. `arxml/` 将通信矩阵读取、接口读取/写出和未来 SWC/System Description/ECU Extract 读写
    的共用路径逐步抽出；不要复制一套 XML 解析器。
 
@@ -159,13 +163,21 @@ Elektrobit、ETAS 等任一供应商。供应商适配逻辑与标准模型分�
   通过生成脚本 + `matlab -batch` 调用官方 API，支持环境探测、SWC ARXML → 模型创建、
   模型状态/映射读取、只读预览（Rust 侧差异 + SHA-256 令牌）、显式备份、增量更新、失败
   回滚和诊断；CLI `--matlab-*` 与原生「MATLAB 集成」只读报告页/探测/读取动作已接入。
-- **工程与质量**：`.raproj` 保存/打开（仅当前格式版本 v9）、原生 canvat 28 个页面和编辑器、
+- **软件架构与系统级输出**：Phase 3 已实现 CompositionSwComponentType、ComponentPrototype
+  （含嵌套组合/循环检测）、Assembly/Delegation 连接器、SWC-to-ECU 部署、多对多系统映射
+  （SystemSignal ↔ DataElement ↔ Port ↔ Runnable DataAccess ↔ Simulink 元素、反向查询与
+  SystemSignal 影响分析）、一致性诊断、ARXML 读写，以及合并通信矩阵与软件/字典/行为/组合/
+  部署/映射的完整 System Description 和目标 ECU System Extract（带范围说明和无关 ECU 裁剪，
+  保留现有通信子集 ECU Extract/matrix ARXML 路径）；提供 CLI `--export-system`/
+  `--export-ecu-system`/`--signal-impact` 和原生「SWC 组合」「系统映射 / 部署」只读页面。
+- **工程与质量**：`.raproj` 保存/打开（仅当前格式版本 v10）、原生 canvat 30 个页面和编辑器、
   命令面板、XSD/语义测试期校验、合成样例；当前 `cargo test --all-targets` 为
-  **370 passed / 0 failed**。
+  **380 passed / 0 failed**。
 - **外部验收已有记录**：MATLAB R2025b/R2026b 的接口/矩阵导入实验、MATLAB R2026b Update 3
   + AUTOSAR Blockset 26.2 的最小 SWC/Simulink 集成闭环（含手工算法保留、预览、备份、增量
-  更新和失败诊断，见 ACCEPTANCE 1.1.2）、Vector CANoe 12 的 ARXML/FIBEX 验收；DaVinci
-  验收和后续阶段能力仍是待验收/未实现，详见第 8 节。
+  更新和失败诊断，见 ACCEPTANCE 1.1.2）、合成 System Description/ECU Extract 的 3 个
+  Schema XSD 与严格语义/引用往返测试、Vector CANoe 12 的 ARXML/FIBEX 验收；真实
+  MATLAB/DaVinci 对完整 System Extract 的验收和后续阶段能力仍是待验收/未实现，详见第 8 节。
 
 ### 3.2 与新目标的主要差距
 
@@ -173,13 +185,13 @@ Elektrobit、ETAS 等任一供应商。供应商适配逻辑与标准模型分�
 |---|---|---|
 | 通信矩阵 | **已完成**（G1），并持续补 G5/G8 缺口 | E2E/NM/PNC、SOME/IP SD 写回、gateway/PduR、FlexRay controller 参数、完整 ECU Extract 仍需推进 |
 | 数据字典 | Phase 1 已完成独立 ADT/IDT、固定数组/record/枚举/固定点、单位、CompuMethod、DataConstr、Constant、Parameter、MappingSet 与生成类型同步（**已完成**） | 对外部工具验收与后续扩展属性按实际需求补充；通信矩阵结构化透传见 G3 |
-| 接口与 SWC | Phase 1 已完成独立 Sender-Receiver/Client-Server 接口、Application/SensorActuator/Service SWC 组件、P/R/PR 端口和基础 ComSpec（**已完成**） | Phase 3 建 Composition/Prototype/Connector/Deployment；Phase 4 补完整 InternalBehavior |
-| 系统映射 | 目前是 Signal→PDU/Frame→Interface/DataElement 与 ECU port map 的有限追踪 | 需要 SWC 实例/Port/DataElement/SystemSignal/Runnable/Simulink 元素的多对多显式映射、引用查询和影响分析 |
+| 接口与 SWC | Phase 1 已完成独立 Sender-Receiver/Client-Server 接口、Application/SensorActuator/Service SWC 组件、P/R/PR 端口和基础 ComSpec；Phase 3 已完成 CompositionSwComponentType、Prototype、Assembly/Delegation Connector、嵌套组合循环检测和 SWC-to-ECU Deployment（**已完成**） | Phase 4 补完整 InternalBehavior；交互式架构编辑器/图形视图仍可增强 |
+| 系统映射 | Phase 3 已完成显式多对多 SystemMapping（SystemSignal/DataElement/Port/Prototype/Composition/Runnable DataAccess/Simulink 元素）、反向查询、扇出/多实例支持、校验和 SystemSignal 影响分析；保留现有 Signal→PDU/Frame→Interface/DataElement 追踪（**已完成**） | 更丰富的影响报告、跨领域追溯图和供应商变更影响 UI 见 Phase 4 |
 | 内部行为 | **最小集合已完成**：RunnableEntity、Init/Timing/DataReceived/OperationInvoked Event、基础 Data Access 的模型/ARXML/校验持久化（**Phase 2 已完成**） | 完整 InternalBehavior：ServerCallPoint/PIM/IRV/Parameter Access/BSW Service Needs、选择性和冲突诊断；OS Task 映射不属于通用 SWC 描述 |
-| System Description / ECU Extract | 只有当前通信子集的 matrix ARXML/ECU Extract | 需要包含 SWC、Composition、Deployment、系统映射和依赖闭包的完整系统级 ECU Extract；无 MATLAB 也可生成 |
+| System Description / ECU Extract | Phase 3 已完成合并通信矩阵与软件/字典/行为/组合/部署/映射的完整 System Description 和目标 ECU System Extract（依赖闭包、无关 ECU/组件/部署/映射裁剪、范围诊断、3 个 Schema XSD/严格语义往返测试），保留通信子集 ECU Extract（**核心已完成**） | 真实 MATLAB/DaVinci/下游 BSW 工具导入与对象过滤验收、交互式差异视图/编辑器仍待验收 |
 | MATLAB/Simulink | Phase 2 最小闭环已完成：官方 API、JSON 报告、差异预览、令牌、备份、增量更新、算法保留、版本/许可证/缺失诊断、CLI 与原生只读报告页；R2026b Update 3 已验收（**最小闭环已完成**） | Phase 3/4 扩展 Composition/系统级同步、选择性应用、冲突合并与跨版本兼容验收；不直接改 `.slx` |
 | Pre-Build Validation | 已有通信/接口的导入、生成、校验、导出诊断和 XSD/语义测试 | 需要跨数据字典/SWC/部署/Runnable/映射/Simulink 一致性的统一校验与 Needs Review 分级 |
-| 工程化 | `.raproj` v9（字典/SWC/行为域状态）、原生 GUI 28 页、基础/导出/MATLAB CLI；G7 仍部分完成 | 自动保存/恢复、完整 CLI/CI、性能基准、双视口/明暗回归、未来领域格式迁移 |
+| 工程化 | `.raproj` v10（字典/SWC/行为/映射域状态）、原生 GUI 30 页、基础/导出/系统/MATLAB CLI；G7 仍部分完成 | 自动保存/恢复、完整 CLI/CI、性能基准、双视口/明暗回归、未来领域格式迁移 |
 
 **结论**：现有 `Comm`、`Rules`、诊断、基线、可追溯性、ARXML 读写和 canvat UI 构成了良好
 底座；主要缺口不是通信矩阵，而是**可独立设计的软件领域模型、其 ARXML 往返和跨工具桥接**。
@@ -310,6 +322,16 @@ Description/ECU Extract 的前置条件。
 
 ### Phase 3：组合架构、系统映射与完整 System Description / ECU Extract
 
+**状态：核心后端/ARXML/CLI/只读页面已完成（2026-12-31）**。已落地 `model/software.rs` 的
+Composition/Prototype/连接器/Deployment、`model/mapping.rs` 的多对多系统映射/校验/影响分析、
+`domain_export.rs`/`arxml/domains.rs` 的组合与 `SYSTEM` 读写、`system_export.rs` 的完整
+System Description 与目标 ECU Extract、CLI `--export-system`/`--export-ecu-system`/
+`--signal-impact`、原生「SWC 组合」「系统映射 / 部署」只读页面和 `.raproj` v10；合成系统
+与 ECU Extract 已通过 R21-11/R23-11/R4.3.1 XSD、严格语义/引用检查及导出→导入往返测试。
+尚未完成/待验收：交互式 Composition/映射编辑器、Inspector 对象级属性、连接器差异/引用
+导航 UI、图形化架构/部署图，以及真实 MATLAB `createCompositionAsModel`、DaVinci/下游 BSW
+工具对完整 System Extract 的验收。
+
 **目标**：建立跨层的系统级关系和 ECU 部署，使通信矩阵、软件架构和下游 ECU Extract 不再
 孤立；这是本工具区别于通信矩阵编辑器的核心竞争方向。
 
@@ -425,7 +447,7 @@ Description/ECU Extract 的前置条件。
 | G4 DaVinci 交付验收 | 未开始（外部） | Phase 3/5 继续；本机无 DaVinci，按 [ACCEPTANCE.md](ACCEPTANCE.md) 在目标环境验收 |
 | G5 E2E/NM/PNC、SOME/IP SD、gateway/PduR/SecOC 标准表达 | 部分完成 | 通信侧持续补齐，不等待新领域模型；Phase 4/5 纳入下游兼容验收；实际元素按 DaVinci 需求确认 |
 | G6 供应商三方合并/大矩阵性能 | 部分完成 | 保留字段级合并；Phase 4/5 做三方合并、基准和影响分析 |
-| G7 工程化 | 部分完成 | `.raproj` v9（仅当前格式版本）、原生 GUI 和 MATLAB/导出 CLI 已存在；Phase 5 补自动保存/恢复、完整 CLI/CI、性能基准、UI 双视口/明暗回归 |
+| G7 工程化 | 部分完成 | `.raproj` v10（仅当前格式版本）、原生 GUI 和 MATLAB/导出/系统 CLI 已存在；Phase 5 补自动保存/恢复、完整 CLI/CI、性能基准、UI 双视口/明暗回归 |
 | G8 FlexRay/FIBEX 收尾 | 部分完成 | FIBEX XML 导入和导出、调度校验已存在；FlexRay controller 参数展开见 5.1 保留；LIN/LDF 待确认；TSN/gPTP/VLAN QoS 仍搁置 |
 | 旧“System Composer 负责 SWC、不做 SWC”限制 | **已失效** | 新定位中 SWC/数据字典/组合/部署是核心方向；当前版本已支持基础 SWC 组件/端口设计、数据字典和 ARXML 导出，并保留外部 SWC ARXML 只读对比；Composition/完整系统架构仍在 Phase 3 |
 
@@ -452,7 +474,9 @@ Description/ECU Extract 的前置条件。
    落地；同步推进 G3 固定数组/record 透传和 G5 通信必需补口。
 3. **Phase 2（最小闭环已完成）**：典型 Application SWC 的真实 MATLAB/Simulink 最小闭环已
    在 R2026b 上验证；后续组合/选择性同步转入 Phase 3/4。
-4. **Phase 3**：Composition、部署、系统映射和完整 System Description/ECU Extract。
+4. **Phase 3（核心已完成）**：Composition、部署、系统映射和完整 System Description/
+   ECU Extract 的核心领域/ARXML/CLI/只读页面已落地；交互编辑/差异视图/图形视图和真实下游
+   工具验收待完成。
 5. **Phase 4**：完整 InternalBehavior、增量同步、追溯和影响分析。
 6. **Phase 5**：统一 Pre-Build Validation、CLI/CI 和下游验收。
 
@@ -470,17 +494,19 @@ Description/ECU Extract 的前置条件。
 ### 7.1 当前版本状态
 
 - **版本**：`v0.4.0`；当前计划基线日期 2026-12-31。
-- **验证**：`cargo test --all-targets` **370 passed / 0 failed**。
-- **当前定位**：通信矩阵/接口材料、独立数据字典、基础 SWC 组件/端口/ComSpec、最小
-  InternalBehavior（Runnable/Event/DataAccess）、MATLAB Bridge 最小闭环和原生 GUI 已实现；
-  Composition/Connector/Deployment、系统映射、完整 InternalBehavior、完整 System
-  Description/ECU Extract 和统一 Pre-Build Validation 为后续阶段，**尚未实现**。
+- **验证**：`cargo test --all-targets` **380 passed / 0 failed**。
+- **当前定位**：通信矩阵/接口材料、独立数据字典、SWC 组件/端口/ComSpec、Composition/
+  Prototype/连接器/Deployment、多对多系统映射、最小 InternalBehavior（Runnable/Event/
+  DataAccess）、完整 System Description/目标 ECU System Extract、MATLAB Bridge 最小闭环和
+  原生 GUI（含只读组合/系统映射页面）已实现；交互式架构/映射编辑器、图形视图、完整
+  InternalBehavior 和统一 Pre-Build Validation 为后续阶段，**尚未完全实现**。
 - **已有外部验收**：MATLAB R2025b/R2026b 的接口/矩阵导入、MATLAB R2026b Update 3 的最小
-  SWC/Simulink 集成闭环（含算法保留/备份/增量更新/失败诊断）、Vector CANoe 12 的
-  ARXML/FIBEX 导入；详见 [ACCEPTANCE.md](ACCEPTANCE.md)。
-- **未验收/未实现**：DaVinci、完整系统级 ECU Extract、SWC/Composition 写出/导入、
-  `createCompositionAsModel`、跨 MATLAB 版本/许可证差异、完整 InternalBehavior/选择性同步、
-  真实下游 BSW 工具验收。
+  SWC/Simulink 集成闭环（含算法保留/备份/增量更新/失败诊断）和合成 System Description/ECU
+  Extract 的 3 个 Schema XSD 与严格语义验证（仓库级，不代替外部工具验收）、Vector CANoe 12
+  的 ARXML/FIBEX 导入；详见 [ACCEPTANCE.md](ACCEPTANCE.md)。
+- **未验收/未实现**：DaVinci、完整 System Extract 在真实 MATLAB/DaVinci/下游 BSW 工具的
+  导入、`createCompositionAsModel`、跨 MATLAB 版本/许可证差异、完整 InternalBehavior/选择性
+  同步、System Description/ECU Extract 交互式编辑器与差异视图、真实下游 BSW 工具验收。
 
 ### 7.2 风险与主动调整
 
@@ -506,7 +532,7 @@ Description/ECU Extract 的前置条件。
    不依赖已完成的 MATLAB 模型，MATLAB Bridge 失败不能阻断通信矩阵/ECU Extract 交付。
 8. **现有模型/UI 代码体量大**：`model/mod.rs`、`native/app.rs`、`editors.rs` 和导出器已较大；
    应优先按领域新增模块、复用诊断/表格/Inspector，不做无边界的大重构，防止回归当前稳定
-   功能。现有 370 个测试与外部验收夹具必须持续通过。
+   功能。现有 380 个测试与外部验收夹具必须持续通过。
 9. **文档与实现差异**：README 只写当前实际能力；未来功能只在本 PLAN/阶段说明中出现。
    旧文档中“不做 SWC/不做数据字典”的永久性表述应立即删除；基础数据字典/SWC 已实现，
    Composition/完整系统映射/完整 InternalBehavior/系统级 MATLAB 同步等后续能力必须继续标清
@@ -514,18 +540,19 @@ Description/ECU Extract 的前置条件。
 
 ### 7.3 需要优先解决的问题（建议下一步）
 
-1. Phase 0/1/2 已落地所有权/工程格式/领域模块边界、独立数据字典与 SWC 基础模型/端口、
-   最小 InternalBehavior 和真实 MATLAB/Simulink 最小闭环；下一步按 Phase 3 建
-   Composition/部署/系统映射和完整 System Description/ECU Extract，并继续补齐 G3/G5
-   通信侧必需项。
-2. 保持 `domains.dictionary`/`domains.software`/`domains.behavior` 的既有边界，不在旧
-   `IfModel` 上堆 SWC 或内部行为字段；外部工具验收结果按 [ACCEPTANCE.md](ACCEPTANCE.md)
-   记录。
-3. 在 Phase 3 补全 Composition/部署后，再验证 `createCompositionAsModel` 和系统级
-   MATLAB 同步；Phase 4 扩展完整 InternalBehavior、选择性更新和冲突合并。
+1. Phase 0/1/2/3 核心已落地所有权/工程格式/领域模块边界、独立数据字典、SWC 基础模型/端口、
+   Composition/部署/系统映射、完整 System Description/ECU Extract 和真实 MATLAB/Simulink
+   最小闭环；下一步完成 Phase 3 交互编辑/差异视图并进入 Phase 4 完整 InternalBehavior、
+   选择性同步、跨层追溯/影响分析和 G3/G5 通信侧必需项。
+2. 保持 `domains.dictionary`/`domains.software`/`domains.behavior`/`domains.mapping` 的
+   既有边界，不在旧 `IfModel` 上堆 SWC、映射或内部行为字段；外部工具验收结果按
+   [ACCEPTANCE.md](ACCEPTANCE.md) 记录。
+3. 在 Phase 3 Composition/部署基础上，验证 `createCompositionAsModel` 和系统级 MATLAB
+   同步；Phase 4 扩展完整 InternalBehavior、选择性更新和冲突合并。
 4. 并行保留通信侧必须项（G3 数组/record 透传、G5 E2E/NM/SD/PduR），防止新方向导致下游
    ECU Extract 仍不可用。
-5. 不要把图形编辑器作为前置；跨领域影响分析与下游 BSW 验收结果按实际工具记录。
+5. 不要把图形编辑器作为前置；真实下游 BSW 工具对完整 System Extract 的验收和跨领域
+   影响分析结果按实际工具记录。
 
 ---
 
@@ -537,7 +564,7 @@ Description/ECU Extract 的前置条件。
 | Vector CANoe 12（ARXML/FIBEX） | 已有通过记录 | AUTOSAR 4.3.1 matrix ARXML、FIBEX 3.1 GUI 导入/Simulated Bus 验收见 [ACCEPTANCE.md](ACCEPTANCE.md) |
 | DaVinci Configurator | 未验收 | 本机无 DaVinci；Phase 3/5 或目标环境执行 |
 | MATLAB/Simulink Bridge（SWC 最小闭环，R2026b Update 3 + Blockset 26.2） | 最小闭环已有通过记录 | Phase 2：ARXML → 模型创建、读取/映射、手工算法修改、预览差异、令牌校验、显式备份、增量更新并保留算法、失败诊断通过（ACCEPTANCE 1.1.2）；`createCompositionAsModel`/系统级同步仍待 Phase 3/4 验收，其他 MATLAB 版本未验收 |
-| 完整 System Description / ECU Extract | 未实现/未验收 | 当前只有通信子集；Phase 3 扩展并记录下游工具验收 |
+| 完整 System Description / ECU Extract | 核心已实现/外部待验收 | Phase 3：通信矩阵 + 软件/字典/行为/组合/部署/映射合并输出、目标 ECU 依赖闭包与无关对象裁剪、3 个 Schema XSD 与严格语义/往返测试通过；真实 MATLAB/DaVinci/下游 BSW 工具导入验收仍待执行 |
 | Pre-Build Validation 下游兼容性 | 未验收 | Phase 5 统一校验后按实际工具记录 |
 
 ---
@@ -546,7 +573,7 @@ Description/ECU Extract 的前置条件。
 
 - [README](../README.md)：当前实际功能、页面操作、构建运行、CLI 和诊断码。
 - [ARCHITECTURE.md](ARCHITECTURE.md)：Phase 0/1/2 架构决策、所有权/稳定身份契约、模块边界与
-  ID 计划、`.raproj` v9 版本策略和 MATLAB Bridge 实现契约。
+  ID 计划、`.raproj` v10 版本策略和 MATLAB Bridge 实现契约。
 - [ACCEPTANCE.md](ACCEPTANCE.md)：MATLAB、DaVinci 和 Vector 工具已有验收记录与后续验收步骤。
 - [AUTOSAR.md](../AUTOSAR.md)：当前通信模型数据字典参考；新领域模型扩展以本计划和
   [ARCHITECTURE.md](ARCHITECTURE.md) 为准。

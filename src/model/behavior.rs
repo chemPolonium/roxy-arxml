@@ -190,7 +190,7 @@ impl BehaviorState {
                             ));
                             continue;
                         };
-                        if port.component != runnable.component {
+                        if port.component() != Some(runnable.component) {
                             issues.push(format!(
                                 "DataReceived event {} uses port {} from another component",
                                 event.name, port.name
@@ -239,7 +239,7 @@ impl BehaviorState {
                             ));
                             continue;
                         };
-                        if port.component != runnable.component {
+                        if port.component() != Some(runnable.component) {
                             issues.push(format!(
                                 "OperationInvoked event {} uses port {} from another component",
                                 event.name, port.name
@@ -307,7 +307,7 @@ impl BehaviorState {
                     ));
                     continue;
                 };
-                if port.component != runnable.component {
+                if port.component() != Some(runnable.component) {
                     issues.push(format!(
                         "Data access {} uses port {} from another component",
                         access.name, port.name
@@ -475,6 +475,7 @@ mod tests {
         DictionaryArgumentDirection, DictionaryInterface, DictionaryInterfaceKind,
         DictionaryOperation,
     };
+    use crate::model::software::SwcPortOwner;
 
     #[test]
     fn runnable_events_and_data_access_validate_and_roundtrip() {
@@ -556,7 +557,7 @@ mod tests {
                         stable_id: StableId::new("rp"),
                         ownership: Ownership::manual(),
                     },
-                    component,
+                    owner: SwcPortOwner::Component(component),
                     name: "SpeedIn".into(),
                     direction: SwcPortDirection::Require,
                     interface: Some(sr),
@@ -575,7 +576,7 @@ mod tests {
                         stable_id: StableId::new("pp"),
                         ownership: Ownership::manual(),
                     },
-                    component,
+                    owner: SwcPortOwner::Component(component),
                     name: "ServiceOut".into(),
                     direction: SwcPortDirection::Provide,
                     interface: Some(cs),
@@ -594,7 +595,7 @@ mod tests {
                         stable_id: StableId::new("sp"),
                         ownership: Ownership::manual(),
                     },
-                    component,
+                    owner: SwcPortOwner::Component(component),
                     name: "SpeedOut".into(),
                     direction: SwcPortDirection::Provide,
                     interface: Some(sr),
