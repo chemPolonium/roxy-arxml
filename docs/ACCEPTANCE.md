@@ -12,9 +12,10 @@ Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、FIBEX Explorer）的
 > Description/ECU Extract 已通过仓库内 R21-11/R23-11/R4.3.1 XSD、严格语义/引用和导出→
 > 导入往返测试（见 1.1.3），但尚未在真实 MATLAB/DaVinci/下游 BSW 工具上验收；Phase 4
 > 扩展 InternalBehavior（ServerCallPoint/PIM/IRV/ParameterAccess/BSW Service Need）和
-> 跨层追溯/影响分析已通过仓库级 Schema/语义/往返与查询测试（见 1.1.4），真实 MATLAB
-> 同步往返、Pre-Build Validation 以及 Vector/DaVinci 对 domain writer 的验收仍待后续实现与
-> 验收。未执行的项目不能写成已经通过。
+> 跨层追溯/影响分析已通过仓库级 Schema/语义/往返与查询测试（见 1.1.4），Phase 5 统一
+> Pre-Build Validation、CLI 报告/退出码与 autosave 恢复已通过仓库级夹具测试（见 1.1.5）；
+> 真实 MATLAB 同步往返、外部工具兼容矩阵以及 Vector/DaVinci 对 domain writer 的验收仍待
+> 后续验收。未执行的项目不能写成已经通过。
 
 > **环境更新（2026-11）**：本机 MATLAB 已升级到 **R2026b**（R2025b 仍保留）。下面记录的
 > MATLAB 实验结果除非另行注明，都是在 R2025b 上做的；R2026b 的数组/record 接口复验见 1.1.1。
@@ -185,6 +186,22 @@ DaVinci/下游 BSW 工具对完整 System Description / ECU Extract 的导入、
 
 待验收：真实 MATLAB 动画/模型同步中这些行为对象的同步/选择性更新、人工修改保护与冲突
 合并，以及下游工具对扩展 InternalBehavior 的消费。
+
+### 1.1.5 Phase 5 Pre-Build Validation / CLI / autosave 仓库级验证（2026-12-31，通过）
+
+- 干净合成 System Project 的 `pre_build_validation` 通过（0 Error），退出码 0；
+- 故意错误夹具同时破坏数据类型引用、组合连接、部署冲突、ServerCall/ParameterAccess、
+  SystemMapping 后，Pre-Build 报告在字典/软件/部署/行为/映射域分别给出 Error 级别、
+  对象定位、消息和建议动作，退出码 1，CSV 报告头与行可解析；
+- CLI `--prebuild <system.arxml>` 文本模式通过（exit 0），`--prebuild --json --out`
+  输出机器可读 JSON；`--benchmark` 输出 import/prebuild/system_export/trace 毫秒耗时 JSON；
+- `.raproj.autosave` 原子写入/恢复测试通过：恢复后保留未保存修改、`dirty=true`，
+  `--autosave-recover` 可写回原 `.raproj` 并清除草稿；保存工程清除草稿；
+- 原生「Pre-Build 校验」页面、JSON 导出动作和 33 页面 draw 回归通过。
+
+说明：Pre-Build Validation 通过只表示当前仓库配置下没有阻断 Error，不等于保证下游工具
+版本兼容、代码生成、编译或链接成功；真实 MATLAB/System Composer/Vector/DaVinci 兼容矩阵
+仍需在目标环境执行并记录。
 
 ### 1.2 Vector 工具验收
 
@@ -371,5 +388,6 @@ target\release\roxy-arxml.exe --export-ecu-system <夹具目录>\Engine_SystemEx
   PIM/IRV/ParameterAccess/BSW Service Need）、跨层追溯和 SignalImpact 已通过仓库级
   Schema/语义/往返/查询测试（见 1.1.4）；选择性 MATLAB 同步、冲突合并、图形视图与真实
   Simulink 模型往返仍待验收。
-- **Phase 5 Pre-Build Validation**：统一校验覆盖范围、Error/Warning/Info/Needs Review
-  分级和下游工具兼容性；通过校验不等于保证代码生成/编译成功。
+- **Phase 5 Pre-Build Validation**：统一校验、分级、对象定位/建议动作、文本/JSON/CSV 和
+  稳定退出码已通过仓库级夹具测试（见 1.1.5）；真实下游工具兼容矩阵、双视口/明暗回归和
+  更大规模性能基准仍待验收；通过校验不等于保证代码生成/编译成功。

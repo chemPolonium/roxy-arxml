@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use canvat::OverlayKind;
@@ -78,6 +79,7 @@ enum Command {
     ExportMatrix,
     ExportDomains,
     ExportSystem,
+    ExportPreBuild,
     BridgeProbe,
     BridgeReadModel,
     ExportScoped,
@@ -410,6 +412,7 @@ pub struct NativeApp {
     last_action: String,
     last_title: String,
     project_path: Option<PathBuf>,
+    last_autosave: Instant,
 }
 
 impl NativeApp {
@@ -484,6 +487,7 @@ impl NativeApp {
             last_action: "就绪：加载示例、打开工程或导入矩阵".into(),
             last_title: String::new(),
             project_path: None,
+            last_autosave: Instant::now(),
         };
         app.apply_focus();
         if !app.display.is_empty() {
@@ -2381,6 +2385,42 @@ impl NativeApp {
         }
     }
 
+    fn maybe_autosave(&mut self) {
+        if self.last_autosave.elapsed() < Duration::from_secs(30) {
+            return;
+        }
+        self.last_autosave = Instant::now();
+        let Some(path) = self.project_path.clone() else {
+            return;
+        };
+        if !self.session.project().dirty {
+            return;
+        }
+        if let Ok(saved) = crate::autosave::write_autosave(&path, self.session.project()) {
+            self.last_action = format!("已自动保存草稿 {}", saved.display());
+        }
+    }
+
+    fn action_export_prebuild(&mut self, ctx: &mut Context) {
+        let report = crate::model::pre_build::pre_build_validation(self.session.project());
+        let content = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into());
+        let filename = format!(
+            "{}_PreBuild.json",
+            crate::export::identifier(&self.session.project().name)
+        );
+        let headline = report.headline();
+        if self.write_file(
+            ctx,
+            "导出 Pre-Build Validation / Export Pre-Build Report",
+            &filename,
+            "json",
+            "JSON (*.json)",
+            &content,
+        ) {
+            self.last_action = format!("{} · {headline}", self.last_action);
+        }
+    }
+
     fn action_export_system(&mut self, ctx: &mut Context) {
         let file = self.session.export_system();
         let headline = file.report.headline();
@@ -3519,6 +3559,7 @@ impl NativeApp {
             Command::ExportMatrix => self.action_export_matrix(ctx),
             Command::ExportDomains => self.action_export_domains(ctx),
             Command::ExportSystem => self.action_export_system(ctx),
+            Command::ExportPreBuild => self.action_export_prebuild(ctx),
             Command::BridgeProbe => self.action_bridge_probe(ctx),
             Command::BridgeReadModel => self.action_bridge_read_model(ctx),
             Command::ExportScoped => self.open_form(ctx, FormPurpose::ExportScope),
@@ -4646,6 +4687,7 @@ impl NativeApp {
             Event::Wake | Event::Tick => {
                 self.ticks = ctx.ticks;
                 self.drain_task();
+                self.maybe_autosave();
             }
         }
     }
@@ -5005,6 +5047,7 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         Command::ExportMatrix,
         Command::ExportDomains,
         Command::ExportSystem,
+        Command::ExportPreBuild,
         Command::BridgeProbe,
         Command::BridgeReadModel,
         Command::ExportScoped,
@@ -5043,6 +5086,7 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         CommandItem::new("导出矩阵 ARXML… / Export matrix").group("导出"),
         CommandItem::new("导出数据字典 / SWC ARXML… / Export domains").group("导出"),
         CommandItem::new("导出完整 System Description ARXML… / Export system").group("导出"),
+        CommandItem::new("导出 Pre-Build JSON 报告… / Export pre-build").group("导出"),
         CommandItem::new("MATLAB Bridge：探测环境 / Probe MATLAB").group("集成"),
         CommandItem::new("MATLAB Bridge：读取模型… / Read model").group("集成"),
         CommandItem::new("按网络导出矩阵 ARXML… / Export scoped matrix").group("导出"),
@@ -6679,7 +6723,7 @@ mod tests {
     fn filter_and_palette_commands_are_consistent() {
         let app = NativeApp::new();
         assert_eq!(app.palette_commands.len(), app.palette.items().len());
-        assert_eq!(app.palette_commands.len(), 36 + ALL_PAGES.len());
+        assert_eq!(app.palette_commands.len(), 37 + ALL_PAGES.len());
     }
 
     #[test]

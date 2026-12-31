@@ -52,8 +52,10 @@ Deployment 已位于 `domains.software`，多对多系统映射位于 `domains.m
 System Description/目标 ECU System Extract（`system_export.rs` 合并软件与通信 ARXML）。
 Phase 4 已把 ServerCallPoint、ParameterAccess、PerInstanceMemory、Explicit/Implicit
 InterRunnableVariable、SWC Service Dependency/BSW Service Need 加入 `domains.behavior`，
-并新增 `model/system_trace.rs` 跨层追溯/反向查询及扩展 `SignalImpact`；交互式架构/映射/
-行为编辑器、图形视图、选择性 MATLAB 同步/冲突合并与 Pre-Build Validation 仍属于后续阶段。
+并新增 `model/system_trace.rs` 跨层追溯/反向查询及扩展 `SignalImpact`；Phase 5 已新增
+`model/pre_build.rs` 统一 Pre-Build Validation 和 `autosave.rs` 崩溃恢复草稿；交互式架构/
+映射/行为编辑器、图形视图、选择性 MATLAB 同步/冲突合并与外部工具兼容矩阵仍属于后续/待
+验收阶段。
 
 ---
 

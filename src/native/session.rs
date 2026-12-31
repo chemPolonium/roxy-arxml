@@ -396,7 +396,12 @@ impl Session {
     }
 
     pub fn open_project_path(&mut self, path: &Path) -> Result<String, String> {
-        let mut project = crate::project::load(path)?;
+        let recovered = crate::autosave::has_autosave(path);
+        let mut project = if recovered {
+            crate::autosave::recover_autosave(path)?
+        } else {
+            crate::project::load(path)?
+        };
         let file_name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -407,16 +412,28 @@ impl Session {
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "Project".into());
         }
-        project.log(Phase::Import, format!("Opened project file {file_name}."));
+        project.log(
+            Phase::Import,
+            if recovered {
+                format!("Recovered autosaved project for {file_name}; save to write it back.")
+            } else {
+                format!("Opened project file {file_name}.")
+            },
+        );
         self.project = project;
         self.past.clear();
         self.future.clear();
         self.refresh();
-        Ok(format!("已打开工程 {file_name}"))
+        Ok(if recovered {
+            format!("已恢复自动保存工程 {file_name}")
+        } else {
+            format!("已打开工程 {file_name}")
+        })
     }
 
     pub fn save_project_path(&mut self, path: &Path) -> Result<String, String> {
         crate::project::save(path, &self.project)?;
+        let _ = crate::autosave::clear_autosave(path);
         self.project.dirty = false;
         self.project.touch();
         self.refresh();

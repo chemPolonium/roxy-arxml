@@ -25,6 +25,7 @@ pub mod domains;
 pub mod ids;
 pub mod mapping;
 pub mod ownership;
+pub mod pre_build;
 pub mod query;
 pub mod software;
 pub mod system_trace;

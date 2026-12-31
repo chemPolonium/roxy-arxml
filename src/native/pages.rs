@@ -36,10 +36,11 @@ pub enum Page {
     SystemMappings,
     InternalBehavior,
     SystemTrace,
+    PreBuild,
     Integration,
 }
 
-pub const ALL_PAGES: [Page; 32] = [
+pub const ALL_PAGES: [Page; 33] = [
     Page::Overview,
     Page::Communication,
     Page::Visualization,
@@ -68,6 +69,7 @@ pub const ALL_PAGES: [Page; 32] = [
     Page::SystemMappings,
     Page::InternalBehavior,
     Page::SystemTrace,
+    Page::PreBuild,
     Page::Integration,
     Page::Export,
     Page::Rules,
@@ -108,6 +110,7 @@ impl Page {
             Page::SystemMappings => "系统映射 / 部署",
             Page::InternalBehavior => "SWC 内部行为",
             Page::SystemTrace => "跨层追溯",
+            Page::PreBuild => "Pre-Build 校验",
             Page::Integration => "MATLAB 集成",
         }
     }
@@ -182,6 +185,7 @@ impl Page {
             Page::Overview
             | Page::Visualization
             | Page::SystemTrace
+            | Page::PreBuild
             | Page::Integration
             | Page::Export
             | Page::Rules

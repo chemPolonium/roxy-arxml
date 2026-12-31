@@ -9,6 +9,7 @@
 
 mod append;
 mod arxml;
+mod autosave;
 mod bridge;
 mod dbc_export;
 mod dbc_import;
@@ -216,6 +217,27 @@ fn main() {
             std::process::exit(2);
         }
         std::process::exit(signal_impact_check(signal, files));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--autosave-recover") {
+        let Some(path) = args.get(index + 1) else {
+            eprintln!("--autosave-recover needs <project.raproj>");
+            std::process::exit(2);
+        };
+        match crate::autosave::recover_to_project(std::path::Path::new(path)) {
+            Ok(message) => {
+                println!("{message}");
+            }
+            Err(error) => {
+                eprintln!("AUTOSAVE RECOVERY FAILED: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--prebuild") {
+        std::process::exit(prebuild_cli(&args[index + 1..]));
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--benchmark") {
+        std::process::exit(benchmark_cli(&args[index + 1..]));
     }
     if let Some(index) = args.iter().position(|arg| arg == "--system-trace") {
         let Some(mode) = args.get(index + 1) else {
@@ -865,6 +887,127 @@ fn signal_impact_check(signal_name: &str, files: &[String]) -> i32 {
     println!(
         "{}",
         serde_json::to_string_pretty(&impact).unwrap_or_else(|_| "{}".into())
+    );
+    0
+}
+
+fn project_from_input_files(files: &[String]) -> Result<model::Project, String> {
+    if files.len() == 1 && crate::project::is_project_path(std::path::Path::new(&files[0])) {
+        crate::project::load(std::path::Path::new(&files[0]))
+    } else {
+        project_from_files(files)
+    }
+}
+
+fn prebuild_cli(args: &[String]) -> i32 {
+    let mut format = "text";
+    let mut out: Option<String> = None;
+    let mut files = vec![];
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--json" => format = "json",
+            "--csv" => format = "csv",
+            "--out" => {
+                out = args.get(index + 1).cloned();
+                index += 1;
+            }
+            value => files.push(value.to_string()),
+        }
+        index += 1;
+    }
+    if files.is_empty() {
+        eprintln!("--prebuild needs ARXML files or one .raproj [--json|--csv] [--out <file>]");
+        return 2;
+    }
+    let project = match project_from_input_files(&files) {
+        Ok(project) => project,
+        Err(error) => {
+            eprintln!("PRE-BUILD INPUT FAILED: {error}");
+            return 1;
+        }
+    };
+    let report = model::pre_build::pre_build_validation(&project);
+    let content = match format {
+        "json" => serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into()),
+        "csv" => report.to_csv(),
+        _ => {
+            let mut text = format!("{}\n", report.headline());
+            for check in report.checks.iter().filter(|check| check.status != "pass") {
+                text.push_str(&format!(
+                    "  check {:<16} {} ({} diagnostics)\n",
+                    check.name, check.status, check.diagnostics
+                ));
+            }
+            for diagnostic in &report.diagnostics {
+                text.push_str(&format!(
+                    "  {:<11} {:<8} [{}] {} — {}",
+                    diagnostic.severity.label(),
+                    diagnostic.code,
+                    diagnostic.category,
+                    diagnostic.object.as_deref().unwrap_or("—"),
+                    diagnostic.message
+                ));
+                if let Some(suggestion) = &diagnostic.suggestion {
+                    text.push_str(&format!(" (Suggestion: {suggestion})"));
+                }
+                text.push('\n');
+            }
+            text
+        }
+    };
+    match out {
+        Some(path) => {
+            if let Err(error) = std::fs::write(&path, &content) {
+                eprintln!("Could not write {path}: {error}");
+                return 1;
+            }
+            println!("{}", report.headline());
+        }
+        None => print!("{content}"),
+    }
+    report.exit_code()
+}
+
+fn benchmark_cli(files: &[String]) -> i32 {
+    if files.is_empty() {
+        eprintln!("--benchmark needs ARXML files or one .raproj");
+        return 2;
+    }
+    let started = std::time::Instant::now();
+    let project = match project_from_input_files(files) {
+        Ok(project) => project,
+        Err(error) => {
+            eprintln!("BENCHMARK INPUT FAILED: {error}");
+            return 1;
+        }
+    };
+    let import_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = std::time::Instant::now();
+    let report = model::pre_build::pre_build_validation(&project);
+    let prebuild_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = std::time::Instant::now();
+    let (system_text, system_report) = crate::system_export::arxml(&project);
+    let system_export_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = std::time::Instant::now();
+    let trace = model::system_trace::cross_layer_trace(&project);
+    let trace_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let value = serde_json::json!({
+        "import_ms": import_ms,
+        "prebuild_ms": prebuild_ms,
+        "system_export_ms": system_export_ms,
+        "trace_ms": trace_ms,
+        "signals": project.comm.signals.len(),
+        "components": project.domains.software.components.len(),
+        "runnables": project.domains.behavior.runnables.len(),
+        "prebuild_diagnostics": report.diagnostics.len(),
+        "system_export_bytes": system_text.len(),
+        "system_export_blocked": system_report.blocked(),
+        "trace_rows": trace.len(),
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".into())
     );
     0
 }

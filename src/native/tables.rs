@@ -375,7 +375,46 @@ pub fn build(project: &Project, page: Page) -> TableData {
         Page::SystemMappings => system_mappings(project),
         Page::InternalBehavior => internal_behavior(project),
         Page::SystemTrace => system_trace(project),
+        Page::PreBuild => pre_build(project),
         Page::Integration => integration(project, &BridgeReport::default()),
+    }
+}
+
+fn pre_build(project: &Project) -> TableData {
+    let report = crate::model::pre_build::pre_build_validation(project);
+    let rows = report
+        .diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let tone = match diagnostic.severity {
+                crate::model::pre_build::PreBuildSeverity::Error => Tone::Danger,
+                crate::model::pre_build::PreBuildSeverity::Warning => Tone::Warning,
+                crate::model::pre_build::PreBuildSeverity::NeedsReview => Tone::Accent,
+                crate::model::pre_build::PreBuildSeverity::Info => Tone::Muted,
+            };
+            row(
+                None,
+                vec![
+                    Cell::new(diagnostic.severity.label()).tone(tone),
+                    Cell::new(diagnostic.code.clone()),
+                    Cell::new(diagnostic.category.clone()),
+                    Cell::muted(diagnostic.object.clone().unwrap_or_else(|| "—".into())),
+                    Cell::new(diagnostic.message.clone()),
+                    Cell::muted(diagnostic.suggestion.clone().unwrap_or_default()),
+                ],
+            )
+        })
+        .collect::<Vec<_>>();
+    TableData {
+        columns: vec![
+            column("级别", 12),
+            column("代码", 10),
+            column("域", 16),
+            column("对象", 24),
+            column("消息", 64),
+            column("建议动作", 48),
+        ],
+        rows,
     }
 }
 
