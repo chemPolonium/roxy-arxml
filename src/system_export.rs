@@ -509,6 +509,18 @@ fn filter_domains(
         .behavior
         .runnables
         .retain(|runnable| components.contains(&runnable.component));
+    domains
+        .behavior
+        .per_instance_memories
+        .retain(|memory| components.contains(&memory.component));
+    domains
+        .behavior
+        .inter_runnable_variables
+        .retain(|variable| components.contains(&variable.component));
+    domains
+        .behavior
+        .bsw_service_needs
+        .retain(|need| components.contains(&need.component));
     let port_list: Vec<SwcPortId> = ports.iter().copied().collect();
     filter_domain_dictionary(&mut domains.dictionary, &port_list, &domains.software);
     let mut excluded_mappings = vec![];
@@ -816,6 +828,29 @@ mod tests {
                     .system_signal(mapping.signal)
                     .is_some_and(|signal| signal.name == "EngineSpeed")
         }));
+        assert_eq!(domains.behavior.per_instance_memories.len(), 1);
+        assert_eq!(domains.behavior.per_instance_memories[0].name, "SpeedPim");
+        assert_eq!(domains.behavior.inter_runnable_variables.len(), 1);
+        assert_eq!(
+            domains.behavior.inter_runnable_variables[0].name,
+            "SpeedIrv"
+        );
+        assert_eq!(domains.behavior.bsw_service_needs.len(), 1);
+        assert_eq!(domains.behavior.bsw_service_needs[0].service, "Diagnostics");
+        let speed_runnable = domains
+            .behavior
+            .runnables
+            .iter()
+            .find(|runnable| runnable.name == "SpeedRunnable")
+            .expect("SpeedRunnable");
+        assert_eq!(speed_runnable.server_call_points.len(), 1);
+        assert_eq!(speed_runnable.parameter_accesses.len(), 1);
+        assert_eq!(
+            speed_runnable.server_call_points[0]
+                .timeout_ms
+                .map(|value| (value - 100.0).abs() < 1e-6),
+            Some(true)
+        );
 
         let (extract, report) = ecu_extract(&project, EcuId(0));
         assert!(!report.blocked(), "{}", report.headline());
@@ -841,5 +876,8 @@ mod tests {
         assert_eq!(impact.ecus.len(), 2);
         assert!(impact.interfaces.contains(&DictionaryInterfaceId(1)));
         assert!(!impact.dictionary_types.is_empty());
+        assert_eq!(impact.runnables.len(), 1);
+        assert_eq!(impact.data_accesses.len(), 1);
+        assert_eq!(impact.simulink_elements.len(), 2);
     }
 }

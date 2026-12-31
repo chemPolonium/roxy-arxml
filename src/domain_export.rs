@@ -931,7 +931,29 @@ impl<'a> Writer<'a> {
             .filter(|runnable| runnable.component == component.id)
             .cloned()
             .collect();
-        if runnables.is_empty() {
+        let memories: Vec<_> = self
+            .behavior
+            .per_instance_memories
+            .iter()
+            .filter(|item| item.component == component.id)
+            .collect();
+        let variables: Vec<_> = self
+            .behavior
+            .inter_runnable_variables
+            .iter()
+            .filter(|item| item.component == component.id)
+            .collect();
+        let services: Vec<_> = self
+            .behavior
+            .bsw_service_needs
+            .iter()
+            .filter(|item| item.component == component.id)
+            .collect();
+        if runnables.is_empty()
+            && memories.is_empty()
+            && variables.is_empty()
+            && services.is_empty()
+        {
             return String::new();
         }
         let behavior_name = format!("{}Behavior", component.name);
@@ -1046,14 +1068,103 @@ impl<'a> Writer<'a> {
                     escape(&target)
                 );
             }
+            let mut parameter_accesses = String::new();
+            for access in &runnable.parameter_accesses {
+                let port_path = self.port_path(component, access.port);
+                let interface_path = self
+                    .software
+                    .port(access.port)
+                    .and_then(|port| port.interface)
+                    .and_then(|id| self.dictionary.interface(id))
+                    .map(interface_path)
+                    .unwrap_or_default();
+                let element = access
+                    .data_element
+                    .clone()
+                    .or_else(|| self.first_interface_element(access.port))
+                    .unwrap_or_default();
+                let target = if element.is_empty() {
+                    interface_path
+                } else {
+                    format!("{interface_path}/{element}")
+                };
+                let dest = self
+                    .software
+                    .port(access.port)
+                    .map(|port| port.direction.xml_tag())
+                    .unwrap_or("R-PORT-PROTOTYPE");
+                let _ = write!(
+                    parameter_accesses,
+                    "          <PARAMETER-ACCESS>\n            <SHORT-NAME>{}</SHORT-NAME>\n            <ACCESSED-PARAMETER>\n              <AUTOSAR-PARAMETER-IREF>\n                <PORT-PROTOTYPE-REF DEST=\"{}\">{}</PORT-PROTOTYPE-REF>\n                <TARGET-DATA-PROTOTYPE-REF DEST=\"VARIABLE-DATA-PROTOTYPE\">{}</TARGET-DATA-PROTOTYPE-REF>\n              </AUTOSAR-PARAMETER-IREF>\n            </ACCESSED-PARAMETER>\n          </PARAMETER-ACCESS>\n",
+                    escape(&access.name),
+                    dest,
+                    escape(&port_path),
+                    escape(&target)
+                );
+            }
+            let parameter_block = if parameter_accesses.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "          <PARAMETER-ACCESSS>\n{}          </PARAMETER-ACCESSS>\n",
+                    indent_block(&parameter_accesses, "  ")
+                )
+            };
+            let mut server_calls = String::new();
+            for call in &runnable.server_call_points {
+                let port_path = self.port_path(component, call.port);
+                let interface_path = self
+                    .software
+                    .port(call.port)
+                    .and_then(|port| port.interface)
+                    .and_then(|id| self.dictionary.interface(id))
+                    .map(interface_path)
+                    .unwrap_or_default();
+                let operation = call
+                    .operation
+                    .clone()
+                    .or_else(|| self.first_interface_operation(call.port))
+                    .unwrap_or_default();
+                let target = if operation.is_empty() {
+                    interface_path
+                } else {
+                    format!("{interface_path}/{operation}")
+                };
+                let tag = match call.kind {
+                    crate::model::behavior::ServerCallKind::Synchronous => {
+                        "SYNCHRONOUS-SERVER-CALL-POINT"
+                    }
+                    crate::model::behavior::ServerCallKind::Asynchronous => {
+                        "ASYNCHRONOUS-SERVER-CALL-POINT"
+                    }
+                };
+                let timeout = call
+                    .timeout_ms
+                    .map(|value| format!("<TIMEOUT>{}</TIMEOUT>", number(value / 1000.0)))
+                    .unwrap_or_default();
+                let _ = write!(
+                    server_calls,
+                    "          <{tag}>\n            <SHORT-NAME>{}</SHORT-NAME>\n            <OPERATION-IREF>\n              <CONTEXT-R-PORT-REF DEST=\"R-PORT-PROTOTYPE\">{}</CONTEXT-R-PORT-REF>\n              <TARGET-REQUIRED-OPERATION-REF DEST=\"CLIENT-SERVER-OPERATION\">{}</TARGET-REQUIRED-OPERATION-REF>\n            </OPERATION-IREF>\n            {timeout}\n          </{tag}>\n",
+                    escape(&call.name),
+                    escape(&port_path),
+                    escape(&target)
+                );
+            }
+            let server_call_block = if server_calls.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "          <SERVER-CALL-POINTS>\n{}          </SERVER-CALL-POINTS>\n",
+                    indent_block(&server_calls, "  ")
+                )
+            };
             let _ = write!(
                 runnable_xml,
-                "        <RUNNABLE-ENTITY>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <CAN-BE-INVOKED-CONCURRENTLY>false</CAN-BE-INVOKED-CONCURRENTLY>\n{accesses}        </RUNNABLE-ENTITY>\n",
+                "        <RUNNABLE-ENTITY>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <CAN-BE-INVOKED-CONCURRENTLY>false</CAN-BE-INVOKED-CONCURRENTLY>\n{accesses}{parameter_block}{server_call_block}        </RUNNABLE-ENTITY>\n",
                 escape(&runnable.name),
                 description_xml(runnable.description.as_deref(), "          ")
             );
         }
-        let _ = runnable_xml;
         let mapping_refs: String = self
             .dictionary
             .mapping_sets
@@ -1078,8 +1189,114 @@ impl<'a> Writer<'a> {
                 "            <DATA-TYPE-MAPPING-REFS>\n{mapping_refs}            </DATA-TYPE-MAPPING-REFS>\n"
             )
         };
+        let explicit_variables: Vec<_> = variables
+            .iter()
+            .filter(|variable| variable.explicit)
+            .collect();
+        let implicit_variables: Vec<_> = variables
+            .iter()
+            .filter(|variable| !variable.explicit)
+            .collect();
+        let variable_xml = |items: &[&&crate::model::behavior::InterRunnableVariable]| {
+            let mut out = String::new();
+            for variable in items {
+                let type_ref = variable
+                    .ty
+                    .as_ref()
+                    .map(|reference| {
+                        format!(
+                            "            <TYPE-TREF DEST=\"{}\">{}</TYPE-TREF>\n",
+                            ref_dest(self.dictionary, reference),
+                            escape(&ref_path(self.dictionary, reference))
+                        )
+                    })
+                    .unwrap_or_default();
+                let init = variable
+                    .init_value
+                    .as_deref()
+                    .map(|value| format!("            <INIT-VALUE><NUMERICAL-VALUE-SPECIFICATION><VALUE>{}</VALUE></NUMERICAL-VALUE-SPECIFICATION></INIT-VALUE>\n", escape(value)))
+                    .unwrap_or_default();
+                let _ = write!(
+                    out,
+                    "        <VARIABLE-DATA-PROTOTYPE>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}          <SW-DATA-DEF-PROPS>\n            <SW-DATA-DEF-PROPS-VARIANTS>\n              <SW-DATA-DEF-PROPS-CONDITIONAL/>\n            </SW-DATA-DEF-PROPS-VARIANTS>\n          </SW-DATA-DEF-PROPS>\n{type_ref}{init}        </VARIABLE-DATA-PROTOTYPE>\n",
+                    escape(&variable.name),
+                    description_xml(variable.description.as_deref(), "          ")
+                );
+            }
+            out
+        };
+        let explicit_block = if explicit_variables.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "            <EXPLICIT-INTER-RUNNABLE-VARIABLES>\n{}            </EXPLICIT-INTER-RUNNABLE-VARIABLES>\n",
+                indent_block(&variable_xml(&explicit_variables), "  ")
+            )
+        };
+        let implicit_block = if implicit_variables.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "            <IMPLICIT-INTER-RUNNABLE-VARIABLES>\n{}            </IMPLICIT-INTER-RUNNABLE-VARIABLES>\n",
+                indent_block(&variable_xml(&implicit_variables), "  ")
+            )
+        };
+        let mut memory_xml = String::new();
+        for memory in &memories {
+            let type_ref = memory
+                .ty
+                .as_ref()
+                .map(|reference| {
+                    let name = match reference {
+                        DictionaryTypeRef::Type(id) => self
+                            .dictionary
+                            .data_type(*id)
+                            .map(|item| item.name.clone())
+                            .unwrap_or_else(|| format!("#{}", id.get())),
+                        DictionaryTypeRef::Base(name) => name.clone(),
+                    };
+                    format!("          <TYPE>{}</TYPE>\n", escape(&name))
+                })
+                .unwrap_or_default();
+            let init = memory
+                .init_value
+                .as_deref()
+                .map(|value| format!("          <INIT-VALUE>{}</INIT-VALUE>\n", escape(value)))
+                .unwrap_or_default();
+            let _ = write!(
+                memory_xml,
+                "        <PER-INSTANCE-MEMORY>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}{init}{type_ref}        </PER-INSTANCE-MEMORY>\n",
+                escape(&memory.name),
+                description_xml(memory.description.as_deref(), "          ")
+            );
+        }
+        let memory_block = if memory_xml.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "            <PER-INSTANCE-MEMORYS>\n{}            </PER-INSTANCE-MEMORYS>\n",
+                indent_block(&memory_xml, "  ")
+            )
+        };
+        let mut service_xml = String::new();
+        for need in &services {
+            let _ = write!(
+                service_xml,
+                "        <SWC-SERVICE-DEPENDENCY>\n          <SHORT-NAME>{}</SHORT-NAME>\n{}        </SWC-SERVICE-DEPENDENCY>\n",
+                escape(&need.name),
+                description_xml(Some(&need.service), "          ")
+            );
+        }
+        let service_block = if service_xml.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "            <SERVICE-DEPENDENCYS>\n{}            </SERVICE-DEPENDENCYS>\n",
+                indent_block(&service_xml, "  ")
+            )
+        };
         format!(
-            "        <INTERNAL-BEHAVIORS>\n          <SWC-INTERNAL-BEHAVIOR>\n            <SHORT-NAME>{}</SHORT-NAME>\n{mapping_block}            <EVENTS>\n{}            </EVENTS>\n            <RUNNABLES>\n{}            </RUNNABLES>\n          </SWC-INTERNAL-BEHAVIOR>\n        </INTERNAL-BEHAVIORS>\n",
+            "        <INTERNAL-BEHAVIORS>\n          <SWC-INTERNAL-BEHAVIOR>\n            <SHORT-NAME>{}</SHORT-NAME>\n{mapping_block}            <EVENTS>\n{}            </EVENTS>\n{explicit_block}{implicit_block}{memory_block}            <RUNNABLES>\n{}            </RUNNABLES>\n{service_block}          </SWC-INTERNAL-BEHAVIOR>\n        </INTERNAL-BEHAVIORS>\n",
             escape(&behavior_name),
             indent_block(&events, "            "),
             indent_block(&runnable_xml, "            ")
@@ -2302,6 +2519,10 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
                 },
             },
         ],
+        server_call_points: vec![],
+
+        parameter_accesses: vec![],
+
         data_accesses: vec![
             RunnableDataAccess {
                 id: DataAccessId(1),
@@ -2333,6 +2554,10 @@ pub(crate) fn sample_domain_project(schema: crate::model::SchemaVersion) -> Proj
                 operation: Some("GetSpeed".into()),
             },
         }],
+        server_call_points: vec![],
+
+        parameter_accesses: vec![],
+
         data_accesses: vec![RunnableDataAccess {
             id: DataAccessId(3),
             name: "ReadSpeedForService".into(),
@@ -2556,6 +2781,79 @@ pub(crate) fn sample_system_project(schema: crate::model::SchemaVersion) -> Proj
         simulink_element: Some("Display/SpeedIn_Speed".into()),
         direction: Some(MappingDirection::In),
     });
+    use crate::model::behavior::{
+        BswServiceNeed, DataAccessKind, InterRunnableVariable, ParameterAccess, PerInstanceMemory,
+        ServerCallKind, ServerCallPoint,
+    };
+    use crate::model::{
+        BswServiceNeedId, DictionaryTypeId, InterRunnableVariableId, ParameterAccessId,
+        PerInstanceMemoryId, ServerCallPointId,
+    };
+    if let Some(runnable) = project
+        .domains
+        .behavior
+        .runnables
+        .iter_mut()
+        .find(|item| item.name == "SpeedRunnable")
+    {
+        runnable.server_call_points.push(ServerCallPoint {
+            id: ServerCallPointId(1),
+            name: "CallGetSpeed".into(),
+            kind: ServerCallKind::Synchronous,
+            port: SwcPortId(2),
+            operation: Some("GetSpeed".into()),
+            timeout_ms: Some(100.0),
+        });
+        runnable.parameter_accesses.push(ParameterAccess {
+            id: ParameterAccessId(1),
+            name: "ReadSpeedParameter".into(),
+            kind: DataAccessKind::Read,
+            port: SwcPortId(5),
+            data_element: Some("Speed".into()),
+        });
+    }
+    project
+        .domains
+        .behavior
+        .per_instance_memories
+        .push(PerInstanceMemory {
+            id: PerInstanceMemoryId(1),
+            metadata: meta("pim1"),
+            component: SwcComponentId(1),
+            name: "SpeedPim".into(),
+            description: Some("Per-instance speed memory".into()),
+            ty: Some(crate::model::dictionary::DictionaryTypeRef::Type(
+                DictionaryTypeId(2),
+            )),
+            init_value: Some("0".into()),
+        });
+    project
+        .domains
+        .behavior
+        .inter_runnable_variables
+        .push(InterRunnableVariable {
+            id: InterRunnableVariableId(1),
+            metadata: meta("irv1"),
+            component: SwcComponentId(1),
+            name: "SpeedIrv".into(),
+            description: Some("Shared speed variable".into()),
+            ty: Some(crate::model::dictionary::DictionaryTypeRef::Type(
+                DictionaryTypeId(2),
+            )),
+            init_value: Some("0".into()),
+            explicit: true,
+        });
+    project
+        .domains
+        .behavior
+        .bsw_service_needs
+        .push(BswServiceNeed {
+            id: BswServiceNeedId(1),
+            metadata: meta("need1"),
+            component: SwcComponentId(1),
+            name: "SpeedServiceNeed".into(),
+            service: "Diagnostics".into(),
+        });
     project
 }
 

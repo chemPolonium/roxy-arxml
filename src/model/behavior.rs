@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::dictionary::DictionaryState;
+use super::dictionary::{DictionaryState, DictionaryTypeRef};
 use super::ids::*;
 use super::ownership::{ObjectMetadata, Ownership, StableId};
 use super::software::{SoftwareState, SwcPortDirection};
@@ -76,6 +76,41 @@ pub struct RunnableEvent {
     pub kind: RunnableEventKind,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerCallKind {
+    Synchronous,
+    Asynchronous,
+}
+
+impl ServerCallKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Synchronous => "Synchronous",
+            Self::Asynchronous => "Asynchronous",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServerCallPoint {
+    pub id: ServerCallPointId,
+    pub name: String,
+    pub kind: ServerCallKind,
+    pub port: SwcPortId,
+    pub operation: Option<String>,
+    pub timeout_ms: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ParameterAccess {
+    pub id: ParameterAccessId,
+    pub name: String,
+    pub kind: DataAccessKind,
+    pub port: SwcPortId,
+    pub data_element: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RunnableEntity {
     pub id: RunnableId,
@@ -85,6 +120,42 @@ pub struct RunnableEntity {
     pub description: Option<String>,
     pub events: Vec<RunnableEvent>,
     pub data_accesses: Vec<RunnableDataAccess>,
+    #[serde(default)]
+    pub server_call_points: Vec<ServerCallPoint>,
+    #[serde(default)]
+    pub parameter_accesses: Vec<ParameterAccess>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PerInstanceMemory {
+    pub id: PerInstanceMemoryId,
+    pub metadata: ObjectMetadata,
+    pub component: SwcComponentId,
+    pub name: String,
+    pub description: Option<String>,
+    pub ty: Option<DictionaryTypeRef>,
+    pub init_value: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InterRunnableVariable {
+    pub id: InterRunnableVariableId,
+    pub metadata: ObjectMetadata,
+    pub component: SwcComponentId,
+    pub name: String,
+    pub description: Option<String>,
+    pub ty: Option<DictionaryTypeRef>,
+    pub init_value: Option<String>,
+    pub explicit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BswServiceNeed {
+    pub id: BswServiceNeedId,
+    pub metadata: ObjectMetadata,
+    pub component: SwcComponentId,
+    pub name: String,
+    pub service: String,
 }
 
 fn fingerprint(text: &str) -> String {
@@ -99,8 +170,13 @@ fn fingerprint(text: &str) -> String {
 impl RunnableEntity {
     pub fn content_fingerprint(&self) -> String {
         fingerprint(&format!(
-            "{}|{:?}|{:?}|{:?}",
-            self.name, self.description, self.events, self.data_accesses
+            "{}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            self.name,
+            self.description,
+            self.events,
+            self.data_accesses,
+            self.server_call_points,
+            self.parameter_accesses
         ))
     }
 }
@@ -108,6 +184,12 @@ impl RunnableEntity {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BehaviorState {
     pub runnables: Vec<RunnableEntity>,
+    #[serde(default)]
+    pub per_instance_memories: Vec<PerInstanceMemory>,
+    #[serde(default)]
+    pub inter_runnable_variables: Vec<InterRunnableVariable>,
+    #[serde(default)]
+    pub bsw_service_needs: Vec<BswServiceNeed>,
     /// Monotonic allocator for persisted stable identities; never reused.
     pub next_identity: u64,
 }
@@ -127,6 +209,62 @@ impl BehaviorState {
                 .unwrap_or(0)
                 + 1,
         )
+    }
+
+    pub fn next_per_instance_memory_id(&self) -> PerInstanceMemoryId {
+        PerInstanceMemoryId(
+            self.per_instance_memories
+                .iter()
+                .map(|item| item.id.get())
+                .max()
+                .unwrap_or(0)
+                + 1,
+        )
+    }
+
+    pub fn next_inter_runnable_variable_id(&self) -> InterRunnableVariableId {
+        InterRunnableVariableId(
+            self.inter_runnable_variables
+                .iter()
+                .map(|item| item.id.get())
+                .max()
+                .unwrap_or(0)
+                + 1,
+        )
+    }
+
+    pub fn next_bsw_service_need_id(&self) -> BswServiceNeedId {
+        BswServiceNeedId(
+            self.bsw_service_needs
+                .iter()
+                .map(|item| item.id.get())
+                .max()
+                .unwrap_or(0)
+                + 1,
+        )
+    }
+
+    pub fn per_instance_memory(
+        &self,
+        id: impl Into<PerInstanceMemoryId>,
+    ) -> Option<&PerInstanceMemory> {
+        let id = id.into();
+        self.per_instance_memories.iter().find(|item| item.id == id)
+    }
+
+    pub fn inter_runnable_variable(
+        &self,
+        id: impl Into<InterRunnableVariableId>,
+    ) -> Option<&InterRunnableVariable> {
+        let id = id.into();
+        self.inter_runnable_variables
+            .iter()
+            .find(|item| item.id == id)
+    }
+
+    pub fn bsw_service_need(&self, id: impl Into<BswServiceNeedId>) -> Option<&BswServiceNeed> {
+        let id = id.into();
+        self.bsw_service_needs.iter().find(|item| item.id == id)
     }
 
     pub fn runnable(&self, id: impl Into<RunnableId>) -> Option<&RunnableEntity> {
@@ -355,6 +493,193 @@ impl BehaviorState {
                     }
                 }
             }
+            for call in &runnable.server_call_points {
+                let Some(port) = software.port(call.port) else {
+                    issues.push(format!(
+                        "Server call point {} references missing port #{}",
+                        call.name,
+                        call.port.get()
+                    ));
+                    continue;
+                };
+                if port.component() != Some(runnable.component) {
+                    issues.push(format!(
+                        "Server call point {} uses port {} from another component",
+                        call.name, port.name
+                    ));
+                }
+                if port.direction != SwcPortDirection::Require {
+                    issues.push(format!(
+                        "Server call point {} needs an R port, not {}",
+                        call.name,
+                        port.direction.label()
+                    ));
+                }
+                if let Some(interface) = port.interface.and_then(|id| dictionary.interface(id)) {
+                    if interface.kind
+                        != crate::model::dictionary::DictionaryInterfaceKind::ClientServer
+                    {
+                        issues.push(format!(
+                            "Server call point {} needs a Client-Server interface",
+                            call.name
+                        ));
+                    }
+                    if let Some(operation) = &call.operation
+                        && !interface
+                            .operations
+                            .iter()
+                            .any(|candidate| candidate.name.eq_ignore_ascii_case(operation))
+                    {
+                        issues.push(format!(
+                            "Server call point {} names missing operation {operation}",
+                            call.name
+                        ));
+                    }
+                }
+                if let Some(timeout) = call.timeout_ms
+                    && (!timeout.is_finite() || timeout <= 0.0)
+                {
+                    issues.push(format!(
+                        "Server call point {} needs a positive timeout",
+                        call.name
+                    ));
+                }
+            }
+            for access in &runnable.parameter_accesses {
+                let Some(port) = software.port(access.port) else {
+                    issues.push(format!(
+                        "Parameter access {} references missing port #{}",
+                        access.name,
+                        access.port.get()
+                    ));
+                    continue;
+                };
+                if port.component() != Some(runnable.component) {
+                    issues.push(format!(
+                        "Parameter access {} uses port {} from another component",
+                        access.name, port.name
+                    ));
+                }
+                if !matches!(access.kind, DataAccessKind::Read | DataAccessKind::Write) {
+                    issues.push(format!(
+                        "Parameter access {} must be Read or Write",
+                        access.name
+                    ));
+                }
+                let expected = match access.kind {
+                    DataAccessKind::Write => SwcPortDirection::Provide,
+                    _ => SwcPortDirection::Require,
+                };
+                if port.direction != expected {
+                    issues.push(format!(
+                        "Parameter access {} has incompatible port direction {}",
+                        access.name,
+                        port.direction.label()
+                    ));
+                }
+                if let Some(interface) = port.interface.and_then(|id| dictionary.interface(id)) {
+                    if interface.kind
+                        != crate::model::dictionary::DictionaryInterfaceKind::SenderReceiver
+                    {
+                        issues.push(format!(
+                            "Parameter access {} needs a Sender-Receiver interface",
+                            access.name
+                        ));
+                    }
+                    if let Some(element) = &access.data_element
+                        && !interface
+                            .elements
+                            .iter()
+                            .any(|candidate| candidate.name.eq_ignore_ascii_case(element))
+                    {
+                        issues.push(format!(
+                            "Parameter access {} names missing interface element {element}",
+                            access.name
+                        ));
+                    }
+                }
+            }
+        }
+        let type_ref_valid = |reference: &DictionaryTypeRef| match reference {
+            DictionaryTypeRef::Type(id) => dictionary.data_type(*id).is_some(),
+            DictionaryTypeRef::Base(name) => !name.trim().is_empty(),
+        };
+        let mut pim_names = std::collections::BTreeSet::new();
+        for memory in &self.per_instance_memories {
+            if software.component(memory.component).is_none() {
+                issues.push(format!(
+                    "Per-instance memory {} references missing component #{}",
+                    memory.name,
+                    memory.component.get()
+                ));
+            }
+            if !pim_names.insert((
+                memory.component.get(),
+                memory.name.trim().to_ascii_lowercase(),
+            )) {
+                issues.push(format!(
+                    "Component has duplicate per-instance memory name {}",
+                    memory.name
+                ));
+            }
+            if let Some(ty) = &memory.ty
+                && !type_ref_valid(ty)
+            {
+                issues.push(format!(
+                    "Per-instance memory {} references a missing type",
+                    memory.name
+                ));
+            }
+        }
+        let mut irv_names = std::collections::BTreeSet::new();
+        for variable in &self.inter_runnable_variables {
+            if software.component(variable.component).is_none() {
+                issues.push(format!(
+                    "Inter-runnable variable {} references missing component #{}",
+                    variable.name,
+                    variable.component.get()
+                ));
+            }
+            if !irv_names.insert((
+                variable.component.get(),
+                variable.name.trim().to_ascii_lowercase(),
+            )) {
+                issues.push(format!(
+                    "Component has duplicate inter-runnable variable name {}",
+                    variable.name
+                ));
+            }
+            if let Some(ty) = &variable.ty
+                && !type_ref_valid(ty)
+            {
+                issues.push(format!(
+                    "Inter-runnable variable {} references a missing type",
+                    variable.name
+                ));
+            }
+        }
+        let mut service_names = std::collections::BTreeSet::new();
+        for need in &self.bsw_service_needs {
+            if software.component(need.component).is_none() {
+                issues.push(format!(
+                    "BSW service need {} references missing component #{}",
+                    need.name,
+                    need.component.get()
+                ));
+            }
+            if !service_names.insert((need.component.get(), need.name.trim().to_ascii_lowercase()))
+            {
+                issues.push(format!(
+                    "Component has duplicate BSW service need name {}",
+                    need.name
+                ));
+            }
+            if need.service.trim().is_empty() {
+                issues.push(format!(
+                    "BSW service need {} needs a service name",
+                    need.name
+                ));
+            }
         }
         issues
     }
@@ -417,6 +742,32 @@ impl BehaviorState {
                 next_access += 1;
             }
         }
+        let mut next_call = self
+            .runnables
+            .iter()
+            .flat_map(|item| item.server_call_points.iter().map(|call| call.id.get()))
+            .max()
+            .unwrap_or(0)
+            + 1;
+        for call in &mut runnable.server_call_points {
+            if call.id.get() == 0 {
+                call.id = ServerCallPointId(next_call);
+                next_call += 1;
+            }
+        }
+        let mut next_parameter = self
+            .runnables
+            .iter()
+            .flat_map(|item| item.parameter_accesses.iter().map(|access| access.id.get()))
+            .max()
+            .unwrap_or(0)
+            + 1;
+        for access in &mut runnable.parameter_accesses {
+            if access.id.get() == 0 {
+                access.id = ParameterAccessId(next_parameter);
+                next_parameter += 1;
+            }
+        }
         runnable.id = target_id;
         runnable.metadata = metadata;
         self.runnables.push(runnable);
@@ -452,8 +803,165 @@ impl BehaviorState {
         Ok(())
     }
 
+    pub fn save_per_instance_memory(
+        &mut self,
+        id: Option<PerInstanceMemoryId>,
+        mut memory: PerInstanceMemory,
+    ) -> Result<PerInstanceMemoryId, String> {
+        if memory.name.trim().is_empty() {
+            return Err("A per-instance memory needs a name.".into());
+        }
+        memory.name = memory.name.trim().to_string();
+        let target_id = id.unwrap_or_else(|| self.next_per_instance_memory_id());
+        if self.per_instance_memories.iter().any(|item| {
+            item.id != target_id
+                && item.component == memory.component
+                && item.name.eq_ignore_ascii_case(&memory.name)
+        }) {
+            return Err(format!(
+                "Per-instance memory {} already exists on this component.",
+                memory.name
+            ));
+        }
+        let metadata = if let Some(index) = self
+            .per_instance_memories
+            .iter()
+            .position(|item| item.id == target_id)
+        {
+            let old = self.per_instance_memories[index].metadata.clone();
+            self.per_instance_memories.remove(index);
+            old
+        } else {
+            ObjectMetadata {
+                stable_id: self.take_identity("pim"),
+                ownership: Ownership::manual(),
+            }
+        };
+        memory.id = target_id;
+        memory.metadata = metadata;
+        self.per_instance_memories.push(memory);
+        Ok(target_id)
+    }
+
+    pub fn delete_per_instance_memory(&mut self, id: PerInstanceMemoryId) -> Result<(), String> {
+        if self.per_instance_memory(id).is_none() {
+            return Err("That per-instance memory no longer exists.".into());
+        }
+        self.per_instance_memories.retain(|item| item.id != id);
+        Ok(())
+    }
+
+    pub fn save_inter_runnable_variable(
+        &mut self,
+        id: Option<InterRunnableVariableId>,
+        mut variable: InterRunnableVariable,
+    ) -> Result<InterRunnableVariableId, String> {
+        if variable.name.trim().is_empty() {
+            return Err("An inter-runnable variable needs a name.".into());
+        }
+        variable.name = variable.name.trim().to_string();
+        let target_id = id.unwrap_or_else(|| self.next_inter_runnable_variable_id());
+        if self.inter_runnable_variables.iter().any(|item| {
+            item.id != target_id
+                && item.component == variable.component
+                && item.name.eq_ignore_ascii_case(&variable.name)
+        }) {
+            return Err(format!(
+                "Inter-runnable variable {} already exists on this component.",
+                variable.name
+            ));
+        }
+        let metadata = if let Some(index) = self
+            .inter_runnable_variables
+            .iter()
+            .position(|item| item.id == target_id)
+        {
+            let old = self.inter_runnable_variables[index].metadata.clone();
+            self.inter_runnable_variables.remove(index);
+            old
+        } else {
+            ObjectMetadata {
+                stable_id: self.take_identity("irv"),
+                ownership: Ownership::manual(),
+            }
+        };
+        variable.id = target_id;
+        variable.metadata = metadata;
+        self.inter_runnable_variables.push(variable);
+        Ok(target_id)
+    }
+
+    pub fn delete_inter_runnable_variable(
+        &mut self,
+        id: InterRunnableVariableId,
+    ) -> Result<(), String> {
+        if self.inter_runnable_variable(id).is_none() {
+            return Err("That inter-runnable variable no longer exists.".into());
+        }
+        self.inter_runnable_variables.retain(|item| item.id != id);
+        Ok(())
+    }
+
+    pub fn save_bsw_service_need(
+        &mut self,
+        id: Option<BswServiceNeedId>,
+        mut need: BswServiceNeed,
+    ) -> Result<BswServiceNeedId, String> {
+        if need.name.trim().is_empty() {
+            return Err("A BSW service need needs a name.".into());
+        }
+        if need.service.trim().is_empty() {
+            return Err("A BSW service need requires a service name.".into());
+        }
+        need.name = need.name.trim().to_string();
+        need.service = need.service.trim().to_string();
+        let target_id = id.unwrap_or_else(|| self.next_bsw_service_need_id());
+        if self.bsw_service_needs.iter().any(|item| {
+            item.id != target_id
+                && item.component == need.component
+                && item.name.eq_ignore_ascii_case(&need.name)
+        }) {
+            return Err(format!(
+                "BSW service need {} already exists on this component.",
+                need.name
+            ));
+        }
+        let metadata = if let Some(index) = self
+            .bsw_service_needs
+            .iter()
+            .position(|item| item.id == target_id)
+        {
+            let old = self.bsw_service_needs[index].metadata.clone();
+            self.bsw_service_needs.remove(index);
+            old
+        } else {
+            ObjectMetadata {
+                stable_id: self.take_identity("bsw-need"),
+                ownership: Ownership::manual(),
+            }
+        };
+        need.id = target_id;
+        need.metadata = metadata;
+        self.bsw_service_needs.push(need);
+        Ok(target_id)
+    }
+
+    pub fn delete_bsw_service_need(&mut self, id: BswServiceNeedId) -> Result<(), String> {
+        if self.bsw_service_need(id).is_none() {
+            return Err("That BSW service need no longer exists.".into());
+        }
+        self.bsw_service_needs.retain(|item| item.id != id);
+        Ok(())
+    }
+
     pub fn delete_for_component(&mut self, component: SwcComponentId) {
         self.runnables.retain(|item| item.component != component);
+        self.per_instance_memories
+            .retain(|item| item.component != component);
+        self.inter_runnable_variables
+            .retain(|item| item.component != component);
+        self.bsw_service_needs
+            .retain(|item| item.component != component);
     }
 
     pub fn delete_for_port(&mut self, port: SwcPortId) {
@@ -464,6 +972,10 @@ impl BehaviorState {
                 RunnableEventKind::Init | RunnableEventKind::Timing { .. } => true,
             });
             runnable.data_accesses.retain(|access| access.port != port);
+            runnable.server_call_points.retain(|call| call.port != port);
+            runnable
+                .parameter_accesses
+                .retain(|access| access.port != port);
         }
     }
 }
@@ -645,6 +1157,10 @@ mod tests {
                             },
                         },
                     ],
+                    server_call_points: vec![],
+
+                    parameter_accesses: vec![],
+
                     data_accesses: vec![
                         RunnableDataAccess {
                             id: DataAccessId(0),
@@ -699,5 +1215,65 @@ mod tests {
         assert_eq!(runnable.events.len(), 3);
         assert_eq!(runnable.data_accesses.len(), 1);
         assert!(cleaned.validate(&dictionary, &software).is_empty());
+    }
+
+    #[test]
+    fn server_calls_parameters_memories_and_service_needs_validate_and_cascade() {
+        let project =
+            crate::domain_export::sample_system_project(crate::model::SchemaVersion::R21_11);
+        let behavior = &project.domains.behavior;
+        assert!(
+            behavior
+                .validate(&project.domains.dictionary, &project.domains.software)
+                .is_empty()
+        );
+        assert_eq!(behavior.per_instance_memories.len(), 1);
+        assert_eq!(behavior.inter_runnable_variables.len(), 1);
+        assert_eq!(behavior.bsw_service_needs.len(), 1);
+
+        let mut bad = behavior.clone();
+        let speed = bad
+            .runnables
+            .iter()
+            .position(|runnable| runnable.name == "SpeedRunnable")
+            .expect("SpeedRunnable");
+        bad.runnables[speed].server_call_points[0].timeout_ms = Some(0.0);
+        bad.runnables[speed].parameter_accesses[0].data_element = Some("MissingElement".into());
+        let issues = bad.validate(&project.domains.dictionary, &project.domains.software);
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("positive timeout"))
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("missing interface element MissingElement"))
+        );
+
+        let mut duplicate = behavior.clone();
+        let existing = duplicate.per_instance_memories[0].clone();
+        assert!(duplicate.save_per_instance_memory(None, existing).is_err());
+        let mut cleaned = behavior.clone();
+        cleaned.delete_for_port(crate::model::SwcPortId(2));
+        assert!(
+            cleaned
+                .runnables
+                .iter()
+                .all(|runnable| runnable.server_call_points.is_empty())
+        );
+        cleaned.delete_for_port(crate::model::SwcPortId(5));
+        assert!(
+            cleaned
+                .runnables
+                .iter()
+                .all(|runnable| runnable.parameter_accesses.is_empty())
+        );
+        cleaned.delete_for_component(crate::model::SwcComponentId(1));
+        assert!(cleaned.runnables.is_empty());
+        assert!(cleaned.per_instance_memories.is_empty());
+        assert!(cleaned.inter_runnable_variables.is_empty());
+        assert!(cleaned.bsw_service_needs.is_empty());
+        let _ = DataAccessKind::Write;
     }
 }

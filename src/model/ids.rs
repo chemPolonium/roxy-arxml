@@ -121,3 +121,8 @@ id_type!(SystemMappingId);
 id_type!(RunnableId);
 id_type!(RunnableEventId);
 id_type!(DataAccessId);
+id_type!(ServerCallPointId);
+id_type!(PerInstanceMemoryId);
+id_type!(InterRunnableVariableId);
+id_type!(ParameterAccessId);
+id_type!(BswServiceNeedId);

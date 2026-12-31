@@ -34,10 +34,12 @@ pub enum Page {
     SoftwarePorts,
     Compositions,
     SystemMappings,
+    InternalBehavior,
+    SystemTrace,
     Integration,
 }
 
-pub const ALL_PAGES: [Page; 30] = [
+pub const ALL_PAGES: [Page; 32] = [
     Page::Overview,
     Page::Communication,
     Page::Visualization,
@@ -64,6 +66,8 @@ pub const ALL_PAGES: [Page; 30] = [
     Page::SoftwarePorts,
     Page::Compositions,
     Page::SystemMappings,
+    Page::InternalBehavior,
+    Page::SystemTrace,
     Page::Integration,
     Page::Export,
     Page::Rules,
@@ -102,6 +106,8 @@ impl Page {
             Page::SoftwarePorts => "SWC 端口",
             Page::Compositions => "SWC 组合",
             Page::SystemMappings => "系统映射 / 部署",
+            Page::InternalBehavior => "SWC 内部行为",
+            Page::SystemTrace => "跨层追溯",
             Page::Integration => "MATLAB 集成",
         }
     }
@@ -167,8 +173,15 @@ impl Page {
                 snapshot.domains.software.deployments.len()
                     + snapshot.domains.mapping.mappings.len()
             }
+            Page::InternalBehavior => {
+                snapshot.domains.behavior.runnables.len()
+                    + snapshot.domains.behavior.per_instance_memories.len()
+                    + snapshot.domains.behavior.inter_runnable_variables.len()
+                    + snapshot.domains.behavior.bsw_service_needs.len()
+            }
             Page::Overview
             | Page::Visualization
+            | Page::SystemTrace
             | Page::Integration
             | Page::Export
             | Page::Rules

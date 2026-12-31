@@ -217,6 +217,26 @@ fn main() {
         }
         std::process::exit(signal_impact_check(signal, files));
     }
+    if let Some(index) = args.iter().position(|arg| arg == "--system-trace") {
+        let Some(mode) = args.get(index + 1) else {
+            eprintln!(
+                "--system-trace needs <all|ecu|component|simulink> <query> <matrix/dictionary ARXML files>"
+            );
+            std::process::exit(2);
+        };
+        let Some(query) = args.get(index + 2) else {
+            eprintln!(
+                "--system-trace needs <all|ecu|component|simulink> <query> <matrix/dictionary ARXML files>"
+            );
+            std::process::exit(2);
+        };
+        let files = &args[index + 3..];
+        if files.is_empty() {
+            eprintln!("--system-trace needs at least one ARXML file");
+            std::process::exit(2);
+        }
+        std::process::exit(system_trace_check(mode, query, files));
+    }
     if args.iter().any(|arg| arg == "--matlab-probe") {
         std::process::exit(matlab_probe_cli());
     }
@@ -845,6 +865,57 @@ fn signal_impact_check(signal_name: &str, files: &[String]) -> i32 {
     println!(
         "{}",
         serde_json::to_string_pretty(&impact).unwrap_or_else(|_| "{}".into())
+    );
+    0
+}
+
+fn system_trace_check(mode: &str, query: &str, files: &[String]) -> i32 {
+    let project = match project_from_files(files) {
+        Ok(project) => project,
+        Err(error) => {
+            println!("IMPORT FAILED: {error}");
+            return 1;
+        }
+    };
+    let rows = match mode {
+        "all" => crate::model::system_trace::cross_layer_trace(&project),
+        "ecu" => crate::model::system_trace::trace_for_ecu(&project, query),
+        "simulink" => crate::model::system_trace::trace_for_simulink(&project, query),
+        "component" => {
+            let Some(component) = project
+                .domains
+                .software
+                .components
+                .iter()
+                .find(|component| component.name.eq_ignore_ascii_case(query))
+            else {
+                println!("Software component {query} is not in the imported project.");
+                return 1;
+            };
+            crate::model::system_trace::trace_for_component(&project, component.id)
+        }
+        "prototype" => {
+            let Some(prototype) = project
+                .domains
+                .software
+                .compositions
+                .iter()
+                .flat_map(|composition| composition.prototypes.iter())
+                .find(|prototype| prototype.name.eq_ignore_ascii_case(query))
+            else {
+                println!("Prototype {query} is not in the imported project.");
+                return 1;
+            };
+            crate::model::system_trace::trace_for_prototype(&project, prototype.id)
+        }
+        _ => {
+            println!("Unknown --system-trace mode {mode}.");
+            return 2;
+        }
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".into())
     );
     0
 }

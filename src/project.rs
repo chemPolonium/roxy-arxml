@@ -21,7 +21,7 @@ use crate::model::{
 /// version and rejects older or newer files instead of migrating them.
 /// Version 8 fills the dictionary and software domain state introduced in
 /// Phase 1.
-pub const FORMAT_VERSION: u32 = 10;
+pub const FORMAT_VERSION: u32 = 11;
 pub const PROJECT_EXTENSION: &str = "raproj";
 
 /// True for the `.raproj` suffix, case-insensitively.

@@ -27,6 +27,7 @@ pub mod mapping;
 pub mod ownership;
 pub mod query;
 pub mod software;
+pub mod system_trace;
 pub use domains::ProjectDomains;
 pub use ids::*;
 

@@ -10,10 +10,11 @@ Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、FIBEX Explorer）的
 > 样例已通过 MATLAB R2026b `arxml.importer`/`createComponentAsModel` 导入、模型读取、
 > 预览/增量更新和算法保留检查（见 1.1.2）。Phase 3 的组合/系统映射/完整 System
 > Description/ECU Extract 已通过仓库内 R21-11/R23-11/R4.3.1 XSD、严格语义/引用和导出→
-> 导入往返测试（见 1.1.3），但尚未在真实 MATLAB/DaVinci/下游 BSW 工具上验收；完整
-> InternalBehavior（ServerCallPoint/PIM/IRV/Parameter Access/BSW Service Needs）、
-> Pre-Build Validation 以及 Vector/DaVinci 对 domain writer 的验收仍待后续阶段实现与验收。
-> 未执行的项目不能写成已经通过。
+> 导入往返测试（见 1.1.3），但尚未在真实 MATLAB/DaVinci/下游 BSW 工具上验收；Phase 4
+> 扩展 InternalBehavior（ServerCallPoint/PIM/IRV/ParameterAccess/BSW Service Need）和
+> 跨层追溯/影响分析已通过仓库级 Schema/语义/往返与查询测试（见 1.1.4），真实 MATLAB
+> 同步往返、Pre-Build Validation 以及 Vector/DaVinci 对 domain writer 的验收仍待后续实现与
+> 验收。未执行的项目不能写成已经通过。
 
 > **环境更新（2026-11）**：本机 MATLAB 已升级到 **R2026b**（R2025b 仍保留）。下面记录的
 > MATLAB 实验结果除非另行注明，都是在 R2025b 上做的；R2026b 的数组/record 接口复验见 1.1.1。
@@ -163,6 +164,27 @@ SystemSignal 通过两条 SenderReceiver-Signal 映射扇出到 Controller 发�
 
 待验收：真实 MATLAB（含 `createCompositionAsModel`）、System Composer/Vector 工具及
 DaVinci/下游 BSW 工具对完整 System Description / ECU Extract 的导入、对象过滤和依赖完整性。
+
+### 1.1.4 Phase 4 InternalBehavior / 跨层追溯仓库级验证（2026-12-31，通过；外部待验收）
+
+仓库级验证（不代替真实 MATLAB 同步/下游工具验收）：
+
+- 合成 System Description 在 `Controller` 的 `SpeedRunnable` 上包含同步
+  `SYNCHRONOUS-SERVER-CALL-POINT`（`ServiceClient.GetSpeed`，timeout 100 ms）、
+  `PARAMETER-ACCESSS`（`SpeedIn.Speed` Read）；组件含 `PER-INSTANCE-MEMORY` `SpeedPim`、
+  `EXPLICIT-INTER-RUNNABLE-VARIABLES` `SpeedIrv`、`SWC-SERVICE-DEPENDENCY`
+  `SpeedServiceNeed`（service `Diagnostics`）；
+- 生成 ARXML 通过 R21-11/R23-11/AUTOSAR 4.3.1 XSD、`autosar-data-abstraction` strict load
+  和导出→导入往返，往返后上述对象、类型、timeout/init 值保留；
+- 跨层追溯 `cross_layer_trace` 将 `EngineSpeed → EngineStatus/CanPt → SpeedInterface.Speed →
+  Controller.SpeedOut → ControllerInstance/SpeedRunnable/WriteSpeed → Controller/SpeedOut_Speed
+  → EngineControl` 连成一行，并报告未映射 SystemSignal；
+- `SignalImpact` 包含受影响映射、接口/类型、组件/端口/组合、Runnable/DataAccess、
+  Simulink 元素和 ECU；`--system-trace`/`--signal-impact` CLI 与原生「SWC 内部行为」「跨层
+  追溯」只读页面使用同一模型查询。
+
+待验收：真实 MATLAB 动画/模型同步中这些行为对象的同步/选择性更新、人工修改保护与冲突
+合并，以及下游工具对扩展 InternalBehavior 的消费。
 
 ### 1.2 Vector 工具验收
 
@@ -345,8 +367,9 @@ target\release\roxy-arxml.exe --export-ecu-system <夹具目录>\Engine_SystemEx
   Extract 已通过仓库级 3 Schema XSD、严格语义和往返测试（见 1.1.3）；在真实 MATLAB
   `createCompositionAsModel`/System Composer、Vector 与 DaVinci/下游 BSW 工具中的导入、
   对象过滤、依赖完整性和交互式编辑器/差异视图仍待验收。
-- **Phase 4 InternalBehavior/增量同步/影响分析**：完整 InternalBehavior（ServerCallPoint/
-  PIM/IRV/Parameter Access/BSW Service Needs）、选择性同步、跨领域影响报告和真实 Simulink
-  模型往返仍待实现与验收。
+- **Phase 4 InternalBehavior/增量同步/影响分析**：扩展 InternalBehavior（ServerCallPoint/
+  PIM/IRV/ParameterAccess/BSW Service Need）、跨层追溯和 SignalImpact 已通过仓库级
+  Schema/语义/往返/查询测试（见 1.1.4）；选择性 MATLAB 同步、冲突合并、图形视图与真实
+  Simulink 模型往返仍待验收。
 - **Phase 5 Pre-Build Validation**：统一校验覆盖范围、Error/Warning/Info/Needs Review
   分级和下游工具兼容性；通过校验不等于保证代码生成/编译成功。

@@ -373,7 +373,253 @@ pub fn build(project: &Project, page: Page) -> TableData {
         Page::SoftwarePorts => software_ports(project),
         Page::Compositions => compositions(project),
         Page::SystemMappings => system_mappings(project),
+        Page::InternalBehavior => internal_behavior(project),
+        Page::SystemTrace => system_trace(project),
         Page::Integration => integration(project, &BridgeReport::default()),
+    }
+}
+
+fn internal_behavior(project: &Project) -> TableData {
+    let behavior = &project.domains.behavior;
+    let software = &project.domains.software;
+    let dictionary = &project.domains.dictionary;
+    let component_name = |id: crate::model::SwcComponentId| {
+        software
+            .component(id)
+            .map(|component| component.name.clone())
+            .unwrap_or_else(|| format!("#{}", id.get()))
+    };
+    let mut rows = vec![];
+    for runnable in &behavior.runnables {
+        rows.push(row(
+            None,
+            vec![
+                Cell::new("Runnable").tone(Tone::Accent),
+                Cell::new(component_name(runnable.component)),
+                Cell::new(runnable.name.clone()),
+                Cell::muted(format!(
+                    "{} event(s) · {} data access · {} server call · {} parameter access",
+                    runnable.events.len(),
+                    runnable.data_accesses.len(),
+                    runnable.server_call_points.len(),
+                    runnable.parameter_accesses.len()
+                )),
+                Cell::muted(runnable.description.clone().unwrap_or_default()),
+            ],
+        ));
+        for event in &runnable.events {
+            let detail = match &event.kind {
+                crate::model::behavior::RunnableEventKind::Timing { period_ms } => {
+                    format!("{} · {} ms", event.kind.label(), period_ms)
+                }
+                _ => event.kind.label().into(),
+            };
+            rows.push(row(
+                None,
+                vec![
+                    Cell::new("Event"),
+                    Cell::new(component_name(runnable.component)),
+                    Cell::new(event.name.clone()),
+                    Cell::new(detail),
+                    Cell::muted(runnable.name.clone()),
+                ],
+            ));
+        }
+        for access in &runnable.data_accesses {
+            rows.push(row(
+                None,
+                vec![
+                    Cell::new("DataAccess"),
+                    Cell::new(component_name(runnable.component)),
+                    Cell::new(access.name.clone()),
+                    Cell::new(format!(
+                        "{} · port #{}",
+                        access.kind.label(),
+                        access.port.get()
+                    )),
+                    Cell::muted(format!(
+                        "{}.{}",
+                        runnable.name,
+                        access.data_element.as_deref().unwrap_or("—")
+                    )),
+                ],
+            ));
+        }
+        for call in &runnable.server_call_points {
+            rows.push(row(
+                None,
+                vec![
+                    Cell::new("ServerCall"),
+                    Cell::new(component_name(runnable.component)),
+                    Cell::new(call.name.clone()),
+                    Cell::new(format!(
+                        "{} · {}",
+                        call.kind.label(),
+                        call.operation.as_deref().unwrap_or("—")
+                    )),
+                    Cell::muted(format!(
+                        "port #{} · timeout {} ms",
+                        call.port.get(),
+                        call.timeout_ms.unwrap_or(0.0)
+                    )),
+                ],
+            ));
+        }
+        for access in &runnable.parameter_accesses {
+            rows.push(row(
+                None,
+                vec![
+                    Cell::new("ParameterAccess"),
+                    Cell::new(component_name(runnable.component)),
+                    Cell::new(access.name.clone()),
+                    Cell::new(format!(
+                        "{} · {}",
+                        access.kind.label(),
+                        access.data_element.as_deref().unwrap_or("—")
+                    )),
+                    Cell::muted(format!("port #{}", access.port.get())),
+                ],
+            ));
+        }
+    }
+    for memory in &behavior.per_instance_memories {
+        rows.push(row(
+            None,
+            vec![
+                Cell::new("PerInstanceMemory"),
+                Cell::new(component_name(memory.component)),
+                Cell::new(memory.name.clone()),
+                Cell::muted(format!(
+                    "{} · init {}",
+                    memory
+                        .ty
+                        .as_ref()
+                        .map(|ty| dictionary.type_ref_label(ty))
+                        .unwrap_or_else(|| "—".into()),
+                    memory.init_value.as_deref().unwrap_or("—")
+                )),
+                Cell::muted(memory.description.clone().unwrap_or_default()),
+            ],
+        ));
+    }
+    for variable in &behavior.inter_runnable_variables {
+        rows.push(row(
+            None,
+            vec![
+                Cell::new("InterRunnableVariable"),
+                Cell::new(component_name(variable.component)),
+                Cell::new(variable.name.clone()),
+                Cell::muted(format!(
+                    "{} · {} · init {}",
+                    if variable.explicit {
+                        "Explicit"
+                    } else {
+                        "Implicit"
+                    },
+                    variable
+                        .ty
+                        .as_ref()
+                        .map(|ty| dictionary.type_ref_label(ty))
+                        .unwrap_or_else(|| "—".into()),
+                    variable.init_value.as_deref().unwrap_or("—")
+                )),
+                Cell::muted(variable.description.clone().unwrap_or_default()),
+            ],
+        ));
+    }
+    for need in &behavior.bsw_service_needs {
+        rows.push(row(
+            None,
+            vec![
+                Cell::new("BswServiceNeed"),
+                Cell::new(component_name(need.component)),
+                Cell::new(need.name.clone()),
+                Cell::new(need.service.clone()),
+                Cell::muted("SWC-SERVICE-DEPENDENCY"),
+            ],
+        ));
+    }
+    TableData {
+        columns: vec![
+            column("类别", 18),
+            column("所属", 20),
+            column("名称", 26),
+            column("详情", 38),
+            column("引用 / 说明", 36),
+        ],
+        rows,
+    }
+}
+
+fn system_trace(project: &Project) -> TableData {
+    let rows = crate::model::system_trace::cross_layer_trace(project)
+        .into_iter()
+        .map(|trace| {
+            let comm = [
+                trace.network.clone().unwrap_or_else(|| "—".into()),
+                trace.frame.clone().unwrap_or_else(|| "—".into()),
+                trace.pdu.clone().unwrap_or_else(|| "—".into()),
+            ]
+            .join(" / ");
+            let software = match (&trace.port_name, &trace.interface_name, &trace.element_name) {
+                (Some(port), Some(interface), Some(element)) => {
+                    format!("{port} : {interface}.{element}")
+                }
+                _ => "—".into(),
+            };
+            let instance = match (
+                &trace.component_name,
+                &trace.prototype_name,
+                &trace.runnable_name,
+            ) {
+                (Some(component), Some(prototype), Some(runnable)) => {
+                    format!("{component} ({prototype}) → {runnable}")
+                }
+                (Some(component), None, Some(runnable)) => format!("{component} → {runnable}"),
+                (Some(component), Some(prototype), None) => format!("{component} ({prototype})"),
+                _ => "—".into(),
+            };
+            let tone = if trace.status == "Mapped" {
+                Tone::Success
+            } else {
+                Tone::Warning
+            };
+            row(
+                None,
+                vec![
+                    Cell::new(trace.status).tone(tone),
+                    Cell::new(
+                        trace
+                            .system_signal_name
+                            .clone()
+                            .unwrap_or_else(|| "—".into()),
+                    ),
+                    Cell::muted(comm),
+                    Cell::new(trace.mapping_name.clone().unwrap_or_else(|| "—".into())),
+                    Cell::muted(software),
+                    Cell::muted(instance),
+                    Cell::muted(trace.simulink_element.clone().unwrap_or_else(|| "—".into())),
+                    Cell::muted(if trace.ecus.is_empty() {
+                        "—".into()
+                    } else {
+                        trace.ecus.join(", ")
+                    }),
+                ],
+            )
+        })
+        .collect();
+    TableData {
+        columns: vec![
+            column("状态", 10),
+            column("SystemSignal", 18),
+            column("网络 / 帧 / PDU", 28),
+            column("系统映射", 24),
+            column("端口 : 接口.元素", 34),
+            column("实例 / 行为", 36),
+            column("Simulink", 26),
+            column("ECU", 20),
+        ],
+        rows,
     }
 }
 

@@ -902,6 +902,22 @@ fn parse(entries: &[(String, String)], comm: &Comm) -> ProjectDomains {
                     .max()
                     .unwrap_or(0)
                     + 1;
+                let mut next_call = domains
+                    .behavior
+                    .runnables
+                    .iter()
+                    .flat_map(|item| item.server_call_points.iter().map(|call| call.id.get()))
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+                let mut next_parameter = domains
+                    .behavior
+                    .runnables
+                    .iter()
+                    .flat_map(|item| item.parameter_accesses.iter().map(|access| access.id.get()))
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
                 let mut parsed_events: BTreeMap<String, Vec<(String, RunnableEventKind)>> =
                     BTreeMap::new();
                 if let Some(event_container) = direct_child(behavior, "EVENTS") {
@@ -1047,6 +1063,96 @@ fn parse(entries: &[(String, String)], comm: &Comm) -> ProjectDomains {
                                 }
                             }
                         }
+                        let mut parameter_accesses = vec![];
+                        if let Some(container) = direct_child(runnable_node, "PARAMETER-ACCESSS") {
+                            for access_node in container.children().filter(|child| {
+                                child.is_element() && child.has_tag_name("PARAMETER-ACCESS")
+                            }) {
+                                let Some(name) = child_text(access_node, "SHORT-NAME") else {
+                                    continue;
+                                };
+                                let Some(iref) = access_node
+                                    .descendants()
+                                    .find(|child| child.has_tag_name("AUTOSAR-PARAMETER-IREF"))
+                                else {
+                                    continue;
+                                };
+                                let Some(port_path) = direct_child(iref, "PORT-PROTOTYPE-REF")
+                                    .and_then(|child| child.text())
+                                    .map(str::trim)
+                                else {
+                                    continue;
+                                };
+                                let Some(port) = port_paths.get(port_path).copied() else {
+                                    continue;
+                                };
+                                let kind =
+                                    match domains.software.port(port).map(|item| item.direction) {
+                                        Some(SwcPortDirection::Provide) => DataAccessKind::Write,
+                                        _ => DataAccessKind::Read,
+                                    };
+                                parameter_accesses.push(crate::model::behavior::ParameterAccess {
+                                    id: crate::model::ParameterAccessId(next_parameter),
+                                    name,
+                                    kind,
+                                    port,
+                                    data_element: ref_last_segment(
+                                        iref,
+                                        "TARGET-DATA-PROTOTYPE-REF",
+                                    ),
+                                });
+                                next_parameter += 1;
+                            }
+                        }
+                        let mut server_call_points = vec![];
+                        if let Some(container) = direct_child(runnable_node, "SERVER-CALL-POINTS") {
+                            for call_node in container.children().filter(|child| {
+                                child.is_element()
+                                    && matches!(
+                                        child.tag_name().name(),
+                                        "SYNCHRONOUS-SERVER-CALL-POINT"
+                                            | "ASYNCHRONOUS-SERVER-CALL-POINT"
+                                    )
+                            }) {
+                                let Some(name) = child_text(call_node, "SHORT-NAME") else {
+                                    continue;
+                                };
+                                let Some(iref) = direct_child(call_node, "OPERATION-IREF") else {
+                                    continue;
+                                };
+                                let Some(port_path) = direct_child(iref, "CONTEXT-R-PORT-REF")
+                                    .and_then(|child| child.text())
+                                    .map(str::trim)
+                                else {
+                                    continue;
+                                };
+                                let Some(port) = port_paths.get(port_path).copied() else {
+                                    continue;
+                                };
+                                let kind = if call_node.tag_name().name()
+                                    == "ASYNCHRONOUS-SERVER-CALL-POINT"
+                                {
+                                    crate::model::behavior::ServerCallKind::Asynchronous
+                                } else {
+                                    crate::model::behavior::ServerCallKind::Synchronous
+                                };
+                                let timeout_ms = descendant_text(call_node, "TIMEOUT")
+                                    .and_then(|text| text.parse::<f64>().ok())
+                                    .map(|seconds| seconds * 1000.0);
+                                server_call_points.push(crate::model::behavior::ServerCallPoint {
+                                    id: crate::model::ServerCallPointId(next_call),
+                                    name,
+                                    kind,
+                                    port,
+                                    operation: ref_last_segment(
+                                        iref,
+                                        "TARGET-REQUIRED-OPERATION-REF",
+                                    ),
+                                    timeout_ms,
+                                });
+                                next_call += 1;
+                            }
+                        }
                         let mut runnable = RunnableEntity {
                             id: runnable_id,
                             metadata: meta.clone(),
@@ -1055,11 +1161,113 @@ fn parse(entries: &[(String, String)], comm: &Comm) -> ProjectDomains {
                             description: desc(runnable_node),
                             events,
                             data_accesses,
+                            server_call_points,
+                            parameter_accesses,
                         };
                         let fp = runnable.content_fingerprint();
                         meta.ownership.baseline = Some(fp);
                         runnable.metadata = meta;
                         domains.behavior.runnables.push(runnable);
+                    }
+                }
+                if let Some(container) = direct_child(behavior, "PER-INSTANCE-MEMORYS") {
+                    for memory_node in container.children().filter(|child| {
+                        child.is_element() && child.has_tag_name("PER-INSTANCE-MEMORY")
+                    }) {
+                        let Some(name) = child_text(memory_node, "SHORT-NAME") else {
+                            continue;
+                        };
+                        let path = format!("{behavior_path}/{name}");
+                        let meta = metadata_behavior(
+                            &mut domains.behavior,
+                            &behavior_file,
+                            &path,
+                            "import-pim",
+                        );
+                        let type_ref = child_text(memory_node, "TYPE").map(|name| {
+                            domains
+                                .dictionary
+                                .data_types
+                                .iter()
+                                .find(|item| item.name.eq_ignore_ascii_case(&name))
+                                .map(|item| DictionaryTypeRef::Type(item.id))
+                                .unwrap_or(DictionaryTypeRef::Base(name))
+                        });
+                        let id = domains.behavior.next_per_instance_memory_id();
+                        domains.behavior.per_instance_memories.push(
+                            crate::model::behavior::PerInstanceMemory {
+                                id,
+                                metadata: meta,
+                                component: component_id,
+                                name,
+                                description: desc(memory_node),
+                                ty: type_ref,
+                                init_value: descendant_text(memory_node, "INIT-VALUE"),
+                            },
+                        );
+                    }
+                }
+                for (container_tag, explicit) in [
+                    ("EXPLICIT-INTER-RUNNABLE-VARIABLES", true),
+                    ("IMPLICIT-INTER-RUNNABLE-VARIABLES", false),
+                ] {
+                    if let Some(container) = direct_child(behavior, container_tag) {
+                        for variable_node in container.children().filter(|child| {
+                            child.is_element() && child.has_tag_name("VARIABLE-DATA-PROTOTYPE")
+                        }) {
+                            let Some(name) = child_text(variable_node, "SHORT-NAME") else {
+                                continue;
+                            };
+                            let path = format!("{behavior_path}/{name}");
+                            let meta = metadata_behavior(
+                                &mut domains.behavior,
+                                &behavior_file,
+                                &path,
+                                "import-irv",
+                            );
+                            let type_ref = reference_path(variable_node, "TYPE-TREF").map(|path| {
+                                type_ref_from_path(&type_paths, &domains.dictionary, &path)
+                            });
+                            let id = domains.behavior.next_inter_runnable_variable_id();
+                            domains.behavior.inter_runnable_variables.push(
+                                crate::model::behavior::InterRunnableVariable {
+                                    id,
+                                    metadata: meta,
+                                    component: component_id,
+                                    name,
+                                    description: desc(variable_node),
+                                    ty: type_ref,
+                                    init_value: descendant_text(variable_node, "VALUE"),
+                                    explicit,
+                                },
+                            );
+                        }
+                    }
+                }
+                if let Some(container) = direct_child(behavior, "SERVICE-DEPENDENCYS") {
+                    for need_node in container.children().filter(|child| {
+                        child.is_element() && child.has_tag_name("SWC-SERVICE-DEPENDENCY")
+                    }) {
+                        let Some(name) = child_text(need_node, "SHORT-NAME") else {
+                            continue;
+                        };
+                        let path = format!("{behavior_path}/{name}");
+                        let meta = metadata_behavior(
+                            &mut domains.behavior,
+                            &behavior_file,
+                            &path,
+                            "import-bsw-need",
+                        );
+                        let id = domains.behavior.next_bsw_service_need_id();
+                        domains.behavior.bsw_service_needs.push(
+                            crate::model::behavior::BswServiceNeed {
+                                id,
+                                metadata: meta,
+                                component: component_id,
+                                name,
+                                service: desc(need_node).unwrap_or_default(),
+                            },
+                        );
                     }
                 }
             }

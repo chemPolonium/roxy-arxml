@@ -441,6 +441,9 @@ pub struct SignalImpact {
     pub components: Vec<SwcComponentId>,
     pub ports: Vec<SwcPortId>,
     pub compositions: Vec<SwCompositionId>,
+    pub runnables: Vec<RunnableId>,
+    pub data_accesses: Vec<DataAccessId>,
+    pub simulink_elements: Vec<String>,
     pub ecus: Vec<EcuId>,
 }
 
@@ -453,6 +456,9 @@ pub fn signal_impact(project: &crate::model::Project, signal: SystemSignalId) ->
         components: vec![],
         ports: vec![],
         compositions: vec![],
+        runnables: vec![],
+        data_accesses: vec![],
+        simulink_elements: vec![],
         ecus: vec![],
     };
     let mapping_ids = project
@@ -464,6 +470,21 @@ pub fn signal_impact(project: &crate::model::Project, signal: SystemSignalId) ->
         .collect::<Vec<_>>();
     impact.mappings = mapping_ids;
     for mapping in project.domains.mapping.for_signal(signal) {
+        if let Some(runnable) = mapping.runnable
+            && !impact.runnables.contains(&runnable)
+        {
+            impact.runnables.push(runnable);
+        }
+        if let Some(access) = mapping.data_access
+            && !impact.data_accesses.contains(&access)
+        {
+            impact.data_accesses.push(access);
+        }
+        if let Some(simulink) = &mapping.simulink_element
+            && !impact.simulink_elements.contains(simulink)
+        {
+            impact.simulink_elements.push(simulink.clone());
+        }
         if let Some(interface_id) = mapping.data_element.and_then(|element_id| {
             project
                 .domains
