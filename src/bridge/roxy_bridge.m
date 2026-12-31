@@ -358,8 +358,18 @@ function response = handle_apply(command, response)
             backup_path, 'Check permissions and free disk space.');
         return;
     end
+    effective_arxml_path = optional_field(command, 'effective_arxml_path');
+    if isempty(effective_arxml_path)
+        effective_arxml_path = arxml_path;
+    end
+    if exist(effective_arxml_path, 'file') ~= 2
+        response.status = 'failed';
+        response.diagnostics{end+1} = make_diag('RXB-1003', 'error', ...
+            ['Effective ARXML file does not exist: ' effective_arxml_path], effective_arxml_path, '');
+        return;
+    end
     try
-        imp = arxml.importer(arxml_path);
+        imp = arxml.importer(effective_arxml_path);
         updateModel(imp, model_name, 'OpenReport', 'off');
         save_system(model_name, model_path);
         dictionary_path = '';

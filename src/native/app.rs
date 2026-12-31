@@ -82,6 +82,8 @@ enum Command {
     ExportPreBuild,
     BridgeProbe,
     BridgeReadModel,
+    BridgePreview,
+    BridgeApply,
     ExportScoped,
     ExportCsv,
     ExportDbc,
@@ -90,6 +92,7 @@ enum Command {
     ExportEcuDbc,
     ExportTraceability,
     CompareSupplier,
+    CompareProject,
     CompareInterface,
     CompareSwc,
     SetBaseline,
@@ -147,6 +150,7 @@ enum ContextAction {
     EditRules,
     RuleOption(String, String),
     NewObject(Kind),
+    OpenForm(FormPurpose),
     EditSocket(Option<u32>),
     EditBundle(Option<u32>),
     EditSomeIp(Option<u32>),
@@ -239,6 +243,13 @@ enum TaskMessage {
     Bridge {
         report: BridgeReport,
         message: String,
+    },
+    BridgePreview {
+        report: BridgeReport,
+        message: String,
+        summary: crate::bridge::sync::PreviewSummary,
+        arxml: PathBuf,
+        model: PathBuf,
     },
 }
 
@@ -413,6 +424,9 @@ pub struct NativeApp {
     last_title: String,
     project_path: Option<PathBuf>,
     last_autosave: Instant,
+    diff_reference: Option<Project>,
+    diff_reference_name: String,
+    bridge_preview: Option<(crate::bridge::sync::PreviewSummary, PathBuf, PathBuf)>,
 }
 
 impl NativeApp {
@@ -488,6 +502,9 @@ impl NativeApp {
             last_title: String::new(),
             project_path: None,
             last_autosave: Instant::now(),
+            diff_reference: None,
+            diff_reference_name: String::new(),
+            bridge_preview: None,
         };
         app.apply_focus();
         if !app.display.is_empty() {
@@ -537,6 +554,12 @@ impl NativeApp {
         let previous_key = self.selected_key();
         let data = if self.page == Page::Integration {
             tables::integration(self.session.project(), self.session.bridge_report())
+        } else if self.page == Page::DiffView {
+            if let Some(reference) = &self.diff_reference {
+                tables::project_diff(reference, self.session.project(), &self.diff_reference_name).0
+            } else {
+                tables::build(self.session.project(), self.page)
+            }
         } else {
             tables::build(self.session.project(), self.page)
         };
@@ -1245,7 +1268,224 @@ impl NativeApp {
                         ContextAction::RuleOption(section, option),
                     );
                 }
+                RowTarget::Composition(id) => {
+                    push!(
+                        MenuItem::action("编辑组合"),
+                        ContextAction::OpenForm(FormPurpose::Composition { id: Some(id) })
+                    );
+                    push!(
+                        MenuItem::action("新建原型…"),
+                        ContextAction::OpenForm(FormPurpose::Prototype {
+                            composition: id,
+                            id: None,
+                        })
+                    );
+                    push!(
+                        MenuItem::action("新建连接器…"),
+                        ContextAction::OpenForm(FormPurpose::Connector {
+                            composition: id,
+                            id: None,
+                        })
+                    );
+                    push!(MenuItem::action("删除组合").danger(), ContextAction::Delete);
+                }
+                RowTarget::Prototype(composition, id) => {
+                    push!(
+                        MenuItem::action("编辑原型"),
+                        ContextAction::OpenForm(FormPurpose::Prototype {
+                            composition,
+                            id: Some(id),
+                        })
+                    );
+                    push!(MenuItem::action("删除原型").danger(), ContextAction::Delete);
+                }
+                RowTarget::Connector(composition, id) => {
+                    push!(
+                        MenuItem::action("编辑连接器"),
+                        ContextAction::OpenForm(FormPurpose::Connector {
+                            composition,
+                            id: Some(id),
+                        })
+                    );
+                    push!(
+                        MenuItem::action("删除连接器").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::Deployment(id) => {
+                    push!(
+                        MenuItem::action("编辑部署"),
+                        ContextAction::OpenForm(FormPurpose::Deployment { id: Some(id) })
+                    );
+                    push!(MenuItem::action("删除部署").danger(), ContextAction::Delete);
+                }
+                RowTarget::Mapping(id) => {
+                    push!(
+                        MenuItem::action("编辑系统映射"),
+                        ContextAction::OpenForm(FormPurpose::SystemMapping { id: Some(id) })
+                    );
+                    push!(
+                        MenuItem::action("删除系统映射").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::Runnable(id) => {
+                    push!(
+                        MenuItem::action("编辑 Runnable"),
+                        ContextAction::OpenForm(FormPurpose::Runnable { id: Some(id) })
+                    );
+                    push!(
+                        MenuItem::action("新增 Event…"),
+                        ContextAction::OpenForm(FormPurpose::RunnableEvent {
+                            runnable: id,
+                            id: None,
+                        })
+                    );
+                    push!(
+                        MenuItem::action("新增 DataAccess…"),
+                        ContextAction::OpenForm(FormPurpose::DataAccess {
+                            runnable: id,
+                            id: None,
+                        })
+                    );
+                    push!(
+                        MenuItem::action("新增 ServerCall…"),
+                        ContextAction::OpenForm(FormPurpose::ServerCall {
+                            runnable: id,
+                            id: None,
+                        })
+                    );
+                    push!(
+                        MenuItem::action("新增 ParameterAccess…"),
+                        ContextAction::OpenForm(FormPurpose::ParameterAccess {
+                            runnable: id,
+                            id: None,
+                        })
+                    );
+                    push!(
+                        MenuItem::action("删除 Runnable").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::RunnableEvent(runnable, id) => {
+                    push!(
+                        MenuItem::action("编辑 Event"),
+                        ContextAction::OpenForm(FormPurpose::RunnableEvent {
+                            runnable,
+                            id: Some(id),
+                        })
+                    );
+                    push!(
+                        MenuItem::action("删除 Event").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::DataAccess(runnable, id) => {
+                    push!(
+                        MenuItem::action("编辑 DataAccess"),
+                        ContextAction::OpenForm(FormPurpose::DataAccess {
+                            runnable,
+                            id: Some(id),
+                        })
+                    );
+                    push!(
+                        MenuItem::action("删除 DataAccess").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::ServerCall(runnable, id) => {
+                    push!(
+                        MenuItem::action("编辑 ServerCall"),
+                        ContextAction::OpenForm(FormPurpose::ServerCall {
+                            runnable,
+                            id: Some(id),
+                        })
+                    );
+                    push!(
+                        MenuItem::action("删除 ServerCall").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::ParameterAccess(runnable, id) => {
+                    push!(
+                        MenuItem::action("编辑 ParameterAccess"),
+                        ContextAction::OpenForm(FormPurpose::ParameterAccess {
+                            runnable,
+                            id: Some(id),
+                        })
+                    );
+                    push!(
+                        MenuItem::action("删除 ParameterAccess").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::PerInstanceMemory(id) => {
+                    push!(
+                        MenuItem::action("编辑 PerInstanceMemory"),
+                        ContextAction::OpenForm(FormPurpose::PerInstanceMemory { id: Some(id) })
+                    );
+                    push!(
+                        MenuItem::action("删除 PerInstanceMemory").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::InterRunnableVariable(id) => {
+                    push!(
+                        MenuItem::action("编辑 InterRunnableVariable"),
+                        ContextAction::OpenForm(FormPurpose::InterRunnableVariable {
+                            id: Some(id)
+                        })
+                    );
+                    push!(
+                        MenuItem::action("删除 InterRunnableVariable").danger(),
+                        ContextAction::Delete
+                    );
+                }
+                RowTarget::BswServiceNeed(id) => {
+                    push!(
+                        MenuItem::action("编辑 BSW Service Need"),
+                        ContextAction::OpenForm(FormPurpose::BswServiceNeed { id: Some(id) })
+                    );
+                    push!(
+                        MenuItem::action("删除 BSW Service Need").danger(),
+                        ContextAction::Delete
+                    );
+                }
             }
+        }
+        if self.page == Page::Compositions {
+            push!(
+                MenuItem::action("新建组合…"),
+                ContextAction::OpenForm(FormPurpose::Composition { id: None })
+            );
+        }
+        if self.page == Page::SystemMappings {
+            push!(
+                MenuItem::action("新建系统映射…"),
+                ContextAction::OpenForm(FormPurpose::SystemMapping { id: None })
+            );
+            push!(
+                MenuItem::action("新建部署…"),
+                ContextAction::OpenForm(FormPurpose::Deployment { id: None })
+            );
+        }
+        if self.page == Page::InternalBehavior {
+            push!(
+                MenuItem::action("新建 Runnable…"),
+                ContextAction::OpenForm(FormPurpose::Runnable { id: None })
+            );
+            push!(
+                MenuItem::action("新建 PerInstanceMemory…"),
+                ContextAction::OpenForm(FormPurpose::PerInstanceMemory { id: None })
+            );
+            push!(
+                MenuItem::action("新建 InterRunnableVariable…"),
+                ContextAction::OpenForm(FormPurpose::InterRunnableVariable { id: None })
+            );
+            push!(
+                MenuItem::action("新建 BSW Service Need…"),
+                ContextAction::OpenForm(FormPurpose::BswServiceNeed { id: None })
+            );
         }
         if self.page == Page::Rules {
             push!(MenuItem::action("编辑规则…"), ContextAction::EditRules);
@@ -1603,6 +1843,12 @@ impl NativeApp {
                 self.action_export_ecu_dbc(ctx, ecu, network);
                 return;
             }
+            FormPurpose::BridgeApply { .. } => {
+                let checked = modal.form.checked_ids("selected").unwrap_or_default();
+                self.close_modal();
+                self.apply_bridge_selection(ctx, checked);
+                return;
+            }
             FormPurpose::Info { .. } => {
                 self.close_modal();
                 return;
@@ -1688,6 +1934,9 @@ impl NativeApp {
             Page::Ethernet => self.open_form(ctx, FormPurpose::Socket { id: None }),
             Page::SomeIp => self.open_form(ctx, FormPurpose::SomeIp { id: None }),
             Page::Gateways => self.open_form(ctx, FormPurpose::Gateway { id: None }),
+            Page::Compositions => self.open_form(ctx, FormPurpose::Composition { id: None }),
+            Page::SystemMappings => self.open_form(ctx, FormPurpose::SystemMapping { id: None }),
+            Page::InternalBehavior => self.open_form(ctx, FormPurpose::Runnable { id: None }),
             Page::Rules => self.open_form(ctx, FormPurpose::Rules),
             page => match page.kind() {
                 Some(Kind::Unit) => self.open_form(ctx, FormPurpose::Unit { id: None }),
@@ -1793,6 +2042,132 @@ impl NativeApp {
                     self.last_action = "规则选项不能删除".into();
                     return;
                 }
+                RowTarget::Composition(id) => (
+                    "SWC 组合",
+                    project
+                        .domains
+                        .software
+                        .composition(*id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::Prototype(_, id) => (
+                    "组合原型",
+                    project
+                        .domains
+                        .software
+                        .prototype(*id)
+                        .map(|(_, item)| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::Connector(composition, id) => (
+                    "组合连接器",
+                    project
+                        .domains
+                        .software
+                        .composition(*composition)
+                        .and_then(|item| item.connector(*id))
+                        .map(|item| item.name().to_string())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::Deployment(id) => (
+                    "SWC 部署",
+                    project
+                        .domains
+                        .software
+                        .deployment(*id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::Mapping(id) => (
+                    "系统映射",
+                    project
+                        .domains
+                        .mapping
+                        .mapping(*id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::Runnable(id) => (
+                    "Runnable",
+                    project
+                        .domains
+                        .behavior
+                        .runnable(*id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::RunnableEvent(runnable, id) => (
+                    "Runnable Event",
+                    project
+                        .domains
+                        .behavior
+                        .runnable(*runnable)
+                        .and_then(|item| item.events.iter().find(|event| event.id == *id))
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::DataAccess(runnable, id) => (
+                    "DataAccess",
+                    project
+                        .domains
+                        .behavior
+                        .runnable(*runnable)
+                        .and_then(|item| item.data_accesses.iter().find(|access| access.id == *id))
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::ServerCall(runnable, id) => (
+                    "ServerCall",
+                    project
+                        .domains
+                        .behavior
+                        .runnable(*runnable)
+                        .and_then(|item| item.server_call_points.iter().find(|call| call.id == *id))
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::ParameterAccess(runnable, id) => (
+                    "ParameterAccess",
+                    project
+                        .domains
+                        .behavior
+                        .runnable(*runnable)
+                        .and_then(|item| {
+                            item.parameter_accesses
+                                .iter()
+                                .find(|access| access.id == *id)
+                        })
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::PerInstanceMemory(id) => (
+                    "PerInstanceMemory",
+                    project
+                        .domains
+                        .behavior
+                        .per_instance_memory(*id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::InterRunnableVariable(id) => (
+                    "InterRunnableVariable",
+                    project
+                        .domains
+                        .behavior
+                        .inter_runnable_variable(*id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
+                RowTarget::BswServiceNeed(id) => (
+                    "BSW Service Need",
+                    project
+                        .domains
+                        .behavior
+                        .bsw_service_need(*id)
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| format!("#{}", id.get())),
+                ),
             };
             Some((
                 format!(
@@ -1913,6 +2288,77 @@ impl NativeApp {
                     Err(error) => self.last_action = format!("删除失败：{error}"),
                 },
                 RowTarget::RuleOption { .. } => self.last_action = "规则选项不能删除".into(),
+                RowTarget::Composition(id) => match self.session.delete_composition(id) {
+                    Ok(()) => self.last_action = "已删除 SWC 组合（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                RowTarget::Prototype(composition, id) => {
+                    match self.session.delete_prototype(composition, id) {
+                        Ok(removed) => {
+                            self.last_action = format!("已删除原型及 {removed} 个连接器（可撤销）")
+                        }
+                        Err(error) => self.last_action = format!("删除失败：{error}"),
+                    }
+                }
+                RowTarget::Connector(composition, id) => {
+                    match self.session.delete_connector(composition, id) {
+                        Ok(()) => self.last_action = "已删除连接器（可撤销）".into(),
+                        Err(error) => self.last_action = format!("删除失败：{error}"),
+                    }
+                }
+                RowTarget::Deployment(id) => match self.session.delete_deployment(id) {
+                    Ok(()) => self.last_action = "已删除 SWC 部署（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                RowTarget::Mapping(id) => match self.session.delete_mapping(id) {
+                    Ok(()) => self.last_action = "已删除系统映射（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                RowTarget::Runnable(id) => match self.session.delete_runnable(id) {
+                    Ok(()) => self.last_action = "已删除 Runnable（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                RowTarget::RunnableEvent(runnable, id) => {
+                    match self.session.delete_runnable_event(runnable, id) {
+                        Ok(()) => self.last_action = "已删除 Event（可撤销）".into(),
+                        Err(error) => self.last_action = format!("删除失败：{error}"),
+                    }
+                }
+                RowTarget::DataAccess(runnable, id) => {
+                    match self.session.delete_data_access(runnable, id) {
+                        Ok(()) => self.last_action = "已删除 DataAccess（可撤销）".into(),
+                        Err(error) => self.last_action = format!("删除失败：{error}"),
+                    }
+                }
+                RowTarget::ServerCall(runnable, id) => {
+                    match self.session.delete_server_call(runnable, id) {
+                        Ok(()) => self.last_action = "已删除 ServerCall（可撤销）".into(),
+                        Err(error) => self.last_action = format!("删除失败：{error}"),
+                    }
+                }
+                RowTarget::ParameterAccess(runnable, id) => {
+                    match self.session.delete_parameter_access(runnable, id) {
+                        Ok(()) => self.last_action = "已删除 ParameterAccess（可撤销）".into(),
+                        Err(error) => self.last_action = format!("删除失败：{error}"),
+                    }
+                }
+                RowTarget::PerInstanceMemory(id) => {
+                    match self.session.delete_per_instance_memory(id) {
+                        Ok(()) => self.last_action = "已删除 PerInstanceMemory（可撤销）".into(),
+                        Err(error) => self.last_action = format!("删除失败：{error}"),
+                    }
+                }
+                RowTarget::InterRunnableVariable(id) => match self
+                    .session
+                    .delete_inter_runnable_variable(id)
+                {
+                    Ok(()) => self.last_action = "已删除 InterRunnableVariable（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
+                RowTarget::BswServiceNeed(id) => match self.session.delete_bsw_service_need(id) {
+                    Ok(()) => self.last_action = "已删除 BSW Service Need（可撤销）".into(),
+                    Err(error) => self.last_action = format!("删除失败：{error}"),
+                },
             },
             PendingDelete::Key(key) => match key.kind {
                 Kind::Unit => match self.session.delete_unit(key.id) {
@@ -2027,6 +2473,81 @@ impl NativeApp {
                     self.open_form(ctx, FormPurpose::RoutingGroup { name });
                 }
                 RowTarget::RuleOption { .. } => {}
+                RowTarget::Composition(id) => {
+                    self.open_form(ctx, FormPurpose::Composition { id: Some(id) });
+                }
+                RowTarget::Prototype(composition, id) => {
+                    self.open_form(
+                        ctx,
+                        FormPurpose::Prototype {
+                            composition,
+                            id: Some(id),
+                        },
+                    );
+                }
+                RowTarget::Connector(composition, id) => {
+                    self.open_form(
+                        ctx,
+                        FormPurpose::Connector {
+                            composition,
+                            id: Some(id),
+                        },
+                    );
+                }
+                RowTarget::Deployment(id) => {
+                    self.open_form(ctx, FormPurpose::Deployment { id: Some(id) });
+                }
+                RowTarget::Mapping(id) => {
+                    self.open_form(ctx, FormPurpose::SystemMapping { id: Some(id) });
+                }
+                RowTarget::Runnable(id) => {
+                    self.open_form(ctx, FormPurpose::Runnable { id: Some(id) });
+                }
+                RowTarget::RunnableEvent(runnable, id) => {
+                    self.open_form(
+                        ctx,
+                        FormPurpose::RunnableEvent {
+                            runnable,
+                            id: Some(id),
+                        },
+                    );
+                }
+                RowTarget::DataAccess(runnable, id) => {
+                    self.open_form(
+                        ctx,
+                        FormPurpose::DataAccess {
+                            runnable,
+                            id: Some(id),
+                        },
+                    );
+                }
+                RowTarget::ServerCall(runnable, id) => {
+                    self.open_form(
+                        ctx,
+                        FormPurpose::ServerCall {
+                            runnable,
+                            id: Some(id),
+                        },
+                    );
+                }
+                RowTarget::ParameterAccess(runnable, id) => {
+                    self.open_form(
+                        ctx,
+                        FormPurpose::ParameterAccess {
+                            runnable,
+                            id: Some(id),
+                        },
+                    );
+                }
+                RowTarget::PerInstanceMemory(id) => {
+                    self.open_form(ctx, FormPurpose::PerInstanceMemory { id: Some(id) });
+                }
+                RowTarget::InterRunnableVariable(id) => {
+                    self.open_form(ctx, FormPurpose::InterRunnableVariable { id: Some(id) });
+                }
+                RowTarget::BswServiceNeed(id) => {
+                    self.open_form(ctx, FormPurpose::BswServiceNeed { id: Some(id) });
+                }
             }
             return;
         }
@@ -2485,6 +3006,201 @@ impl NativeApp {
         });
     }
 
+    fn action_bridge_preview(&mut self, ctx: &mut Context) {
+        let Some(arxml_paths) = self.open_files(
+            ctx,
+            "选择设计 ARXML / Select Design ARXML",
+            vec![
+                ("ARXML (*.arxml, *.xml)", "*.arxml;*.xml"),
+                ("所有文件 All files", "*.*"),
+            ],
+            false,
+        ) else {
+            return;
+        };
+        let Some(arxml) = arxml_paths.first().cloned() else {
+            return;
+        };
+        let Some(model_paths) = self.open_files(
+            ctx,
+            "选择 Simulink 模型 / Select Simulink Model",
+            vec![
+                ("Simulink 模型 (*.slx, *.mdl)", "*.slx;*.mdl"),
+                ("所有文件 All files", "*.*"),
+            ],
+            false,
+        ) else {
+            return;
+        };
+        let Some(model) = model_paths.first().cloned() else {
+            return;
+        };
+        self.action_page(Page::Integration, ctx);
+        if self.task_running {
+            self.last_action = "后台任务正在进行…".into();
+            return;
+        }
+        let wake = self.wake.clone().unwrap_or_else(|| ctx.repaint_handle());
+        let (tx, rx) = mpsc::channel();
+        self.task_rx = Some(rx);
+        self.task_running = true;
+        self.task_progress.set_value(0.0);
+        self.last_action = "正在生成 MATLAB 更新预览…".into();
+        std::thread::spawn(move || {
+            let workspace = native_bridge_workspace();
+            let runner = crate::bridge::runner::BridgeRunner::new();
+            let run = runner.preview_update(&workspace, &arxml, &model, None);
+            match crate::bridge::sync::preview_from_response(&arxml, &run.response) {
+                Ok(summary) => {
+                    let (report, message) = bridge_preview_report(&summary, &run);
+                    let _ = tx.send(TaskMessage::BridgePreview {
+                        report,
+                        message,
+                        summary,
+                        arxml,
+                        model,
+                    });
+                }
+                Err(error) => {
+                    let _ = tx.send(TaskMessage::Bridge {
+                        report: BridgeReport {
+                            headline: format!("MATLAB 预览失败：{error}"),
+                            rows: bridge_diagnostic_rows(&run),
+                        },
+                        message: format!("MATLAB 预览失败：{error}"),
+                    });
+                }
+            }
+            wake.request_repaint();
+        });
+    }
+
+    fn action_bridge_apply(&mut self, ctx: &mut Context) {
+        let Some((summary, _, _)) = self.bridge_preview.clone() else {
+            self.last_action = "先运行「MATLAB Bridge：预览更新…」生成带令牌的差异预览".into();
+            return;
+        };
+        let options: Vec<(u32, String)> = summary
+            .changes
+            .iter()
+            .enumerate()
+            .map(|(index, change)| {
+                (
+                    index as u32,
+                    format!(
+                        "{}[{}] {} {} — {} · {}",
+                        if change.conflict { "冲突 " } else { "" },
+                        change.id,
+                        change.kind,
+                        change.area,
+                        change.path,
+                        change.detail
+                    ),
+                )
+            })
+            .collect();
+        let checked: Vec<u32> = summary
+            .changes
+            .iter()
+            .enumerate()
+            .filter(|(_, change)| !change.conflict)
+            .map(|(index, _)| index as u32)
+            .collect();
+        let note = format!(
+            "组件 {} · {} 条变更 · {} 条冲突。默认只勾选非冲突变更；未勾选项保持模型当前值，勾选冲突表示应用设计并移除模型对象。",
+            summary.component_path,
+            summary.changes.len(),
+            summary.conflicts
+        );
+        self.open_form(
+            ctx,
+            FormPurpose::BridgeApply {
+                note,
+                options,
+                checked,
+            },
+        );
+    }
+
+    fn apply_bridge_selection(&mut self, ctx: &mut Context, checked: Vec<u32>) {
+        let Some((summary, arxml, model)) = self.bridge_preview.clone() else {
+            self.last_action = "MATLAB 预览已失效，请重新预览".into();
+            return;
+        };
+        if self.task_running {
+            self.last_action = "后台任务正在进行…".into();
+            return;
+        }
+        let selected_ids: std::collections::BTreeSet<String> = checked
+            .into_iter()
+            .filter_map(|index| summary.changes.get(index as usize))
+            .map(|change| change.id.clone())
+            .collect();
+        let selected_count = selected_ids.len();
+        let skipped = summary.changes.len().saturating_sub(selected_count);
+        let conflicts_kept = summary
+            .changes
+            .iter()
+            .filter(|change| change.conflict && !selected_ids.contains(&change.id))
+            .count();
+        self.bridge_preview = None;
+        let wake = self.wake.clone().unwrap_or_else(|| ctx.repaint_handle());
+        let (tx, rx) = mpsc::channel();
+        self.task_rx = Some(rx);
+        self.task_running = true;
+        self.task_progress.set_value(0.0);
+        self.action_page(Page::Integration, ctx);
+        self.last_action = "正在应用选择性 MATLAB 更新…".into();
+        std::thread::spawn(move || {
+            let workspace = native_bridge_workspace();
+            let runner = crate::bridge::runner::BridgeRunner::new();
+            let merged = match crate::bridge::sync::selective_arxml(
+                &arxml,
+                &summary.model_state,
+                &selected_ids,
+            ) {
+                Ok(text) => text,
+                Err(error) => {
+                    let _ = tx.send(TaskMessage::Bridge {
+                        report: BridgeReport {
+                            headline: format!("选择性 ARXML 生成失败：{error}"),
+                            rows: vec![("结果".into(), error.clone())],
+                        },
+                        message: format!("选择性应用失败：{error}"),
+                    });
+                    wake.request_repaint();
+                    return;
+                }
+            };
+            let effective = workspace.join("selective-effective.arxml");
+            if let Err(error) = std::fs::write(&effective, merged) {
+                let _ = tx.send(TaskMessage::Bridge {
+                    report: BridgeReport {
+                        headline: format!("无法写入临时 ARXML：{error}"),
+                        rows: vec![("路径".into(), effective.display().to_string())],
+                    },
+                    message: format!("选择性应用失败：{error}"),
+                });
+                wake.request_repaint();
+                return;
+            }
+            let backup = crate::bridge::runner::default_backup_path(&model);
+            let run = runner.apply_update_with_effective(
+                &workspace,
+                &arxml,
+                Some(&effective),
+                &model,
+                &summary.preview_token,
+                &backup,
+                None,
+            );
+            let (report, message) =
+                bridge_apply_report(&run, selected_count, skipped, conflicts_kept);
+            let _ = tx.send(TaskMessage::Bridge { report, message });
+            wake.request_repaint();
+        });
+    }
+
     fn start_bridge_task(
         &mut self,
         ctx: &mut Context,
@@ -2801,6 +3517,71 @@ impl NativeApp {
                 self.set_focus(Focus::Modal);
             }
             Err(error) => self.last_action = format!("对比失败：{error}"),
+        }
+    }
+
+    fn action_compare_project(&mut self, ctx: &mut Context) {
+        let Some(paths) = self.open_files(
+            ctx,
+            "选择对比工程 / Compare Project",
+            vec![
+                (
+                    "工程 / ARMXL / DBC / FIBEX (*.raproj, *.arxml, *.xml, *.dbc)",
+                    "*.raproj;*.arxml;*.xml;*.dbc",
+                ),
+                ("所有文件 All files", "*.*"),
+            ],
+            false,
+        ) else {
+            return;
+        };
+        let Some(path) = paths.first() else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let reference = if crate::project::is_project_path(path) {
+            crate::project::load(path)
+        } else {
+            (|| -> Result<Project, String> {
+                let bytes = std::fs::read(path)
+                    .map_err(|error| format!("Could not read {name}: {error}"))?;
+                let text = if crate::import::is_dbc_path(path) {
+                    crate::dbc_import::decode(&bytes, &name)?.0.into_owned()
+                } else {
+                    String::from_utf8(bytes)
+                        .map_err(|_| format!("{name} is not UTF-8 XML/ARXML."))?
+                };
+                crate::import::parse_entries(&[(name.clone(), text)]).map(|imported| {
+                    let mut project = Project::default();
+                    project.name = path
+                        .file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "Reference".into());
+                    project.comm = imported.comm;
+                    project.domains = imported.domains;
+                    project
+                })
+            })()
+        };
+        match reference {
+            Ok(project) => {
+                self.diff_reference = Some(project);
+                self.diff_reference_name = name;
+                self.action_page(Page::DiffView, ctx);
+                let count = self.session.project();
+                let reference = self.diff_reference.as_ref().expect("reference");
+                let diff = crate::model::diff::diff_projects(reference, count);
+                self.reload_table();
+                self.last_action = format!(
+                    "工程差异：{}（对比 {}）",
+                    diff.headline(),
+                    self.diff_reference_name
+                );
+            }
+            Err(error) => self.last_action = format!("读取对比工程失败：{error}"),
         }
     }
 
@@ -3227,6 +4008,21 @@ impl NativeApp {
                 self.last_action = message;
                 self.reload_table();
             }
+            Some(TaskMessage::BridgePreview {
+                report,
+                message,
+                summary,
+                arxml,
+                model,
+            }) => {
+                self.task_rx = None;
+                self.task_running = false;
+                self.task_progress.set_value(100.0);
+                self.session.set_bridge_report(report);
+                self.bridge_preview = Some((summary, arxml, model));
+                self.last_action = message;
+                self.reload_table();
+            }
             None if disconnected => {
                 self.task_rx = None;
                 self.task_running = false;
@@ -3444,6 +4240,7 @@ impl NativeApp {
                 Kind::SoftwarePort => self.open_form(ctx, FormPurpose::SoftwarePort { id: None }),
                 _ => self.open_form(ctx, FormPurpose::Matrix { kind, id: None }),
             },
+            ContextAction::OpenForm(purpose) => self.open_form(ctx, purpose),
             ContextAction::EditSocket(id) => {
                 self.open_form(ctx, FormPurpose::Socket { id });
             }
@@ -3562,6 +4359,8 @@ impl NativeApp {
             Command::ExportPreBuild => self.action_export_prebuild(ctx),
             Command::BridgeProbe => self.action_bridge_probe(ctx),
             Command::BridgeReadModel => self.action_bridge_read_model(ctx),
+            Command::BridgePreview => self.action_bridge_preview(ctx),
+            Command::BridgeApply => self.action_bridge_apply(ctx),
             Command::ExportScoped => self.open_form(ctx, FormPurpose::ExportScope),
             Command::ExportCsv => self.action_export_csv(ctx),
             Command::ExportDbc => self.open_form(ctx, FormPurpose::PickDbcNetwork),
@@ -3570,6 +4369,7 @@ impl NativeApp {
             Command::ExportEcuDbc => self.open_form(ctx, FormPurpose::PickEcuDbc { ecu: None }),
             Command::ExportTraceability => self.action_export_traceability(ctx),
             Command::CompareSupplier => self.action_compare_supplier(ctx),
+            Command::CompareProject => self.action_compare_project(ctx),
             Command::CompareInterface => self.action_compare_interface(ctx),
             Command::CompareSwc => self.action_compare_swc(ctx),
             Command::SetBaseline => self.action_set_baseline(ctx),
@@ -4900,6 +5700,104 @@ fn bridge_probe_report(run: &crate::bridge::runner::BridgeRun) -> (BridgeReport,
     )
 }
 
+fn bridge_preview_report(
+    summary: &crate::bridge::sync::PreviewSummary,
+    run: &crate::bridge::runner::BridgeRun,
+) -> (BridgeReport, String) {
+    let mut rows = vec![
+        ("预览令牌".into(), summary.preview_token.clone()),
+        ("AUTOSAR 组件".into(), summary.component_path.clone()),
+        (
+            "冲突 / 需复核".into(),
+            format!(
+                "{} conflict(s) · requires_review={}",
+                summary.conflicts, summary.requires_review
+            ),
+        ),
+    ];
+    for change in &summary.changes {
+        let label = format!(
+            "{}变更 [{}] {} {}",
+            if change.conflict { "冲突 " } else { "" },
+            change.id,
+            change.kind,
+            change.area
+        );
+        let mut value = format!("{} — {}", change.path, change.detail);
+        if let Some(reason) = &change.conflict_reason {
+            value.push_str(" · ");
+            value.push_str(reason);
+        }
+        rows.push((label, value));
+    }
+    rows.extend(bridge_diagnostic_rows(run));
+    if !run.response.is_success() {
+        bridge_tail_row(run, &mut rows);
+    }
+    let headline = format!(
+        "MATLAB 更新预览{}：{} 变更 · {} 冲突",
+        bridge_status_text(run.response.status),
+        summary.changes.len(),
+        summary.conflicts
+    );
+    (
+        BridgeReport {
+            headline: headline.clone(),
+            rows,
+        },
+        format!("MATLAB 预览完成：{headline}"),
+    )
+}
+
+fn bridge_apply_report(
+    run: &crate::bridge::runner::BridgeRun,
+    selected: usize,
+    skipped: usize,
+    conflicts_kept: usize,
+) -> (BridgeReport, String) {
+    let mut rows = vec![(
+        "选择性应用".into(),
+        format!(
+            "应用 {} · 保持模型 {} · 保留冲突 {}",
+            selected, skipped, conflicts_kept
+        ),
+    )];
+    if let Some(payload) = &run.response.payload {
+        if let Some(backup) = payload.get("backup_path").and_then(|value| value.as_str()) {
+            rows.push(("备份".into(), backup.to_string()));
+        }
+        if let Some(updated) = payload.get("updated").and_then(|value| value.as_bool()) {
+            rows.push((
+                "模型已更新".into(),
+                if updated { "是" } else { "否" }.into(),
+            ));
+        }
+    }
+    if let Some(environment) = &run.response.environment {
+        rows.push((
+            "MATLAB".into(),
+            format!("{} ({})", environment.matlab_release, environment.platform),
+        ));
+    }
+    rows.extend(bridge_diagnostic_rows(run));
+    if !run.response.is_success() {
+        bridge_tail_row(run, &mut rows);
+    }
+    let headline = format!(
+        "MATLAB 选择性应用{}（应用 {} / 保持 {}）",
+        bridge_status_text(run.response.status),
+        selected,
+        skipped
+    );
+    (
+        BridgeReport {
+            headline: headline.clone(),
+            rows,
+        },
+        format!("MATLAB 选择性同步完成：{headline}"),
+    )
+}
+
 fn bridge_read_report(run: &crate::bridge::runner::BridgeRun) -> (BridgeReport, String) {
     let mut rows = vec![];
     let snapshot = run.response.payload.as_ref().and_then(|payload| {
@@ -5050,6 +5948,8 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         Command::ExportPreBuild,
         Command::BridgeProbe,
         Command::BridgeReadModel,
+        Command::BridgePreview,
+        Command::BridgeApply,
         Command::ExportScoped,
         Command::ExportCsv,
         Command::ExportDbc,
@@ -5059,6 +5959,7 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         Command::ExportTraceability,
         Command::CompareInterface,
         Command::CompareSwc,
+        Command::CompareProject,
         Command::SetBaseline,
         Command::NewObject,
         Command::EditSelected,
@@ -5080,6 +5981,7 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         CommandItem::new("导入矩阵… / Import matrix").group("导入"),
         CommandItem::new("追加 ARXML… / Append ARXML").group("导入"),
         CommandItem::new("对比供应商文件… / Compare supplier").group("导入"),
+        CommandItem::new("对比工程文件… / Compare project").group("检查"),
         CommandItem::new("生成接口 / Generate").group("生成"),
         CommandItem::new("校验模型 / Validate").group("生成"),
         CommandItem::new("导出接口 ARXML… / Export interface").group("导出"),
@@ -5089,6 +5991,8 @@ fn build_palette(project: &Project) -> (CommandPaletteState, Vec<Command>) {
         CommandItem::new("导出 Pre-Build JSON 报告… / Export pre-build").group("导出"),
         CommandItem::new("MATLAB Bridge：探测环境 / Probe MATLAB").group("集成"),
         CommandItem::new("MATLAB Bridge：读取模型… / Read model").group("集成"),
+        CommandItem::new("MATLAB Bridge：预览更新… / Preview update").group("集成"),
+        CommandItem::new("MATLAB Bridge：选择性应用… / Selective apply").group("集成"),
         CommandItem::new("按网络导出矩阵 ARXML… / Export scoped matrix").group("导出"),
         CommandItem::new("导出当前表 CSV… / Export CSV").group("导出"),
         CommandItem::new("导出 DBC… / Export DBC").group("导出"),
@@ -5564,7 +6468,11 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
     }
     // Table.
     if !layout.table.is_empty() {
-        draw_table(app, view, layout.table, &table_style);
+        if app.page == Page::TraceGraph {
+            draw_trace_graph(app, view, layout.table);
+        } else {
+            draw_table(app, view, layout.table, &table_style);
+        }
     }
 
     // Inspector.
@@ -5669,6 +6577,56 @@ fn draw_ui(app: &mut NativeApp, view: &mut View<'_>) {
             &field_style,
             &popup_style,
         );
+    }
+}
+
+fn draw_trace_graph(app: &mut NativeApp, view: &mut View<'_>, rect: Rect) {
+    view.fill_bg(rect, palette().table_row);
+    view.outline(rect, Line::thin(palette().border_soft));
+    let traces = crate::model::system_trace::cross_layer_trace(app.session.project());
+    let selected = app.table.selected_row();
+    let master = selected.and_then(|row| app.display.get(row).copied());
+    let trace = master.and_then(|index| traces.get(index));
+    let header = match (selected, traces.len()) {
+        (Some(row), total) => format!(
+            "图形追溯 · 选中 {}/{} · Up/Down 切换追溯行 · Enter 跳转信号 · 连线为显式 SystemMapping 关系",
+            row + 1,
+            total
+        ),
+        (None, _) => "图形追溯 · 没有可显示的追溯行".to_string(),
+    };
+    view.print_clipped(
+        rect.x + 2,
+        rect.y + 1,
+        rect.w.saturating_sub(4),
+        &header,
+        st(palette().strong).bold(),
+    );
+    let Some(trace) = trace else {
+        view.print_clipped(
+            rect.x + 2,
+            rect.y + 3,
+            rect.w.saturating_sub(4),
+            "先在通信矩阵或系统映射中建立 SystemSignal 映射。",
+            st(palette().muted),
+        );
+        return;
+    };
+    let lines = crate::native::graph::trace_graph_lines(trace);
+    let top = rect.y.saturating_add(3);
+    let max_lines = rect.bottom().saturating_sub(top).saturating_sub(1) as usize;
+    for (index, line) in lines.iter().take(max_lines).enumerate() {
+        let y = top + index as u16;
+        let style = if line.starts_with('┌') {
+            st(palette().accent).bold()
+        } else if line.starts_with('├') {
+            st(palette().dim)
+        } else if line.contains("! Unmapped") {
+            st(palette().warning)
+        } else {
+            st(palette().text)
+        };
+        view.print_clipped(rect.x + 2, y, rect.w.saturating_sub(4), line, style);
     }
 }
 
@@ -6723,7 +7681,7 @@ mod tests {
     fn filter_and_palette_commands_are_consistent() {
         let app = NativeApp::new();
         assert_eq!(app.palette_commands.len(), app.palette.items().len());
-        assert_eq!(app.palette_commands.len(), 37 + ALL_PAGES.len());
+        assert_eq!(app.palette_commands.len(), 40 + ALL_PAGES.len());
     }
 
     #[test]

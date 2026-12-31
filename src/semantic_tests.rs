@@ -162,6 +162,59 @@ fn domain_arxml_strictly_loads_with_typed_semantics() {
 }
 
 #[test]
+fn domain_arxml_roundtrip_preserves_record_field_types_and_access_order() {
+    for schema in SCHEMAS {
+        let project = crate::domain_export::sample_domain_project(schema);
+        let (text, report) = crate::domain_export::arxml(&project);
+        assert!(!text.is_empty(), "{}", report.headline());
+        let imported = crate::arxml::parse_all(&[("domains.arxml".into(), text)]).expect("parse");
+        let record = imported
+            .domains
+            .dictionary
+            .data_types
+            .iter()
+            .find(|item| item.name == "SpeedRecord")
+            .expect("record");
+        let fields: Vec<(String, String)> = record
+            .fields
+            .iter()
+            .map(|field| {
+                (
+                    field.name.clone(),
+                    imported.domains.dictionary.type_ref_label(&field.ty),
+                )
+            })
+            .collect();
+        assert!(
+            fields
+                .iter()
+                .any(|(name, ty)| name == "Speed" && ty == "Speed")
+                && fields
+                    .iter()
+                    .any(|(name, ty)| name == "Bytes" && ty == "ByteArray4"),
+            "{schema:?}: {fields:?}"
+        );
+        let mut parsed_project = crate::model::Project::default();
+        parsed_project.schema = schema;
+        parsed_project.comm = imported.comm;
+        parsed_project.domains = imported.domains;
+        let (reexport, report) = crate::domain_export::arxml(&parsed_project);
+        assert!(
+            !reexport.is_empty(),
+            "{}: {}",
+            schema.label(),
+            report.headline()
+        );
+        load_strict(&format!("domains-roundtrip-{schema:?}.arxml"), &reexport);
+        let send = reexport.find("DATA-SEND-POINTS").expect("send access");
+        let receive = reexport
+            .find("DATA-RECEIVE-POINT-BY-VALUES")
+            .expect("receive access");
+        assert!(receive < send, "receive access must precede send access");
+    }
+}
+
+#[test]
 fn abstraction_strictly_loads_samples_and_generated_arxml() {
     for name in [
         "flexray-demo.arxml",

@@ -52,6 +52,56 @@ pub enum FormPurpose {
     SoftwarePort {
         id: Option<crate::model::SwcPortId>,
     },
+    Composition {
+        id: Option<crate::model::SwCompositionId>,
+    },
+    Prototype {
+        composition: crate::model::SwCompositionId,
+        id: Option<crate::model::SwComponentPrototypeId>,
+    },
+    Connector {
+        composition: crate::model::SwCompositionId,
+        id: Option<crate::model::SwConnectorId>,
+    },
+    Deployment {
+        id: Option<crate::model::SwcDeploymentId>,
+    },
+    SystemMapping {
+        id: Option<crate::model::SystemMappingId>,
+    },
+    Runnable {
+        id: Option<crate::model::RunnableId>,
+    },
+    RunnableEvent {
+        runnable: crate::model::RunnableId,
+        id: Option<crate::model::RunnableEventId>,
+    },
+    DataAccess {
+        runnable: crate::model::RunnableId,
+        id: Option<crate::model::DataAccessId>,
+    },
+    ServerCall {
+        runnable: crate::model::RunnableId,
+        id: Option<crate::model::ServerCallPointId>,
+    },
+    ParameterAccess {
+        runnable: crate::model::RunnableId,
+        id: Option<crate::model::ParameterAccessId>,
+    },
+    PerInstanceMemory {
+        id: Option<crate::model::PerInstanceMemoryId>,
+    },
+    InterRunnableVariable {
+        id: Option<crate::model::InterRunnableVariableId>,
+    },
+    BswServiceNeed {
+        id: Option<crate::model::BswServiceNeedId>,
+    },
+    BridgeApply {
+        note: String,
+        options: Vec<(u32, String)>,
+        checked: Vec<u32>,
+    },
     Description {
         key: crate::model::Key,
     },
@@ -374,6 +424,51 @@ pub fn build(purpose: &FormPurpose, project: &Project) -> Option<FormModal> {
         FormPurpose::DictionaryUnit { id } => Some(build_dictionary_unit(project, *id)),
         FormPurpose::SoftwareComponent { id } => Some(build_software_component(project, *id)),
         FormPurpose::SoftwarePort { id } => Some(build_software_port(project, *id)),
+        FormPurpose::Composition { id } => Some(build_composition(project, *id)),
+        FormPurpose::Prototype { composition, id } => {
+            Some(build_prototype(project, *composition, *id))
+        }
+        FormPurpose::Connector { composition, id } => {
+            Some(build_connector(project, *composition, *id))
+        }
+        FormPurpose::Deployment { id } => Some(build_deployment(project, *id)),
+        FormPurpose::SystemMapping { id } => Some(build_system_mapping(project, *id)),
+        FormPurpose::Runnable { id } => Some(build_runnable(project, *id)),
+        FormPurpose::RunnableEvent { runnable, id } => {
+            Some(build_runnable_event(project, *runnable, *id))
+        }
+        FormPurpose::DataAccess { runnable, id } => {
+            Some(build_data_access(project, *runnable, *id))
+        }
+        FormPurpose::ServerCall { runnable, id } => {
+            Some(build_server_call(project, *runnable, *id))
+        }
+        FormPurpose::ParameterAccess { runnable, id } => {
+            Some(build_parameter_access(project, *runnable, *id))
+        }
+        FormPurpose::PerInstanceMemory { id } => Some(build_per_instance_memory(project, *id)),
+        FormPurpose::InterRunnableVariable { id } => {
+            Some(build_inter_runnable_variable(project, *id))
+        }
+        FormPurpose::BswServiceNeed { id } => Some(build_bsw_service_need(project, *id)),
+        FormPurpose::BridgeApply {
+            note,
+            options,
+            checked,
+        } => Some(FormModal::new(
+            "MATLAB 选择性同步 / Selective Apply",
+            vec![
+                FormField::note("note", note.clone()),
+                FormField::multi(
+                    "selected",
+                    "应用到模型的变更",
+                    options.clone(),
+                    checked,
+                    "（不应用任何变更，仅保持模型）",
+                    "全选（含冲突）",
+                ),
+            ],
+        )),
         FormPurpose::Description { key } => Some(build_description(project, *key)),
         FormPurpose::Rename { key } => Some(build_rename(project, *key)),
         FormPurpose::RoutingGroup { name } => Some(FormModal::new(
@@ -1276,6 +1371,1020 @@ fn build_software_port(project: &Project, id: Option<crate::model::SwcPortId>) -
                 "描述",
                 port.and_then(|port| port.description.clone())
                     .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn composition_options(project: &Project) -> Vec<(u32, String)> {
+    project
+        .domains
+        .software
+        .compositions
+        .iter()
+        .map(|item| (item.id.get(), item.name.clone()))
+        .collect()
+}
+
+fn prototype_options(
+    project: &Project,
+    composition: Option<crate::model::SwCompositionId>,
+) -> Vec<(u32, String)> {
+    project
+        .domains
+        .software
+        .compositions
+        .iter()
+        .filter(|item| composition.is_none_or(|id| item.id == id))
+        .flat_map(|item| {
+            item.prototypes.iter().map(move |prototype| {
+                (
+                    prototype.id.get(),
+                    format!("{}.{}", item.name, prototype.name),
+                )
+            })
+        })
+        .collect()
+}
+
+fn software_port_options(project: &Project) -> Vec<(u32, String)> {
+    let software = &project.domains.software;
+    software
+        .ports
+        .iter()
+        .map(|port| {
+            let owner = match port.owner {
+                crate::model::software::SwcPortOwner::Component(id) => software
+                    .component(id)
+                    .map(|item| item.name.clone())
+                    .unwrap_or_else(|| format!("component#{}", id.get())),
+                crate::model::software::SwcPortOwner::Composition(id) => software
+                    .composition(id)
+                    .map(|item| format!("[{}]", item.name))
+                    .unwrap_or_else(|| format!("composition#{}", id.get())),
+            };
+            (
+                port.id.get(),
+                format!("{owner}.{} ({})", port.name, port.direction.label()),
+            )
+        })
+        .collect()
+}
+
+fn system_signal_options(project: &Project) -> Vec<(u32, String)> {
+    project
+        .comm
+        .system_signals
+        .iter()
+        .map(|item| (item.id.get(), item.name.clone()))
+        .collect()
+}
+
+fn dictionary_element_options(project: &Project) -> Vec<(u32, String)> {
+    project
+        .domains
+        .dictionary
+        .interfaces
+        .iter()
+        .flat_map(|interface| {
+            interface.elements.iter().map(move |element| {
+                (
+                    element.id.get(),
+                    format!("{}.{}", interface.name, element.name),
+                )
+            })
+        })
+        .collect()
+}
+
+fn runnable_options(project: &Project) -> Vec<(u32, String)> {
+    let software = &project.domains.software;
+    project
+        .domains
+        .behavior
+        .runnables
+        .iter()
+        .map(|runnable| {
+            let component = software
+                .component(runnable.component)
+                .map(|item| item.name.as_str())
+                .unwrap_or("?");
+            (runnable.id.get(), format!("{component}.{}", runnable.name))
+        })
+        .collect()
+}
+
+fn data_access_options(project: &Project) -> Vec<(u32, String)> {
+    project
+        .domains
+        .behavior
+        .runnables
+        .iter()
+        .flat_map(|runnable| {
+            runnable.data_accesses.iter().map(move |access| {
+                (
+                    access.id.get(),
+                    format!(
+                        "{}.{} ({})",
+                        runnable.name,
+                        access.name,
+                        access.kind.label()
+                    ),
+                )
+            })
+        })
+        .collect()
+}
+
+fn build_composition(project: &Project, id: Option<crate::model::SwCompositionId>) -> FormModal {
+    let composition = id.and_then(|id| project.domains.software.composition(id));
+    FormModal::new(
+        if id.is_some() {
+            "编辑 SWC 组合 / Edit Composition"
+        } else {
+            "新建 SWC 组合 / New Composition"
+        },
+        vec![
+            FormField::text(
+                "name",
+                "名称",
+                composition
+                    .map(|item| item.name.clone())
+                    .unwrap_or_default(),
+            ),
+            FormField::text(
+                "package",
+                "包",
+                composition
+                    .map(|item| item.package.clone())
+                    .unwrap_or_else(|| "/SoftwareComponents".into()),
+            ),
+            FormField::text(
+                "description",
+                "描述",
+                composition
+                    .and_then(|item| item.description.clone())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_prototype(
+    project: &Project,
+    composition_id: crate::model::SwCompositionId,
+    id: Option<crate::model::SwComponentPrototypeId>,
+) -> FormModal {
+    let software = &project.domains.software;
+    let prototype = software
+        .composition(composition_id)
+        .and_then(|item| id.and_then(|proto| item.prototype(proto)));
+    let (kind_index, component_selected, composition_selected) = match prototype.map(|p| p.ty) {
+        Some(crate::model::software::SwComponentTypeRef::Composition(id)) => {
+            (1u32, None, Some(Some(id.get())))
+        }
+        Some(crate::model::software::SwComponentTypeRef::Component(id)) => {
+            (0u32, Some(Some(id.get())), None)
+        }
+        None => (0u32, None, None),
+    };
+    let component_options = software_component_options(project);
+    let composition_options = composition_options(project);
+    FormModal::new(
+        if id.is_some() {
+            "编辑组合原型 / Edit Prototype"
+        } else {
+            "新建组合原型 / New Prototype"
+        },
+        vec![
+            FormField::note(
+                "note",
+                "原型类型可以是 SWC 组件或其他组合；组合不能直接包含自身。",
+            ),
+            FormField::text(
+                "name",
+                "名称",
+                prototype.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::select(
+                "kind",
+                "类型",
+                vec![(Some(0), "SWC 组件".into()), (Some(1), "SWC 组合".into())],
+                Some(Some(kind_index)),
+                "",
+            ),
+            FormField::select(
+                "component",
+                "组件",
+                opt_select(&component_options, "（无）"),
+                Some(component_selected.unwrap_or(None)),
+                "（选择组件）",
+            ),
+            FormField::select(
+                "composition",
+                "组合",
+                opt_select(&composition_options, "（无）"),
+                Some(composition_selected.unwrap_or(None)),
+                "（选择组合）",
+            ),
+        ],
+    )
+}
+
+fn build_connector(
+    project: &Project,
+    composition_id: crate::model::SwCompositionId,
+    id: Option<crate::model::SwConnectorId>,
+) -> FormModal {
+    let software = &project.domains.software;
+    let connector = software
+        .composition(composition_id)
+        .and_then(|item| id.and_then(|connector| item.connector(connector)));
+    let prototype_options = prototype_options(project, Some(composition_id));
+    let port_options = software_port_options(project);
+    let outer_ports: Vec<(u32, String)> = software
+        .ports_of_composition(composition_id)
+        .into_iter()
+        .map(|port| {
+            (
+                port.id.get(),
+                format!("{}.{}", port.name, port.direction.label()),
+            )
+        })
+        .collect();
+    let (
+        kind_index,
+        provider_proto,
+        provider_port,
+        requester_proto,
+        requester_port,
+        outer,
+        inner_proto,
+        inner_port,
+    ) = match connector {
+        Some(crate::model::software::SwConnector::Assembly {
+            provider,
+            requester,
+            ..
+        }) => (
+            0u32,
+            Some(Some(provider.prototype.get())),
+            Some(Some(provider.port.get())),
+            Some(Some(requester.prototype.get())),
+            Some(Some(requester.port.get())),
+            None,
+            None,
+            None,
+        ),
+        Some(crate::model::software::SwConnector::Delegation {
+            outer_port, inner, ..
+        }) => (
+            1u32,
+            None,
+            None,
+            None,
+            None,
+            Some(Some(outer_port.get())),
+            Some(Some(inner.prototype.get())),
+            Some(Some(inner.port.get())),
+        ),
+        None => (0u32, None, None, None, None, None, None, None),
+    };
+    FormModal::new(
+        if id.is_some() {
+            "编辑组合连接器 / Edit Connector"
+        } else {
+            "新建组合连接器 / New Connector"
+        },
+        vec![
+            FormField::note(
+                "note",
+                "Assembly：provider 提供端口 → requester 需要端口；Delegation：组合外层端口 → 内部原型端口。",
+            ),
+            FormField::select(
+                "kind",
+                "类型",
+                vec![(Some(0), "Assembly".into()), (Some(1), "Delegation".into())],
+                Some(Some(kind_index)),
+                "",
+            ),
+            FormField::text(
+                "name",
+                "名称",
+                connector
+                    .map(|item| item.name().to_string())
+                    .unwrap_or_default(),
+            ),
+            FormField::select(
+                "provider_prototype",
+                "提供方原型",
+                opt_select(&prototype_options, "（无）"),
+                Some(provider_proto.unwrap_or(None)),
+                "（选择原型）",
+            ),
+            FormField::select(
+                "provider_port",
+                "提供方端口",
+                opt_select(&port_options, "（无）"),
+                Some(provider_port.unwrap_or(None)),
+                "（选择端口）",
+            ),
+            FormField::select(
+                "requester_prototype",
+                "需要方原型",
+                opt_select(&prototype_options, "（无）"),
+                Some(requester_proto.unwrap_or(None)),
+                "（选择原型）",
+            ),
+            FormField::select(
+                "requester_port",
+                "需要方端口",
+                opt_select(&port_options, "（无）"),
+                Some(requester_port.unwrap_or(None)),
+                "（选择端口）",
+            ),
+            FormField::select(
+                "outer_port",
+                "组合外层端口",
+                opt_select(&outer_ports, "（无）"),
+                Some(outer.unwrap_or(None)),
+                "（选择外层端口）",
+            ),
+            FormField::select(
+                "inner_prototype",
+                "内部原型",
+                opt_select(&prototype_options, "（无）"),
+                Some(inner_proto.unwrap_or(None)),
+                "（选择原型）",
+            ),
+            FormField::select(
+                "inner_port",
+                "内部端口",
+                opt_select(&port_options, "（无）"),
+                Some(inner_port.unwrap_or(None)),
+                "（选择端口）",
+            ),
+        ],
+    )
+}
+
+fn build_deployment(project: &Project, id: Option<crate::model::SwcDeploymentId>) -> FormModal {
+    let software = &project.domains.software;
+    let deployment = id.and_then(|id| software.deployment(id));
+    let (kind_index, component_sel, composition_sel, prototype_sel) = match deployment {
+        Some(item) => match item.target {
+            crate::model::software::SwcDeploymentTarget::Component { component } => {
+                (0u32, Some(Some(component.get())), None, None)
+            }
+            crate::model::software::SwcDeploymentTarget::Composition { composition } => {
+                (1u32, None, Some(Some(composition.get())), None)
+            }
+            crate::model::software::SwcDeploymentTarget::Prototype { prototype } => {
+                (2u32, None, None, Some(Some(prototype.get())))
+            }
+        },
+        None => (2u32, None, None, None),
+    };
+    let components = software_component_options(project);
+    let compositions = composition_options(project);
+    let prototypes = prototype_options(project, None);
+    let ecus = ecu_options(project);
+    let ecu_selected = deployment.map(|item| Some(item.ecu.get()));
+    FormModal::new(
+        if id.is_some() {
+            "编辑 SWC 部署 / Edit Deployment"
+        } else {
+            "新建 SWC 部署 / New Deployment"
+        },
+        vec![
+            FormField::note(
+                "note",
+                "目标为组件/组合/原型之一，ECU 必须来自通信矩阵。同一原型映射到多个 ECU 会被 Pre-Build 阻断。",
+            ),
+            FormField::text(
+                "name",
+                "名称",
+                deployment.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::select(
+                "kind",
+                "目标类型",
+                vec![
+                    (Some(0), "SWC 组件".into()),
+                    (Some(1), "SWC 组合".into()),
+                    (Some(2), "组合原型".into()),
+                ],
+                Some(Some(kind_index)),
+                "",
+            ),
+            FormField::select(
+                "component",
+                "组件",
+                opt_select(&components, "（无）"),
+                Some(component_sel.unwrap_or(None)),
+                "（选择组件）",
+            ),
+            FormField::select(
+                "composition",
+                "组合",
+                opt_select(&compositions, "（无）"),
+                Some(composition_sel.unwrap_or(None)),
+                "（选择组合）",
+            ),
+            FormField::select(
+                "prototype",
+                "原型",
+                opt_select(&prototypes, "（无）"),
+                Some(prototype_sel.unwrap_or(None)),
+                "（选择原型）",
+            ),
+            FormField::select(
+                "ecu",
+                "ECU",
+                ecus.iter()
+                    .map(|(id, label)| (Some(*id), label.clone()))
+                    .collect(),
+                ecu_selected,
+                "（选择 ECU）",
+            ),
+        ],
+    )
+}
+
+fn build_system_mapping(project: &Project, id: Option<crate::model::SystemMappingId>) -> FormModal {
+    let mapping = id.and_then(|id| project.domains.mapping.mapping(id));
+    let signals = system_signal_options(project);
+    let elements = dictionary_element_options(project);
+    let compositions = composition_options(project);
+    let prototypes = prototype_options(project, None);
+    let ports = software_port_options(project);
+    let runnables = runnable_options(project);
+    let accesses = data_access_options(project);
+    let direction_index = match mapping.and_then(|item| item.direction) {
+        Some(crate::model::mapping::MappingDirection::In) => 1u32,
+        Some(crate::model::mapping::MappingDirection::Out) => 2u32,
+        None => 0u32,
+    };
+    FormModal::new(
+        if id.is_some() {
+            "编辑系统映射 / Edit System Mapping"
+        } else {
+            "新建系统映射 / New System Mapping"
+        },
+        vec![
+            FormField::note(
+                "note",
+                "SystemSignal ↔ DataElement ↔ 端口/实例 ↔ Runnable DataAccess/Simulink 元素；显式多对多映射由重复条目表达。",
+            ),
+            FormField::text(
+                "name",
+                "名称",
+                mapping.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::select(
+                "signal",
+                "SystemSignal",
+                signals
+                    .iter()
+                    .map(|(id, label)| (Some(*id), label.clone()))
+                    .collect(),
+                mapping.map(|item| Some(item.signal.get())),
+                "（选择 SystemSignal）",
+            ),
+            FormField::select(
+                "data_element",
+                "数据元素",
+                opt_select(&elements, "（无）"),
+                mapping.map(|item| item.data_element.map(|id| id.get())),
+                "（选择数据元素）",
+            ),
+            FormField::select(
+                "composition",
+                "组合",
+                opt_select(&compositions, "（无）"),
+                mapping.map(|item| item.composition.map(|id| id.get())),
+                "（选择组合）",
+            ),
+            FormField::select(
+                "prototype",
+                "原型",
+                opt_select(&prototypes, "（无）"),
+                mapping.map(|item| item.prototype.map(|id| id.get())),
+                "（选择原型）",
+            ),
+            FormField::select(
+                "port",
+                "端口",
+                opt_select(&ports, "（无）"),
+                mapping.map(|item| item.port.map(|id| id.get())),
+                "（选择端口）",
+            ),
+            FormField::select(
+                "runnable",
+                "Runnable",
+                opt_select(&runnables, "（无）"),
+                mapping.map(|item| item.runnable.map(|id| id.get())),
+                "（选择 Runnable）",
+            ),
+            FormField::select(
+                "data_access",
+                "DataAccess",
+                opt_select(&accesses, "（无）"),
+                mapping.map(|item| item.data_access.map(|id| id.get())),
+                "（选择 DataAccess）",
+            ),
+            FormField::select(
+                "direction",
+                "方向",
+                vec![
+                    (Some(0), "（按端口方向）".into()),
+                    (Some(1), "IN".into()),
+                    (Some(2), "OUT".into()),
+                ],
+                Some(Some(direction_index)),
+                "",
+            ),
+            FormField::text(
+                "simulink_element",
+                "Simulink 元素",
+                mapping
+                    .and_then(|item| item.simulink_element.clone())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_runnable(project: &Project, id: Option<crate::model::RunnableId>) -> FormModal {
+    let runnable = id.and_then(|id| project.domains.behavior.runnable(id));
+    let components = software_component_options(project);
+    FormModal::new(
+        if id.is_some() {
+            "编辑 Runnable / Edit Runnable"
+        } else {
+            "新建 Runnable / New Runnable"
+        },
+        vec![
+            FormField::select(
+                "component",
+                "组件",
+                components
+                    .iter()
+                    .map(|(id, label)| (Some(*id), label.clone()))
+                    .collect(),
+                runnable.map(|item| Some(item.component.get())),
+                "（选择组件）",
+            ),
+            FormField::text(
+                "name",
+                "名称",
+                runnable.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::text(
+                "description",
+                "描述",
+                runnable
+                    .and_then(|item| item.description.clone())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_runnable_event(
+    project: &Project,
+    runnable_id: crate::model::RunnableId,
+    id: Option<crate::model::RunnableEventId>,
+) -> FormModal {
+    let event = project
+        .domains
+        .behavior
+        .runnable(runnable_id)
+        .and_then(|runnable| {
+            id.and_then(|event| runnable.events.iter().find(|item| item.id == event))
+        });
+    let ports = software_port_options(project);
+    let (kind_index, period, port_selected, data_element, operation) = match event.map(|e| &e.kind)
+    {
+        Some(crate::model::behavior::RunnableEventKind::Init) => {
+            (0u32, String::new(), None, String::new(), String::new())
+        }
+        Some(crate::model::behavior::RunnableEventKind::Timing { period_ms }) => (
+            1u32,
+            period_ms.to_string(),
+            None,
+            String::new(),
+            String::new(),
+        ),
+        Some(crate::model::behavior::RunnableEventKind::DataReceived { port, data_element }) => (
+            2u32,
+            String::new(),
+            Some(Some(port.get())),
+            data_element.clone().unwrap_or_default(),
+            String::new(),
+        ),
+        Some(crate::model::behavior::RunnableEventKind::OperationInvoked { port, operation }) => (
+            3u32,
+            String::new(),
+            Some(Some(port.get())),
+            String::new(),
+            operation.clone().unwrap_or_default(),
+        ),
+        None => (0u32, String::new(), None, String::new(), String::new()),
+    };
+    FormModal::new(
+        if id.is_some() {
+            "编辑 Runnable Event / Edit Event"
+        } else {
+            "新建 Runnable Event / New Event"
+        },
+        vec![
+            FormField::note(
+                "note",
+                "Init 无需额外字段；Timing 填写周期 ms；DataReceived 选择端口和元素；OperationInvoked 选择端口和操作。",
+            ),
+            FormField::text(
+                "name",
+                "名称",
+                event.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::select(
+                "kind",
+                "事件类型",
+                vec![
+                    (Some(0), "InitEvent".into()),
+                    (Some(1), "TimingEvent".into()),
+                    (Some(2), "DataReceivedEvent".into()),
+                    (Some(3), "OperationInvokedEvent".into()),
+                ],
+                Some(Some(kind_index)),
+                "",
+            ),
+            FormField::text("period_ms", "周期 ms", period),
+            FormField::select(
+                "port",
+                "端口",
+                opt_select(&ports, "（无）"),
+                Some(port_selected.unwrap_or(None)),
+                "（选择端口）",
+            ),
+            FormField::text("data_element", "数据元素", data_element),
+            FormField::text("operation", "操作", operation),
+        ],
+    )
+}
+
+fn build_data_access(
+    project: &Project,
+    runnable_id: crate::model::RunnableId,
+    id: Option<crate::model::DataAccessId>,
+) -> FormModal {
+    let access = project
+        .domains
+        .behavior
+        .runnable(runnable_id)
+        .and_then(|runnable| {
+            id.and_then(|id| runnable.data_accesses.iter().find(|item| item.id == id))
+        });
+    let ports = software_port_options(project);
+    let kind_index = access
+        .map(|item| {
+            crate::model::behavior::DataAccessKind::ALL
+                .iter()
+                .position(|kind| *kind == item.kind)
+                .unwrap_or(0) as u32
+        })
+        .unwrap_or(0);
+    FormModal::new(
+        if id.is_some() {
+            "编辑 DataAccess / Edit Data Access"
+        } else {
+            "新建 DataAccess / New Data Access"
+        },
+        vec![
+            FormField::text(
+                "name",
+                "名称",
+                access.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::select(
+                "kind",
+                "类别",
+                crate::model::behavior::DataAccessKind::ALL
+                    .iter()
+                    .enumerate()
+                    .map(|(index, kind)| (Some(index as u32), kind.label().to_string()))
+                    .collect(),
+                Some(Some(kind_index)),
+                "",
+            ),
+            FormField::select(
+                "port",
+                "端口",
+                ports
+                    .iter()
+                    .map(|(id, label)| (Some(*id), label.clone()))
+                    .collect(),
+                access.map(|item| Some(item.port.get())),
+                "（选择端口）",
+            ),
+            FormField::text(
+                "data_element",
+                "数据元素",
+                access
+                    .and_then(|item| item.data_element.clone())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_server_call(
+    project: &Project,
+    runnable_id: crate::model::RunnableId,
+    id: Option<crate::model::ServerCallPointId>,
+) -> FormModal {
+    let call = project
+        .domains
+        .behavior
+        .runnable(runnable_id)
+        .and_then(|runnable| {
+            id.and_then(|id| {
+                runnable
+                    .server_call_points
+                    .iter()
+                    .find(|item| item.id == id)
+            })
+        });
+    let ports = software_port_options(project);
+    let kind_index = match call.map(|item| item.kind) {
+        Some(crate::model::behavior::ServerCallKind::Asynchronous) => 1u32,
+        _ => 0u32,
+    };
+    FormModal::new(
+        if id.is_some() {
+            "编辑 ServerCallPoint / Edit Server Call"
+        } else {
+            "新建 ServerCallPoint / New Server Call"
+        },
+        vec![
+            FormField::text(
+                "name",
+                "名称",
+                call.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::select(
+                "kind",
+                "调用类型",
+                vec![
+                    (Some(0), "Synchronous".into()),
+                    (Some(1), "Asynchronous".into()),
+                ],
+                Some(Some(kind_index)),
+                "",
+            ),
+            FormField::select(
+                "port",
+                "端口",
+                ports
+                    .iter()
+                    .map(|(id, label)| (Some(*id), label.clone()))
+                    .collect(),
+                call.map(|item| Some(item.port.get())),
+                "（选择端口）",
+            ),
+            FormField::text(
+                "operation",
+                "操作",
+                call.and_then(|item| item.operation.clone())
+                    .unwrap_or_default(),
+            ),
+            FormField::text(
+                "timeout_ms",
+                "超时 ms",
+                call.and_then(|item| item.timeout_ms)
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_parameter_access(
+    project: &Project,
+    runnable_id: crate::model::RunnableId,
+    id: Option<crate::model::ParameterAccessId>,
+) -> FormModal {
+    let access = project
+        .domains
+        .behavior
+        .runnable(runnable_id)
+        .and_then(|runnable| {
+            id.and_then(|id| {
+                runnable
+                    .parameter_accesses
+                    .iter()
+                    .find(|item| item.id == id)
+            })
+        });
+    let ports = software_port_options(project);
+    let kind_index = access
+        .map(|item| {
+            crate::model::behavior::DataAccessKind::ALL
+                .iter()
+                .position(|kind| *kind == item.kind)
+                .unwrap_or(0) as u32
+        })
+        .unwrap_or(0);
+    FormModal::new(
+        if id.is_some() {
+            "编辑 ParameterAccess / Edit Parameter Access"
+        } else {
+            "新建 ParameterAccess / New Parameter Access"
+        },
+        vec![
+            FormField::text(
+                "name",
+                "名称",
+                access.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::select(
+                "kind",
+                "类别",
+                crate::model::behavior::DataAccessKind::ALL
+                    .iter()
+                    .enumerate()
+                    .map(|(index, kind)| (Some(index as u32), kind.label().to_string()))
+                    .collect(),
+                Some(Some(kind_index)),
+                "",
+            ),
+            FormField::select(
+                "port",
+                "端口",
+                ports
+                    .iter()
+                    .map(|(id, label)| (Some(*id), label.clone()))
+                    .collect(),
+                access.map(|item| Some(item.port.get())),
+                "（选择端口）",
+            ),
+            FormField::text(
+                "data_element",
+                "数据元素",
+                access
+                    .and_then(|item| item.data_element.clone())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_per_instance_memory(
+    project: &Project,
+    id: Option<crate::model::PerInstanceMemoryId>,
+) -> FormModal {
+    let memory = id.and_then(|id| project.domains.behavior.per_instance_memory(id));
+    let components = software_component_options(project);
+    FormModal::new(
+        if id.is_some() {
+            "编辑 PerInstanceMemory / Edit PIM"
+        } else {
+            "新建 PerInstanceMemory / New PIM"
+        },
+        vec![
+            FormField::select(
+                "component",
+                "组件",
+                components
+                    .iter()
+                    .map(|(id, label)| (Some(*id), label.clone()))
+                    .collect(),
+                memory.map(|item| Some(item.component.get())),
+                "（选择组件）",
+            ),
+            FormField::text(
+                "name",
+                "名称",
+                memory.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::text(
+                "type",
+                "类型",
+                memory
+                    .and_then(|item| item.ty.as_ref())
+                    .map(|ty| project.domains.dictionary.type_ref_label(ty))
+                    .unwrap_or_default(),
+            ),
+            FormField::text(
+                "init_value",
+                "初始值",
+                memory
+                    .and_then(|item| item.init_value.clone())
+                    .unwrap_or_default(),
+            ),
+            FormField::text(
+                "description",
+                "描述",
+                memory
+                    .and_then(|item| item.description.clone())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_inter_runnable_variable(
+    project: &Project,
+    id: Option<crate::model::InterRunnableVariableId>,
+) -> FormModal {
+    let variable = id.and_then(|id| project.domains.behavior.inter_runnable_variable(id));
+    let components = software_component_options(project);
+    FormModal::new(
+        if id.is_some() {
+            "编辑 InterRunnableVariable / Edit IRV"
+        } else {
+            "新建 InterRunnableVariable / New IRV"
+        },
+        vec![
+            FormField::select(
+                "component",
+                "组件",
+                components
+                    .iter()
+                    .map(|(id, label)| (Some(*id), label.clone()))
+                    .collect(),
+                variable.map(|item| Some(item.component.get())),
+                "（选择组件）",
+            ),
+            FormField::text(
+                "name",
+                "名称",
+                variable.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::text(
+                "type",
+                "类型",
+                variable
+                    .and_then(|item| item.ty.as_ref())
+                    .map(|ty| project.domains.dictionary.type_ref_label(ty))
+                    .unwrap_or_default(),
+            ),
+            FormField::text(
+                "init_value",
+                "初始值",
+                variable
+                    .and_then(|item| item.init_value.clone())
+                    .unwrap_or_default(),
+            ),
+            FormField::bool(
+                "explicit",
+                "Explicit（否则 Implicit）",
+                variable.map(|item| item.explicit).unwrap_or(false),
+            ),
+            FormField::text(
+                "description",
+                "描述",
+                variable
+                    .and_then(|item| item.description.clone())
+                    .unwrap_or_default(),
+            ),
+        ],
+    )
+}
+
+fn build_bsw_service_need(
+    project: &Project,
+    id: Option<crate::model::BswServiceNeedId>,
+) -> FormModal {
+    let need = id.and_then(|id| project.domains.behavior.bsw_service_need(id));
+    let components = software_component_options(project);
+    FormModal::new(
+        if id.is_some() {
+            "编辑 BSW Service Need / Edit Service Need"
+        } else {
+            "新建 BSW Service Need / New Service Need"
+        },
+        vec![
+            FormField::select(
+                "component",
+                "组件",
+                components
+                    .iter()
+                    .map(|(id, label)| (Some(*id), label.clone()))
+                    .collect(),
+                need.map(|item| Some(item.component.get())),
+                "（选择组件）",
+            ),
+            FormField::text(
+                "name",
+                "名称",
+                need.map(|item| item.name.clone()).unwrap_or_default(),
+            ),
+            FormField::text(
+                "service",
+                "服务名",
+                need.map(|item| item.service.clone()).unwrap_or_default(),
             ),
         ],
     )
@@ -3691,6 +4800,423 @@ pub fn apply(
                 select: Some(crate::model::Key::new(Kind::SoftwarePort, saved.get())),
             })
         }
+        FormPurpose::Composition { id } => {
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            use crate::model::software::SwComposition;
+            let existing = id.and_then(|id| project.domains.software.composition(id));
+            let draft = SwComposition {
+                id: crate::model::SwCompositionId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                name: text(form, "name"),
+                package: text(form, "package"),
+                description: optional_text(text(form, "description")),
+                prototypes: existing
+                    .map(|item| item.prototypes.clone())
+                    .unwrap_or_default(),
+                connectors: existing
+                    .map(|item| item.connectors.clone())
+                    .unwrap_or_default(),
+            };
+            let _saved = session.save_composition(*id, draft)?;
+            Ok(SavedForm {
+                message: "已保存 SWC 组合".into(),
+                select: None,
+            })
+        }
+        FormPurpose::Prototype { composition, id } => {
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            use crate::model::software::{SwComponentPrototype, SwComponentTypeRef};
+            let ty = if form.selected_index("kind") == Some(1) {
+                let target = required_id(form, "composition", "组合")?;
+                SwComponentTypeRef::Composition(crate::model::SwCompositionId(target))
+            } else {
+                let target = required_id(form, "component", "组件")?;
+                SwComponentTypeRef::Component(crate::model::SwcComponentId(target))
+            };
+            let draft = SwComponentPrototype {
+                id: crate::model::SwComponentPrototypeId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                name: text(form, "name"),
+                ty,
+            };
+            let saved = session.save_prototype(*composition, *id, draft)?;
+            Ok(SavedForm {
+                message: format!("已保存组合原型（id {}）", saved.get()),
+                select: None,
+            })
+        }
+        FormPurpose::Connector { composition, id } => {
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            use crate::model::software::{PortEndpoint, SwConnector};
+            let name = text(form, "name");
+            let metadata = ObjectMetadata {
+                stable_id: StableId::new(""),
+                ownership: Ownership::manual(),
+            };
+            let endpoint = |proto_key: &str, port_key: &str| -> Result<PortEndpoint, String> {
+                Ok(PortEndpoint {
+                    prototype: crate::model::SwComponentPrototypeId(required_id(
+                        form, proto_key, "原型",
+                    )?),
+                    port: crate::model::SwcPortId(required_id(form, port_key, "端口")?),
+                })
+            };
+            let connector = if form.selected_index("kind") == Some(1) {
+                SwConnector::Delegation {
+                    id: crate::model::SwConnectorId(0),
+                    metadata,
+                    name,
+                    outer_port: crate::model::SwcPortId(required_id(
+                        form,
+                        "outer_port",
+                        "组合外层端口",
+                    )?),
+                    inner: endpoint("inner_prototype", "inner_port")?,
+                }
+            } else {
+                SwConnector::Assembly {
+                    id: crate::model::SwConnectorId(0),
+                    metadata,
+                    name,
+                    provider: endpoint("provider_prototype", "provider_port")?,
+                    requester: endpoint("requester_prototype", "requester_port")?,
+                }
+            };
+            let saved = session.save_connector(*composition, *id, connector)?;
+            Ok(SavedForm {
+                message: format!("已保存组合连接器（id {}）", saved.get()),
+                select: None,
+            })
+        }
+        FormPurpose::Deployment { id } => {
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            use crate::model::software::{SwcDeployment, SwcDeploymentTarget};
+            let target = match form.selected_index("kind").unwrap_or(2) {
+                0 => SwcDeploymentTarget::Component {
+                    component: crate::model::SwcComponentId(required_id(
+                        form,
+                        "component",
+                        "组件",
+                    )?),
+                },
+                1 => SwcDeploymentTarget::Composition {
+                    composition: crate::model::SwCompositionId(required_id(
+                        form,
+                        "composition",
+                        "组合",
+                    )?),
+                },
+                _ => SwcDeploymentTarget::Prototype {
+                    prototype: crate::model::SwComponentPrototypeId(required_id(
+                        form,
+                        "prototype",
+                        "原型",
+                    )?),
+                },
+            };
+            let draft = SwcDeployment {
+                id: crate::model::SwcDeploymentId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                name: text(form, "name"),
+                target,
+                ecu: EcuId(required_id(form, "ecu", "ECU")?),
+            };
+            let saved = session.save_deployment(*id, draft)?;
+            Ok(SavedForm {
+                message: format!("已保存 SWC 部署（id {}）", saved.get()),
+                select: None,
+            })
+        }
+        FormPurpose::SystemMapping { id } => {
+            use crate::model::mapping::{MappingDirection, SystemMapping};
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            let direction = match form.selected_index("direction") {
+                Some(1) => Some(MappingDirection::In),
+                Some(2) => Some(MappingDirection::Out),
+                _ => None,
+            };
+            let draft = SystemMapping {
+                id: crate::model::SystemMappingId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                name: text(form, "name"),
+                signal: crate::model::SystemSignalId(required_id(form, "signal", "SystemSignal")?),
+                data_element: optional_id(form, "data_element")
+                    .map(crate::model::DictionaryElementId),
+                port: optional_id(form, "port").map(crate::model::SwcPortId),
+                prototype: optional_id(form, "prototype").map(crate::model::SwComponentPrototypeId),
+                composition: optional_id(form, "composition").map(crate::model::SwCompositionId),
+                runnable: optional_id(form, "runnable").map(crate::model::RunnableId),
+                data_access: optional_id(form, "data_access").map(crate::model::DataAccessId),
+                simulink_element: optional_text(text(form, "simulink_element")),
+                direction,
+            };
+            let saved = session.save_mapping(*id, draft)?;
+            Ok(SavedForm {
+                message: format!("已保存系统映射（id {}）", saved.get()),
+                select: None,
+            })
+        }
+        FormPurpose::Runnable { id } => {
+            use crate::model::behavior::{RunnableEntity, RunnableEvent};
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            let existing = id.and_then(|id| project.domains.behavior.runnable(id));
+            let draft = RunnableEntity {
+                id: crate::model::RunnableId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                component: crate::model::SwcComponentId(required_id(form, "component", "组件")?),
+                name: text(form, "name"),
+                description: optional_text(text(form, "description")),
+                events: existing
+                    .map(|item| item.events.clone())
+                    .unwrap_or_else(Vec::<RunnableEvent>::new),
+                data_accesses: existing
+                    .map(|item| item.data_accesses.clone())
+                    .unwrap_or_default(),
+                server_call_points: existing
+                    .map(|item| item.server_call_points.clone())
+                    .unwrap_or_default(),
+                parameter_accesses: existing
+                    .map(|item| item.parameter_accesses.clone())
+                    .unwrap_or_default(),
+            };
+            let saved = session.save_runnable(*id, draft)?;
+            Ok(SavedForm {
+                message: format!("已保存 Runnable（id {}）", saved.get()),
+                select: None,
+            })
+        }
+        FormPurpose::RunnableEvent { runnable, id } => {
+            use crate::model::behavior::{RunnableEvent, RunnableEventKind};
+            let mut draft = project
+                .domains
+                .behavior
+                .runnable(*runnable)
+                .cloned()
+                .ok_or_else(|| "该 Runnable 已不存在。".to_string())?;
+            let kind = match form.selected_index("kind").unwrap_or(0) {
+                0 => RunnableEventKind::Init,
+                1 => RunnableEventKind::Timing {
+                    period_ms: parse_f64(&text(form, "period_ms"), "周期")?,
+                },
+                2 => RunnableEventKind::DataReceived {
+                    port: crate::model::SwcPortId(required_id(form, "port", "端口")?),
+                    data_element: optional_text(text(form, "data_element")),
+                },
+                _ => RunnableEventKind::OperationInvoked {
+                    port: crate::model::SwcPortId(required_id(form, "port", "端口")?),
+                    operation: optional_text(text(form, "operation")),
+                },
+            };
+            let entry = RunnableEvent {
+                id: id.unwrap_or(crate::model::RunnableEventId(0)),
+                name: text(form, "name"),
+                kind,
+            };
+            if let Some(id) = id
+                && let Some(slot) = draft.events.iter_mut().find(|item| item.id == *id)
+            {
+                *slot = entry;
+            } else {
+                draft.events.push(entry);
+            }
+            session.save_runnable(Some(*runnable), draft)?;
+            Ok(SavedForm {
+                message: "已保存 Runnable Event".into(),
+                select: None,
+            })
+        }
+        FormPurpose::DataAccess { runnable, id } => {
+            use crate::model::behavior::{DataAccessKind, RunnableDataAccess};
+            let mut draft = project
+                .domains
+                .behavior
+                .runnable(*runnable)
+                .cloned()
+                .ok_or_else(|| "该 Runnable 已不存在。".to_string())?;
+            let kind = DataAccessKind::ALL
+                .get(form.selected_index("kind").unwrap_or(0))
+                .copied()
+                .unwrap_or(DataAccessKind::Read);
+            let entry = RunnableDataAccess {
+                id: id.unwrap_or(crate::model::DataAccessId(0)),
+                name: text(form, "name"),
+                kind,
+                port: crate::model::SwcPortId(required_id(form, "port", "端口")?),
+                data_element: optional_text(text(form, "data_element")),
+            };
+            if let Some(id) = id
+                && let Some(slot) = draft.data_accesses.iter_mut().find(|item| item.id == *id)
+            {
+                *slot = entry;
+            } else {
+                draft.data_accesses.push(entry);
+            }
+            session.save_runnable(Some(*runnable), draft)?;
+            Ok(SavedForm {
+                message: "已保存 DataAccess".into(),
+                select: None,
+            })
+        }
+        FormPurpose::ServerCall { runnable, id } => {
+            use crate::model::behavior::{ServerCallKind, ServerCallPoint};
+            let mut draft = project
+                .domains
+                .behavior
+                .runnable(*runnable)
+                .cloned()
+                .ok_or_else(|| "该 Runnable 已不存在。".to_string())?;
+            let entry = ServerCallPoint {
+                id: id.unwrap_or(crate::model::ServerCallPointId(0)),
+                name: text(form, "name"),
+                kind: if form.selected_index("kind") == Some(1) {
+                    ServerCallKind::Asynchronous
+                } else {
+                    ServerCallKind::Synchronous
+                },
+                port: crate::model::SwcPortId(required_id(form, "port", "端口")?),
+                operation: optional_text(text(form, "operation")),
+                timeout_ms: parse_opt_f64(&text(form, "timeout_ms"), "超时")?,
+            };
+            if let Some(id) = id
+                && let Some(slot) = draft
+                    .server_call_points
+                    .iter_mut()
+                    .find(|item| item.id == *id)
+            {
+                *slot = entry;
+            } else {
+                draft.server_call_points.push(entry);
+            }
+            session.save_runnable(Some(*runnable), draft)?;
+            Ok(SavedForm {
+                message: "已保存 ServerCallPoint".into(),
+                select: None,
+            })
+        }
+        FormPurpose::ParameterAccess { runnable, id } => {
+            use crate::model::behavior::{DataAccessKind, ParameterAccess};
+            let mut draft = project
+                .domains
+                .behavior
+                .runnable(*runnable)
+                .cloned()
+                .ok_or_else(|| "该 Runnable 已不存在。".to_string())?;
+            let kind = DataAccessKind::ALL
+                .get(form.selected_index("kind").unwrap_or(0))
+                .copied()
+                .unwrap_or(DataAccessKind::Read);
+            let entry = ParameterAccess {
+                id: id.unwrap_or(crate::model::ParameterAccessId(0)),
+                name: text(form, "name"),
+                kind,
+                port: crate::model::SwcPortId(required_id(form, "port", "端口")?),
+                data_element: optional_text(text(form, "data_element")),
+            };
+            if let Some(id) = id
+                && let Some(slot) = draft
+                    .parameter_accesses
+                    .iter_mut()
+                    .find(|item| item.id == *id)
+            {
+                *slot = entry;
+            } else {
+                draft.parameter_accesses.push(entry);
+            }
+            session.save_runnable(Some(*runnable), draft)?;
+            Ok(SavedForm {
+                message: "已保存 ParameterAccess".into(),
+                select: None,
+            })
+        }
+        FormPurpose::PerInstanceMemory { id } => {
+            use crate::model::behavior::PerInstanceMemory;
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            let ty_text = text(form, "type");
+            let ty = if ty_text.is_empty() {
+                None
+            } else {
+                Some(resolve_dictionary_type_ref(&project, &ty_text)?)
+            };
+            let draft = PerInstanceMemory {
+                id: crate::model::PerInstanceMemoryId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                component: crate::model::SwcComponentId(required_id(form, "component", "组件")?),
+                name: text(form, "name"),
+                description: optional_text(text(form, "description")),
+                ty,
+                init_value: optional_text(text(form, "init_value")),
+            };
+            let saved = session.save_per_instance_memory(*id, draft)?;
+            Ok(SavedForm {
+                message: format!("已保存 PerInstanceMemory（id {}）", saved.get()),
+                select: None,
+            })
+        }
+        FormPurpose::InterRunnableVariable { id } => {
+            use crate::model::behavior::InterRunnableVariable;
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            let ty_text = text(form, "type");
+            let ty = if ty_text.is_empty() {
+                None
+            } else {
+                Some(resolve_dictionary_type_ref(&project, &ty_text)?)
+            };
+            let draft = InterRunnableVariable {
+                id: crate::model::InterRunnableVariableId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                component: crate::model::SwcComponentId(required_id(form, "component", "组件")?),
+                name: text(form, "name"),
+                description: optional_text(text(form, "description")),
+                ty,
+                init_value: optional_text(text(form, "init_value")),
+                explicit: flag(form, "explicit"),
+            };
+            let saved = session.save_inter_runnable_variable(*id, draft)?;
+            Ok(SavedForm {
+                message: format!("已保存 InterRunnableVariable（id {}）", saved.get()),
+                select: None,
+            })
+        }
+        FormPurpose::BswServiceNeed { id } => {
+            use crate::model::behavior::BswServiceNeed;
+            use crate::model::ownership::{ObjectMetadata, Ownership, StableId};
+            let draft = BswServiceNeed {
+                id: crate::model::BswServiceNeedId(0),
+                metadata: ObjectMetadata {
+                    stable_id: StableId::new(""),
+                    ownership: Ownership::manual(),
+                },
+                component: crate::model::SwcComponentId(required_id(form, "component", "组件")?),
+                name: text(form, "name"),
+                service: text(form, "service"),
+            };
+            let saved = session.save_bsw_service_need(*id, draft)?;
+            Ok(SavedForm {
+                message: format!("已保存 BSW Service Need（id {}）", saved.get()),
+                select: None,
+            })
+        }
         FormPurpose::Description { key } => {
             session.update_description(*key, &text(form, "text"))?;
             Ok(SavedForm {
@@ -3799,6 +5325,7 @@ pub fn apply(
         | FormPurpose::PickDbcNetwork
         | FormPurpose::PickFibexNetwork
         | FormPurpose::PickEcuDbc { .. }
+        | FormPurpose::BridgeApply { .. }
         | FormPurpose::Info { .. } => Err("该表单由应用层处理。".into()),
     }
 }
@@ -4832,6 +6359,131 @@ mod tests {
             let mut form = build(&purpose, &project).expect("form");
             render(&mut form);
         }
+    }
+
+    #[test]
+    fn system_domain_forms_build_render_and_round_trip() {
+        let project =
+            crate::domain_export::sample_system_project(crate::model::SchemaVersion::R21_11);
+        let mut session = Session::new();
+        session.set_project_for_test(project.clone());
+        let mut purposes = vec![];
+        for composition in &project.domains.software.compositions {
+            purposes.push(FormPurpose::Composition {
+                id: Some(composition.id),
+            });
+            for prototype in &composition.prototypes {
+                purposes.push(FormPurpose::Prototype {
+                    composition: composition.id,
+                    id: Some(prototype.id),
+                });
+            }
+            for connector in &composition.connectors {
+                purposes.push(FormPurpose::Connector {
+                    composition: composition.id,
+                    id: Some(connector.id()),
+                });
+            }
+        }
+        for deployment in &project.domains.software.deployments {
+            purposes.push(FormPurpose::Deployment {
+                id: Some(deployment.id),
+            });
+        }
+        for mapping in &project.domains.mapping.mappings {
+            purposes.push(FormPurpose::SystemMapping {
+                id: Some(mapping.id),
+            });
+        }
+        for runnable in &project.domains.behavior.runnables {
+            purposes.push(FormPurpose::Runnable {
+                id: Some(runnable.id),
+            });
+            for event in &runnable.events {
+                purposes.push(FormPurpose::RunnableEvent {
+                    runnable: runnable.id,
+                    id: Some(event.id),
+                });
+            }
+            for access in &runnable.data_accesses {
+                purposes.push(FormPurpose::DataAccess {
+                    runnable: runnable.id,
+                    id: Some(access.id),
+                });
+            }
+            for call in &runnable.server_call_points {
+                purposes.push(FormPurpose::ServerCall {
+                    runnable: runnable.id,
+                    id: Some(call.id),
+                });
+            }
+            for access in &runnable.parameter_accesses {
+                purposes.push(FormPurpose::ParameterAccess {
+                    runnable: runnable.id,
+                    id: Some(access.id),
+                });
+            }
+        }
+        for memory in &project.domains.behavior.per_instance_memories {
+            purposes.push(FormPurpose::PerInstanceMemory {
+                id: Some(memory.id),
+            });
+        }
+        for variable in &project.domains.behavior.inter_runnable_variables {
+            purposes.push(FormPurpose::InterRunnableVariable {
+                id: Some(variable.id),
+            });
+        }
+        for need in &project.domains.behavior.bsw_service_needs {
+            purposes.push(FormPurpose::BswServiceNeed { id: Some(need.id) });
+        }
+        for purpose in purposes {
+            let mut form = build(&purpose, session.project())
+                .unwrap_or_else(|| panic!("form for {purpose:?}"));
+            render(&mut form);
+            let result = apply(&purpose, &form, &mut session);
+            assert!(result.is_ok(), "{purpose:?} failed: {:?}", result.err());
+        }
+        let mapping_id = project.domains.mapping.mappings[0].id;
+        let mapping_purpose = FormPurpose::SystemMapping {
+            id: Some(mapping_id),
+        };
+        let mut form = build(&mapping_purpose, session.project()).expect("mapping form");
+        let name = form.field_mut("name").expect("name field");
+        if let crate::native::form::FieldKind::Text { input, .. } = &mut name.kind {
+            input.set_text("EditedMapping");
+        }
+        apply(&mapping_purpose, &form, &mut session).expect("edit mapping");
+        assert_eq!(
+            session
+                .project()
+                .domains
+                .mapping
+                .mapping(mapping_id)
+                .expect("mapping")
+                .name,
+            "EditedMapping"
+        );
+        let runnable_id = project.domains.behavior.runnables[0].id;
+        let runnable_purpose = FormPurpose::Runnable {
+            id: Some(runnable_id),
+        };
+        let mut form = build(&runnable_purpose, session.project()).expect("runnable form");
+        let description = form.field_mut("description").expect("description field");
+        if let crate::native::form::FieldKind::Text { input, .. } = &mut description.kind {
+            input.set_text("Edited runnable");
+        }
+        apply(&runnable_purpose, &form, &mut session).expect("edit runnable");
+        assert_eq!(
+            session
+                .project()
+                .domains
+                .behavior
+                .runnable(runnable_id)
+                .and_then(|runnable| runnable.description.as_deref()),
+            Some("Edited runnable")
+        );
+        assert!(session.undo());
     }
 
     #[test]

@@ -127,6 +127,27 @@ impl BridgeRunner {
         backup_path: &Path,
         component: Option<&str>,
     ) -> BridgeRun {
+        self.apply_update_with_effective(
+            workspace,
+            arxml_path,
+            None,
+            model_path,
+            preview_token,
+            backup_path,
+            component,
+        )
+    }
+
+    pub fn apply_update_with_effective(
+        &self,
+        workspace: &Path,
+        arxml_path: &Path,
+        effective_arxml_path: Option<&Path>,
+        model_path: &Path,
+        preview_token: &str,
+        backup_path: &Path,
+        component: Option<&str>,
+    ) -> BridgeRun {
         self.run_command(
             workspace,
             BridgeCommand::ApplyUpdate {
@@ -135,6 +156,7 @@ impl BridgeRunner {
                 preview_token: preview_token.to_string(),
                 backup_path: path_text(backup_path),
                 component: component.map(str::to_string),
+                effective_arxml_path: effective_arxml_path.map(path_text),
             },
         )
     }

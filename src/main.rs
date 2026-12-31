@@ -233,6 +233,9 @@ fn main() {
             }
         }
     }
+    if let Some(index) = args.iter().position(|arg| arg == "--diff") {
+        std::process::exit(diff_cli(&args[index + 1..]));
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--prebuild") {
         std::process::exit(prebuild_cli(&args[index + 1..]));
     }
@@ -387,7 +390,16 @@ fn matlab_apply_cli(args: &[String]) -> i32 {
     let component = parse_bridge_option(args, "--component");
     let token = parse_bridge_option(args, "--token");
     let backup = parse_bridge_option(args, "--backup");
-    let value_options = ["--component", "--token", "--backup"];
+    let select = parse_bridge_option(args, "--select");
+    let keep_model = parse_bridge_option(args, "--keep-model");
+    let selective = select.is_some() || keep_model.is_some();
+    let value_options = [
+        "--component",
+        "--token",
+        "--backup",
+        "--select",
+        "--keep-model",
+    ];
     let positional: Vec<&String> = args
         .iter()
         .enumerate()
@@ -397,26 +409,118 @@ fn matlab_apply_cli(args: &[String]) -> i32 {
         })
         .map(|(_, arg)| arg)
         .collect();
-    if positional.len() < 2 || token.is_none() {
+    if positional.len() < 2 || (token.is_none() && !selective) {
         eprintln!(
-            "--matlab-apply needs <arxml> <model.slx> --token <preview-token> [--backup <backup.slx>] [--component <path>]"
+            "--matlab-apply needs <arxml> <model.slx> --token <preview-token> [--backup <backup.slx>] [--component <path>] [--select <id,id|all>] [--keep-model <id,id>]"
         );
         return 2;
     }
+    let arxml_path = std::path::Path::new(positional[0]);
     let model_path = std::path::Path::new(positional[1]);
     let backup_path = backup
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| bridge::runner::default_backup_path(model_path));
     let runner = bridge::runner::BridgeRunner::new();
-    let run = runner.apply_update(
-        &bridge_workspace(),
-        std::path::Path::new(positional[0]),
+    let workspace = bridge_workspace();
+    let mut token_value = token.clone();
+    let mut effective_arxml: Option<std::path::PathBuf> = None;
+    let mut extra = None;
+    if selective {
+        let preview_run =
+            runner.preview_update(&workspace, arxml_path, model_path, component.as_deref());
+        let summary = match bridge::sync::preview_from_response(arxml_path, &preview_run.response) {
+            Ok(summary) => summary,
+            Err(error) => {
+                eprintln!("selective preview failed: {error}");
+                return 1;
+            }
+        };
+        if let Some(expected) = &token
+            && expected != &summary.preview_token
+        {
+            eprintln!(
+                "preview token does not match the current ARXML/model state; refresh the preview first"
+            );
+            return 1;
+        }
+        token_value = Some(summary.preview_token.clone());
+        let known: std::collections::BTreeSet<&str> = summary
+            .changes
+            .iter()
+            .map(|change| change.id.as_str())
+            .collect();
+        let mut selected = std::collections::BTreeSet::new();
+        if let Some(list) = &select {
+            for part in list
+                .split([',', ';', ' ', '，', '；'])
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+            {
+                if part == "all" {
+                    selected.extend(summary.changes.iter().map(|change| change.id.clone()));
+                } else if known.contains(part) {
+                    selected.insert(part.to_string());
+                } else {
+                    eprintln!("unknown change id in --select: {part}");
+                    return 1;
+                }
+            }
+        }
+        if let Some(list) = &keep_model {
+            for part in list
+                .split([',', ';', ' ', '，', '；'])
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+            {
+                if known.contains(part) {
+                    selected.remove(part);
+                } else {
+                    eprintln!("unknown change id in --keep-model: {part}");
+                    return 1;
+                }
+            }
+        }
+        let merged =
+            match bridge::sync::selective_arxml(arxml_path, &summary.model_state, &selected) {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("selective ARXML generation failed: {error}");
+                    return 1;
+                }
+            };
+        let merged_path = workspace.join("selective-effective.arxml");
+        if let Err(error) = std::fs::write(&merged_path, merged) {
+            eprintln!("could not write {}: {error}", merged_path.display());
+            return 1;
+        }
+        effective_arxml = Some(merged_path);
+        let skipped: Vec<&str> = summary
+            .changes
+            .iter()
+            .filter(|change| !selected.contains(&change.id))
+            .map(|change| change.id.as_str())
+            .collect();
+        extra = Some(serde_json::json!({
+            "selective": true,
+            "selected": selected.iter().collect::<Vec<_>>(),
+            "kept_model": skipped,
+            "conflicts_kept": summary
+                .changes
+                .iter()
+                .filter(|change| change.conflict && !selected.contains(&change.id))
+                .count(),
+        }));
+    }
+    let run = runner.apply_update_with_effective(
+        &workspace,
+        arxml_path,
+        effective_arxml.as_deref(),
         model_path,
-        token.as_deref().unwrap_or_default(),
+        token_value.as_deref().unwrap_or_default(),
         &backup_path,
         component.as_deref(),
     );
-    print_bridge_run(&run, None)
+    print_bridge_run(&run, extra)
 }
 
 /// Read the given files into (name, text) pairs; `-` reads stdin.
@@ -897,6 +1001,61 @@ fn project_from_input_files(files: &[String]) -> Result<model::Project, String> 
     } else {
         project_from_files(files)
     }
+}
+
+fn diff_cli(args: &[String]) -> i32 {
+    let mut format = "text";
+    let mut files = vec![];
+    for arg in args {
+        match arg.as_str() {
+            "--json" => format = "json",
+            "--csv" => format = "csv",
+            value if value.starts_with("--") => {
+                eprintln!("Unknown --diff option: {value}");
+                return 2;
+            }
+            value => files.push(value.to_string()),
+        }
+    }
+    if files.len() != 2 {
+        eprintln!("--diff needs <before.raproj|arxml> <after.raproj|arxml> [--json|--csv]");
+        return 2;
+    }
+    let before = match project_from_input_files(&files[..1]) {
+        Ok(project) => project,
+        Err(error) => {
+            eprintln!("DIFF BEFORE FAILED: {error}");
+            return 1;
+        }
+    };
+    let after = match project_from_input_files(&files[1..2]) {
+        Ok(project) => project,
+        Err(error) => {
+            eprintln!("DIFF AFTER FAILED: {error}");
+            return 1;
+        }
+    };
+    let diff = model::diff::diff_projects(&before, &after);
+    let content = match format {
+        "json" => serde_json::to_string_pretty(&diff).unwrap_or_else(|_| "{}".into()),
+        "csv" => diff.to_csv(),
+        _ => {
+            let mut text = format!("{}\n", diff.headline());
+            for entry in &diff.entries {
+                text.push_str(&format!(
+                    "  {:<8} [{}/{}] {} — {}\n",
+                    entry.status.label(),
+                    entry.area,
+                    entry.kind,
+                    entry.name,
+                    entry.details.join("; ")
+                ));
+            }
+            text
+        }
+    };
+    print!("{content}");
+    0
 }
 
 fn prebuild_cli(args: &[String]) -> i32 {

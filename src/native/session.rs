@@ -881,6 +881,339 @@ impl Session {
         Ok(saved)
     }
 
+    pub fn save_composition(
+        &mut self,
+        id: Option<crate::model::SwCompositionId>,
+        composition: crate::model::software::SwComposition,
+    ) -> Result<crate::model::SwCompositionId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial.domains.software.save_composition(id, composition)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn delete_composition(&mut self, id: crate::model::SwCompositionId) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.domains.software.delete_composition(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn save_prototype(
+        &mut self,
+        composition: crate::model::SwCompositionId,
+        id: Option<crate::model::SwComponentPrototypeId>,
+        prototype: crate::model::software::SwComponentPrototype,
+    ) -> Result<crate::model::SwComponentPrototypeId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial
+            .domains
+            .software
+            .save_prototype(composition, id, prototype)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn delete_prototype(
+        &mut self,
+        composition: crate::model::SwCompositionId,
+        prototype: crate::model::SwComponentPrototypeId,
+    ) -> Result<usize, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let removed = trial
+            .domains
+            .software
+            .delete_prototype(composition, prototype)?;
+        trial.domains.mapping.delete_for_prototype(prototype);
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(removed)
+    }
+
+    pub fn save_connector(
+        &mut self,
+        composition: crate::model::SwCompositionId,
+        id: Option<crate::model::SwConnectorId>,
+        connector: crate::model::software::SwConnector,
+    ) -> Result<crate::model::SwConnectorId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial
+            .domains
+            .software
+            .save_connector(composition, id, connector)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn delete_connector(
+        &mut self,
+        composition: crate::model::SwCompositionId,
+        connector: crate::model::SwConnectorId,
+    ) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial
+            .domains
+            .software
+            .delete_connector(composition, connector)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn save_deployment(
+        &mut self,
+        id: Option<crate::model::SwcDeploymentId>,
+        deployment: crate::model::software::SwcDeployment,
+    ) -> Result<crate::model::SwcDeploymentId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial.domains.software.save_deployment(id, deployment)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn delete_deployment(&mut self, id: crate::model::SwcDeploymentId) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.domains.software.delete_deployment(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn save_mapping(
+        &mut self,
+        id: Option<crate::model::SystemMappingId>,
+        mapping: crate::model::mapping::SystemMapping,
+    ) -> Result<crate::model::SystemMappingId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial.domains.mapping.save_mapping(id, mapping)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn delete_mapping(&mut self, id: crate::model::SystemMappingId) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.domains.mapping.delete_mapping(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn save_runnable(
+        &mut self,
+        id: Option<crate::model::RunnableId>,
+        runnable: crate::model::behavior::RunnableEntity,
+    ) -> Result<crate::model::RunnableId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial.domains.behavior.save_runnable(id, runnable)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn delete_runnable(&mut self, id: crate::model::RunnableId) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.domains.behavior.delete_runnable(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    fn edit_runnable(
+        &mut self,
+        id: crate::model::RunnableId,
+        edit: impl FnOnce(&mut crate::model::behavior::RunnableEntity) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let runnable = trial
+            .domains
+            .behavior
+            .runnable_mut(id)
+            .ok_or_else(|| "That runnable no longer exists.".to_string())?;
+        edit(runnable)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn delete_runnable_event(
+        &mut self,
+        runnable: crate::model::RunnableId,
+        id: crate::model::RunnableEventId,
+    ) -> Result<(), String> {
+        self.edit_runnable(runnable, |item| {
+            let before = item.events.len();
+            item.events.retain(|event| event.id != id);
+            if item.events.len() == before {
+                return Err("That event no longer exists.".into());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn delete_data_access(
+        &mut self,
+        runnable: crate::model::RunnableId,
+        id: crate::model::DataAccessId,
+    ) -> Result<(), String> {
+        self.edit_runnable(runnable, |item| {
+            let before = item.data_accesses.len();
+            item.data_accesses.retain(|access| access.id != id);
+            if item.data_accesses.len() == before {
+                return Err("That data access no longer exists.".into());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn delete_server_call(
+        &mut self,
+        runnable: crate::model::RunnableId,
+        id: crate::model::ServerCallPointId,
+    ) -> Result<(), String> {
+        self.edit_runnable(runnable, |item| {
+            let before = item.server_call_points.len();
+            item.server_call_points.retain(|call| call.id != id);
+            if item.server_call_points.len() == before {
+                return Err("That server call no longer exists.".into());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn delete_parameter_access(
+        &mut self,
+        runnable: crate::model::RunnableId,
+        id: crate::model::ParameterAccessId,
+    ) -> Result<(), String> {
+        self.edit_runnable(runnable, |item| {
+            let before = item.parameter_accesses.len();
+            item.parameter_accesses.retain(|access| access.id != id);
+            if item.parameter_accesses.len() == before {
+                return Err("That parameter access no longer exists.".into());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn save_per_instance_memory(
+        &mut self,
+        id: Option<crate::model::PerInstanceMemoryId>,
+        memory: crate::model::behavior::PerInstanceMemory,
+    ) -> Result<crate::model::PerInstanceMemoryId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial
+            .domains
+            .behavior
+            .save_per_instance_memory(id, memory)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn delete_per_instance_memory(
+        &mut self,
+        id: crate::model::PerInstanceMemoryId,
+    ) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.domains.behavior.delete_per_instance_memory(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn save_inter_runnable_variable(
+        &mut self,
+        id: Option<crate::model::InterRunnableVariableId>,
+        variable: crate::model::behavior::InterRunnableVariable,
+    ) -> Result<crate::model::InterRunnableVariableId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial
+            .domains
+            .behavior
+            .save_inter_runnable_variable(id, variable)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn delete_inter_runnable_variable(
+        &mut self,
+        id: crate::model::InterRunnableVariableId,
+    ) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.domains.behavior.delete_inter_runnable_variable(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
+    pub fn save_bsw_service_need(
+        &mut self,
+        id: Option<crate::model::BswServiceNeedId>,
+        need: crate::model::behavior::BswServiceNeed,
+    ) -> Result<crate::model::BswServiceNeedId, String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        let saved = trial.domains.behavior.save_bsw_service_need(id, need)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(saved)
+    }
+
+    pub fn delete_bsw_service_need(
+        &mut self,
+        id: crate::model::BswServiceNeedId,
+    ) -> Result<(), String> {
+        let before = self.project.clone();
+        let mut trial = before.clone();
+        trial.domains.behavior.delete_bsw_service_need(id)?;
+        trial.dirty = true;
+        trial.touch();
+        self.commit_trial(before, trial);
+        Ok(())
+    }
+
     pub fn delete_dictionary_type(
         &mut self,
         id: crate::model::DictionaryTypeId,

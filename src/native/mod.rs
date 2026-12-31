@@ -6,6 +6,7 @@
 mod app;
 mod editors;
 mod form;
+mod graph;
 mod pages;
 mod session;
 mod tables;

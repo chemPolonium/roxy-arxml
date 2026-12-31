@@ -7,14 +7,16 @@
 代码契约对应：
 
 - `src/model/ownership.rs`：稳定身份、对象来源/所有权和更新决策表。
-- `src/model/domains.rs` 与 `src/model/{dictionary,software,mapping,behavior}.rs`：领域模块
-  边界；`dictionary`/`software`/`behavior` 已填充领域对象，`mapping` 仍是后续阶段占位。
+- `src/model/domains.rs` 与 `src/model/{dictionary,software,mapping,behavior,diff,pre_build}.rs`：
+  领域模块边界；`dictionary`/`software`/`mapping`/`behavior` 已填充领域对象，`diff` 提供跨
+  领域语义差异，`pre_build` 统一汇总领域/导出诊断。
 - `src/project.rs`：`.raproj` 工程后缀和当前 `format_version` 11 的 `domains` 容器（v7 建立
   容器，v8 填充数据字典与 SWC，v9 填充最小 InternalBehavior，v10 填充组合/部署与系统映射，
   v11 填充扩展 InternalBehavior），只接受当前格式版本。
 - `src/bridge/protocol.rs`、`src/bridge/roxy_bridge.m`、`src/bridge/runner.rs` 与
-  `src/bridge/sync.rs`：MATLAB Bridge JSON 协议 v1、MATLAB 侧官方 API 脚本、进程运行器与
-  Rust 侧模型/设计差异比较。
+  `src/bridge/sync.rs`：MATLAB Bridge JSON 协议 v1（`ApplyUpdate` 可带可选
+  `effective_arxml_path`）、MATLAB 侧官方 API 脚本、进程运行器与 Rust 侧模型/设计差异比较、
+  稳定变更 ID、冲突标记及选择性合并 ARXML 生成。
 
 项目处于 Alpha 阶段：公共 API 和工程格式不做向后兼容；旧格式、旧后缀与 legacy 兼容层
 不再保留，旧的 `src/server/` 测试期 HTTP 契约夹具和不必要的兼容分支已移除。
@@ -53,9 +55,11 @@ System Description/目标 ECU System Extract（`system_export.rs` 合并软件�
 Phase 4 已把 ServerCallPoint、ParameterAccess、PerInstanceMemory、Explicit/Implicit
 InterRunnableVariable、SWC Service Dependency/BSW Service Need 加入 `domains.behavior`，
 并新增 `model/system_trace.rs` 跨层追溯/反向查询及扩展 `SignalImpact`；Phase 5 已新增
-`model/pre_build.rs` 统一 Pre-Build Validation 和 `autosave.rs` 崩溃恢复草稿；交互式架构/
-映射/行为编辑器、图形视图、选择性 MATLAB 同步/冲突合并与外部工具兼容矩阵仍属于后续/待
-验收阶段。
+`model/pre_build.rs` 统一 Pre-Build Validation 和 `autosave.rs` 崩溃恢复草稿；Phase 6 已
+新增交互式组合/映射/行为表单、`model/diff.rs` 语义差异、`native/graph.rs` 文字节点连线式
+图形追溯，以及 `bridge/sync.rs::selective_arxml`/`--select`/`--keep-model` 选择性同步与
+冲突保留。更复杂图形架构编辑器、系统级 MATLAB 同步和外部工具兼容矩阵仍属于后续/待验收
+阶段（R2026b 选择性同步已在 ACCEPTANCE 1.1.6 复验）。
 
 ---
 
@@ -257,10 +261,17 @@ PerInstanceMemory/InterRunnableVariable/BSW Service Need：
 
 ### 5.3 更新与失败语义
 
-- `preview_update` 只读，返回差异计划、受影响对象和 `preview_token`；不写模型。
+- `preview_update` 只读，返回差异计划、受影响对象和 `preview_token`；不写模型。每条
+  `PreviewChange` 带稳定 `id`（`chg-xxxxxxxx`）和 `conflict` 标记；`removed` 表示模型有而
+  设计无的对象，属于可能丢失人工模型的冲突项。
+- 选择性同步：Rust 根据指定 `--select`/勾选集合（及未选/保留冲突项）生成一份合并 ARXML，
+  未选 `changed` 回退到模型快照值、未选 `added` 移除设计对象、未选 `removed` 尽力加回模型
+  对象（无法从快照重建的模型独有 DataAccess 会明确报错要求显式选择应用设计）；合并文件通过
+  `effective_arxml_path` 传给 MATLAB，`preview_token` 仍校验原始 ARXML 与模型，避免把选择
+  结果误当作新设计令牌。
 - `apply_update` 必须带有效 `preview_token` 和 `backup_path`，MATLAB 侧先确认备份成功，
-  再调用官方 API（`arxml.importer`、`updateModel`、`updateAUTOSARProperties`、`autosar.api.*`
-  等）应用更新；备份失败即中止。
+  再调用官方 API（`arxml.importer` 读取原始/合并 ARXML、`updateModel`、
+  `updateAUTOSARProperties`、`autosar.api.*` 等）应用更新；备份失败即中止。
 - 模型已变化、`preview_token` 过期或存在无法自动合并的手工修改时返回 `Failed` + 冲突诊断，
   保留用户模型并提示重新预览；算法实现冲突不能静默覆盖。
 - 协议版本不匹配由 `check_protocol_version`/`BridgeRequest::validate` 在任何 MATLAB 调用前

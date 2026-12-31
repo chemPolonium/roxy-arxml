@@ -47,6 +47,10 @@ pub enum BridgeCommand {
         backup_path: String,
         #[serde(default)]
         component: Option<String>,
+        /// Optional merged ARXML produced by selective sync. The preview token
+        /// still covers the original `arxml_path` and model.
+        #[serde(default)]
+        effective_arxml_path: Option<String>,
     },
 }
 
@@ -164,13 +168,20 @@ impl BridgeRequest {
                 model_path,
                 preview_token,
                 backup_path,
+                effective_arxml_path,
                 ..
-            } => vec![
-                arxml_path.as_str(),
-                model_path.as_str(),
-                preview_token.as_str(),
-                backup_path.as_str(),
-            ],
+            } => {
+                let mut required = vec![
+                    arxml_path.as_str(),
+                    model_path.as_str(),
+                    preview_token.as_str(),
+                    backup_path.as_str(),
+                ];
+                if let Some(effective) = effective_arxml_path {
+                    required.push(effective.as_str());
+                }
+                required
+            }
         };
         if required.iter().any(|value| value.trim().is_empty()) {
             return Err("A MATLAB Bridge command is missing a required path or token.".into());
@@ -202,6 +213,7 @@ mod tests {
                 preview_token: "preview-1".into(),
                 backup_path: "Swc.backup.slx".into(),
                 component: None,
+                effective_arxml_path: None,
             },
         };
         let text = serde_json::to_string(&request).expect("serialize");
@@ -222,6 +234,7 @@ mod tests {
                 preview_token: String::new(),
                 backup_path: "Swc.backup.slx".into(),
                 component: None,
+                effective_arxml_path: None,
             },
         };
         assert!(request.validate().is_err());

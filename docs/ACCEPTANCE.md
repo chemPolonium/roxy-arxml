@@ -14,8 +14,10 @@ Configurator 和 Vector 工具（CANoe、AUTOSAR Explorer、FIBEX Explorer）的
 > 扩展 InternalBehavior（ServerCallPoint/PIM/IRV/ParameterAccess/BSW Service Need）和
 > 跨层追溯/影响分析已通过仓库级 Schema/语义/往返与查询测试（见 1.1.4），Phase 5 统一
 > Pre-Build Validation、CLI 报告/退出码与 autosave 恢复已通过仓库级夹具测试（见 1.1.5）；
-> 真实 MATLAB 同步往返、外部工具兼容矩阵以及 Vector/DaVinci 对 domain writer 的验收仍待
-> 后续验收。未执行的项目不能写成已经通过。
+> Phase 6 交互式编辑器、差异/图形视图已通过仓库级测试，选择性 MATLAB 同步合并 ARXML 已在
+> 真实 MATLAB R2026b 复验（见 1.1.6）；但 `createCompositionAsModel`/系统级同步、外部工具
+> 兼容矩阵以及 Vector/DaVinci 对 domain writer 的验收仍待后续验收。未执行的项目不能写成
+> 已经通过。
 
 > **环境更新（2026-11）**：本机 MATLAB 已升级到 **R2026b**（R2025b 仍保留）。下面记录的
 > MATLAB 实验结果除非另行注明，都是在 R2025b 上做的；R2026b 的数组/record 接口复验见 1.1.1。
@@ -197,11 +199,49 @@ DaVinci/下游 BSW 工具对完整 System Description / ECU Extract 的导入、
   输出机器可读 JSON；`--benchmark` 输出 import/prebuild/system_export/trace 毫秒耗时 JSON；
 - `.raproj.autosave` 原子写入/恢复测试通过：恢复后保留未保存修改、`dirty=true`，
   `--autosave-recover` 可写回原 `.raproj` 并清除草稿；保存工程清除草稿；
-- 原生「Pre-Build 校验」页面、JSON 导出动作和 33 页面 draw 回归通过。
+- 原生「Pre-Build 校验」页面、JSON 导出动作和 33 页面 draw 回归通过（Phase 6 后为 35 页）。
 
 说明：Pre-Build Validation 通过只表示当前仓库配置下没有阻断 Error，不等于保证下游工具
 版本兼容、代码生成、编译或链接成功；真实 MATLAB/System Composer/Vector/DaVinci 兼容矩阵
 仍需在目标环境执行并记录。
+
+### 1.1.6 Phase 6 交互式编辑 / 差异 / 图形追溯 / 选择性 MATLAB 同步验证（2026-12-31，仓库级与真实 MATLAB 选择性同步通过）
+
+- 原生表单覆盖 Composition、Prototype、Assembly/Delegation Connector、Deployment、SystemMapping、
+  Runnable、Event、DataAccess、ServerCallPoint、ParameterAccess、PerInstanceMemory、
+  InterRunnableVariable 和 BSW Service Need：合成 System Project 上全部可构建/渲染并往返，
+  修改映射与 Runnable 后可撤销；
+- `model::diff::diff_projects` 对合成工程变更报告字典类型移除、组件改动、Runnable 移除和
+  映射新增，CSV 头稳定；相同工程无差异；CLI `--diff` 支持文本/JSON/CSV（手工验证）；
+- `native::graph` 将选中追溯行投影为 Communication → SystemSignal → 接口/端口 →
+  Composition/Prototype → Runnable/DataAccess → Simulink/ECU 节点连线，并标注未映射
+  SystemSignal；原生 35 页面（含「图形追溯」「差异视图」）绘制回归通过；
+- MATLAB 选择性同步：预览变更生成稳定 ID/冲突标记；`selective_arxml` 在未选变更处保留模型
+  快照值（事件周期 20 ms、保留模型独有端口）、移除模型缺失的设计事件；选中全部变更后恢复
+  设计值（事件周期 10 ms、移除冲突端口、恢复设计事件）并通过重新解析；原生 Integration 页
+  提供「预览更新…」与「选择性应用…」，CLI/Runner/脚本支持 `effective_arxml_path` 与
+  `--select`/`--keep-model`。
+
+真实 MATLAB 选择性同步复验（2026-12-31，通过）：
+
+- 环境：MATLAB R2026b Update 3（`26.2.0.3476561 (R2026b)`）+ Simulink 26.2 + AUTOSAR Blockset
+  26.2，`license_ok=true`；使用合成 `Controller` SWC，不直接编辑 `.slx`。
+- 先把合成设计中的 `CyclicEvent` 周期改为 0.02 s 并增加模型端口 `ExtraOut`，用
+  `--matlab-import` 创建 `Controller.slx`。随后用原始设计（周期 0.01 s、无 `ExtraOut`）
+  执行 `--matlab-preview`，得到两条变更：`changed event .../CyclicEvent`（非冲突）与
+  `removed port .../ExtraOut`（`conflict=true`）。
+- 执行 `--matlab-apply ... --select <changed-event-id> --backup <备份.slx>`：响应 `ok`；
+  再次预览原始设计只剩 `removed port ExtraOut` 冲突，说明 0.02→0.01 s 周期已应用而冲突
+  端口被保留，模型未被全量覆盖；备份文件存在。
+- 再执行 `--matlab-apply ... --select <removed-port-id> --backup <备份.slx>`：响应 `ok`；
+  再次预览为 0 变更、0 冲突。期间一次由生成顺序/类型引用缺陷导致的更新失败返回 `RXB-1035`
+  并按备份恢复模型，修复 domain 解析/写出后上述选择性路径通过。
+- 此次验证还修复了 `arxml/domains.rs` 重新读取时字典类型 ID 冲突和 `domain_export.rs`
+  Runnable DataAccess 顺序问题，并加入 `domain_arxml_roundtrip_preserves_record_field_types_and_access_order`
+  回归测试。
+
+待验收：真实 `createCompositionAsModel`/系统级同步（Composition/Deployment/SystemMapping）
+及外部下游工具兼容矩阵；这些未执行项不得写成已通过。
 
 ### 1.2 Vector 工具验收
 
@@ -324,7 +364,8 @@ target\release\roxy-arxml.exe --export-ecu-system <夹具目录>\Engine_SystemEx
 当前发布程序提供原生窗口和 CLI；通信子集 ECU Extract、单 ECU DBC 可在原生窗口或现有导出
 测试生成；完整软件+通信 System Description/ECU Extract 使用 `--export-system`/
 `--export-ecu-system` 或命令面板「导出完整 System Description ARXML」。示例数据与对象 ID
-以测试夹具为准。新增的完整 CLI/CI 工程入口列入 [PLAN.md](PLAN.md) Phase 5，尚未实现。
+以测试夹具为准。完整 CLI/CI 工程入口已按 [PLAN.md](PLAN.md) Phase 5 实现（`--prebuild` 等），
+Phase 6 又补充 `--diff` 与选择性 MATLAB 同步；真实外部工具验收仍以本文件记录为准。
 
 已知会被阻断的组合，不要当缺陷记录：任一帧携带 Short/Long header 的 ContainerIPdu 时，
 整网 DBC 不写出（`RXA-3402`；示例的 CanFd 含 SensorContainer，因此整网 CanFd DBC 被阻断，
@@ -383,11 +424,17 @@ target\release\roxy-arxml.exe --export-ecu-system <夹具目录>\Engine_SystemEx
 - **Phase 3 完整 System Description / ECU Extract**：合成组合/部署/映射系统及目标 ECU
   Extract 已通过仓库级 3 Schema XSD、严格语义和往返测试（见 1.1.3）；在真实 MATLAB
   `createCompositionAsModel`/System Composer、Vector 与 DaVinci/下游 BSW 工具中的导入、
-  对象过滤、依赖完整性和交互式编辑器/差异视图仍待验收。
+  对象过滤和依赖完整性仍待验收；交互式组合/映射编辑器、差异视图和图形追溯已通过仓库级
+  测试（见 1.1.6）。
 - **Phase 4 InternalBehavior/增量同步/影响分析**：扩展 InternalBehavior（ServerCallPoint/
   PIM/IRV/ParameterAccess/BSW Service Need）、跨层追溯和 SignalImpact 已通过仓库级
-  Schema/语义/往返/查询测试（见 1.1.4）；选择性 MATLAB 同步、冲突合并、图形视图与真实
-  Simulink 模型往返仍待验收。
+  Schema/语义/往返/查询测试（见 1.1.4）；交互式行为编辑器、差异/图形追溯和选择性同步合并
+  ARXML 已通过仓库级测试，真实 MATLAB 对选择性周期更新/冲突端口保留已复验（见 1.1.6）；
+  扩展 InternalBehavior 对象在真实模型同步中的完整往返仍待复验。
 - **Phase 5 Pre-Build Validation**：统一校验、分级、对象定位/建议动作、文本/JSON/CSV 和
   稳定退出码已通过仓库级夹具测试（见 1.1.5）；真实下游工具兼容矩阵、双视口/明暗回归和
   更大规模性能基准仍待验收；通过校验不等于保证代码生成/编译成功。
+- **Phase 6 交互式编辑/差异/图形追溯/选择性同步**：仓库级验证与真实 MATLAB R2026b
+  选择性 `--matlab-apply --select` 的模型值保留、冲突端口不删除、备份与恢复已通过（见
+  1.1.6）；真实 `createCompositionAsModel`/系统级同步、跨 MATLAB 版本验证，以及更复杂的
+  图形化架构/部署图仍属待验收/后续增强。

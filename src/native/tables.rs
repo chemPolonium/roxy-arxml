@@ -72,7 +72,26 @@ pub enum RowTarget {
     SomeIp(u32),
     Gateway(u32),
     RoutingGroup(String),
-    RuleOption { section: String, option: String },
+    RuleOption {
+        section: String,
+        option: String,
+    },
+    Composition(crate::model::SwCompositionId),
+    Prototype(
+        crate::model::SwCompositionId,
+        crate::model::SwComponentPrototypeId,
+    ),
+    Connector(crate::model::SwCompositionId, crate::model::SwConnectorId),
+    Deployment(crate::model::SwcDeploymentId),
+    Mapping(crate::model::SystemMappingId),
+    Runnable(crate::model::RunnableId),
+    RunnableEvent(crate::model::RunnableId, crate::model::RunnableEventId),
+    DataAccess(crate::model::RunnableId, crate::model::DataAccessId),
+    ServerCall(crate::model::RunnableId, crate::model::ServerCallPointId),
+    ParameterAccess(crate::model::RunnableId, crate::model::ParameterAccessId),
+    PerInstanceMemory(crate::model::PerInstanceMemoryId),
+    InterRunnableVariable(crate::model::InterRunnableVariableId),
+    BswServiceNeed(crate::model::BswServiceNeedId),
 }
 
 #[derive(Clone, Debug)]
@@ -374,10 +393,87 @@ pub fn build(project: &Project, page: Page) -> TableData {
         Page::Compositions => compositions(project),
         Page::SystemMappings => system_mappings(project),
         Page::InternalBehavior => internal_behavior(project),
-        Page::SystemTrace => system_trace(project),
+        Page::SystemTrace | Page::TraceGraph => system_trace(project),
+        Page::DiffView => diff_placeholder(),
         Page::PreBuild => pre_build(project),
         Page::Integration => integration(project, &BridgeReport::default()),
     }
+}
+
+fn diff_placeholder() -> TableData {
+    TableData {
+        columns: vec![
+            column("状态", 12),
+            column("域", 14),
+            column("对象类型", 18),
+            column("名称", 34),
+            column("变更", 72),
+        ],
+        rows: vec![row(
+            None,
+            vec![
+                Cell::new("提示").tone(Tone::Accent),
+                Cell::new("—"),
+                Cell::new("—"),
+                Cell::new("尚未选择对比工程"),
+                Cell::muted(
+                    "在命令面板运行「对比工程文件…」，或在菜单中比较另一个 .raproj / ARXML / DBC 文件。",
+                ),
+            ],
+        )],
+    }
+}
+
+pub fn project_diff(
+    before: &Project,
+    after: &Project,
+    reference_name: &str,
+) -> (TableData, crate::model::diff::ProjectDiff) {
+    let diff = crate::model::diff::diff_projects(before, after);
+    let mut rows = vec![row(
+        None,
+        vec![
+            Cell::new("汇总").tone(Tone::Accent),
+            Cell::new("diff"),
+            Cell::new("Project"),
+            Cell::new(reference_name.to_string()),
+            Cell::new(diff.headline()),
+        ],
+    )];
+    for entry in &diff.entries {
+        let tone = match entry.status {
+            crate::model::diff::DiffStatus::Added => Tone::Success,
+            crate::model::diff::DiffStatus::Removed => Tone::Danger,
+            crate::model::diff::DiffStatus::Changed => Tone::Warning,
+        };
+        rows.push(row(
+            None,
+            vec![
+                Cell::new(entry.status.label()).tone(tone),
+                Cell::new(entry.area.clone()),
+                Cell::new(entry.kind.clone()),
+                Cell::new(entry.name.clone()),
+                Cell::muted(if entry.details.is_empty() {
+                    "—".into()
+                } else {
+                    entry.details.join("; ")
+                }),
+            ],
+        ));
+    }
+    (
+        TableData {
+            columns: vec![
+                column("状态", 12),
+                column("域", 14),
+                column("对象类型", 18),
+                column("名称", 34),
+                column("变更", 72),
+            ],
+            rows,
+        },
+        diff,
+    )
 }
 
 fn pre_build(project: &Project) -> TableData {
@@ -430,8 +526,8 @@ fn internal_behavior(project: &Project) -> TableData {
     };
     let mut rows = vec![];
     for runnable in &behavior.runnables {
-        rows.push(row(
-            None,
+        rows.push(target_row(
+            RowTarget::Runnable(runnable.id),
             vec![
                 Cell::new("Runnable").tone(Tone::Accent),
                 Cell::new(component_name(runnable.component)),
@@ -453,8 +549,8 @@ fn internal_behavior(project: &Project) -> TableData {
                 }
                 _ => event.kind.label().into(),
             };
-            rows.push(row(
-                None,
+            rows.push(target_row(
+                RowTarget::RunnableEvent(runnable.id, event.id),
                 vec![
                     Cell::new("Event"),
                     Cell::new(component_name(runnable.component)),
@@ -465,8 +561,8 @@ fn internal_behavior(project: &Project) -> TableData {
             ));
         }
         for access in &runnable.data_accesses {
-            rows.push(row(
-                None,
+            rows.push(target_row(
+                RowTarget::DataAccess(runnable.id, access.id),
                 vec![
                     Cell::new("DataAccess"),
                     Cell::new(component_name(runnable.component)),
@@ -485,8 +581,8 @@ fn internal_behavior(project: &Project) -> TableData {
             ));
         }
         for call in &runnable.server_call_points {
-            rows.push(row(
-                None,
+            rows.push(target_row(
+                RowTarget::ServerCall(runnable.id, call.id),
                 vec![
                     Cell::new("ServerCall"),
                     Cell::new(component_name(runnable.component)),
@@ -505,8 +601,8 @@ fn internal_behavior(project: &Project) -> TableData {
             ));
         }
         for access in &runnable.parameter_accesses {
-            rows.push(row(
-                None,
+            rows.push(target_row(
+                RowTarget::ParameterAccess(runnable.id, access.id),
                 vec![
                     Cell::new("ParameterAccess"),
                     Cell::new(component_name(runnable.component)),
@@ -522,8 +618,8 @@ fn internal_behavior(project: &Project) -> TableData {
         }
     }
     for memory in &behavior.per_instance_memories {
-        rows.push(row(
-            None,
+        rows.push(target_row(
+            RowTarget::PerInstanceMemory(memory.id),
             vec![
                 Cell::new("PerInstanceMemory"),
                 Cell::new(component_name(memory.component)),
@@ -542,8 +638,8 @@ fn internal_behavior(project: &Project) -> TableData {
         ));
     }
     for variable in &behavior.inter_runnable_variables {
-        rows.push(row(
-            None,
+        rows.push(target_row(
+            RowTarget::InterRunnableVariable(variable.id),
             vec![
                 Cell::new("InterRunnableVariable"),
                 Cell::new(component_name(variable.component)),
@@ -567,8 +663,8 @@ fn internal_behavior(project: &Project) -> TableData {
         ));
     }
     for need in &behavior.bsw_service_needs {
-        rows.push(row(
-            None,
+        rows.push(target_row(
+            RowTarget::BswServiceNeed(need.id),
             vec![
                 Cell::new("BswServiceNeed"),
                 Cell::new(component_name(need.component)),
@@ -624,7 +720,7 @@ fn system_trace(project: &Project) -> TableData {
                 Tone::Warning
             };
             row(
-                None,
+                trace.signal,
                 vec![
                     Cell::new(trace.status).tone(tone),
                     Cell::new(
@@ -684,8 +780,8 @@ fn compositions(project: &Project) -> TableData {
             })
             .collect::<Vec<_>>()
             .join("; ");
-        rows.push(row(
-            None,
+        rows.push(target_row(
+            RowTarget::Composition(composition.id),
             vec![
                 Cell::new("组合").tone(Tone::Accent),
                 Cell::new(composition.name.clone()),
@@ -705,8 +801,8 @@ fn compositions(project: &Project) -> TableData {
                     .map(|item| item.name.clone())
                     .unwrap_or_else(|| format!("#{}", id.get())),
             };
-            rows.push(row(
-                None,
+            rows.push(target_row(
+                RowTarget::Prototype(composition.id, prototype.id),
                 vec![
                     Cell::new("原型"),
                     Cell::new(prototype.name.clone()),
@@ -746,8 +842,8 @@ fn compositions(project: &Project) -> TableData {
                     ),
                 ),
             };
-            rows.push(row(
-                None,
+            rows.push(target_row(
+                RowTarget::Connector(composition.id, connector.id()),
                 vec![
                     Cell::new("连接器").tone(Tone::Success),
                     Cell::new(connector.name().to_string()),
@@ -815,8 +911,8 @@ fn system_mappings(project: &Project) -> TableData {
             .ecu(deployment.ecu)
             .map(|item| item.name.clone())
             .unwrap_or_else(|| format!("#{}", deployment.ecu.get()));
-        rows.push(row(
-            None,
+        rows.push(target_row(
+            RowTarget::Deployment(deployment.id),
             vec![
                 Cell::new("部署").tone(Tone::Accent),
                 Cell::new(deployment.name.clone()),
@@ -871,8 +967,8 @@ fn system_mappings(project: &Project) -> TableData {
             detail.push_str(" · Simulink ");
             detail.push_str(simulink);
         }
-        rows.push(row(
-            None,
+        rows.push(target_row(
+            RowTarget::Mapping(mapping.id),
             vec![
                 Cell::new("映射").tone(Tone::Success),
                 Cell::new(mapping.name.clone()),

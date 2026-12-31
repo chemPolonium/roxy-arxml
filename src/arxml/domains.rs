@@ -352,18 +352,19 @@ fn parse(entries: &[(String, String)], comm: &Comm) -> ProjectDomains {
     let mut ordered_type_paths: Vec<(String, &str)> = vec![];
     for tag in type_tags {
         for path in paths_by_tag.get(tag).into_iter().flatten() {
-            ordered_type_paths.push((path.clone(), tag));
+            // Platform implementation types are not stored as dictionary
+            // objects; references to them resolve to Base(name) instead.
+            if !path.starts_with("/AUTOSAR_Platform/") {
+                ordered_type_paths.push((path.clone(), tag));
+            }
         }
     }
     ordered_type_paths.sort_by(|a, b| a.0.cmp(&b.0));
-    for (path, _) in &ordered_type_paths {
-        let id = DictionaryTypeId(domains.dictionary.data_types.len() as u32 + 1);
+    for (index, (path, _)) in ordered_type_paths.iter().enumerate() {
+        let id = DictionaryTypeId(index as u32 + 1);
         type_paths.insert(path.clone(), id);
     }
     for (path, tag) in &ordered_type_paths {
-        if path.starts_with("/AUTOSAR_Platform/") {
-            continue;
-        }
         let node = objects[path];
         let name = child_text(node, "SHORT-NAME").unwrap_or_default();
         if name.is_empty() {

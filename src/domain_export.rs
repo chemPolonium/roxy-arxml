@@ -1031,7 +1031,18 @@ impl<'a> Writer<'a> {
                 events.push_str(&body);
             }
             let mut accesses = String::new();
-            for access in &runnable.data_accesses {
+            // AUTOSAR RUNNABLE-ENTITY requires DATA-READ-ACCESSS,
+            // DATA-RECEIVE-POINT-BY-VALUES, DATA-SEND-POINTS and
+            // DATA-WRITE-ACCESSS in this sequence. Model ordering can change
+            // after import/round-trip, so sort by the schema sequence here.
+            let mut ordered_accesses: Vec<_> = runnable.data_accesses.iter().collect();
+            ordered_accesses.sort_by_key(|access| match access.kind {
+                DataAccessKind::Read => 0u8,
+                DataAccessKind::Receive => 1u8,
+                DataAccessKind::Send => 2u8,
+                DataAccessKind::Write => 3u8,
+            });
+            for access in ordered_accesses {
                 let container = match access.kind {
                     DataAccessKind::Read => "DATA-READ-ACCESSS",
                     DataAccessKind::Write => "DATA-WRITE-ACCESSS",

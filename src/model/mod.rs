@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 
 pub mod behavior;
 pub mod dictionary;
+pub mod diff;
 pub mod domains;
 pub mod ids;
 pub mod mapping;
